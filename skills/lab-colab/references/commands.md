@@ -184,7 +184,7 @@ The admin saves it as the meta repo's `COLAB_DIGEST_TOKEN` secret.
 - the relationships: group leads, space leads, goal leads, contributors, code owners, an item's author, agents acting for a person;
 - the permission rules over them (the lab-colab design, "Roles as relationships").
 
-The impact check (rule 9) uses them to name who should review, and `unblock` to route asks.
+The impact check (proposed Constitution rule 9, agent_skills#90) uses them to name who should review, and `unblock` to route asks. The relationship each past decision relied on is evaluated with `who-can --at` for now; recording it with each decision comes in a later piece.
 
 **Reads.** The config (and, with `--at`, its git history in the meta clone), the org's admins, the item (author, assignees, a PR's base branch and changed paths), and workflows (for release paths). Writes nothing.
 
