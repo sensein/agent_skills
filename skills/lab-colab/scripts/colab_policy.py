@@ -7,11 +7,13 @@ is read-only. See lab-colab docs/design/teamwork.md, "Roles as relationships" an
 """
 from __future__ import annotations
 
+import fnmatch
 import re
 import subprocess
 import tomllib
 import urllib.error
 import urllib.parse
+from datetime import datetime, timezone
 from pathlib import Path
 
 PERMISSIONS = ("approve", "clear", "admit-knowledge", "change-role", "critical")
@@ -28,21 +30,36 @@ def _norm(login) -> str:
 
 # --------------------------------------------------------------------------- relationships
 
+def normalise_when(when: str) -> str:
+    """An ISO date or time as a UTC timestamp (a date means the end of that day, UTC). ValueError otherwise."""
+    text = when.strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        text += "T23:59:59+00:00"
+    t = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def config_at(config_path: Path | None, when: str | None) -> dict | None:
-    """The config as it stood at `when` (an ISO date or time), from the meta clone's git history; None if unknown."""
+    """The config as it stood at `when` on the meta repo's default branch (origin's HEAD, else the local HEAD), from the
+    clone's git history; None if unknown. Raises ValueError for a date it cannot read."""
     if not config_path or not when:
         return None
+    stamp = normalise_when(when)
     path = Path(config_path).resolve()
     try:
         top = subprocess.run(["git", "-C", str(path.parent), "rev-parse", "--show-toplevel"], capture_output=True, text=True,
                              check=True).stdout.strip()
         rel = str(path.relative_to(top))
-        rev = subprocess.run(["git", "-C", top, "log", "-1", f"--before={when}", "--format=%H", "--", rel],
+        ref = subprocess.run(["git", "-C", top, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD"],
+                             capture_output=True, text=True).stdout.strip() or "HEAD"
+        rev = subprocess.run(["git", "-C", top, "log", "-1", f"--before={stamp}", "--format=%H", ref, "--", rel],
                              capture_output=True, text=True, check=True).stdout.strip()
         if not rev:
             return None
         text = subprocess.run(["git", "-C", top, "show", f"{rev}:{rel}"], capture_output=True, text=True, check=True).stdout
-        return {**tomllib.loads(text), "_rev": rev}
+        return {**tomllib.loads(text), "_rev": rev, "_at": stamp, "_ref": "origin default branch" if ref != "HEAD" else "local HEAD"}
     except (subprocess.CalledProcessError, OSError, ValueError, tomllib.TOMLDecodeError):
         return None
 
@@ -95,26 +112,53 @@ def parse_item(ref: str, home: str) -> tuple[str, int]:
 
 def item_facts(gh, full: str, number: int) -> dict:
     """Author, assignees, kind, and (for a PR) the changed paths and target branch."""
-    it = gh.get(f"/repos/{full}/issues/{number}", conditional=False) or {}
+    it = gh.get(f"/repos/{full}/issues/{number}", conditional=False)
+    if not isinstance(it, dict) or not it.get("user"):
+        raise ValueError(f"{full}#{number} was not found, or this login cannot read it")
     facts = {"author": _norm((it.get("user") or {}).get("login")), "assignees": [_norm(a.get("login")) for a in it.get("assignees") or []],
              "pr": "pull_request" in it, "paths": [], "base": None, "title": it.get("title") or ""}
     if facts["pr"]:
         pr = gh.get(f"/repos/{full}/pulls/{number}", conditional=False) or {}
         facts["base"] = ((pr.get("base") or {}).get("ref"))
-        files = gh.get(f"/repos/{full}/pulls/{number}/files?per_page=100", conditional=False)
-        facts["paths"] = ["/" + f.get("filename", "") for f in files if isinstance(f, dict)] if isinstance(files, list) else []
+        paths: list[str] = []
+        for page in range(1, 31):  # GitHub lists at most 3000 files
+            files = gh.get(f"/repos/{full}/pulls/{number}/files?per_page=100&page={page}", conditional=False)
+            files = files if isinstance(files, list) else []
+            for f in files:
+                if isinstance(f, dict):
+                    paths += ["/" + f.get("filename", "")] + (["/" + f["previous_filename"]] if f.get("previous_filename") else [])
+            if len(files) < 100:
+                break
+        else:
+            facts["files_truncated"] = True  # unseen files: treated as touching trust paths
+        facts["paths"] = paths
     return facts
 
 
 # --------------------------------------------------------------------------- release paths
 
 def _branches_in(text: str) -> list[str]:
+    """Branch names and patterns (globs kept) from `branches:` lists, comments removed."""
+    text = re.sub(r"(?m)\s+#.*$", "", text)
     out: list[str] = []
     for m in re.finditer(r"branches:\s*\[([^\]]*)\]", text):
         out += [b.strip().strip("'\"") for b in m[1].split(",") if b.strip()]
-    for m in re.finditer(r"branches:\s*\n((?:\s+-\s*\S+\s*\n?)+)", text):
+    for m in re.finditer(r"branches:\s*\n((?:[ \t]+-[ \t]*\S+[ \t]*\n?)+)", text):
         out += [b.strip().lstrip("-").strip().strip("'\"") for b in m[1].splitlines() if b.strip()]
-    return [b for b in out if b and "*" not in b]
+    return [b for b in out if b and not b.startswith("!")]
+
+
+def _tag_or_release_trigger(text: str) -> bool:
+    """A workflow triggered by a published release, or by pushing tags (not a docker action's `tags:` input)."""
+    if re.search(r"(?m)^[ ]{0,4}release:\s*$", text):
+        return True
+    m = re.search(r"(?m)^[ ]{0,4}push:[ \t]*\n((?:[ ]{4,}.*\n?)+)", text)
+    return bool(m and re.search(r"(?m)^\s+tags:", m[1]))
+
+
+def matches_release(base: str | None, paths: dict) -> bool:
+    """Whether a target branch is one of the release paths (patterns matched with fnmatch)."""
+    return bool(base) and any(fnmatch.fnmatchcase(base, b["name"]) for b in paths.get("branches") or [])
 
 
 def release_paths(gh, config: dict, repo: str) -> dict:
@@ -126,63 +170,109 @@ def release_paths(gh, config: dict, repo: str) -> dict:
     full = repo if "/" in repo else f"{org}/{repo}"
     key = repo_key(full, org)
     override = ((config.get("release") or {}).get("branches") or {})
-    if isinstance(override, dict) and (override.get(key) or override.get(full)):
-        return {"repo": full, "branches": [{"name": b, "why": "[release] branches in the config"} for b in override.get(key) or override.get(full)],
-                "tags": False, "source": "config"}
+    chosen = None
+    if isinstance(override, dict):
+        for k, v in override.items():
+            if str(k).lower() in (key, full.lower()):
+                chosen = v
+    if chosen is not None:
+        if not isinstance(chosen, list) or not all(isinstance(b, str) and b for b in chosen):
+            raise ValueError(f"[release] branches for {key} must be a list of branch names")
+        found_t: dict[str, str] = {}
+        tracked = _tracked_by_marketplace(gh, config, full, org, found_t, [])
+        return {"repo": full, "branches": [{"name": b, "why": "[release] branches in the config"} for b in chosen]
+                + [{"name": b, "why": w} for b, w in found_t.items() if b not in chosen],
+                "tags": False, "tracked": tracked, "source": "config"}
     found: dict[str, str] = {}
     tags = False
+    errors: list[str] = []
     try:
         listing = gh.get(f"/repos/{full}/contents/.github/workflows", conditional=False)
-    except (urllib.error.URLError, OSError):
-        listing = None
+    except (urllib.error.URLError, OSError) as err:
+        listing, _ = None, errors.append(f"workflows not listed: {str(err)[:120]}")
     for f in listing if isinstance(listing, list) else []:
         name = str(f.get("name") or "")
         if not name.endswith((".yml", ".yaml")):
             continue
         try:
-            text = gh.get(f"/repos/{full}/contents/.github/workflows/{name}", conditional=False)
-        except (urllib.error.URLError, OSError):
+            text = _decode(gh.get(f"/repos/{full}/contents/.github/workflows/{name}", conditional=False))
+        except (urllib.error.URLError, OSError) as err:
+            errors.append(f"workflow {name} not read: {str(err)[:120]}")
             continue
-        text = _decode(text)
         if not PUBLISH.search(text):
             continue
-        if re.search(r"(?m)^\s*release:\s*$|^\s*tags:", text):
+        if _tag_or_release_trigger(text):
             tags = True
         for b in _branches_in(text):
             found.setdefault(b, f"workflow {name} publishes or releases from it")
-    market = str((config.get("marketplace") or {}).get("repo") or "")
-    if market and market.rsplit("/", 1)[-1] != full.rsplit("/", 1)[-1]:
-        mfull = market if "/" in market else f"{org}/{market}"
+    tracked = _tracked_by_marketplace(gh, config, full, org, found, errors)
+    meta: dict = {}
+    if not found or errors:
         try:
-            mlist = gh.get(f"/repos/{mfull}/contents/.github/workflows", conditional=False)
-        except (urllib.error.URLError, OSError):
-            mlist = None
-        for f in mlist if isinstance(mlist, list) else []:
-            name = str(f.get("name") or "")
-            try:
-                text = _decode(gh.get(f"/repos/{mfull}/contents/.github/workflows/{name}", conditional=False))
-            except (urllib.error.URLError, OSError):
-                continue
-            for m in re.finditer(rf"repos/{re.escape(full)}/commits/([A-Za-z0-9._/-]+)", text):
-                found.setdefault(m[1], f"{mfull} workflow {name} tracks it into members' plugins")
-    if found or tags:
-        return {"repo": full, "branches": [{"name": b, "why": w} for b, w in sorted(found.items())], "tags": tags,
-                "source": "workflows"}
-    try:
-        meta = gh.get(f"/repos/{full}", conditional=False) or {}
-    except (urllib.error.URLError, OSError):
-        meta = {}
+            meta = gh.get(f"/repos/{full}", conditional=False) or {}
+        except (urllib.error.URLError, OSError) as err:
+            errors.append(f"repo not read: {str(err)[:120]}")
     default = meta.get("default_branch")
-    names = list(dict.fromkeys([b for b in (default, *FALLBACK_BRANCHES) if b]))
-    existing = []
-    for b in names:
+    if found and not errors:
+        return {"repo": full, "branches": [{"name": b, "why": w} for b, w in sorted(found.items())], "tags": tags,
+                "tracked": tracked, "source": "workflows"}
+    # No publishing branches found, tags-only publishing, or something failed to read: add the common release
+    # branches too, so a read error never makes a release path look like none (fail closed).
+    why = ("tagged releases are cut from it" if tags and not found else
+           "fallback: a read failed" if errors else "fallback (no publishing workflow found)")
+    for b in [x for x in (default, *FALLBACK_BRANCHES) if x]:
+        if b in found:
+            continue
+        exists = True
+        if not errors:
+            try:
+                exists = bool(gh.get(f"/repos/{full}/branches/{urllib.parse.quote(b)}", conditional=False))
+            except (urllib.error.URLError, OSError):
+                exists = True
+        if exists:
+            found[b] = "default branch" if b == default and not tags else why
+    out = {"repo": full, "branches": [{"name": b, "why": w} for b, w in found.items()], "tags": tags, "tracked": tracked,
+           "source": "workflows + fallback" if tags or errors else "fallback (no publishing workflow found)"}
+    if errors:
+        out["incomplete"], out["notes"] = True, errors
+    return out
+
+
+def _tracked_by_marketplace(gh, config: dict, full: str, org: str, found: dict, errors: list) -> bool:
+    """Whether the marketplace's workflows track `full` into members' plugins; adds the tracked branch to `found`
+    (the default branch when the tracker names the repo but its branch can't be read)."""
+    market = str((config.get("marketplace") or {}).get("repo") or "")
+    if not market or market.rsplit("/", 1)[-1].lower() == full.rsplit("/", 1)[-1].lower():
+        return False
+    mfull = market if "/" in market else f"{org}/{market}"
+    try:
+        mlist = gh.get(f"/repos/{mfull}/contents/.github/workflows", conditional=False)
+    except (urllib.error.URLError, OSError) as err:
+        errors.append(f"{mfull} workflows not listed: {str(err)[:120]}")
+        return False
+    tracked = False
+    for f in mlist if isinstance(mlist, list) else []:
+        name = str(f.get("name") or "")
         try:
-            if gh.get(f"/repos/{full}/branches/{urllib.parse.quote(b)}", conditional=False):
-                existing.append(b)
+            text = _decode(gh.get(f"/repos/{mfull}/contents/.github/workflows/{name}", conditional=False))
+        except (urllib.error.URLError, OSError) as err:
+            errors.append(f"{mfull} workflow {name} not read: {str(err)[:120]}")
+            continue
+        hits = list(re.finditer(rf"repos/{re.escape(full)}/(?:commits|branches)/([A-Za-z0-9._/-]+)", text, re.I))
+        for m in hits:
+            found.setdefault(m[1], f"{mfull} workflow {name} tracks it into members' plugins")
+            tracked = True
+        if not hits and re.search(rf"(?<![A-Za-z0-9_.-]){re.escape(full)}(?![A-Za-z0-9_-])", text, re.I):
+            found.setdefault("__default__", f"{mfull} workflow {name} names the repo; tracked branch unresolved, so the default branch counts")
+            tracked = True
+    if "__default__" in found:
+        why = found.pop("__default__")
+        try:
+            default = (gh.get(f"/repos/{full}", conditional=False) or {}).get("default_branch") or "main"
         except (urllib.error.URLError, OSError):
-            pass
-    return {"repo": full, "branches": [{"name": b, "why": "default branch" if b == default else "common release branch name"}
-                                       for b in existing], "tags": False, "source": "fallback (no publishing workflow found)"}
+            default = "main"
+        found.setdefault(default, why)
+    return tracked
 
 
 def _decode(blob) -> str:
@@ -216,12 +306,12 @@ def who_can(permission: str, ref: str, config: dict, gh, at_config: dict | None 
            "eligible": [], "excluded": [], "rule": "", "needs": "", "relations": {}}
     rp = release_paths(gh, cfg, full)
     out["release_paths"] = rp
-    if any("members' plugins" in b["why"] for b in rp["branches"]):
+    if rp.get("tracked"):
         scope["group"] = True  # every member runs what lands there: a group-wide scope
         out["scope"] = scope
     if facts["pr"]:
-        out["enters_release"] = facts["base"] in {b["name"] for b in rp["branches"]}
-    trust = any(p.startswith(t) for p in facts["paths"] for t in TRUST_PATHS)
+        out["enters_release"] = matches_release(facts["base"], rp)
+    trust = bool(facts.get("files_truncated")) or any(p.startswith(t) for p in facts["paths"] for t in TRUST_PATHS)
     out["touches_trust_paths"] = trust
 
     def exclude(pool: list[str], who: list[str], why: str) -> list[str]:
@@ -239,13 +329,20 @@ def who_can(permission: str, ref: str, config: dict, gh, at_config: dict | None 
             pool, rel = leads_g, f"group lead ({gsrc}); the repo is in no space"
         out["relations"]["lead"] = rel
         out["eligible"] = exclude(pool, [facts["author"]], "author of the change")
+        if not out["eligible"] and pool is not leads_g:  # every lead of the space is the author: the next scope up
+            out["eligible"] = [g for g in leads_g if g != facts["author"]]
+            out["relations"]["lead"] += f"; no other space lead, so group leads ({gsrc})"
         out["rule"] = "a lead of the change's scope, other than its author"
         if trust:
             out["code_owners"] = exclude(owners, [facts["author"]], "author of the change")
-            out["needs"] = "plus a code owner other than the author: it touches trust paths (" + ", ".join(
-                p for p in facts["paths"] if any(p.startswith(t) for t in TRUST_PATHS))[:300] + ")"
+            seen = [p for p in facts["paths"] if any(p.startswith(t) for t in TRUST_PATHS)]
+            out["needs"] = "plus a code owner other than the author: " + (
+                "it touches trust paths (" + ", ".join(seen)[:300] + ")" if seen else "not every changed file could be read")
+            if any("/" in o for o in owners):
+                out["needs"] += "; a team code owner counts only through a member who is not the author"
     elif permission == "clear":
-        out["eligible"] = exclude(space_l, [facts["author"], *facts["assignees"]], "assignee or author")
+        pool = space_l if (space_l and not scope["group"]) else sorted(set(space_l) | set(leads_g))
+        out["eligible"] = exclude(pool, [facts["author"], *facts["assignees"]], "assignee or author")
         out["rule"] = "a lead of the item's spaces, other than its assignee, its claimant, and the person acting"
         out["needs"] = "the claimant and the person acting are excluded at clear time"
     elif permission == "admit-knowledge":
@@ -259,7 +356,7 @@ def who_can(permission: str, ref: str, config: dict, gh, at_config: dict | None 
             out["also"] = exclude(space_l, [facts["author"]], "author of the change")
     elif permission == "critical":
         out["eligible"] = ["anyone in the org"]
-        out["notifies"] = space_l or leads_g
+        out["notifies"] = sorted(set(space_l) | set(leads_g)) if scope["group"] else (space_l or leads_g)
         out["rule"] = "anyone may raise it; it @mentions the scope's leads"
     if at_config is not None:
         out["evaluated_at_config"] = at_config.get("_rev")
@@ -289,14 +386,25 @@ def decisions(gh, config: dict, login: str, since: str, budget_pages: int = 3) -
                                                  "url": r.get("html_url") or it.get("html_url")})
             if len(items) < 50:
                 break
+        else:
+            out["notes"].append(f"more than {budget_pages * 50} reviewed PRs; the oldest approvals may be missing")
     except (urllib.error.URLError, OSError) as err:
         out["notes"].append(f"approvals not fully read: {str(err)[:160]}")
     audit = (config.get("security") or {}).get("audit_issue")
     if audit:
         try:
             from colab import CLEAR_MARKER  # noqa: PLC0415
-            comments = gh.get(f"/repos/{org}/{meta}/issues/{audit}/comments?per_page=100&since={since}", conditional=False)
-            for c in comments if isinstance(comments, list) else []:
+            comments: list = []
+            for page in range(1, 21):
+                batch = gh.get(f"/repos/{org}/{meta}/issues/{audit}/comments?per_page=100&since={since}&page={page}",
+                               conditional=False)
+                batch = batch if isinstance(batch, list) else []
+                comments += batch
+                if len(batch) < 100:
+                    break
+            else:
+                out["notes"].append("more than 2000 audit comments since then; the newest clears may be missing")
+            for c in comments:
                 m = CLEAR_MARKER.search(str(c.get("body") or ""))
                 if m and _norm((c.get("user") or {}).get("login")) == login:
                     out["clears"].append({"item": m["item"], "at": c.get("created_at"), "url": c.get("html_url"),
@@ -304,11 +412,19 @@ def decisions(gh, config: dict, login: str, since: str, budget_pages: int = 3) -
         except (urllib.error.URLError, OSError) as err:
             out["notes"].append(f"security clears not read: {str(err)[:160]}")
     try:
-        commits = gh.get(f"/repos/{org}/{meta}/commits?path=.colab/config.toml&author={urllib.parse.quote(login)}"
-                         f"&since={since}&per_page=100", conditional=False)
-        for c in commits if isinstance(commits, list) else []:
+        commits: list = []
+        for page in range(1, 11):
+            batch = gh.get(f"/repos/{org}/{meta}/commits?path=.colab/config.toml&author={urllib.parse.quote(login)}"
+                           f"&since={since}&per_page=100&page={page}", conditional=False)
+            batch = batch if isinstance(batch, list) else []
+            commits += batch
+            if len(batch) < 100:
+                break
+        else:
+            out["notes"].append("more than 1000 config commits since then; the oldest may be missing")
+        for c in commits:
             out["config_changes"].append({"commit": str(c.get("sha") or "")[:12], "at": ((c.get("commit") or {}).get("author") or {}).get("date"),
-                                          "message": str(((c.get("commit") or {}).get("message") or "")).splitlines()[0][:120],
+                                          "message": (str(((c.get("commit") or {}).get("message") or "")).splitlines() or [""])[0][:120],
                                           "url": c.get("html_url")})
     except (urllib.error.URLError, OSError) as err:
         out["notes"].append(f"config changes not read: {str(err)[:160]}")

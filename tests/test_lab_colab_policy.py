@@ -6,6 +6,7 @@ import io
 import json
 import unittest
 import urllib.error
+from pathlib import Path
 
 import test_lab_colab_people as people  # noqa: E402  (loads colab and colab_sync with the hermetic setup)
 
@@ -177,3 +178,123 @@ class DecisionsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FailClosedTests(unittest.TestCase):
+    def test_missing_item_is_an_error_not_every_lead(self) -> None:
+        with self.assertRaises(ValueError):
+            policy.who_can("approve", "proj#999", cfg(), PolicyGH())
+        err = io.StringIO()
+        self.assertEqual(colab.cmd_who_can(cfg(), "approve", "proj#999", client=(sync, PolicyGH()), out=io.StringIO(), err=err), 2)
+
+    def test_read_errors_fall_back_to_common_release_branches(self) -> None:
+        class Broken(PolicyGH):
+            def get(self, path, cache=False, conditional=True):
+                if "/contents/.github/workflows" in path:
+                    raise urllib.error.HTTPError(path, 403, "rate limited", {}, None)
+                return super().get(path, cache, conditional)
+        r = policy.release_paths(Broken(branches=()), cfg(), "proj")
+        self.assertTrue(r["incomplete"])
+        self.assertEqual([b["name"] for b in r["branches"]][:3], ["main", "master", "alpha"])
+
+    def test_tag_or_release_only_publishers_still_flag_the_default_branch(self) -> None:
+        for text in ("on:\n  release:\n    types: [published]\njobs:\n  p:\n    steps:\n      - run: uv publish\n",
+                     "on:\n  push:\n    tags: ['v*']\njobs:\n  p:\n    steps:\n      - run: twine upload d\n"):
+            r = policy.release_paths(PolicyGH(workflows={"sensein/proj": {"pub.yml": text}}), cfg(), "proj")
+            self.assertTrue(r["tags"])
+            self.assertIn("main", [b["name"] for b in r["branches"]])
+
+    def test_a_docker_tags_input_is_not_a_tag_trigger(self) -> None:
+        text = "on:\n  push:\n    branches: [main]\njobs:\n  b:\n    steps:\n      - uses: docker/build-push-action@v5\n        with:\n          tags: x:latest\n"
+        r = policy.release_paths(PolicyGH(workflows={"sensein/proj": {"img.yml": text}}), cfg(), "proj")
+        self.assertFalse(r["tags"])
+        self.assertEqual([b["name"] for b in r["branches"]], ["main"])
+
+    def test_globs_and_comments_in_branch_lists(self) -> None:
+        text = "on:\n  push:\n    branches:\n      - main # prod\n      - alpha\n  pull_request:\n    branches: [main, 'release/**']\nsteps:\n - run: uv publish\n"
+        r = policy.release_paths(PolicyGH(workflows={"sensein/proj": {"rel.yml": text}}), cfg(), "proj")
+        names = [b["name"] for b in r["branches"]]
+        self.assertEqual(sorted(names), ["alpha", "main", "release/**"])
+        self.assertTrue(policy.matches_release("release/1.x", r))
+        self.assertFalse(policy.matches_release("feature/x", r))
+
+    def test_tracker_with_a_variable_branch_or_other_case_still_counts(self) -> None:
+        for text in ("- run: gh api repos/SenseIn/Tools/commits/main\n", "- run: gh api repos/sensein/tools/commits/${{ env.B }}\n",
+                     "- run: git ls-remote https://github.com/sensein/tools.git\n"):
+            r = policy.release_paths(PolicyGH(workflows={"sensein/plugins": {"t.yml": text}}), cfg(), "tools")
+            self.assertTrue(r["tracked"], text)
+            self.assertIn("main", [b["name"] for b in r["branches"]])
+
+    def test_more_than_100_files_counts_as_touching_trust_paths(self) -> None:
+        class Many(PolicyGH):
+            def get(self, path, cache=False, conditional=True):
+                if "/pulls/8/files" in path:
+                    return [{"filename": f"src/f{i}.py"} for i in range(100)]
+                return super().get(path, cache, conditional)
+        r = policy.who_can("approve", "proj#8", cfg(), Many(items={("sensein/proj", 8): pr("a")}))
+        self.assertTrue(r["touches_trust_paths"])
+        self.assertIn("not every changed file could be read", r["needs"])
+
+    def test_a_rename_out_of_a_trust_path_counts(self) -> None:
+        class Renamed(PolicyGH):
+            def get(self, path, cache=False, conditional=True):
+                if "/pulls/9/files" in path:
+                    return [{"filename": "docs/x.yml", "previous_filename": ".github/workflows/x.yml"}]
+                return super().get(path, cache, conditional)
+        self.assertTrue(policy.who_can("approve", "proj#9", cfg(), Renamed(items={("sensein/proj", 9): pr("a")}))["touches_trust_paths"])
+
+    def test_no_other_space_lead_falls_back_to_group_leads(self) -> None:
+        c = cfg(leads=["boss"])
+        c["spaces"]["proj"]["stewards"] = ["a"]
+        r = policy.who_can("approve", "proj#5", c, PolicyGH(items={("sensein/proj", 5): pr("a")}))
+        self.assertEqual(r["eligible"], ["boss"])
+        self.assertIn("group leads", r["relations"]["lead"])
+
+    def test_critical_on_a_group_wide_repo_notifies_group_leads_too(self) -> None:
+        c = cfg(leads=["boss"])
+        c["spaces"]["infra"]["repos"] = ["tools", "lab-colab"]
+        r = policy.who_can("critical", "lab-colab#3", c, PolicyGH(items={("sensein/lab-colab", 3): pr("x")}))
+        self.assertIn("boss", r["notifies"])
+        self.assertIn("me", r["notifies"])
+
+    def test_override_must_be_a_list_and_matches_any_case(self) -> None:
+        c = cfg()
+        c["release"] = {"branches": {"Proj": "stable"}}
+        with self.assertRaises(ValueError):
+            policy.release_paths(PolicyGH(), c, "proj")
+        c["release"] = {"branches": {"Proj": ["stable"]}}
+        self.assertEqual([b["name"] for b in policy.release_paths(PolicyGH(), c, "proj")["branches"]], ["stable"])
+
+    def test_decisions_note_truncation(self) -> None:
+        gh = PolicyGH()
+        gh.search = [{"number": i, "repository_url": "https://api.github.com/repos/sensein/proj"} for i in range(50)]
+        d = policy.decisions(gh, cfg(), "tek", "2026-11-01T00:00:00Z", budget_pages=1)
+        self.assertIn("more than 50 reviewed PRs", d["notes"][0])
+        gh.commits = [{"sha": "a", "commit": {"author": {"date": "x"}, "message": ""}}]
+        self.assertEqual(policy.decisions(PolicyGH(), cfg(), "tek", "2026-11-01")["config_changes"], [])
+        gh2 = PolicyGH()
+        gh2.commits = [{"sha": "a", "commit": {"author": {"date": "x"}, "message": ""}}]
+        self.assertEqual(policy.decisions(gh2, cfg(), "tek", "2026-11-01")["config_changes"][0]["message"], "")
+
+
+class AtTests(unittest.TestCase):
+    def test_config_at_reads_history_and_rejects_bad_dates(self) -> None:
+        import os
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"}
+            run = lambda *a, **kw: subprocess.run(["git", "-C", d, *a], check=True, capture_output=True, env={**env, **kw})
+            run("init", "-q")
+            os.makedirs(f"{d}/.colab")
+            for date, lead in (("2026-01-01T12:00:00+00:00", "old"), ("2026-06-01T12:00:00+00:00", "new")):
+                with open(f"{d}/.colab/config.toml", "w") as fh:
+                    fh.write(f'[org]\nname = "sensein"\nmeta_repo = "lab-colab"\nleads = ["{lead}"]\n')
+                run("add", ".")
+                run("commit", "-qm", lead, GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
+            path = Path(f"{d}/.colab/config.toml")
+            self.assertEqual(policy.config_at(path, "2026-03-01")["org"]["leads"], ["old"])
+            self.assertEqual(policy.config_at(path, "2026-07-01")["org"]["leads"], ["new"])
+            self.assertIsNone(policy.config_at(path, "2025-01-01"))
+            with self.assertRaises(ValueError):
+                policy.config_at(path, "garbagexx")

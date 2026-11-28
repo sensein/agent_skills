@@ -4681,15 +4681,22 @@ def cmd_who_can(config: dict, permission: str, item: str, at: str | None = None,
     _, gh = client or _sync_client()
     at_cfg = None
     if at:
-        at_cfg = colab_policy.config_at(config_path, at)
+        try:
+            at_cfg = colab_policy.config_at(config_path, at)
+        except ValueError:
+            print(f"who-can: --at needs an ISO date or time, got {at!r}", file=err)
+            return 2
         if at_cfg is None:
             print(f"who-can: no config history at {at} (needs --config in a git clone of the meta repo)", file=err)
             return 2
     try:
         res = colab_policy.who_can(permission, item, config, gh, at_cfg)
-    except ValueError as e:
+    except (ValueError, KeyError) as e:
         print(f"who-can: {e}", file=err)
         return 2
+    except OSError as e:  # urllib errors included: a GitHub read failed
+        print(f"who-can: a GitHub read failed ({str(e)[:160]}); nothing decided", file=err)
+        return 1
     print(json.dumps(res, indent=2), file=out)
     print(f"who-can {permission} {res['item']}: {', '.join(res['eligible']) or 'nobody listed'} ({res['rule']})"
           + (f"; {res['needs']}" if res.get("needs") else ""), file=err)
@@ -4701,7 +4708,11 @@ def cmd_release_paths(config: dict, repo: str, client=None, out=None, err=None) 
     import colab_policy  # noqa: PLC0415
     out, err = out or sys.stdout, err or sys.stderr
     _, gh = client or _sync_client()
-    res = colab_policy.release_paths(gh, config, repo)
+    try:
+        res = colab_policy.release_paths(gh, config, repo)
+    except ValueError as e:
+        print(f"release-paths: {e}", file=err)
+        return 2
     print(json.dumps(res, indent=2), file=out)
     print(f"release-paths {res['repo']}: " + (", ".join(b["name"] for b in res["branches"]) or "none")
           + ("; tagged releases publish" if res["tags"] else "") + f" ({res['source']})", file=err)
