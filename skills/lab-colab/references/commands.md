@@ -21,6 +21,7 @@ Every session begins by reading the claimed issue and its ledger, and ends with 
 | next | Nothing on GitHub (its opening sync adds to the Project) | No | Choose an item |
 | unblock | Nothing | No | You choose what to answer, delegate or close |
 | digest | With `--post`: the one digest issue in the meta repo (opened once, then its body replaced) | No | Read it; act on your own asks with `unblock` |
+| who-can, release-paths, decisions | Nothing | No | You decide who to ask, or what to review |
 | unassigned | Nothing | No | A steward assigns each repo to a space, or lists it in `[ignored] repos` |
 | claim | Assignee, Status, lease comment | Creates one | None |
 | handoff | Checkpoint comment, lease comment | Renews | None |
@@ -176,6 +177,34 @@ To cover private repos, an org admin creates a fine-grained token with:
 - optionally, organization Projects read, for `--board`.
 
 The admin saves it as the meta repo's `COLAB_DIGEST_TOKEN` secret.
+
+## who-can, release-paths, decisions
+
+**Purpose.** Roles are relationships, and these commands evaluate them at call time, so any role can have several holders and nobody is a special case:
+- the relationships: group leads, space leads, goal leads, contributors, code owners, an item's author, agents acting for a person;
+- the permission rules over them (the lab-colab design, "Roles as relationships").
+
+The impact check (rule 9) uses them to name who should review, and `unblock` to route asks.
+
+**Reads.** The config (and, with `--at`, its git history in the meta clone), the org's admins, the item (author, assignees, a PR's base branch and changed paths), and workflows (for release paths). Writes nothing.
+
+**Steps.**
+
+1. `colab.py who-can <approve|clear|admit-knowledge|change-role|critical> <item> [--at <date>]` lists who may act, the rule, the relationships used, and who is excluded and why.
+   - **approve:** a lead of the change's scope, other than its author. A group-wide scope uses the group leads: `[org] leads`, else the org's admins. A scope is group-wide for the meta repo, the marketplace repo, `[org] group_repos`, and any repo the plugin tracks. A change touching trust paths (`.colab/`, workflows, CODEOWNERS) also needs a code owner other than the author.
+   - **clear:** a space lead other than the assignee, the claimant, or the person acting.
+   - **admit-knowledge:** suggested reviewers; two distinct people other than the author, each counting with their agents as one.
+   - **change-role:** a group lead other than the author.
+   - **critical:** anyone; it lists the leads to @mention.
+
+   `--at` evaluates against the config as it stood then.
+2. `colab.py release-paths <repo>` lists release branches and why:
+   - a workflow there publishes or releases from them (and whether tagged releases publish);
+   - the marketplace's workflow tracks them into members' plugins;
+   - else `main`, `master`, `alpha` and the default branch.
+
+   `[release] branches = { <repo> = ["..."] }` overrides. A PR, push or tag targeting one of these enters a release.
+3. `colab.py decisions --by <login> [--since 90d]` lists a person's formal PR approvals, security clears and config changes, with links, so anyone can pull them up and open a review of one. Nothing is re-reviewed automatically.
 
 ## unassigned
 
