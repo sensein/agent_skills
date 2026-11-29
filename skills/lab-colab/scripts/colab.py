@@ -4746,12 +4746,19 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
     out, err = out or sys.stdout, err or sys.stderr
     sync, gh = client or _sync_client()
     login = (login or gh_login()).lower()
+    members = None
+    if action in ("status", "review", "graph"):
+        members = sync.org_members(gh, config["org"]["name"])
+        if members is None:
+            print("knowledge: the org's member list could not be read, so reviews won't be counted", file=err)
     try:
         if action == "capture":
             node = json.loads(Path(args.file).read_text())
+            if not isinstance(node, dict):
+                raise ValueError("the node file must hold one JSON object")
             if getattr(args, "recommend", None):
                 node["recommend"] = args.recommend
-            res = kn.capture(node, config, login, gh)
+            res = kn.capture(node, config, login, gh, attributed=getattr(args, "attributed", None))
             print(json.dumps(res, indent=2), file=out)
             if res["check"]["ok"] and node.get("recommend") in ("lab", "public"):
                 for r in kn.surface(gh, config, login, res["id"]):
@@ -4766,21 +4773,21 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
         if action == "surface":
             res = kn.surface(gh, config, login, getattr(args, "id", None))
         elif action == "review":
-            res = kn.review(gh, config, login, args.number, args.verdict, args.reason or "")
+            res = kn.review(gh, config, login, args.number, args.verdict, args.reason or "", members)
         elif action == "withdraw":
             res = kn.withdraw(gh, config, login, args.number)
         elif action == "status":
             _, cat = kn.category(gh, config)
-            items = [kn.status_of(d, config) for d in kn.discussions(gh, config, cat)]
+            items = [kn.status_of(d, config, members, gh) for d in kn.discussions(gh, config, cat)]
             if getattr(args, "number", None):
                 items = [i for i in items if i["number"] == args.number]
             res = [{k: v for k, v in i.items() if k != "node"} for i in items]
         elif action == "graph":
-            res = kn.graph(gh, config)
+            res = kn.graph(gh, config, members)
         else:
             print(f"knowledge: unknown action {action!r}", file=err)
             return 2
-    except (ValueError, OSError) as e:  # urllib errors included
+    except (ValueError, OSError, RuntimeError) as e:  # urllib and GraphQL errors included
         print(f"knowledge: {str(e)[:300]}", file=err)
         return 2
     print(json.dumps(res, indent=2), file=out)
@@ -5216,6 +5223,7 @@ def _main(argv: list[str] | None = None) -> int:
     ksub = p.add_subparsers(dest="kaction", required=True)
     k = ksub.add_parser("capture"); k.add_argument("--file", required=True, help="the node as JSON")
     k.add_argument("--recommend", choices=["lab", "public"], help="surface it for review now")
+    k.add_argument("--attributed", help="credit someone else's finding (you post it; neither of you can review it)")
     ksub.add_parser("list")
     k = ksub.add_parser("surface"); k.add_argument("--id")
     k = ksub.add_parser("review"); k.add_argument("number", type=int); k.add_argument("verdict", choices=["accept", "reject", "admit-fast-path"])

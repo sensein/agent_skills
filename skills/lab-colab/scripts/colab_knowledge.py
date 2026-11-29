@@ -1,10 +1,19 @@
 """The knowledge flow (sensein/lab-colab#47, section 1): knowledge is personal first; agents' recommendations surface
 for review automatically as discussions in the meta repo's Knowledge category; two concurring reviews from two
-different people other than the author admit a node to the lab graph; the rest goes to the lab review meeting.
+different lab members other than the author admit a node to the lab graph; the rest goes to the lab review meeting.
 
-Knowledge never goes through a PR. Restricted nodes never surface (they are counted only). Review verdicts are
-reply comments carrying a marker, and the reviewer is GitHub's author of the comment, never a name in the text; an
-edited comment does not count. A person and their agents count as one reviewer. BrainKB replaces the Discussions
+Knowledge never goes through a PR. Restricted nodes never surface. Integrity rules:
+- node text is sanitised before it is posted (no HTML comments, no code fences, one line per field, capped), and the
+  node's marker and JSON are read only from the end of the discussion body, so text inside a node can't forge them;
+- a surfaced node is re-checked before it counts: its marker is present, its id matches its own hash, its marker's
+  author is the discussion's author, its tier isn't restricted, a public promotion is public tier, and the machine
+  checks pass;
+- a review is a reply ending in a verdict marker; the reviewer is GitHub's author of the reply: a lab member, not a
+  bot, neither the poster nor the person the node is attributed to; one per person (their latest), and an edited
+  marker reply voids that person's review;
+- a closed discussion is withdrawn, whatever its reviews.
+A person and their agents act through one login, so they count as one reviewer. Labels (`k-group`, `k-public`,
+`k-personal` by default) are set for browsing; the marker stays authoritative. BrainKB replaces the Discussions
 staging once the lab's private space is ready.
 """
 from __future__ import annotations
@@ -19,10 +28,16 @@ from pathlib import Path
 
 REQUIRED = ("statement", "grounding", "conditions", "tier", "confidence", "space")
 CONDITIONS = ("data", "method", "checked", "produced_by")
-NODE_MARK = re.compile(r"<!-- colab-knowledge id=(?P<id>[0-9a-f]{16}) author=(?P<author>[A-Za-z0-9-]+) dest=(?P<dest>lab|public) -->")
-REVIEW_MARK = re.compile(r"<!-- colab-knowledge-review verdict=(?P<verdict>accept|reject|admit-fast-path) -->")
-NODE_BLOCK = re.compile(r"```json\s*\n(?P<json>\{.*?\})\s*\n```", re.S)
-GITHUB_REF = re.compile(r"^(?:https://github\.com/)?(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)(?:#|/(?:issues|pull)/)(?P<n>\d+)$")
+FIELDS = ("@type", "id", "statement", "grounding", "space", "tier", "confidence", "conditions", "curator", "recommend",
+          "blocks", "prov")
+NODE_MARK = re.compile(r"<!-- colab-knowledge id=(?P<id>[0-9a-f]{16}) author=(?P<author>[A-Za-z0-9-]+) dest=(?P<dest>lab|public) -->\s*\Z")
+REVIEW_MARK = re.compile(r"<!-- colab-knowledge-review verdict=(?P<verdict>accept|reject|admit-fast-path) -->\s*\Z")
+NODE_BLOCK = re.compile(r"```json\n(?P<json>\{[^\n]*\})\n```\n</details>\s*\n\s*<!-- colab-knowledge [^\n]*-->\s*\Z")
+GITHUB_URL = re.compile(r"^https?://github\.com/(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)(?:[/#?].*)?$")
+SHORT_REF = re.compile(r"^(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)#\d+$")
+WEB_URL = re.compile(r"^https?://[^\s/]+\.[^\s/]+(?:/\S*)?$")
+MAX_GROUNDING, MAX_LEN = 20, 300
+DEFAULT_LABELS = {"lab": "k-group", "public": "k-public", "personal": "k-personal"}
 
 
 def store_dir(org: str, login: str) -> Path:
@@ -32,21 +47,54 @@ def store_dir(org: str, login: str) -> Path:
     return base / "lab-colab" / "knowledge" / safe
 
 
+def _clean(text, cap: int = MAX_LEN) -> str:
+    """One line, no HTML comment or code fence, capped: text from a node can never forge a marker or a block."""
+    t = " ".join(str(text or "").split())
+    t = t.replace("<!--", "&lt;!--").replace("-->", "--&gt;").replace("```", "'''")
+    return t[:cap]
+
+
+def sanitise(node: dict) -> dict:
+    """The fields that may be posted, cleaned. `id` is recomputed on the cleaned content."""
+    out = {k: node[k] for k in FIELDS if k in node}
+    for k in ("statement", "space", "tier", "curator", "recommend", "@type"):
+        if k in out:
+            out[k] = _clean(out[k], 400 if k == "statement" else 80)
+    out["grounding"] = [_clean(g) for g in (node.get("grounding") or [])][:MAX_GROUNDING]
+    out["conditions"] = {c: _clean((node.get("conditions") or {}).get(c), 200) for c in CONDITIONS} \
+        if isinstance(node.get("conditions"), dict) else {}
+    out["blocks"] = [_clean(b, 40).lstrip("@").lower() for b in (node.get("blocks") or [])][:5]
+    if isinstance(out.get("prov"), dict):
+        out["prov"] = {k: _clean(v, 120) for k, v in out["prov"].items() if isinstance(v, (str, int, float))}
+    out["id"] = node_id(out)
+    return out
+
+
 def node_id(node: dict) -> str:
-    return hashlib.sha256(json.dumps({k: node.get(k) for k in ("statement", "grounding", "space")}, sort_keys=True).encode()).hexdigest()[:16]
+    """A hash of what the node claims, its scope and its conditions: a changed claim is a new node."""
+    keys = ("statement", "grounding", "space", "tier", "conditions")
+    return hashlib.sha256(json.dumps({k: node.get(k) for k in keys}, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def attributed_to(node: dict) -> str:
+    return str(((node.get("prov") or {}) if isinstance(node.get("prov"), dict) else {}).get("wasAttributedTo") or "").lower()
 
 
 # --------------------------------------------------------------------------- machine checks
 
 def check(node: dict, config: dict, gh=None) -> dict:
-    """The machine checks before a node may surface: required fields and production conditions, a curator, tier at
-    least as strict as each GitHub source's tier, no leak or restricted name in its text. {"ok", "problems", "tier"}."""
+    """The machine checks before a node may surface or count: required fields and production conditions, a curator,
+    a tier at least as strict as each source's (a GitHub source by its repo's visibility and declared tier; unknown
+    fails closed; plain text that isn't a link counts as lab), a public recommendation only for public tier, and no
+    leak or restricted name in its text. {"ok", "problems", "tier", "curator"}."""
     from colab import declared_tiers, repo_key, scan_text  # noqa: PLC0415
     from colab_policy import space_leads  # noqa: PLC0415
     from colab_sync import RANK, _strictest  # noqa: PLC0415
+    if not isinstance(node, dict):
+        return {"ok": False, "problems": ["a node must be a JSON object"], "tier": "restricted", "curator": ""}
     problems: list[str] = []
     for f in REQUIRED:
-        if node.get(f) in (None, "", []):
+        if node.get(f) in (None, "", [], {}):
             problems.append(f"missing {f}")
     cond = node.get("conditions") if isinstance(node.get("conditions"), dict) else {}
     for c in CONDITIONS:
@@ -60,40 +108,47 @@ def check(node: dict, config: dict, gh=None) -> dict:
             raise ValueError
     except (TypeError, ValueError):
         problems.append("confidence must be a number from 0 to 1")
+    grounding = node.get("grounding") if isinstance(node.get("grounding"), list) else []
+    if len(grounding) > MAX_GROUNDING:
+        problems.append(f"at most {MAX_GROUNDING} grounding entries")
     space = node.get("space")
-    if space and space not in (config.get("spaces") or {}):
+    spaces = config.get("spaces") or {}
+    if space and space not in spaces:
         problems.append(f"unknown space {space!r}")
-    curator = node.get("curator") or (space_leads(config, space)[0] if space and space_leads(config, space) else "")
+    curator = node.get("curator") or (space_leads(config, space)[0] if space in spaces and space_leads(config, space) else "")
     if not curator:
         problems.append("no curator: name one, or give the space a lead")
     org = config["org"]["name"]
     declared = declared_tiers(config)
     floor = "public"
-    for g in node.get("grounding") or []:
-        m = GITHUB_REF.match(str(g).strip())
-        if not m:
-            continue
-        key = repo_key(f"{m['owner']}/{m['repo']}", org)
-        vis = None
-        if gh is not None:
-            try:
-                meta = gh.get(f"/repos/{m['owner']}/{m['repo']}", conditional=False)
-                vis = (meta or {}).get("visibility")
-                if meta is None:
-                    problems.append(f"source not found or not readable: {g}")
-            except (urllib.error.URLError, OSError, ValueError):
-                problems.append(f"source could not be checked: {g}")
-        floor = _strictest(floor, declared.get(key), "lab" if vis in ("private", "internal") else None,
-                           "restricted" if vis is None and gh is not None else None)
+    for g in grounding:
+        g = str(g).strip()
+        m = GITHUB_URL.match(g) or SHORT_REF.match(g)
+        if m:
+            key = repo_key(f"{m['owner']}/{m['repo']}", org)
+            vis = None
+            if gh is not None:
+                try:
+                    meta = gh.get(f"/repos/{m['owner']}/{m['repo']}", conditional=False)
+                    vis = (meta or {}).get("visibility")
+                    if meta is None:
+                        problems.append(f"source not found or not readable: {g[:120]}")
+                except (urllib.error.URLError, OSError, ValueError):
+                    problems.append(f"source could not be checked: {g[:120]}")
+            floor = _strictest(floor, declared.get(key), "lab" if vis in ("private", "internal") else None,
+                               "restricted" if vis is None and gh is not None else None, "lab" if gh is None else None)
+        elif not WEB_URL.match(g):
+            floor = _strictest(floor, "lab")  # free text: assume it came from the lab
     tier = node.get("tier") if node.get("tier") in RANK else "restricted"
     if RANK[_strictest(tier, floor)] > RANK[tier]:
         problems.append(f"tier {tier} is looser than its sources ({floor})")
         tier = _strictest(tier, floor)
+    if node.get("recommend") == "public" and tier != "public":
+        problems.append("only a public-tier node can be recommended for a public space")
     patterns = dict((config.get("scan") or {}).get("patterns") or {})
-    restricted_names = [r"(?i)(?<![A-Za-z0-9_.-])" + re.escape(k) + r"(?![A-Za-z0-9_-])"
-                        for k, t in declared.items() if t == "restricted" and "/" not in k]
-    if restricted_names:
-        patterns["restricted_name"] = restricted_names
+    names = [k.rsplit("/", 1)[-1] for k, t in declared.items() if t == "restricted"]
+    if names:
+        patterns["restricted_name"] = [r"(?i)(?<![A-Za-z0-9_.-])" + re.escape(n) + r"(?![A-Za-z0-9_-])" for n in names]
     hits = scan_text(json.dumps(node, ensure_ascii=False), patterns)
     if any(hits.values()):
         problems.append(f"leak scan: {hits}")
@@ -102,24 +157,33 @@ def check(node: dict, config: dict, gh=None) -> dict:
 
 # --------------------------------------------------------------------------- personal store
 
-def capture(node: dict, config: dict, login: str, gh=None, now_t: datetime | None = None) -> dict:
-    """Save a node to the member's personal store, with provenance and the check result. Personal knowledge needs
-    no check to be kept; the check decides whether it may surface."""
-    now_t = now_t or datetime.now(timezone.utc)
-    nid = node_id(node)
-    rec = {**node, "@id": f"kg:colab/{nid}", "@type": node.get("@type") or "Finding", "id": nid,
-           "prov": {"wasAttributedTo": login, "generatedAtTime": now_t.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    **(node.get("prov") or {})}}
-    res = check(rec, config, gh)
-    rec["check"] = res
-    d = store_dir(config["org"]["name"], login)
-    d.mkdir(parents=True, exist_ok=True)
-    os.chmod(d, 0o700)
-    path = d / f"{nid}.json"
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+def _write_private(path: Path, text: str) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
     with os.fdopen(fd, "w") as fh:
-        fh.write(json.dumps(rec, indent=1, sort_keys=True))
-    return {"id": nid, "path": str(path), "check": res}
+        fh.write(text)
+
+
+def capture(node: dict, config: dict, login: str, gh=None, now_t: datetime | None = None, attributed: str | None = None) -> dict:
+    """Save a node to the member's personal store, with provenance and the check result. Personal knowledge needs
+    no check to be kept; the check decides whether it may surface. `attributed` credits someone else's finding (the
+    caller still posts it, and neither of them can review it)."""
+    if not login:
+        raise ValueError("no GitHub login: run gh auth login")
+    if not isinstance(node, dict):
+        raise ValueError("a node must be a JSON object")
+    now_t = now_t or datetime.now(timezone.utc)
+    prov = node.get("prov") if isinstance(node.get("prov"), dict) else {}
+    rec = sanitise({**node, "@type": node.get("@type") or "Finding",
+                    "prov": {**prov, "wasAttributedTo": (attributed or prov.get("wasAttributedTo") or login).lower(),
+                             "postedBy": login.lower(), "generatedAtTime": prov.get("generatedAtTime") or now_t.strftime("%Y-%m-%dT%H:%M:%SZ")}})
+    res = check(rec, config, gh)
+    d = store_dir(config["org"]["name"], login)
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(d, 0o700)
+    path = d / f"{rec['id']}.json"
+    _write_private(path, json.dumps({**rec, "check": res}, indent=1, sort_keys=True))
+    return {"id": rec["id"], "path": str(path), "check": res}
 
 
 def personal(config: dict, login: str) -> list[dict]:
@@ -127,26 +191,35 @@ def personal(config: dict, login: str) -> list[dict]:
     out = []
     for p in sorted(d.glob("*.json")) if d.exists() else []:
         try:
-            out.append(json.loads(p.read_text()))
+            rec = json.loads(p.read_text())
         except (OSError, ValueError):
             continue
+        if isinstance(rec, dict):
+            out.append(rec)
     return out
 
 
 # --------------------------------------------------------------------------- discussions
 
 Q_CATEGORY = """query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id
-  discussionCategories(first: 50) { nodes { id name slug } } } }"""
+  discussionCategories(first: 50) { nodes { id name slug } }
+  labels(first: 50, query: "k-") { nodes { id name } } } }"""
 Q_DISCUSSIONS = """query($owner: String!, $name: String!, $cat: ID!, $after: String) { repository(owner: $owner, name: $name) {
   discussions(first: 50, after: $after, categoryId: $cat, orderBy: {field: CREATED_AT, direction: DESC}) {
     pageInfo { hasNextPage endCursor }
-    nodes { id number title body closed url author { login } createdAt lastEditedAt
-      comments(first: 100) { nodes { id body createdAt lastEditedAt url author { login } } } } } } }"""
+    nodes { id number title body closed url author { login } createdAt lastEditedAt labels(first: 10) { nodes { name } }
+      comments(first: 100) { pageInfo { hasNextPage endCursor }
+        nodes { id body createdAt lastEditedAt url author { login __typename } } } } } } }"""
+Q_MORE_COMMENTS = """query($id: ID!, $after: String) { node(id: $id) { ... on Discussion { comments(first: 100, after: $after) {
+  pageInfo { hasNextPage endCursor } nodes { id body createdAt lastEditedAt url author { login __typename } } } } } }"""
 M_CREATE = """mutation($repo: ID!, $cat: ID!, $title: String!, $body: String!) { createDiscussion(input: {repositoryId: $repo,
-  categoryId: $cat, title: $title, body: $body}) { discussion { number url } } }"""
+  categoryId: $cat, title: $title, body: $body}) { discussion { id number url } } }"""
+M_LABEL = """mutation($id: ID!, $labels: [ID!]!) { addLabelsToLabelable(input: {labelableId: $id, labelIds: $labels}) {
+  clientMutationId } }"""
 M_COMMENT = """mutation($id: ID!, $body: String!) { addDiscussionComment(input: {discussionId: $id, body: $body}) {
   comment { url } } }"""
 M_CLOSE = """mutation($id: ID!) { closeDiscussion(input: {discussionId: $id, reason: OUTDATED}) { discussion { number } } }"""
+MAX_PAGES = 40
 
 
 def where(config: dict) -> tuple[str, str]:
@@ -156,166 +229,257 @@ def where(config: dict) -> tuple[str, str]:
     return (repo.split("/", 1)[0], repo.split("/", 1)[1]) if "/" in repo else (org, repo)
 
 
-def category(gh, config: dict) -> tuple[str, str]:
-    """(repository id, category id) for the knowledge category (`[knowledge] category`, default "knowledge", in
-    `[knowledge] repo`, default the meta repo). ValueError when it doesn't exist (an admin creates it in the browser)."""
+def labels_cfg(config: dict) -> dict:
+    return {**DEFAULT_LABELS, **((config.get("knowledge") or {}).get("labels") or {})}
+
+
+def category(gh, config: dict, with_labels: bool = False):
+    """(repository id, category id[, {label name: id}]) for the knowledge category (`[knowledge] category`, default
+    "knowledge", in `[knowledge] repo`, default the meta repo). ValueError when it doesn't exist."""
     org, meta = where(config)
     want = str((config.get("knowledge") or {}).get("category") or "knowledge").lower()
     data = gh.graphql(Q_CATEGORY, {"owner": org, "name": meta}) or {}
     repo = data.get("repository") or {}
     for c in ((repo.get("discussionCategories") or {}).get("nodes") or []):
         if str(c.get("slug") or "").lower() == want or str(c.get("name") or "").lower() == want:
+            if with_labels:
+                return repo.get("id"), c["id"], {str(x.get("name")): x.get("id") for x in ((repo.get("labels") or {}).get("nodes") or [])}
             return repo.get("id"), c["id"]
     raise ValueError(f"the {org}/{meta} Discussions have no {want!r} category yet: an admin adds it in the browser "
                      "(Discussions > Categories > New, open-ended discussion format)")
 
 
-def discussions(gh, config: dict, cat: str, pages: int = 4) -> list[dict]:
+def discussions(gh, config: dict, cat: str) -> list[dict]:
+    """Every discussion in the category, each with all its comments (paginated). ValueError past MAX_PAGES, so
+    nothing is decided on a partial read."""
     org, meta = where(config)
     out, after = [], None
-    for _ in range(pages):
+    for _ in range(MAX_PAGES):
         data = gh.graphql(Q_DISCUSSIONS, {"owner": org, "name": meta, "cat": cat, "after": after}) or {}
         block = ((data.get("repository") or {}).get("discussions") or {})
-        out += block.get("nodes") or []
+        for d in block.get("nodes") or []:
+            com = d.get("comments") or {}
+            nodes = list(com.get("nodes") or [])
+            info, pages = com.get("pageInfo") or {}, 0
+            while info.get("hasNextPage") and pages < MAX_PAGES:
+                more = ((gh.graphql(Q_MORE_COMMENTS, {"id": d["id"], "after": info.get("endCursor")}) or {}).get("node") or {}).get("comments") or {}
+                nodes += more.get("nodes") or []
+                info, pages = more.get("pageInfo") or {}, pages + 1
+            if info.get("hasNextPage"):
+                raise ValueError(f"knowledge discussion #{d.get('number')} has too many replies to read in full")
+            d["comments"] = {"nodes": nodes}
+            out.append(d)
         info = block.get("pageInfo") or {}
         if not info.get("hasNextPage"):
-            break
+            return out
         after = info.get("endCursor")
-    return out
+    raise ValueError("too many knowledge discussions to read in full; nothing was decided")
 
 
-def body_for(node: dict, author: str, dest: str) -> str:
-    cond = node.get("conditions") or {}
-    rows = "\n".join(f"| {k} | {str(cond.get(k, ''))[:200]} |" for k in CONDITIONS)
-    links = "\n".join(f"- {g}" for g in node.get("grounding") or [])
-    return (f"**{str(node.get('statement', ''))[:400]}**\n\n"
-            f"`Affects: {node.get('space')} · Risk: knowledge others may rely on · Blocks or unblocks: — · "
-            f"Review: two people other than the author, or the lab review`\n\n"
-            f"Suggested destination: **{dest}** · tier {node.get('tier')} · confidence {node.get('confidence')} · "
-            f"curator {node.get('check', {}).get('curator') or node.get('curator') or ''}\n\n"
+def body_for(n: dict, poster: str, dest: str) -> str:
+    """The discussion body for a sanitised node `n`: readable summary first, the node and marker last."""
+    cond = n.get("conditions") or {}
+    rows = "\n".join(f"| {k} | {cond.get(k, '')} |" for k in CONDITIONS)
+    links = "\n".join(f"- {g}" for g in n.get("grounding") or [])
+    blocks = ", ".join("@​" + b for b in n.get("blocks") or []) or "none named"
+    who = attributed_to(n)
+    credit = f" · found by {who}" + (f", posted by {poster}" if who and who != poster else "") if who else ""
+    return (f"**{n.get('statement', '')}**\n\n"
+            f"`Affects: {n.get('space')} · Risk: knowledge others may rely on · Blocks or unblocks: {blocks} · "
+            f"Review: two lab members other than the finder and poster, or the lab review`\n\n"
+            f"Suggested destination: **{dest}** · tier {n.get('tier')} · confidence {n.get('confidence')} · "
+            f"curator {n.get('curator', '')}{credit}\n\n"
             f"| Production condition | |\n|---|---|\n{rows}\n\nEvidence:\n{links}\n\n"
-            "To review: `colab.py knowledge review <number> accept|reject --reason \"...\"` (a person and their agents "
-            "count as one reviewer; the author can't review).\n\n"
-            f"<details><summary>Node</summary>\n\n```json\n{json.dumps(node, indent=1, sort_keys=True)}\n```\n</details>\n\n"
-            f"<!-- colab-knowledge id={node['id']} author={author} dest={dest} -->")
+            "To review: `colab.py knowledge review <number> accept|reject --reason \"...\"`.\n\n"
+            f"<details><summary>Node</summary>\n\n```json\n{json.dumps(n, sort_keys=True)}\n```\n</details>\n\n"
+            f"<!-- colab-knowledge id={n['id']} author={poster} dest={dest} -->")
 
 
 def surface(gh, config: dict, login: str, nid: str | None = None) -> list[dict]:
-    """Surface the member's recommended nodes that pass the checks, each as one discussion (never twice). Restricted
-    nodes stay personal. Returns what happened per node."""
-    repo_id, cat = category(gh, config)
-    existing = {m["id"] for d in discussions(gh, config, cat) for m in [NODE_MARK.search(str(d.get("body") or ""))] if m}
+    """Surface the member's recommended nodes that pass the checks (re-run now), each as one discussion of theirs
+    (never twice), labelled by destination. Restricted nodes stay personal."""
+    repo_id, cat, label_ids = category(gh, config, with_labels=True)
+    mine = set()
+    for d in discussions(gh, config, cat):
+        m = NODE_MARK.search(str(d.get("body") or ""))
+        if m and str((d.get("author") or {}).get("login") or "").lower() == login.lower():
+            mine.add(m["id"])
+    names = labels_cfg(config)
     out = []
-    for node in personal(config, login):
-        if nid and node.get("id") != nid:
+    for rec in personal(config, login):
+        if nid and rec.get("id") != nid:
             continue
-        dest = node.get("recommend")
+        dest = rec.get("recommend")
         if dest not in ("lab", "public"):
             continue
-        res = node.get("check") or {}
-        if node.get("id") in existing:
+        node = sanitise({k: v for k, v in rec.items() if k != "check"})
+        res = check(node, config, gh)
+        if node["id"] in mine:
             out.append({"id": node["id"], "result": "already surfaced"})
-        elif res.get("tier") == "restricted" or node.get("tier") == "restricted":
+        elif res["tier"] == "restricted" or node.get("tier") == "restricted":
             out.append({"id": node["id"], "result": "restricted: stays personal"})
-        elif not res.get("ok"):
-            out.append({"id": node["id"], "result": "not surfaced: " + "; ".join(res.get("problems") or [])[:300]})
+        elif not res["ok"]:
+            out.append({"id": node["id"], "result": "not surfaced: " + "; ".join(res["problems"])[:300]})
         else:
-            title = f"[knowledge] {str(node.get('statement', ''))[:120]}"
-            data = gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": title, "body": body_for(node, login, dest)}) or {}
+            node["curator"] = node.get("curator") or res["curator"]
+            title = f"[knowledge] {_clean(node.get('statement'), 120)}"
+            data = gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": title, "body": body_for(node, login.lower(), dest)}) or {}
             d = ((data.get("createDiscussion") or {}).get("discussion") or {})
-            out.append({"id": node["id"], "result": "surfaced", "number": d.get("number"), "url": d.get("url")})
+            label = label_ids.get(names.get(dest, ""))
+            if label and d.get("id"):
+                try:
+                    gh.graphql(M_LABEL, {"id": d["id"], "labels": [label]})
+                except Exception:  # noqa: BLE001  a label is for browsing; the marker decides
+                    pass
+            out.append({"id": node["id"], "result": "surfaced", "number": d.get("number"), "url": d.get("url"),
+                        "label": names.get(dest) if label else None})
     return out
 
 
-def _find(gh, config: dict, number: int) -> tuple[dict, str]:
+def _find(gh, config: dict, number: int) -> dict:
     _, cat = category(gh, config)
     for d in discussions(gh, config, cat):
         if int(d.get("number") or 0) == number:
-            return d, cat
+            return d
     raise ValueError(f"no knowledge discussion #{number}")
 
 
-def status_of(d: dict, config: dict) -> dict:
-    """Where one surfaced node stands, computed now: the reviews that count (unedited replies with a verdict marker,
-    by people other than the author, one per person: their latest), and the outcome."""
-    from colab_policy import space_leads  # noqa: PLC0415
-    m = NODE_MARK.search(str(d.get("body") or ""))
-    author = str((d.get("author") or {}).get("login") or "").lower()
-    node = {}
-    b = NODE_BLOCK.search(str(d.get("body") or ""))
+def parse(d: dict) -> tuple[dict | None, dict, list[str]]:
+    """(mark, node, problems) from a discussion, reading the marker and node only from the end of its body."""
+    body = str(d.get("body") or "")
+    m = NODE_MARK.search(body)
+    if not m:
+        return None, {}, ["no knowledge marker at the end of the post"]
+    problems: list[str] = []
+    b = NODE_BLOCK.search(body)
+    node: dict = {}
     if b:
         try:
             node = json.loads(b["json"])
         except ValueError:
             node = {}
+    if not isinstance(node, dict) or not node:
+        problems.append("the node's JSON could not be read")
+        node = {}
+    elif node.get("id") != m["id"] or node_id(node) != m["id"]:
+        problems.append("the node's id doesn't match its content")
+    if m["author"].lower() != str((d.get("author") or {}).get("login") or "").lower():
+        problems.append("the marker's author isn't the discussion's author")
+    return m.groupdict(), node, problems
+
+
+def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -> dict:
+    """Where one surfaced node stands, computed now. Reviews count when they are unedited replies ending in a verdict
+    marker, by lab members who are neither the poster nor the finder (not bots), one per person: their latest, in
+    time order; an edited marker reply voids that person's review. The node is re-checked before anything counts."""
+    from colab_policy import space_leads  # noqa: PLC0415
+    from colab_threads import is_bot  # noqa: PLC0415
+    mark, node, problems = parse(d)
+    poster = str((d.get("author") or {}).get("login") or "").lower()
+    finder = attributed_to(node)
+    if mark and node:
+        res = check(node, config, gh)
+        problems += [f"check: {p}" for p in res["problems"]]
+        if res["tier"] == "restricted":
+            problems.append("restricted: never admitted")
+        if mark["dest"] == "public" and res["tier"] != "public":
+            problems.append("a public promotion must be public tier")
+    if members is None:
+        problems.append("the org's member list could not be read, so reviews can't be counted")
+    names = labels_cfg(config)
+    labels = {str(x.get("name")) for x in ((d.get("labels") or {}).get("nodes") or [])}
+    if mark and names.get(mark["dest"]) and labels and names[mark["dest"]] not in labels:
+        problems_note = f"its label doesn't match its destination ({mark['dest']}); the marker decides"
+    else:
+        problems_note = ""
     latest: dict[str, dict] = {}
+    voided: set[str] = set()
     ignored = 0
-    for c in ((d.get("comments") or {}).get("nodes") or []):
+    for c in sorted(((d.get("comments") or {}).get("nodes") or []), key=lambda c: str(c.get("createdAt") or "")):
         r = REVIEW_MARK.search(str(c.get("body") or ""))
         who = str((c.get("author") or {}).get("login") or "").lower()
         if not r:
             continue
-        if not who or who == author or c.get("lastEditedAt") or str(c.get("createdAt") or "") < str(d.get("lastEditedAt") or ""):
-            ignored += 1  # edited reviews, the author's own, and reviews of an earlier version of the node don't count
+        if (not who or who in (poster, finder) or (c.get("author") or {}).get("__typename") == "Bot" or is_bot({"login": who})
+                or (members is not None and who not in members)):
+            ignored += 1
+            continue
+        if c.get("lastEditedAt"):
+            voided.add(who)
+            ignored += 1
+            continue
+        if str(c.get("createdAt") or "") < str(d.get("lastEditedAt") or ""):
+            ignored += 1  # it reviewed an earlier version of the node
             continue
         latest[who] = {"verdict": r["verdict"], "at": c.get("createdAt"), "url": c.get("url")}
+    for who in voided:
+        latest.pop(who, None)
     accepts = sorted(w for w, v in latest.items() if v["verdict"] == "accept")
     rejects = sorted(w for w, v in latest.items() if v["verdict"] == "reject")
-    leads = space_leads(config, node.get("space")) if node.get("space") else []
-    fast = sorted(w for w, v in latest.items() if v["verdict"] == "admit-fast-path" and w in leads)
-    dest = m["dest"] if m else "lab"
-    if d.get("closed") and not latest:
+    leads = space_leads(config, node.get("space")) if node.get("space") in (config.get("spaces") or {}) else []
+    fast = sorted(w for w, v in latest.items() if v["verdict"] == "admit-fast-path" and w in leads and node.get("blocks"))
+    dest = mark["dest"] if mark else None
+    if d.get("closed"):
         outcome = "withdrawn"
+    elif problems:
+        outcome = "not admissible: " + "; ".join(problems)[:300]
     elif dest == "public":
         outcome = "lab review (public promotion)"
-    elif len(accepts) >= 2 and not rejects:
-        outcome = "admitted"
-    elif fast and not rejects:
-        outcome = "admitted (fast path; listed at the next lab review)"
-    elif len(rejects) >= 2 and not accepts:
-        outcome = "kept personal"
-    elif accepts and rejects:
+    elif rejects and (accepts or fast):
         outcome = "lab review (reviewers disagree)"
+    elif len(accepts) >= 2:
+        outcome = "admitted"
+    elif fast:
+        outcome = "admitted (fast path; listed at the next lab review)"
+    elif len(rejects) >= 2:
+        outcome = "kept personal"
     else:
         outcome = f"waiting for reviews ({len(accepts)} accept, {len(rejects)} reject)"
-    return {"number": d.get("number"), "url": d.get("url"), "id": m["id"] if m else None, "author": author, "dest": dest,
-            "accept": accepts, "reject": rejects, "fast_path": fast, "ignored_reviews": ignored, "outcome": outcome,
-            "node": node, "closed": bool(d.get("closed"))}
+    return {"number": d.get("number"), "url": d.get("url"), "id": (mark or {}).get("id"), "poster": poster, "finder": finder,
+            "dest": dest, "accept": accepts, "reject": rejects, "fast_path": fast, "ignored_reviews": ignored,
+            "voided": sorted(voided), "outcome": outcome, "node": node, "closed": bool(d.get("closed")),
+            "problems": problems, "note": problems_note}
 
 
-def review(gh, config: dict, login: str, number: int, verdict: str, reason: str) -> dict:
-    """Post one review reply. The author can't review their own node; a fast-path admission needs a lead of the node's
-    space (the caller), and is listed at the next lab review."""
+def review(gh, config: dict, login: str, number: int, verdict: str, reason: str, members: set[str] | None = None) -> dict:
+    """Post one review reply. Neither the poster nor the finder can review; a fast-path admission needs a lead of the
+    node's space and a node that names who it unblocks, and is listed at the next lab review."""
     from colab_policy import space_leads  # noqa: PLC0415
     if verdict not in ("accept", "reject", "admit-fast-path"):
         raise ValueError("verdict must be accept, reject or admit-fast-path")
-    d, _ = _find(gh, config, number)
-    st = status_of(d, config)
-    if st["author"] == login.lower():
-        raise ValueError("the author can't review their own node (a person and their agents count as one)")
-    if verdict == "admit-fast-path" and login.lower() not in (space_leads(config, st["node"].get("space")) if st["node"].get("space") else []):
-        raise ValueError("only a lead of the node's space can admit on the fast path")
     if not reason.strip():
         raise ValueError("give a reason")
-    body = f"**{verdict}**: {reason.strip()[:1500]}\n\n<!-- colab-knowledge-review verdict={verdict} -->"
+    d = _find(gh, config, number)
+    st = status_of(d, config, members, gh)
+    if login.lower() in (st["poster"], st["finder"]):
+        raise ValueError("the finder and the poster can't review it (a person and their agents count as one)")
+    if members is not None and login.lower() not in members:
+        raise ValueError("only lab members' reviews count")
+    space = st["node"].get("space")
+    if verdict == "admit-fast-path":
+        if login.lower() not in (space_leads(config, space) if space in (config.get("spaces") or {}) else []):
+            raise ValueError("only a lead of the node's space can admit on the fast path")
+        if not st["node"].get("blocks"):
+            raise ValueError("the fast path is for unblocking items: the node must name who it unblocks (\"blocks\")")
+    body = f"**{verdict}**: {_clean(reason, 1500)}\n\n<!-- colab-knowledge-review verdict={verdict} -->"
     gh.graphql(M_COMMENT, {"id": d["id"], "body": body})
     return {"number": number, "verdict": verdict}
 
 
 def withdraw(gh, config: dict, login: str, number: int) -> dict:
-    d, _ = _find(gh, config, number)
+    d = _find(gh, config, number)
     if str((d.get("author") or {}).get("login") or "").lower() != login.lower():
-        raise ValueError("only the author can withdraw a node")
+        raise ValueError("only the poster can withdraw a node")
     gh.graphql(M_CLOSE, {"id": d["id"]})
     return {"number": number, "withdrawn": True}
 
 
-def graph(gh, config: dict) -> dict:
-    """The lab graph: every admitted node, as JSON-LD, with its reviewers as provenance."""
+def graph(gh, config: dict, members: set[str] | None = None) -> dict:
+    """The lab graph: every admitted node (re-checked now), as JSON-LD, with the reviewers who admitted it."""
     _, cat = category(gh, config)
     nodes = []
     for d in discussions(gh, config, cat):
-        st = status_of(d, config)
+        st = status_of(d, config, members, gh)
         if st["outcome"].startswith("admitted") and st["node"]:
             nodes.append({**st["node"], "admittedBy": st["accept"] or st["fast_path"], "discussion": st["url"]})
     return {"@context": {"kg": "https://github.com/sensein/lab-colab/knowledge#"}, "@graph": nodes}
