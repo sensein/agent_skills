@@ -4775,7 +4775,16 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
             print(json.dumps(rows, indent=2), file=out)
             return 0
         if action == "surface":
-            res = kn.surface(gh, config, login, getattr(args, "id", None), members)
+            batch = getattr(args, "announce_on", None)
+            if batch:
+                kn.announce_target(gh, config, batch)  # fail before posting anything if the target can't take it
+            res = kn.surface(gh, config, login, getattr(args, "id", None), members, ping=not batch)
+            if batch:
+                try:
+                    res = {"surfaced": res, "announcement": kn.announce(gh, config, login, res, members, batch)}
+                except (ValueError, OSError, RuntimeError) as e:
+                    print(json.dumps({"surfaced": res}, indent=2), file=out)
+                    raise ValueError(f"posted, but not announced ({str(e)[:200]}); run the same command again to announce") from None
         elif action == "review":
             res = kn.review(gh, config, login, args.number, args.verdict, args.reason or "", members, getattr(args, "space", None))
         elif action == "withdraw":
@@ -5320,6 +5329,7 @@ def _main(argv: list[str] | None = None) -> int:
     k.add_argument("--attributed", help="credit someone else's finding (you post it; they are credited)")
     ksub.add_parser("list")
     k = ksub.add_parser("surface"); k.add_argument("--id")
+    k.add_argument("--announce-on", help="a batch: post without pinging, then one comment on this issue/PR (owner/repo#n) pinging the leads once")
     k = ksub.add_parser("review"); k.add_argument("number", type=int); k.add_argument("verdict", choices=["accept", "reject", "admit-fast-path"])
     k.add_argument("--reason", required=True); k.add_argument("--space", help="a space's own knowledge repo")
     k = ksub.add_parser("withdraw"); k.add_argument("number", type=int); k.add_argument("--space")

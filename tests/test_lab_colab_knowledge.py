@@ -159,7 +159,7 @@ class KnowledgeTests(unittest.TestCase):
         res = kn.capture(node(recommend="lab"), cfg(), "me", gh, attributed="Jordan")
         kn.surface(gh, cfg(), "me", members=MEMBERS)
         d = gh.discussions[0]
-        self.assertIn("found by @jordan, posted by @me", d["body"])
+        self.assertIn("found by @jordan, posted by me", d["body"])  # never a self-mention
         self.reply(d, "jordan", "accept")
         self.reply(d, "me", "accept")
         self.assertEqual((st(d)["accept"], st(d)["outcome"]), (["jordan", "me"], "admitted"))  # any two, finder and poster included
@@ -572,7 +572,8 @@ class MentionTests(unittest.TestCase):
     def test_curator_finder_poster_are_mentions_and_odd_names_are_not(self) -> None:
         n = kn.sanitise({**node(curator="satra"), "id": "x", "prov": {"wasAttributedTo": "wilke0818"}})
         body = kn.body_for(n, "satra", "lab", {"satra", "wilke0818"})
-        self.assertIn("curator @satra · found by @wilke0818, posted by @satra", body)
+        self.assertIn("curator satra · found by @wilke0818, posted by satra", body)  # the poster isn't @mentioned
+        self.assertIn("curator @satra · found by @wilke0818, posted by kab", kn.body_for(n, "kab", "lab", {"satra", "wilke0818", "kab"}))
         ZW = "@\u200b"
         self.assertIn(f"curator satra · found by wilke0818", kn.body_for(n, "satra", "lab"))  # members unknown: no pings
         self.assertEqual(kn.mention("torvalds", {"satra"}), "torvalds")     # not a member: plain text
@@ -684,6 +685,28 @@ class ProjectKnowledgeTests(unittest.TestCase):
         [ask] = asks.values()
         self.assertEqual((ask["tier"], ask["summary"]), ("restricted", "(restricted: open the link to read it)"))
 
+    def test_batch_surfaces_quietly_and_announces_once(self) -> None:
+        gh = TwoRepoGH(); gh.poster = "me"
+        c = pcfg_project()
+        for i in range(3):
+            kn.capture(node(statement=f"finding {i}", grounding=["sensein/proj#650"], recommend="project"), c, "me", gh)
+        posted = []
+        gh.get_orig = gh.get
+        gh.get = lambda path, cache=False, conditional=True: ({"node_id": "I44"} if path.endswith("/issues/44") else
+                                                             {"private": True} if path == "/repos/sensein/lab-colab" else gh.get_orig(path, cache, conditional))
+        res = kn.surface(gh, c, "me", members=MEMBERS, ping=False)
+        self.assertTrue(all("@a" not in d["body"] and "@b" not in d["body"] for d in gh.by_repo["proj"]))
+        orig = gh.graphql
+        gh.graphql = lambda q, v=None: posted.append(v) or {} if "addComment" in q else orig(q, v)
+        a = kn.announce(gh, c, "me", res, MEMBERS, "sensein/lab-colab#44")
+        self.assertEqual((a["announced"], a["pinged"]), (3, ["a", "b"]))
+        self.assertIn("@a @b: 3 knowledge findings", posted[0]["body"])
+        again = kn.surface(gh, c, "me", members=MEMBERS, ping=False)               # a re-run still announces the batch
+        self.assertEqual(kn.announce(gh, c, "me", again, MEMBERS, "sensein/lab-colab#44")["announced"], 3)
+        gh.get = lambda path, cache=False, conditional=True: {"private": False} if path == "/repos/sensein/pub" else None
+        with self.assertRaises(ValueError):
+            kn.announce_target(gh, c, "sensein/pub#1")
+
     def test_a_lead_promotes_to_the_lab_as_k_project_and_the_original_closes(self) -> None:
         gh = TwoRepoGH(); gh.poster = "me"
         c = pcfg_project()
@@ -695,7 +718,7 @@ class ProjectKnowledgeTests(unittest.TestCase):
         gh.poster = "a"
         res = kn.promote(gh, c, "a", "proj", n, MEMBERS)
         lab = gh.by_repo["lab-colab"][0]
-        self.assertIn("cleared by @a for lab review and intake", lab["body"])
+        self.assertIn("cleared by a for lab review and intake", lab["body"])     # posted by a: no self-mention
         self.assertEqual(lab["labels"]["nodes"], [{"name": "k-project"}])
         self.assertTrue(gh.by_repo["proj"][0]["closed"])
         self.assertIn(res["to"], gh.by_repo["proj"][0]["comments"]["nodes"][-1]["body"])
