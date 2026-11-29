@@ -298,3 +298,43 @@ class AtTests(unittest.TestCase):
             self.assertIsNone(policy.config_at(path, "2025-01-01"))
             with self.assertRaises(ValueError):
                 policy.config_at(path, "garbagexx")
+
+
+class BlockingAndCriticalTests(unittest.TestCase):
+    def test_blocked_people_are_read_from_named_lines(self) -> None:
+        text = "intro\nBlocks: @Wilke0818, @kab\n- **Waiting on:** @satra for A1\nnot @noone here"
+        self.assertEqual(policy.blocked_people(text), ["kab", "satra", "wilke0818"])
+        self.assertEqual(policy.blocked_people("no names"), [])
+
+    def test_critical_goes_to_the_space_repo_or_private_meta_when_sensitive(self) -> None:
+        class Vis(PolicyGH):
+            def get(self, path, cache=False, conditional=True):
+                if path == "/repos/sensein/proj":
+                    return {"visibility": "public"}
+                return super().get(path, cache, conditional)
+        c = cfg()
+        p = policy.critical_issue(c, Vis(), "proj", "main is broken", "CI red since 10:00")
+        self.assertEqual((p["repo"], p["leads"], p["routed_private"]), ("sensein/proj", ["a", "b"], False))
+        self.assertIn("@a @b", p["body"])
+        p = policy.critical_issue(c, Vis(), "proj", "token leaked", "rotate it", sensitive=True)
+        self.assertEqual(p["repo"], "sensein/lab-colab")
+        self.assertTrue(p["routed_private"])
+        with self.assertRaises(ValueError):
+            policy.critical_issue(c, Vis(), "nope", "x", "y")
+        with self.assertRaises(ValueError):
+            policy.critical_issue(c, Vis(), "proj", "x", "y", repo="tools")
+
+    def test_cmd_critical_shows_first_posts_only_with_post_and_refuses_a_leak(self) -> None:
+        class Rec(PolicyGH):
+            sent = []
+            def send(self, method, path, body):
+                self.sent.append((method, path, body["title"]))
+                return {"html_url": "u"}
+        gh = Rec()
+        self.assertEqual(colab.cmd_critical(cfg(), "proj", "down", "x", client=(sync, gh), out=io.StringIO(), err=io.StringIO()), 0)
+        self.assertEqual(gh.sent, [])
+        self.assertEqual(colab.cmd_critical(cfg(), "proj", "down", "x", post=True, client=(sync, gh), out=io.StringIO(), err=io.StringIO()), 0)
+        self.assertEqual(gh.sent, [("POST", "/repos/sensein/proj/issues", "[critical] down")])
+        leak = "token ghp_" + "a" * 36
+        self.assertEqual(colab.cmd_critical(cfg(), "proj", "down", leak, post=True, client=(sync, gh), out=io.StringIO(), err=io.StringIO()), 3)
+        self.assertEqual(len(gh.sent), 1)
