@@ -338,3 +338,40 @@ class BlockingAndCriticalTests(unittest.TestCase):
         leak = "token ghp_" + "a" * 36
         self.assertEqual(colab.cmd_critical(cfg(), "proj", "down", leak, post=True, client=(sync, gh), out=io.StringIO(), err=io.StringIO()), 3)
         self.assertEqual(len(gh.sent), 1)
+
+
+class Piece2ReviewTests(unittest.TestCase):
+    def test_emails_teams_code_blocks_and_trailing_hyphens(self) -> None:
+        self.assertEqual(policy.blocked_people("Blocks: me@example.com"), [])
+        self.assertEqual(policy.blocked_people("Blocks: @org/team"), [])
+        self.assertEqual(policy.blocked_people("```\nBlocks: @x\n```\nBlocks: @y"), ["y"])
+        self.assertEqual(policy.blocked_people("> Blocks: @v"), [])
+
+    def test_mentions_in_free_text_are_neutralised(self) -> None:
+        class Vis(PolicyGH):
+            def get(self, path, cache=False, conditional=True):
+                return {"visibility": "private"} if path.startswith("/repos/sensein/") and path.count("/") == 3 else super().get(path, cache, conditional)
+        p = policy.critical_issue(cfg(), Vis(), "proj", "ping @everyone\nnow", "cc @stranger, mail me@x.org")
+        self.assertIn("@a @b:", p["body"])
+        self.assertNotIn("@everyone", p["body"].replace("@​", "#"))
+        self.assertNotIn("@stranger", p["body"].replace("@​", "#"))
+        self.assertIn("me@x.org", p["body"])  # emails untouched
+        self.assertNotIn("\n", p["title"])
+
+    def test_refusals_no_leads_public_meta_group_repo_and_send_failure(self) -> None:
+        c = cfg()
+        c["spaces"]["proj"]["stewards"] = []
+        self.assertIn("no leads", " ".join(policy.critical_issue(c, PolicyGH(), "proj", "x", "y")["problems"]))
+        class PublicMeta(PolicyGH):
+            def get(self, path, cache=False, conditional=True):
+                return {"visibility": "public"} if path.count("/") == 3 and path.startswith("/repos/") else super().get(path, cache, conditional)
+        self.assertIn("needs a private repo", " ".join(policy.critical_issue(cfg(), PublicMeta(), "proj", "x", "y", sensitive=True)["problems"]))
+        with self.assertRaises(ValueError):
+            policy.critical_issue(cfg(), PolicyGH(), "group", "x", "y", repo="tools")
+        class Refuses(PolicyGH):
+            def send(self, method, path, body):
+                raise urllib.error.HTTPError(path, 410, "issues disabled", {}, None)
+        err = io.StringIO()
+        self.assertEqual(colab.cmd_critical(cfg(), "proj", "down", "x", post=True, client=(sync, Refuses()), out=io.StringIO(), err=err), 1)
+        self.assertIn("not opened", err.getvalue())
+        self.assertEqual(colab.cmd_critical(c, "proj", "down", "x", post=True, client=(sync, PolicyGH()), out=io.StringIO(), err=io.StringIO()), 2)

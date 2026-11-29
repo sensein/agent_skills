@@ -18,7 +18,7 @@ import urllib.error
 from datetime import datetime, timedelta, timezone
 
 from colab_sync import Budget, DetailBudget, _repo_vis, _strictest, quote_within, tier_of
-from colab_policy import blocked_people
+from colab_policy import MAX_BLOCKED, blocked_people
 from colab_threads import repo_of, search_involved, thread_speakers, whose_move
 
 DECISION_WORDS = re.compile(r"(?i)\b(decide|decision|decisions|choose|choice|pick|approve|which (?:one|option))\b")
@@ -216,7 +216,9 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
                 add("your_move", full, item["number"], item.get("html_url", ""), item.get("title", ""), labels,
                     who=waiting, since=move["last_at"], age_days=move["age_days"], holds_up=len(waiting), is_pr=is_pr,
                     reviewed_by_me=reviewed_by_me)
-            named = [x for x in blocked_people(str(item.get("body") or "")) if x != login]
+            trusted = not is_external(repo_key(full, org)) and (members is None or author in members)
+            named = [x for x in blocked_people(str(item.get("body") or "")) if x != login and (members is None or x in members)]
+            named = named[:MAX_BLOCKED] if trusted else []  # outsiders' text never steers the ranking
             akey = f"{repo_key(full, org)}#{item['number']}"
             if named and akey in asks:  # blocking is recorded by name: it ranks by who is blocked, not by age
                 asks[akey]["blocks"] = named

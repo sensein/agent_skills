@@ -27,7 +27,7 @@ When a change affects anyone beyond its author, record the check in one line on 
 
 `Affects: <who> · Risk: <what could go wrong; low, medium or high> · Blocks or unblocks: <named people or items> · Review: <what it needs and why>`
 
-**Blocking is named.** When work waits on someone, say so in the item or comment with a line such as `Blocks: @person` or `Waiting on: @person for <the one question>`. `unblock` reads these lines and ranks by who is blocked, not by age.
+**Blocking is named.** When work waits on someone, say so in the blocked item's description with a line such as `Blocks: @person` or `Waiting on: @person for <the one question>`. `unblock` reads these lines and ranks by who is blocked, not by age. It only counts lab members, at most five per item, and only in items opened by a lab member in the lab's own org, so text from outside never steers the ranking. In a comment, use a review request or an assignment instead.
 
 **Writing for people.** For anything an agent posts for its person:
 - **Lead with the ask:** what is needed, from whom, and by when. The rest goes in a collapsed `<details>`.
@@ -37,7 +37,7 @@ When a change affects anyone beyond its author, record the check in one line on 
 - **No self-mentions:** an agent never @mentions its own person.
 - **Make whose move it is visible:** a review request, an assignee, or a `Waiting on:` line.
 
-**Critical (P0).** `colab.py critical <space> --title ... --body ... [--sensitive] [--post]` drafts an issue that @mentions the space's leads (plus the group leads for a group-wide repo), so GitHub notifies them. It goes in the space's repo, or in the private meta repo when that repo is public and the matter is sensitive. It is shown first, leak-scanned, and opened only with `--post`. An agent never raises one on its own initiative: it tells its person, who decides.
+**Critical (P0).** `colab.py critical <space> --title ... --body ... [--sensitive] [--post]` drafts an issue that @mentions the space's leads (plus the group leads for a group-wide repo), so GitHub notifies them. It goes in the space's repo, or in the private meta repo when that repo is public and the matter is sensitive. It is shown first, leak-scanned, and opened only with `--post`. Other @mentions in its text are neutralised, so only the leads are notified. It refuses to post when no leads would be notified, or when a sensitive issue would land in a repo that isn't private. An agent never raises one on its own initiative: it tells its person, who decides.
 
 The line is an assessment, not a gate. People can correct it, and a wrong one is a reason to change the process, not to hide the mistake. It is left off personal actions and plain replies.
 
