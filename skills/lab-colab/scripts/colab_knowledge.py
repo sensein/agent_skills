@@ -279,6 +279,11 @@ def discussions(gh, config: dict, cat: str) -> list[dict]:
 GH_LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}")
 
 
+def quiet(text) -> str:
+    """Free text shown in a post: any @ is neutralised so it pings no one (the node JSON keeps the original)."""
+    return str(text or "").replace("@", "@\u200b")
+
+
 def mention(login, members: set[str] | None = None) -> str:
     """A GitHub @mention for an org member, so the curator, finder and poster are notified; anyone else (and any
     name when the member list is unknown) is shown as plain text that pings no one."""
@@ -291,12 +296,12 @@ def mention(login, members: set[str] | None = None) -> str:
 def body_for(n: dict, poster: str, dest: str, members: set[str] | None = None) -> str:
     """The discussion body for a sanitised node `n`: readable summary first, the node and marker last."""
     cond = n.get("conditions") or {}
-    rows = "\n".join(f"| {k} | {cond.get(k, '')} |" for k in CONDITIONS)
-    links = "\n".join(f"- {g}" for g in n.get("grounding") or [])
+    rows = "\n".join(f"| {k} | {quiet(cond.get(k, ''))} |" for k in CONDITIONS)
+    links = "\n".join(f"- {quiet(g)}" for g in n.get("grounding") or [])
     blocks = ", ".join("@​" + b for b in n.get("blocks") or []) or "none named"
     who = attributed_to(n)
     credit = (f" · found by {mention(who, members)}" + (f", posted by {mention(poster, members)}" if who != poster else "")) if who else ""
-    return (f"**{n.get('statement', '')}**\n\n"
+    return (f"**{quiet(n.get('statement', ''))}**\n\n"
             f"`Affects: {n.get('space')} · Risk: knowledge others may rely on · Blocks or unblocks: {blocks} · "
             f"Review: two lab members other than the finder and poster, or the lab review`\n\n"
             f"Suggested destination: **{dest}** · tier {n.get('tier')} · confidence {n.get('confidence')} · "
@@ -334,7 +339,7 @@ def surface(gh, config: dict, login: str, nid: str | None = None, members: set[s
             out.append({"id": node["id"], "result": "not surfaced: " + "; ".join(res["problems"])[:300]})
         else:
             node["curator"] = node.get("curator") or res["curator"]
-            title = f"[knowledge] {_clean(node.get('statement'), 120)}"
+            title = f"[knowledge] {quiet(_clean(node.get('statement'), 120))}"
             data = gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": title, "body": body_for(node, login.lower(), dest, members)}) or {}
             d = ((data.get("createDiscussion") or {}).get("discussion") or {})
             label = label_ids.get(names.get(dest, ""))
@@ -398,8 +403,7 @@ def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -
             problems.append("a public promotion must be public tier")
     if members is None:
         problems.append("the org's member list could not be read, so reviews can't be counted")
-    elif mark and poster not in members:
-        problems.append("the poster isn't a lab member")
+    outsider = members is not None and bool(mark) and poster not in members  # decided below, after the reviews
     names = labels_cfg(config)
     labels = {str(x.get("name")) for x in ((d.get("labels") or {}).get("nodes") or [])}
     if mark and names.get(mark["dest"]) and labels and names[mark["dest"]] not in labels:
@@ -449,6 +453,8 @@ def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -
         outcome = "kept personal"
     else:
         outcome = f"waiting for reviews ({len(accepts)} accept, {len(rejects)} reject)"
+    if outsider and not outcome.startswith(("admitted", "kept personal", "withdrawn")):
+        outcome = "not admissible: the poster isn't a lab member"  # a node admitted while they were a member stays
     return {"number": d.get("number"), "url": d.get("url"), "id": (mark or {}).get("id"), "poster": poster, "finder": finder,
             "dest": dest, "accept": accepts, "reject": rejects, "fast_path": fast, "ignored_reviews": ignored,
             "voided": sorted(voided), "outcome": outcome,

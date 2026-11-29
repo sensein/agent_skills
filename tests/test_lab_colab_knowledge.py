@@ -394,6 +394,16 @@ class AgendaTests(unittest.TestCase):
         self.assertEqual((a["discuss"], a["ignored_discussions"]), ([], 2))
         self.assertIn("not nodes posted by members", "\n".join(kn.agenda_lines(a)))
 
+    def test_admitted_node_survives_its_poster_leaving_and_free_text_never_pings(self) -> None:
+        gh = self.surfaced(statement="cc @torvalds @sensein/all")
+        d = gh.discussions[0]
+        self.assertNotIn("@torvalds", d["body"].split("<details>")[0])
+        self.assertNotIn("@torvalds", d["title"])
+        self.reply(d, "a", "accept"); self.reply(d, "kab", "accept")
+        self.assertEqual(kn.status_of(d, cfg(), MEMBERS - {"me"}, FakeGH())["outcome"], "admitted")
+        d["comments"]["nodes"].clear()
+        self.assertIn("isn't a lab member", kn.status_of(d, cfg(), MEMBERS - {"me"}, FakeGH())["outcome"])
+
     def test_agenda_needs_marker_cant_be_withdrawn_and_status_skips_it(self) -> None:
         gh = FakeGH()
         gh.commenter = "me"
