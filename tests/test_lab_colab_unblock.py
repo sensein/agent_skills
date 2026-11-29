@@ -253,7 +253,7 @@ class BulkAndLeadTests(unittest.TestCase):
         self.assertNotIn("proj#4", by)
         self.assertEqual(by["proj#5"]["kind"], "first_response")   # a PR counts at any age (kept over the reroute)
         self.assertEqual(by["proj#9"]["kind"], "orphaned")
-        self.assertIn("its Lead gone has left", by["proj#9"]["suggestion"])
+        self.assertIn("its Lead gone is not an org member", by["proj#9"]["suggestion"])
 
     def test_reroute_when_a_requested_reviewer_left(self) -> None:
         c2 = people.pcfg()
@@ -347,7 +347,7 @@ class Piece3ReviewTests(unittest.TestCase):
                 return super().graphql(query, variables)
         v = gather(Broken(hits=hits, comments={"sensein/proj#1": [c("b", "2026-11-22T00:00:00Z", 1)]}), items=[])
         self.assertIn("proj#1", [a["item"] for a in v["asks"]])
-        self.assertTrue(any("read one by one" in n for n in v["notes"]))
+        self.assertTrue(any("not read in bulk" in n for n in v["notes"]))
 
 
 class Piece3BudgetTests(unittest.TestCase):

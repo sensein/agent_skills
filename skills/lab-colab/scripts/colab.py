@@ -4645,7 +4645,7 @@ def cmd_digest(config: dict, do_post: bool = False, since: str | None = None, bo
     dest = sync.dest_tier(meta_info.get("visibility"), None, declared_tiers(config).get(repo_key(meta, org)))
     try:
         d = colab_digest.build(gh, config, now_t=now_t, since=since_iso or colab_digest.previous_at(existing),
-                               budget=sync.Budget(250), token_kind=kind, board_items=board_items,
+                               budget=sync.Budget(450), token_kind=kind, board_items=board_items,
                                previous=colab_digest.previous_state(existing), dest_tier=dest)
     except ValueError as e:
         print(f"digest: {e}", file=err)
