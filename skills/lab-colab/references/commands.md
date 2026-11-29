@@ -165,7 +165,7 @@ The line is an assessment, not a gate. People can correct it, and a wrong one is
    - `blocked`: you lead it and it is Blocked;
    - `your_move`: someone else spoke last;
    - `proposed`: waiting for a steward of your space;
-   - `first_response`: for a space lead, someone else's open PR or issue in the space that no person has answered yet (at least a day old), counting PRs from anyone, issues from outside the org, and members' issues from the last 30 days. It is marked when it is the author's first contribution there;
+   - `first_response`: for a space lead, someone else's open PR or issue in the space that no person has answered yet (at least a day old), counting PRs from anyone, issues from outside the org, and members' issues from the last 30 days. It is marked when it is the author's first contribution there. A known gap: an item whose only comments are a bot's is not found, because GitHub's search counts bot comments;
    - `reroute`: for a space lead, a review requested from someone who has left the org; re-request it from a current lead;
    - `orphaned`: for a space lead, a board item whose Lead has left; name a new Lead or close it;
    - `formal_review`: your PR has comments but no formal review; ask for one, so queues and the digest can see it;

@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import unittest
+import urllib.error
 from datetime import datetime, timezone
 
 import test_lab_colab_threads as t  # noqa: E402  (fakes for search, comments, reviews)
@@ -111,7 +112,7 @@ class UnblockTests(unittest.TestCase):
 
     def test_no_board_is_a_note_and_empty_says_so(self) -> None:
         v = gather(UnblockGH())
-        self.assertIn("the board was not read", v["notes"][0])
+        self.assertTrue(any("the board was not read" in n for n in v["notes"]))
         self.assertEqual(unblock.unblock_lines({"asks": [], "restricted": 0, "notes": []}), ["Nothing is waiting on you."])
 
     def test_decision_count_rules(self) -> None:
@@ -280,3 +281,70 @@ class BulkAndLeadTests(unittest.TestCase):
         by = {a["item"]: a for a in gather(Bulk(hits=[hit]), items=[])["asks"]}
         self.assertEqual((by["proj#7"]["kind"], by["proj#7"]["who"]), ("formal_review", ["b"]))
         self.assertIn("formal review", by["proj#7"]["suggestion"])
+
+
+class Piece3ReviewTests(unittest.TestCase):
+    def lead_cfg(self):
+        c2 = people.pcfg()
+        c2["spaces"]["proj"]["stewards"] = ["me", "a"]
+        return c2
+
+    def test_a_failed_search_costs_only_its_part_and_is_noted(self) -> None:
+        import io as _io
+        class RateLimited(UnblockGH):
+            def get(self, path, cache=False, conditional=True):
+                if path.startswith("/search/issues") and ("comments%3A0" in path or "is%3Apr%20is%3Aopen%20updated" in path):
+                    raise urllib.error.HTTPError(path, 403, "Forbidden", {"Retry-After": "60"}, _io.BytesIO(b"{}"))
+                return super().get(path, cache, conditional)
+        v = unblock.gather(RateLimited(), self.lead_cfg(), "me", now_t=NOW,
+                           board_items=[{"status": "Ready", "lead": "gone", "spaces": ["proj"],
+                                         "content": {"repository": "sensein/proj", "number": 9, "url": "u", "title": "t"}}],
+                           members={"me", "a"}, budget=sync.Budget(300))
+        self.assertEqual([a["kind"] for a in v["asks"]], ["orphaned"])  # orphans still found
+        self.assertTrue(any("first replies: skipped, GitHub's search rate limit" in n for n in v["notes"]))
+        self.assertTrue(any("former members: skipped" in n for n in v["notes"]))
+
+    def test_first_replies_read_newest_first_across_pages_and_note_truncation(self) -> None:
+        olds = [{**t.hit("sensein/proj", 100 + i, by="b"), "author_association": "MEMBER", "created_at": "2026-06-01T00:00:00Z"} for i in range(100)]
+        fresh = {**t.hit("sensein/proj", 7, by="newbie"), "author_association": "FIRST_TIMER", "created_at": "2026-11-22T00:00:00Z"}
+        seen = []
+        class Paged(UnblockGH):
+            def get(self, path, cache=False, conditional=True):
+                if path.startswith("/search/issues") and "comments%3A0" in path:
+                    seen.append(path)
+                    return {"items": [fresh] + olds[:99] if "page=1" in path else olds[99:]}
+                return super().get(path, cache, conditional)
+        v = unblock.gather(Paged(), self.lead_cfg(), "me", now_t=NOW, board_items=[], members={"me", "a", "b"}, budget=sync.Budget(300))
+        self.assertIn("proj#7", [a["item"] for a in v["asks"]])
+        self.assertTrue(all("order=desc" in p for p in seen))
+
+    def test_bot_and_author_reviews_do_not_count_as_a_reply(self) -> None:
+        pr = {**t.hit("sensein/proj", 8, by="kab", pr=True), "author_association": "MEMBER", "created_at": "2026-11-20T00:00:00Z"}
+        class Revs(UnblockGH):
+            def get(self, path, cache=False, conditional=True):
+                if path.startswith("/search/issues") and "comments%3A0" in path:
+                    return {"items": [pr]}
+                if "/pulls/8/reviews" in path:
+                    return [{"user": {"login": "kab"}}, {"user": {"login": "ci-bot", "type": "Bot"}}]
+                return super().get(path, cache, conditional)
+        v = unblock.gather(Revs(), self.lead_cfg(), "me", now_t=NOW, board_items=[], members={"me", "a", "kab"}, budget=sync.Budget(300))
+        self.assertIn("proj#8", [a["item"] for a in v["asks"]])
+
+    def test_a_team_or_list_lead_is_not_orphaned_unless_everyone_left(self) -> None:
+        def item(lead, n):
+            return {"status": "Ready", "lead": lead, "spaces": ["proj"], "content": {"repository": "sensein/proj", "number": n, "url": "u", "title": "t"}}
+        v = unblock.gather(UnblockGH(), self.lead_cfg(), "me", now_t=NOW,
+                           board_items=[item("sensein/core", 1), item("a, gone", 2), item("gone, gone2", 3)],
+                           members={"me", "a"}, budget=sync.Budget(300))
+        self.assertEqual([a["item"] for a in v["asks"] if a["kind"] == "orphaned"], ["proj#3"])
+
+    def test_a_failed_bulk_chunk_is_noted_and_falls_back(self) -> None:
+        hits = [{**t.hit("sensein/proj", 1, by="b", comments=1), "node_id": "N1"}]
+        class Broken(UnblockGH):
+            def graphql(self, query, variables=None):
+                if "nodes(ids:" in query:
+                    raise RuntimeError("boom")
+                return super().graphql(query, variables)
+        v = gather(Broken(hits=hits, comments={"sensein/proj#1": [c("b", "2026-11-22T00:00:00Z", 1)]}), items=[])
+        self.assertIn("proj#1", [a["item"] for a in v["asks"]])
+        self.assertTrue(any("read one by one" in n for n in v["notes"]))

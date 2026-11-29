@@ -270,10 +270,12 @@ Q_LAST_SPEAKERS = """query($ids: [ID!]!) { nodes(ids: $ids) { __typename
 BULK = 50
 
 
-def last_speakers_bulk(gh, items: list[dict], budget: Budget, bots: set[str] | frozenset = frozenset()) -> dict[str, list[dict]]:
+def last_speakers_bulk(gh, items: list[dict], budget: Budget, bots: set[str] | frozenset = frozenset(),
+                       notes: list[str] | None = None) -> dict[str, list[dict]]:
     """For many issues and PRs at once (one GraphQL call per 50), the opening post plus the last few comments and
     reviews, in the same shape as thread_speakers: enough to say whose move it is without one REST call per thread.
-    {node_id: speakers}. Raises on GraphQL errors, so callers can fall back to per-item reads."""
+    {node_id: speakers}. A chunk that fails is noted and skipped (its threads fall back to per-item reads); earlier
+    chunks are kept. The budget running out still raises."""
     def person(a: dict | None) -> tuple[str, bool]:
         a = a or {}
         login = str(a.get("login") or "").lower()
@@ -282,7 +284,14 @@ def last_speakers_bulk(gh, items: list[dict], budget: Budget, bots: set[str] | f
     ids = [i["node_id"] for i in items if i.get("node_id")]
     for k in range(0, len(ids), BULK):
         budget.spend()
-        data = gh.graphql(Q_LAST_SPEAKERS, {"ids": ids[k:k + BULK]}) or {}
+        try:
+            data = gh.graphql(Q_LAST_SPEAKERS, {"ids": ids[k:k + BULK]}) or {}
+        except DetailBudget:
+            raise
+        except Exception as err:  # noqa: BLE001  GraphQL errors, HTTP errors: keep what was read
+            if notes is not None:
+                notes.append(f"whose move for {len(ids[k:k + BULK])} threads was read one by one ({str(err)[:80]})")
+            continue
         for n in (data.get("nodes") or []):
             if not isinstance(n, dict) or not n.get("id"):
                 continue
