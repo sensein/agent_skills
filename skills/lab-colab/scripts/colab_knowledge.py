@@ -31,7 +31,7 @@ CONDITIONS = ("data", "method", "checked", "produced_by")
 FIELDS = ("@type", "id", "statement", "grounding", "space", "tier", "confidence", "conditions", "curator", "recommend",
           "blocks", "prov")
 NODE_MARK = re.compile(r"<!-- colab-knowledge id=(?P<id>[0-9a-f]{16}) author=(?P<author>[A-Za-z0-9-]+) dest=(?P<dest>lab|public) -->\s*\Z")
-REVIEW_MARK = re.compile(r"<!-- colab-knowledge-review verdict=(?P<verdict>accept|reject|admit-fast-path|accept-public) -->\s*\Z")
+REVIEW_MARK = re.compile(r"<!-- colab-knowledge-review verdict=(?P<verdict>accept|reject|admit-fast-path) -->\s*\Z")
 NODE_BLOCK = re.compile(r"```json\n(?P<json>\{[^\n]*\})\n```\n</details>\s*\n\s*<!-- colab-knowledge [^\n]*-->\s*\Z")
 GITHUB_URL = re.compile(r"^https?://github\.com/(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)(?:[/#?].*)?$")
 SHORT_REF = re.compile(r"^(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)#\d+$")
@@ -480,9 +480,6 @@ def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -
         if not who or who in (poster, finder) or (c.get("author") or {}).get("__typename") == "Bot" or is_bot({"login": who}):
             ignored += 1
             continue
-        if r["verdict"] == "accept-public" and (mark or {}).get("dest") != "public":
-            ignored += 1  # not a review of a lab node: it doesn't replace their earlier verdict
-            continue
         if members is not None and who not in members and (gh is None or (outside := _outside(config, gh)) is None or who in outside):
             ignored += 1
             continue
@@ -499,18 +496,16 @@ def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -
     accepts = sorted(w for w, v in latest.items() if v["verdict"] == "accept")
     rejects = sorted(w for w, v in latest.items() if v["verdict"] == "reject")
     leads = space_leads(config, node.get("space")) if node.get("space") in (config.get("spaces") or {}) else []
-    fast = sorted(w for w, v in latest.items() if v["verdict"] == "admit-fast-path" and w in leads and node.get("blocks"))
-    glead = set(_group_leads(config, gh)) if any(v["verdict"] == "accept-public" for v in latest.values()) else set()
-    public_ok = sorted(w for w, v in latest.items() if v["verdict"] == "accept-public" and w in glead)
     dest = mark["dest"] if mark else None
+    # The fast path is for unblocking lab work; a public promotion always takes two reviews.
+    fast = sorted(w for w, v in latest.items() if v["verdict"] == "admit-fast-path" and w in leads and node.get("blocks")
+                  and dest != "public")
     if d.get("closed"):
         outcome = "withdrawn"
     elif problems:
         outcome = "not admissible: " + "; ".join(problems)[:300]
-    elif dest == "public" and public_ok and not rejects:
-        outcome = "accepted for public (recorded by a group lead after the lab review; goes to BrainKB)"
-    elif dest == "public":
-        outcome = "lab review (public promotion)"
+    elif dest == "public" and len(accepts) >= 2 and not rejects:
+        outcome = "accepted for public (goes to BrainKB; lab knowledge meanwhile)"
     elif rejects and (accepts or fast):
         outcome = "lab review (reviewers disagree)"
     elif len(accepts) >= 2:
@@ -524,7 +519,7 @@ def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -
     if outsider and not outcome.startswith(("admitted", "accepted for public", "kept personal", "withdrawn")):
         outcome = "not admissible: the poster isn't a lab member"  # a node admitted while they were a member stays
     return {"number": d.get("number"), "url": d.get("url"), "id": (mark or {}).get("id"), "poster": poster, "finder": finder,
-            "dest": dest, "accept": accepts, "reject": rejects, "fast_path": fast, "public_ok": public_ok, "ignored_reviews": ignored,
+            "dest": dest, "accept": accepts, "reject": rejects, "fast_path": fast, "ignored_reviews": ignored,
             "voided": sorted(voided), "outcome": outcome,
             "decided_at": max([str(v["at"] or "") for v in latest.values()] or [""]), "node": node, "closed": bool(d.get("closed")),
             "problems": problems, "note": problems_note}
@@ -534,8 +529,8 @@ def review(gh, config: dict, login: str, number: int, verdict: str, reason: str,
     """Post one review reply. Neither the poster nor the finder can review; a fast-path admission needs a lead of the
     node's space and a node that names who it unblocks, and is listed at the next lab review."""
     from colab_policy import space_leads  # noqa: PLC0415
-    if verdict not in ("accept", "reject", "admit-fast-path", "accept-public"):
-        raise ValueError("verdict must be accept, reject, admit-fast-path or accept-public")
+    if verdict not in ("accept", "reject", "admit-fast-path"):
+        raise ValueError("verdict must be accept, reject or admit-fast-path")
     if not reason.strip():
         raise ValueError("give a reason")
     d = _find(gh, config, number)
@@ -545,20 +540,11 @@ def review(gh, config: dict, login: str, number: int, verdict: str, reason: str,
     if members is not None and login.lower() not in members:
         raise ValueError("only lab members' reviews count")
     space = st["node"].get("space")
-    if verdict == "accept-public":
-        if login.lower() not in _group_leads(config, gh):
-            raise ValueError("only a group lead records a public promotion, after the lab review")
-        if st["dest"] != "public":
-            raise ValueError("accept-public is for nodes suggested for public; use accept")
-        _, cat = category(gh, config)
-        held = [str(c.get("createdAt") or "") for ag in _agendas(discussions(gh, config, cat), members)
-                for c in ag.get("comments", {}).get("nodes", []) if CLOSE_MARK.search(str(c.get("body") or ""))
-                and not c.get("lastEditedAt") and str((c.get("author") or {}).get("login") or "").lower() in (members or set())]
-        if not any(h > str(d.get("createdAt") or "") for h in held):
-            raise ValueError("record a public promotion after the lab review that discussed it (`review-agenda close` marks one held)")
     if verdict == "admit-fast-path":
         if login.lower() not in (space_leads(config, space) if space in (config.get("spaces") or {}) else []):
             raise ValueError("only a lead of the node's space can admit on the fast path")
+        if st["dest"] == "public":
+            raise ValueError("a public promotion takes two reviews; the fast path is for unblocking lab work")
         if not st["node"].get("blocks"):
             raise ValueError("the fast path is for unblocking items: the node must name who it unblocks (\"blocks\")")
     body = f"**{verdict}**: {_clean(reason, 1500)}\n\n<!-- colab-knowledge-review verdict={verdict} -->"
@@ -586,8 +572,8 @@ def graph(gh, config: dict, members: set[str] | None = None) -> dict:
         except Exception:  # noqa: BLE001  one bad post is skipped, not the whole graph
             continue
         if st["outcome"].startswith(("admitted", "accepted for public")) and st["node"]:
-            nodes.append({**st["node"], "admittedBy": st["accept"] or st["fast_path"] or st["public_ok"], "discussion": st["url"],
-                          **({"publicAcceptedBy": st["public_ok"]} if st["public_ok"] else {})})
+            nodes.append({**st["node"], "admittedBy": st["accept"] or st["fast_path"], "discussion": st["url"],
+                          **({"acceptedForPublic": True} if st["outcome"].startswith("accepted for public") else {})})
     return {"@context": {"kg": "https://github.com/sensein/lab-colab/knowledge#"}, "@graph": nodes}
 
 
@@ -696,7 +682,7 @@ def agenda_close(gh, config: dict, login: str, note: str = "", members: set[str]
 
 
 def agenda(gh, config: dict, members: set[str] | None, now_t: datetime | None = None) -> dict:
-    """The next lab review's agenda: knowledge that needs the group (disagreement, public promotion, not admissible,
+    """The next lab review's agenda: knowledge that needs the group (disagreement, not admissible,
     short of two reviews after STALE_DAYS) and items pulled in since the last meeting; plus, for the record, what was
     admitted or kept personal without a meeting since then."""
     now_t = now_t or datetime.now(timezone.utc)
@@ -740,7 +726,7 @@ def agenda(gh, config: dict, members: set[str] | None, now_t: datetime | None = 
             continue
         if st["outcome"].startswith(("lab review", "not admissible")) or (st["outcome"].startswith("waiting") and age >= STALE_DAYS):
             discuss.append(line)
-        elif st["outcome"].startswith(("admitted", "kept personal")):
+        elif st["outcome"].startswith(("admitted", "accepted for public", "kept personal")):
             if st["decided_at"] >= since:  # the latest counted review, not any reply
                 record.append(line)
     return {"since_last_meeting": since or None, "discuss": discuss, "added": added, "record": record,

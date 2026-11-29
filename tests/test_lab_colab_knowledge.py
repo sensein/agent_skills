@@ -178,7 +178,7 @@ class KnowledgeTests(unittest.TestCase):
         d = gh.discussions[0]
         mark, parsed, problems = kn.parse(d)
         self.assertEqual((mark["dest"], parsed["space"], problems), ("public", "proj", []))
-        self.assertEqual(st(d)["outcome"], "lab review (public promotion)")
+        self.assertEqual(st(d)["outcome"], "waiting for reviews (0 accept, 0 reject)")
 
     def test_a_hand_made_or_altered_discussion_is_not_admissible(self) -> None:
         gh = self.surfaced()
@@ -214,21 +214,22 @@ class KnowledgeTests(unittest.TestCase):
         self.reply(d, "a", "accept"); self.reply(d, "departed", "accept")
         self.assertEqual(st(d)["outcome"], "admitted")
 
-    def test_public_promotion_accepted_by_group_lead_only(self) -> None:
+    def test_public_promotion_takes_two_reviews_not_the_fast_path(self) -> None:
         gh = FakeGH(vis={"proj": "public"})
-        kn.capture(node(recommend="public", tier="public"), cfg(), "me", gh)
+        kn.capture(node(recommend="public", tier="public", blocks=["kab"]), cfg(), "me", gh)
         kn.surface(gh, cfg(), "me", members=MEMBERS)
         d = gh.discussions[0]
-        c = cfg(); c["org"]["leads"] = ["kab"]
-        s = lambda: kn.status_of(d, c, MEMBERS, gh)["outcome"]
-        self.reply(d, "a", "accept-public")
-        self.assertEqual(s(), "lab review (public promotion)")   # a is not a group lead
-        self.reply(d, "kab", "accept-public")
-        self.assertTrue(s().startswith("accepted for public"))
+        sp = lambda d: kn.status_of(d, cfg(), MEMBERS, gh)
+        self.reply(d, "a", "admit-fast-path")
+        self.assertTrue(sp(d)["outcome"].startswith("waiting"), sp(d)["outcome"])
         gh.commenter = "a"
         with self.assertRaises(ValueError):
-            kn.review(gh, c, "a", 1, "accept-public", "ok", MEMBERS)
-        self.assertEqual(kn.graph(gh, c, MEMBERS)["@graph"][0]["publicAcceptedBy"], ["kab"])
+            kn.review(gh, cfg(), "a", 1, "admit-fast-path", "ok", MEMBERS)
+        self.reply(d, "a", "accept", at="2026-11-29T02:00:00Z"); self.reply(d, "kab", "accept", at="2026-11-29T03:00:00Z")
+        self.assertTrue(sp(d)["outcome"].startswith("accepted for public"))
+        self.assertTrue(kn.graph(gh, cfg(), MEMBERS)["@graph"][0]["acceptedForPublic"])
+        self.reply(d, "b", "reject", at="2026-11-29T04:00:00Z")
+        self.assertEqual(sp(d)["outcome"], "lab review (reviewers disagree)")
 
     def test_public_knowledge_repo_is_refused(self) -> None:
         class Public(FakeGH):
@@ -281,23 +282,6 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(len(kn.waiting_knowledge(gh, cfg(), MEMBERS)), 1)
         kn.graph(gh, cfg(), MEMBERS)
 
-    def test_accept_public_needs_a_held_lab_review_and_lab_nodes_ignore_it(self) -> None:
-        gh = FakeGH(vis={"proj": "public"})
-        kn.capture(node(recommend="public", tier="public"), cfg(), "me", gh)
-        kn.surface(gh, cfg(), "me", members=MEMBERS)
-        c = cfg(); c["org"]["leads"] = ["kab"]
-        gh.commenter = "kab"
-        with self.assertRaises(ValueError) as e:
-            kn.review(gh, c, "kab", 1, "accept-public", "ok", MEMBERS)
-        self.assertIn("after the lab review", str(e.exception))
-        kn.agenda_add(gh, c, "kab", "promote #1", "public", MEMBERS)
-        kn.agenda_close(gh, c, "kab", "held", MEMBERS)
-        kn.review(gh, c, "kab", 1, "accept-public", "agreed at the review", MEMBERS)
-        self.assertTrue(kn.status_of(gh.discussions[0], c, MEMBERS, gh)["outcome"].startswith("accepted for public"))
-        lab = self.surfaced(statement="a lab node")
-        d = lab.discussions[0]
-        self.reply(d, "kab", "accept"); self.reply(d, "kab", "accept-public", at="2026-11-29T02:00:00Z")
-        self.assertEqual(kn.status_of(d, c, MEMBERS, lab)["accept"], ["kab"])
 
     def test_a_reason_cannot_carry_a_verdict(self) -> None:
         gh = self.surfaced()

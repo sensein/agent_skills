@@ -408,8 +408,8 @@ Knowledge never goes through a PR. Lab knowledge lives only in a private repo: t
 4. `colab.py knowledge status [<n>]` gives each node's outcome, computed now:
    - **admitted:** two accepts and no rejects;
    - **kept personal:** two rejects;
-   - **lab review:** the reviewers disagree, or it's a public promotion, which always goes to the meeting;
-   - **accepted for public:** a group lead records it with `review <n> accept-public --reason ...` after a lab review held since the node surfaced (`review-agenda close`), with no rejects; it is then ready for BrainKB, and counts as lab knowledge meanwhile;
+   - **lab review:** the reviewers disagree;
+   - **accepted for public:** a node suggested for public with two accepts and no rejects (a public promotion never takes the fast path). It is then ready for BrainKB, and counts as lab knowledge meanwhile;
    - **waiting for reviews.**
 
    Before anything counts, a surfaced node is re-checked:
@@ -433,8 +433,8 @@ Statements are capped at 1,000 characters, each production condition at 600.
 The group decides when it meets; the skill sets no rhythm. Whenever it does, the agenda is built from the Knowledge category:
 
 1. `colab.py review-agenda [--text]` builds the next lab review's agenda.
-   - **For discussion:** knowledge where reviewers disagree, public promotions, nodes that fail the checks, nodes still short of two reviews after 7 days, and items members pulled in since the last meeting.
-   - **For the record:** knowledge admitted (including the fast path) or kept personal without the meeting since then.
+   - **For discussion:** knowledge where reviewers disagree, nodes that fail the checks, nodes still short of two reviews after 7 days, and items members pulled in since the last meeting.
+   - **For the record:** knowledge admitted (including the fast path), accepted for public, or kept personal without the meeting since then.
 2. `colab.py review-agenda add "<item>" --why "..."` pulls in anything that needs a joint decision. Items are replies in the "Lab review agenda" discussion, created on first use.
 3. `colab.py review-agenda close [--note ...]` marks a meeting as held; the next agenda starts after it.
 
