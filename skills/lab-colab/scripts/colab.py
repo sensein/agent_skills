@@ -4776,9 +4776,15 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
             return 0
         if action == "surface":
             batch = getattr(args, "announce_on", None)
+            if batch:
+                kn.announce_target(gh, config, batch)  # fail before posting anything if the target can't take it
             res = kn.surface(gh, config, login, getattr(args, "id", None), members, ping=not batch)
             if batch:
-                res = {"surfaced": res, "announcement": kn.announce(gh, config, login, res, members, batch)}
+                try:
+                    res = {"surfaced": res, "announcement": kn.announce(gh, config, login, res, members, batch)}
+                except (ValueError, OSError, RuntimeError) as e:
+                    print(json.dumps({"surfaced": res}, indent=2), file=out)
+                    raise ValueError(f"posted, but not announced ({str(e)[:200]}); run the same command again to announce") from None
         elif action == "review":
             res = kn.review(gh, config, login, args.number, args.verdict, args.reason or "", members, getattr(args, "space", None))
         elif action == "withdraw":

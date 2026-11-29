@@ -692,7 +692,8 @@ class ProjectKnowledgeTests(unittest.TestCase):
             kn.capture(node(statement=f"finding {i}", grounding=["sensein/proj#650"], recommend="project"), c, "me", gh)
         posted = []
         gh.get_orig = gh.get
-        gh.get = lambda path, cache=False, conditional=True: {"node_id": "I44"} if path.endswith("/issues/44") else gh.get_orig(path, cache, conditional)
+        gh.get = lambda path, cache=False, conditional=True: ({"node_id": "I44"} if path.endswith("/issues/44") else
+                                                             {"private": True} if path == "/repos/sensein/lab-colab" else gh.get_orig(path, cache, conditional))
         res = kn.surface(gh, c, "me", members=MEMBERS, ping=False)
         self.assertTrue(all("@a" not in d["body"] and "@b" not in d["body"] for d in gh.by_repo["proj"]))
         orig = gh.graphql
@@ -700,6 +701,11 @@ class ProjectKnowledgeTests(unittest.TestCase):
         a = kn.announce(gh, c, "me", res, MEMBERS, "sensein/lab-colab#44")
         self.assertEqual((a["announced"], a["pinged"]), (3, ["a", "b"]))
         self.assertIn("@a @b: 3 knowledge findings", posted[0]["body"])
+        again = kn.surface(gh, c, "me", members=MEMBERS, ping=False)               # a re-run still announces the batch
+        self.assertEqual(kn.announce(gh, c, "me", again, MEMBERS, "sensein/lab-colab#44")["announced"], 3)
+        gh.get = lambda path, cache=False, conditional=True: {"private": False} if path == "/repos/sensein/pub" else None
+        with self.assertRaises(ValueError):
+            kn.announce_target(gh, c, "sensein/pub#1")
 
     def test_a_lead_promotes_to_the_lab_as_k_project_and_the_original_closes(self) -> None:
         gh = TwoRepoGH(); gh.poster = "me"

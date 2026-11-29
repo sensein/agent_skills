@@ -447,11 +447,11 @@ def surface(gh, config: dict, login: str, nid: str | None = None, members: set[s
         if space_key not in repos:
             sp = space_key or None
             repo_id, cat, label_ids = category(gh, config, with_labels=True, space=sp)
-            mine = set()
+            mine: dict[str, str] = {}
             for d in discussions(gh, config, cat, space=sp):
                 m = NODE_MARK.search(str(d.get("body") or ""))
                 if m and str((d.get("author") or {}).get("login") or "").lower() == login.lower():
-                    mine.add(m["id"])
+                    mine[m["id"]] = str(d.get("url") or "")
             repos[space_key] = (repo_id, cat, label_ids, mine)
         return repos[space_key]
     out = []
@@ -479,7 +479,7 @@ def surface(gh, config: dict, login: str, nid: str | None = None, members: set[s
             continue
         repo_id, cat, label_ids, mine = repo_for(target)
         if node["id"] in mine:
-            out.append({"id": node["id"], "result": "already surfaced"})
+            out.append({"id": node["id"], "result": "already surfaced", "url": mine[node["id"]], "space": node.get("space")})
             continue
         node["curator"] = node.get("curator") or res["curator"]
         title = f"[knowledge] {quiet(_clean(node.get('statement'), 120))}"
@@ -492,7 +492,7 @@ def surface(gh, config: dict, login: str, nid: str | None = None, members: set[s
                 gh.graphql(M_LABEL, {"id": d["id"], "labels": [label]})
             except Exception:  # noqa: BLE001  a label is for browsing; the marker decides
                 pass
-        mine.add(node["id"])
+        mine[node["id"]] = str(d.get("url") or "")
         out.append({"id": node["id"], "result": "surfaced", "number": d.get("number"), "url": d.get("url"), "space": node.get("space"),
                     "label": names.get(dest) if label else None, "repo": "/".join(where(config, home))})
     return out
@@ -757,26 +757,42 @@ def waiting_knowledge(gh, config: dict, members: set[str] | None, now_t: datetim
     return out
 
 
-def announce(gh, config: dict, login: str, results: list[dict], members: set[str] | None, target_ref: str) -> dict:
-    """One comment for a batch of surfaced nodes, @mentioning each space's leads once (never the poster), on an
-    existing issue or PR the leads can read (`owner/repo#n`)."""
-    from colab_policy import parse_item, space_leads  # noqa: PLC0415
-    done = [r for r in results if r.get("result") == "surfaced"]
-    if not done:
-        raise ValueError("nothing was surfaced, so there is nothing to announce")
+def announce_target(gh, config: dict, target_ref: str) -> tuple[str, int, str]:
+    """(full name, number, node id) of the issue or PR an announcement goes on: it must be readable and in a private
+    repo (an announcement lists links into private repos). Checked before a batch is posted."""
+    from colab_policy import parse_item  # noqa: PLC0415
     full, number = parse_item(target_ref, config["org"]["name"])
-    spaces = sorted({r.get("space") for r in done if r.get("space")})
-    leads = sorted({x for s in spaces for x in space_leads(config, s)} - {login.lower()})
-    who = " ".join(mention(x, members) for x in leads) or "the leads"
-    lines = [f"{who}: {len(done)} knowledge findings are up for your votes. On each, react 👍 to accept, or 👎 plus a reply "
-             "saying why to reject; two agreeing votes decide. If you use the lab-colab skill, you can tell your assistant "
-             "instead.", ""] + [f"- {r['url']}" for r in done]
+    repo = gh.get(f"/repos/{full}", conditional=False) or {}
+    if repo.get("private") is not True and repo.get("visibility") not in ("private", "internal"):
+        raise ValueError(f"{full} is not private (or can't be read): announce knowledge only in a private repo")
     node_id = (gh.get(f"/repos/{full}/issues/{number}", conditional=False) or {}).get("node_id")
     if not node_id:
         raise ValueError(f"{full}#{number} was not found, or this login can't read it")
+    return full, number, node_id
+
+
+def announce(gh, config: dict, login: str, results: list[dict], members: set[str] | None, target_ref: str) -> dict:
+    """One comment for a batch of surfaced nodes (newly surfaced or already up, so a failed run can be repeated),
+    @mentioning each space's leads once (never the poster), on an issue or PR in a private repo (`owner/repo#n`)."""
+    from colab_policy import space_leads  # noqa: PLC0415
+    done = [r for r in results if r.get("result") in ("surfaced", "already surfaced") and r.get("url")]
+    if not done:
+        raise ValueError("nothing is up for votes, so there is nothing to announce")
+    full, number, node_id = announce_target(gh, config, target_ref)
+    spaces = sorted({r.get("space") for r in done if r.get("space")})
+    leads = sorted({x for s in spaces for x in space_leads(config, s)} - {login.lower()})
+    pinged = [x for x in leads if members is not None and x in members]
+    who = " ".join(mention(x, members) for x in leads) or "Leads"
+    n = len(done)
+    lines = [f"{who}: {n} knowledge finding{'s are' if n != 1 else ' is'} up for your votes. On each, react 👍 to accept, "
+             "or 👎 plus a reply saying why to reject; two agreeing votes decide. If you use the lab-colab skill, you can "
+             "tell your assistant instead.", ""] + [f"- {r['url']}" for r in done]
     gh.graphql("""mutation($id: ID!, $body: String!) { addComment(input: {subjectId: $id, body: $body}) { clientMutationId } }""",
                {"id": node_id, "body": "\n".join(lines)})
-    return {"announced": len(done), "on": f"{full}#{number}", "pinged": leads}
+    out = {"announced": n, "on": f"{full}#{number}", "pinged": pinged}
+    if not pinged:
+        out["warning"] = "nobody was notified: no lead other than you is an org member (or the member list couldn't be read)"
+    return out
 
 
 # --------------------------------------------------------------------------- project knowledge
