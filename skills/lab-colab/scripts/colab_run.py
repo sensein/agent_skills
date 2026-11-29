@@ -14,8 +14,10 @@ Actions
   loop     Repeat `step` until a stop condition (monitor break, iterations, compute, or --max-steps).
   check    Run the loop breaker (monitor_slice.py check) with the run's stored thresholds.
   finish   Close the slice and set the final status.
-  stage    Copy the run's Observations into <meta clone>/.colab/staging/observations/ (scanned with `colab.py scan`'s
-           logic); --open-pr makes the branch from origin/main, commit, push and PR in the meta repo. It never merges.
+  stage    Post the run's Observations where the task lives: one comment on the Experiment issue (a short table, the
+           records in a collapsed block, scanned with `colab.py scan`'s logic; posted once per set of records).
+           --meta also copies them into <meta clone>/.colab/staging/observations/ (and --open-pr opens a PR there)
+           for a group that wants a copy in the meta repo; it never merges.
   cleanup  Remove a run's workspace: `git worktree remove` and `prune`, delete the colab-run/<id> branch (--yes).
   status   Print the run spec, the confirmation state and the observation count.
 
@@ -1191,13 +1193,52 @@ def stage_projection(obs: dict, allow_aggregates: bool) -> dict:
     return out
 
 
+OBS_MARK = re.compile(r"<!-- colab-observations run=(?P<run>[A-Za-z0-9_.-]{1,80}) sha=(?P<sha>[0-9a-f]{64}) -->\s*\Z")
+COMMENT_LIMIT = 60000  # GitHub's comment limit is 65536 characters
+
+
+def observations_comment(spec: dict, records: list[dict]) -> str:
+    """The issue comment for a run's Observations: what a person reads first, then the records, then the marker."""
+    rows = [f"| {r.get('iteration', '')} | {(r.get('metric') or {}).get('value', '')} | {r.get('status', '')} |" for r in records]
+    blob = jdumps(records, indent=1, sort_keys=True)
+    sha = hashlib.sha256(blob.encode()).hexdigest()
+    m = (records[-1].get("metric") or {}) if records else {}
+    head = (f"**Observations from run `{spec['run_id']}`** ({len(records)} records; metric {m.get('name', '')}, "
+            f"{m.get('direction', '')}). Immutable: the full records stay in the run directory too.\n\n"
+            "| Iteration | Metric | Status |\n|---|---|---|\n" + "\n".join(rows) + "\n\n")
+    detail = f"<details><summary>Records</summary>\n\n```json\n{blob}\n```\n</details>\n\n"
+    if len(head) + len(detail) > COMMENT_LIMIT:  # too long for one comment: each record's content hash instead
+        detail = ("Records too long for a comment; their content hashes:\n\n"
+                  + "\n".join(f"- {r.get('iteration', '')}: `{r.get('content_sha256', '')}`" for r in records) + "\n\n")
+    if len(head) + len(detail) > COMMENT_LIMIT:  # still too long: the counts only, the run directory has the rest
+        head = (f"**Observations from run `{spec['run_id']}`** ({len(records)} records). Too many to list here; the full "
+                "records are in the run directory.\n\n")
+        detail = ""
+    return head + detail + f"<!-- colab-observations run={spec['run_id']} sha={sha} -->"
+
+
+def _posted_shas(ref: dict, run_id: str, runner, login: str) -> set[str] | None:
+    """The record-set hashes this login already posted for this run on the issue (someone else's comment never
+    suppresses a post). None when the comments can't be read."""
+    proc = runner(["gh", "api", "--paginate", f"repos/{ref['owner']}/{ref['repo']}/issues/{ref['n']}/comments",
+                   "--jq", ".[] | {u: .user.login, b: .body} | @json"], capture_output=True, text=True)
+    if proc.returncode != 0:
+        return None
+    out = set()
+    for line in (proc.stdout or "").splitlines():
+        try:
+            c = json.loads(line)
+        except ValueError:
+            continue
+        m = OBS_MARK.search(str(c.get("b") or ""))
+        if m and m["run"] == run_id and str(c.get("u") or "").lower() == login.lower():
+            out.add(m["sha"])
+    return out
+
+
 def cmd_stage(args, config: dict, colab_mod, runner=subprocess.run) -> int:
     run_dir = Path(args.run_dir).expanduser().resolve()
     spec = load_run(run_dir)
-    meta = Path(args.meta).expanduser().resolve()
-    if not (meta / ".colab").is_dir():
-        raise RunError(f"{meta} does not look like a clone of the meta repo (no .colab/)")
-    dest = meta / ".colab" / "staging" / "observations" / spec["run_id"]
     files = sorted((run_dir / "observations").glob("*.json"))
     if not files:
         raise RunError("no observations to stage")
@@ -1205,6 +1246,46 @@ def cmd_stage(args, config: dict, colab_mod, runner=subprocess.run) -> int:
         if not verify_observation(f):
             raise RunError(f"observation changed after it was written: {f.name}")
     allow = bool(getattr(args, "allow_restricted_aggregates", False))
+    if not getattr(args, "meta", None):  # where the task lives: the Experiment issue
+        ref = spec["issue_ref"]
+        if spec.get("restricted") or spec.get("tier") == "restricted":
+            raise RunError("a restricted run's Observations aren't posted on the issue; stage them with --meta <clone> "
+                           "(the private meta repo)")
+        vis = runner(["gh", "api", f"repos/{ref['owner']}/{ref['repo']}", "--jq", ".visibility"], capture_output=True, text=True)
+        visibility = (vis.stdout or "").strip() if vis.returncode == 0 else ""
+        if not visibility or (visibility == "public" and spec.get("tier") != "public"):
+            raise RunError(f"{spec['issue']} is in a {visibility or 'unreadable'} repo but the run is {spec.get('tier')} tier; "
+                           "stage with --meta <clone> instead")
+        records = [stage_projection(json.loads(f.read_text()), allow) for f in files]
+        body = observations_comment(spec, records)
+        sha = OBS_MARK.search(body)["sha"]
+        with tempfile.TemporaryDirectory() as tmp:
+            probe = Path(tmp) / "observations-comment.md"
+            probe.write_text(body)
+            if not scan_ok(colab_mod, config, [probe]):
+                print(jdumps({"scan": "finding"}))
+                print("scan findings: nothing was posted", file=sys.stderr)
+                return 1
+        login = gh_login()
+        if not login:
+            raise RunError("no GitHub login (gh auth status), so a repeat post can't be ruled out; nothing was posted")
+        posted = _posted_shas(ref, spec["run_id"], runner, login)
+        if posted is None:
+            raise RunError(f"couldn't read the comments on {spec['issue']}; nothing was posted")
+        if sha in posted:
+            print(jdumps({"scan": "clean", "posted": False, "already": spec["issue"]}))
+            return 0
+        proc = runner(["gh", "api", "-X", "POST", f"repos/{ref['owner']}/{ref['repo']}/issues/{ref['n']}/comments",
+                       "--input", "-"], input=jdumps({"body": body}), capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise RunError(f"posting to {spec['issue']} failed")
+        prov_log(run_dir, "stage", {"files": len(records), "issue": spec["issue"], "sha": sha})
+        print(jdumps({"scan": "clean", "posted": True, "issue": spec["issue"], "records": len(records)}))
+        return 0
+    meta = Path(args.meta).expanduser().resolve()
+    if not (meta / ".colab").is_dir():
+        raise RunError(f"{meta} does not look like a clone of the meta repo (no .colab/)")
+    dest = meta / ".colab" / "staging" / "observations" / spec["run_id"]
     with tempfile.TemporaryDirectory() as tmp:  # scan first, in a scratch dir: a finding touches nothing already staged
         pending: list[Path] = []
         for f in files:
@@ -1338,7 +1419,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--final-status", default="auto"); p.add_argument("--no-comment", action="store_true"); p.add_argument("--now")
     p = sub.add_parser("status"); p.add_argument("--run-dir", required=True); p.add_argument("--now")
     p = sub.add_parser("stage"); p.add_argument("--run-dir", required=True)
-    p.add_argument("--meta", required=True, help="clone of the meta repo"); p.add_argument("--open-pr", action="store_true")
+    p.add_argument("--meta", help="also copy them into this meta-repo clone (default: post them on the Experiment issue only)")
+    p.add_argument("--open-pr", action="store_true", help="with --meta: open a PR in the meta repo")
     p.add_argument("--allow-restricted-aggregates", action="store_true",
                    help="stage a restricted run's full record (notes, free-text parameters, log pointers); default stages numbers and ids only")
     p = sub.add_parser("cleanup", help="remove a run's workspace: git worktree remove and prune, delete the colab-run/<id> branch")
