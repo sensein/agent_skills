@@ -114,8 +114,8 @@ def suggest(ask: dict) -> str:
     if kind == "blocked":
         return "say what it waits on (a person, a decision, a link), or hand it off"
     if kind == "knowledge_review":
-        return ("review it: `colab.py knowledge review <n> accept|reject --reason ...` (two reviews from people other than "
-                f"the finder ({ask.get('finder') or 'unknown'}) and the poster admit it)")
+        return ("vote on it: 👍 or 👎 (with a reply saying why) on the post, or tell your assistant \"accept\" or \"reject\" "
+                "with your reason; two agreeing votes decide")
     if kind == "first_response":
         lead = "they made their first contribution here: welcome them, and " if ask.get("first") else ""
         return f"{lead}reply to say it's seen and what happens next, even if the full review comes later"

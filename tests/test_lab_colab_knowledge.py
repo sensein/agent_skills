@@ -330,6 +330,16 @@ class KnowledgeTests(unittest.TestCase):
         self.react(d2, "a", "THUMBS_UP", at="2026-11-29T00:40:00Z")
         self.assertEqual(st(d2)["lapsed"], ["a"])                  # voted before the edit: cast again
 
+    def test_people_facing_text_says_what_to_ask_not_a_command(self) -> None:
+        gh = self.surfaced()
+        self.assertNotIn("colab.py", gh.discussions[0]["body"].split("<details>")[0])
+        gh2 = FakeGH(); gh2.commenter = "me"
+        kn.agenda_add(gh2, cfg(), "me", "x", "y", MEMBERS)
+        self.assertNotIn("colab.py", gh2.discussions[0]["body"])
+        gh2.discussions[0]["comments"]["nodes"].append({"body": "Y, because Z <!-- colab-agenda-add -->", "author": {"login": "a"},
+                                                        "createdAt": "2026-11-29T02:00:00Z", "lastEditedAt": None, "url": "h"})
+        self.assertEqual(kn.agenda(gh2, cfg(), MEMBERS)["added"][-1]["text"], "Y, because Z")
+
     def test_a_reason_cannot_carry_a_verdict(self) -> None:
         gh = self.surfaced()
         gh.commenter = "a"
@@ -487,7 +497,8 @@ class AgendaTests(unittest.TestCase):
         asks, notes = {}, []
         unblock._knowledge_asks(gh, cfg(), "a", MEMBERS, now, asks, notes)
         self.assertEqual([x["kind"] for x in asks.values()], ["knowledge_review"])
-        self.assertIn("knowledge review", unblock.suggest(next(iter(asks.values()))))
+        self.assertIn("vote on it", unblock.suggest(next(iter(asks.values()))))
+        self.assertNotIn("colab.py", unblock.suggest(next(iter(asks.values()))))
         for who in ("me", "kab"):                    # the poster; not a lead of proj
             asks = {}
             unblock._knowledge_asks(gh, cfg(), who, MEMBERS, now, asks, notes)
