@@ -195,7 +195,9 @@ class StackTests(unittest.TestCase):
             st.open_release(gh, cfg(), goal(gh), MEMBERS)
         gh.prs = [pr(3, merged=True, state="closed", author="b")]
         gh.comments[3] = []
-        self.assertTrue(any("without a counted piece review" in b for b in st.release_summary(gh, cfg(), goal(gh), MEMBERS)["blockers"]))
+        self.assertTrue(any("without a passing piece review" in b for b in st.release_summary(gh, cfg(), goal(gh), MEMBERS)["blockers"]))
+        gh.comments[3] = [comment("a", verdict="changes")]
+        self.assertTrue(any("without a passing piece review" in b for b in st.release_summary(gh, cfg(), goal(gh), MEMBERS)["blockers"]))
         gh.comments[3] = [comment("a")]
         res = st.open_release(gh, cfg(), goal(gh), MEMBERS)
         self.assertEqual((res["release_pr"], res["requested"]), ("r9", ["a"]))

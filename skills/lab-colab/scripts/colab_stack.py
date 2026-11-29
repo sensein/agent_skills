@@ -378,9 +378,11 @@ def release_summary(gh, config: dict, goal: dict, members: set[str] | None) -> d
         except (ValueError, RuntimeError, OSError, urllib.error.URLError):
             rv = None
         r["piece_review"] = "none found" if not rv else (f"{rv['by']} (self-attested session)" if rv["self_attested"] else rv["by"])
+        if rv and rv["verdict"] != "pass":
+            r["piece_review"] = "none found"  # its latest counted review asks for changes
     unreviewed = [f"#{r['number']}" for r in merged if r["piece_review"] == "none found"]
     if unreviewed:
-        blockers.append(f"merged without a counted piece review: {', '.join(unreviewed)} (review them now with `stack review`)")
+        blockers.append(f"merged without a passing piece review: {', '.join(unreviewed)} (review them now with `stack review`)")
     from colab_knowledge import quiet  # noqa: PLC0415
     lines = [f"Goal: {goal['ref']} ({quiet(goal['title'])}), lead {goal['lead'] or 'none'}.", "",
              f"Human pass: one look at the stack as a whole, in merge order, against the plan; one summary comment. "
