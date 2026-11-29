@@ -399,7 +399,7 @@ Knowledge never goes through a PR. Lab knowledge lives only in a private repo: t
    - Node text is cleaned before posting, so text inside a node can't forge a marker.
 2. `colab.py knowledge list` shows your personal nodes; `colab.py knowledge surface [--id]` surfaces recommended ones later.
 3. `colab.py knowledge review <n> accept|reject --reason "..."` posts a review reply. The rules:
-   - the reviewer is GitHub's author of the reply, never a name in its text, and not a bot; a new review must come from a current member, and a review by someone who has since left still counts (the repo is private, so they had access when they wrote it), but an outside collaborator's never does, and when the outside collaborators can't be listed only members' reviews count;
+   - the reviewer is GitHub's author of the reply, never a name in its text, and not a bot; a new review must come from a current member, and a review by someone who has since left still counts (the repo is private, so they had access when they wrote it), but an outside collaborator's never does, and when the outside collaborators can't be listed (that needs an org owner's token) only members' reviews count, so a former member's review may show only when an owner runs it;
    - a person and their agents count as one reviewer;
    - neither the poster nor the person the node is credited to can review it;
    - one review per person counts, their latest;

@@ -272,6 +272,14 @@ class KnowledgeTests(unittest.TestCase):
 
     def test_wrong_types_are_not_admissible_not_a_crash(self) -> None:
         self.assertIn("wrong type for space", kn.check(node(space=["x"]), cfg(), FakeGH())["problems"][0])
+        gh = self.surfaced()
+        n = {**json.loads(gh.discussions[0]["body"].split("```json\n")[1].split("\n```")[0]), "space": ["x"]}
+        n["id"] = kn.node_id(n)
+        gh.discussions.append({**gh.discussions[0], "id": "B", "number": 2, "comments": {"nodes": []},
+                               "body": kn.body_for(kn.sanitise({**n, "space": "proj"}), "me", "lab").replace('"space": "proj"', '"space": ["x"]')})
+        self.assertIn("wrong type", st(gh.discussions[1])["outcome"])
+        self.assertEqual(len(kn.waiting_knowledge(gh, cfg(), MEMBERS)), 1)
+        kn.graph(gh, cfg(), MEMBERS)
 
     def test_accept_public_needs_a_held_lab_review_and_lab_nodes_ignore_it(self) -> None:
         gh = FakeGH(vis={"proj": "public"})

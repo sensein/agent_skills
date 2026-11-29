@@ -115,6 +115,8 @@ def _outside(config: dict, gh) -> set[str] | None:
             out |= {str(x.get("login") or "").lower() for x in batch if isinstance(x, dict)}
             if len(batch) < 100:
                 break
+        else:
+            out = None  # more than we read: don't treat a partial list as complete
     except (urllib.error.URLError, OSError, ValueError, AttributeError):
         out = None
     if m is not None:
@@ -443,6 +445,10 @@ def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -
     from colab_policy import space_leads  # noqa: PLC0415
     from colab_threads import is_bot  # noqa: PLC0415
     mark, node, problems = parse(d)
+    typed = check(node, config, None)["problems"] if node else []
+    if typed and typed[0].startswith("wrong type"):
+        problems.append(typed[0])
+        node = {}  # unusable: never read its fields
     poster = str((d.get("author") or {}).get("login") or "").lower()
     finder = attributed_to(node)
     if mark and node:
@@ -575,7 +581,10 @@ def graph(gh, config: dict, members: set[str] | None = None) -> dict:
     _, cat = category(gh, config)
     nodes = []
     for d in discussions(gh, config, cat):
-        st = status_of(d, config, members, gh)
+        try:
+            st = status_of(d, config, members, gh)
+        except Exception:  # noqa: BLE001  one bad post is skipped, not the whole graph
+            continue
         if st["outcome"].startswith(("admitted", "accepted for public")) and st["node"]:
             nodes.append({**st["node"], "admittedBy": st["accept"] or st["fast_path"] or st["public_ok"], "discussion": st["url"],
                           **({"publicAcceptedBy": st["public_ok"]} if st["public_ok"] else {})})
@@ -607,7 +616,10 @@ def waiting_knowledge(gh, config: dict, members: set[str] | None, now_t: datetim
     for d in discussions(gh, config, cat):
         if is_agenda(d) or d.get("closed") or members is None or str((d.get("author") or {}).get("login") or "").lower() not in members:
             continue
-        st = status_of(d, config, members, gh)
+        try:
+            st = status_of(d, config, members, gh)
+        except Exception:  # noqa: BLE001  one bad post is skipped, not the whole list
+            continue
         if not st["outcome"].startswith("waiting"):
             continue
         ask, why = reviewers_for(st, config, gh)
