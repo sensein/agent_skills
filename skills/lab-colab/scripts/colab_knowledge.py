@@ -36,7 +36,7 @@ NODE_BLOCK = re.compile(r"```json\n(?P<json>\{[^\n]*\})\n```\n</details>\s*\n\s*
 GITHUB_URL = re.compile(r"^https?://github\.com/(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)(?:[/#?].*)?$")
 SHORT_REF = re.compile(r"^(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)#\d+$")
 WEB_URL = re.compile(r"^https?://[^\s/]+\.[^\s/]+(?:/\S*)?$")
-MAX_GROUNDING, MAX_LEN = 20, 300
+MAX_GROUNDING, MAX_LEN, STATEMENT_MAX = 20, 300, 1000
 DEFAULT_LABELS = {"lab": "k-group", "public": "k-public", "personal": "k-personal"}
 
 
@@ -59,7 +59,7 @@ def sanitise(node: dict) -> dict:
     out = {k: node[k] for k in FIELDS if k in node}
     for k in ("statement", "space", "tier", "curator", "recommend", "@type"):
         if k in out:
-            out[k] = _clean(out[k], 400 if k == "statement" else 80)
+            out[k] = _clean(out[k], STATEMENT_MAX if k == "statement" else 80)
     out["grounding"] = [_clean(g) for g in (node.get("grounding") or [])][:MAX_GROUNDING]
     out["conditions"] = {c: _clean((node.get("conditions") or {}).get(c), 200) for c in CONDITIONS} \
         if isinstance(node.get("conditions"), dict) else {}
@@ -276,26 +276,43 @@ def discussions(gh, config: dict, cat: str) -> list[dict]:
     raise ValueError("too many knowledge discussions to read in full; nothing was decided")
 
 
-def body_for(n: dict, poster: str, dest: str) -> str:
+GH_LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}")
+
+
+def quiet(text) -> str:
+    """Free text shown in a post: any @ is neutralised so it pings no one (the node JSON keeps the original)."""
+    return str(text or "").replace("@", "@\u200b")
+
+
+def mention(login, members: set[str] | None = None) -> str:
+    """A GitHub @mention for an org member, so the curator, finder and poster are notified; anyone else (and any
+    name when the member list is unknown) is shown as plain text that pings no one."""
+    login = str(login or "").strip().lstrip("@")
+    if members is not None and GH_LOGIN.fullmatch(login) and login.lower() in members:
+        return f"@{login}"
+    return _clean(login, 80).replace("@", "@\u200b")
+
+
+def body_for(n: dict, poster: str, dest: str, members: set[str] | None = None) -> str:
     """The discussion body for a sanitised node `n`: readable summary first, the node and marker last."""
     cond = n.get("conditions") or {}
-    rows = "\n".join(f"| {k} | {cond.get(k, '')} |" for k in CONDITIONS)
-    links = "\n".join(f"- {g}" for g in n.get("grounding") or [])
+    rows = "\n".join(f"| {k} | {quiet(cond.get(k, ''))} |" for k in CONDITIONS)
+    links = "\n".join(f"- {quiet(g)}" for g in n.get("grounding") or [])
     blocks = ", ".join("@​" + b for b in n.get("blocks") or []) or "none named"
     who = attributed_to(n)
-    credit = f" · found by {who}" + (f", posted by {poster}" if who and who != poster else "") if who else ""
-    return (f"**{n.get('statement', '')}**\n\n"
+    credit = (f" · found by {mention(who, members)}" + (f", posted by {mention(poster, members)}" if who != poster else "")) if who else ""
+    return (f"**{quiet(n.get('statement', ''))}**\n\n"
             f"`Affects: {n.get('space')} · Risk: knowledge others may rely on · Blocks or unblocks: {blocks} · "
             f"Review: two lab members other than the finder and poster, or the lab review`\n\n"
             f"Suggested destination: **{dest}** · tier {n.get('tier')} · confidence {n.get('confidence')} · "
-            f"curator {n.get('curator', '')}{credit}\n\n"
+            f"curator {mention(n.get('curator', ''), members)}{credit}\n\n"
             f"| Production condition | |\n|---|---|\n{rows}\n\nEvidence:\n{links}\n\n"
             "To review: `colab.py knowledge review <number> accept|reject --reason \"...\"`.\n\n"
             f"<details><summary>Node</summary>\n\n```json\n{json.dumps(n, sort_keys=True)}\n```\n</details>\n\n"
             f"<!-- colab-knowledge id={n['id']} author={poster} dest={dest} -->")
 
 
-def surface(gh, config: dict, login: str, nid: str | None = None) -> list[dict]:
+def surface(gh, config: dict, login: str, nid: str | None = None, members: set[str] | None = None) -> list[dict]:
     """Surface the member's recommended nodes that pass the checks (re-run now), each as one discussion of theirs
     (never twice), labelled by destination. Restricted nodes stay personal."""
     repo_id, cat, label_ids = category(gh, config, with_labels=True)
@@ -322,8 +339,8 @@ def surface(gh, config: dict, login: str, nid: str | None = None) -> list[dict]:
             out.append({"id": node["id"], "result": "not surfaced: " + "; ".join(res["problems"])[:300]})
         else:
             node["curator"] = node.get("curator") or res["curator"]
-            title = f"[knowledge] {_clean(node.get('statement'), 120)}"
-            data = gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": title, "body": body_for(node, login.lower(), dest)}) or {}
+            title = f"[knowledge] {quiet(_clean(node.get('statement'), 120))}"
+            data = gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": title, "body": body_for(node, login.lower(), dest, members)}) or {}
             d = ((data.get("createDiscussion") or {}).get("discussion") or {})
             label = label_ids.get(names.get(dest, ""))
             if label and d.get("id"):
@@ -386,6 +403,7 @@ def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -
             problems.append("a public promotion must be public tier")
     if members is None:
         problems.append("the org's member list could not be read, so reviews can't be counted")
+    outsider = members is not None and bool(mark) and poster not in members  # decided below, after the reviews
     names = labels_cfg(config)
     labels = {str(x.get("name")) for x in ((d.get("labels") or {}).get("nodes") or [])}
     if mark and names.get(mark["dest"]) and labels and names[mark["dest"]] not in labels:
@@ -435,9 +453,12 @@ def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -
         outcome = "kept personal"
     else:
         outcome = f"waiting for reviews ({len(accepts)} accept, {len(rejects)} reject)"
+    if outsider and not outcome.startswith(("admitted", "kept personal", "withdrawn")):
+        outcome = "not admissible: the poster isn't a lab member"  # a node admitted while they were a member stays
     return {"number": d.get("number"), "url": d.get("url"), "id": (mark or {}).get("id"), "poster": poster, "finder": finder,
             "dest": dest, "accept": accepts, "reject": rejects, "fast_path": fast, "ignored_reviews": ignored,
-            "voided": sorted(voided), "outcome": outcome, "node": node, "closed": bool(d.get("closed")),
+            "voided": sorted(voided), "outcome": outcome,
+            "decided_at": max([str(v["at"] or "") for v in latest.values()] or [""]), "node": node, "closed": bool(d.get("closed")),
             "problems": problems, "note": problems_note}
 
 
@@ -470,6 +491,8 @@ def withdraw(gh, config: dict, login: str, number: int) -> dict:
     d = _find(gh, config, number)
     if str((d.get("author") or {}).get("login") or "").lower() != login.lower():
         raise ValueError("only the poster can withdraw a node")
+    if is_agenda(d):
+        raise ValueError("that is the lab review agenda, not a node; `review-agenda close` marks a meeting held")
     gh.graphql(M_CLOSE, {"id": d["id"]})
     return {"number": number, "withdrawn": True}
 
@@ -483,3 +506,136 @@ def graph(gh, config: dict, members: set[str] | None = None) -> dict:
         if st["outcome"].startswith("admitted") and st["node"]:
             nodes.append({**st["node"], "admittedBy": st["accept"] or st["fast_path"], "discussion": st["url"]})
     return {"@context": {"kg": "https://github.com/sensein/lab-colab/knowledge#"}, "@graph": nodes}
+
+
+# --------------------------------------------------------------------------- the lab review agenda
+
+AGENDA_TITLE = "Lab review agenda"
+ADD_MARK = re.compile(r"<!-- colab-agenda-add -->\s*\Z")
+CLOSE_MARK = re.compile(r"<!-- colab-agenda-closed -->\s*\Z")
+AGENDA_MARK = re.compile(r"<!-- colab-agenda -->\s*\Z")
+STALE_DAYS = 7
+
+
+def is_agenda(d: dict) -> bool:
+    """An agenda discussion by its title and body marker (who started it is checked by `_agendas`)."""
+    return d.get("title") == AGENDA_TITLE and bool(AGENDA_MARK.search(str(d.get("body") or "")))
+
+
+def _agendas(ds: list[dict], members: set[str] | None) -> list[dict]:
+    """Open agenda discussions started by members, oldest first (a look-alike from anyone else is ignored). Normally
+    one; two members adding at once may make two, and their replies are read together."""
+    return sorted((d for d in ds if is_agenda(d) and not d.get("closed") and members is not None
+                   and str((d.get("author") or {}).get("login") or "").lower() in members),
+                  key=lambda d: str(d.get("createdAt") or ""))
+
+
+def _agenda_of(ds: list[dict], members: set[str] | None) -> dict | None:
+    found = _agendas(ds, members)
+    return found[0] if found else None
+
+
+def agenda_add(gh, config: dict, login: str, item: str, why: str, members: set[str] | None = None) -> dict:
+    """Pull anything that needs a joint decision onto the next lab review: a reply in the agenda discussion (created in
+    the knowledge category on first use)."""
+    if not item.strip() or not why.strip():
+        raise ValueError("give the item and why it needs a joint decision")
+    if members is None or login not in members:
+        raise ValueError("only a lab member can add to the lab review agenda")
+    repo_id, cat = category(gh, config)
+    d = _agenda_of(discussions(gh, config, cat), members)
+    if d is None:
+        made = gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": AGENDA_TITLE,
+                                     "body": "Items pulled in for the next lab review, added with `colab.py review-agenda add`. "
+                                             "`colab.py review-agenda` builds the agenda; `review-agenda close` marks a meeting as held.\n\n"
+                                             "<!-- colab-agenda -->"}) or {}
+        d = {"id": ((made.get("createDiscussion") or {}).get("discussion") or {}).get("id")}
+        if not d["id"]:
+            raise ValueError("the agenda discussion could not be created")
+    body = f"**{_clean(item, 200)}**: {_clean(why, 800)} (added by {login})\n\n<!-- colab-agenda-add -->"
+    gh.graphql(M_COMMENT, {"id": d["id"], "body": body})
+    return {"added": _clean(item, 200)}
+
+
+def agenda_close(gh, config: dict, login: str, note: str = "", members: set[str] | None = None) -> dict:
+    """Mark a lab review as held: the next agenda starts after it."""
+    if members is None or login not in members:
+        raise ValueError("only a lab member can mark a lab review as held")
+    _, cat = category(gh, config)
+    d = _agenda_of(discussions(gh, config, cat), members)
+    if d is None:
+        raise ValueError("there is no agenda yet")
+    gh.graphql(M_COMMENT, {"id": d["id"], "body": f"Lab review held. {_clean(note, 800)} (closed by {login})\n\n<!-- colab-agenda-closed -->"})
+    return {"closed": True}
+
+
+def agenda(gh, config: dict, members: set[str] | None, now_t: datetime | None = None) -> dict:
+    """The next lab review's agenda: knowledge that needs the group (disagreement, public promotion, not admissible,
+    short of two reviews after STALE_DAYS) and items pulled in since the last meeting; plus, for the record, what was
+    admitted or kept personal without a meeting since then."""
+    now_t = now_t or datetime.now(timezone.utc)
+    _, cat = category(gh, config)
+    ds = discussions(gh, config, cat)
+    if members is None:
+        raise ValueError("the org's member list could not be read, so the agenda can't be built")
+    since = ""
+    added = []
+    replies = [c for ag in _agendas(ds, members) for c in ag.get("comments", {}).get("nodes", [])]
+    edited = 0
+    for c in sorted(replies, key=lambda c: str(c.get("createdAt") or "")):
+        body = str(c.get("body") or "")
+        who = str((c.get("author") or {}).get("login") or "").lower()
+        if who not in members:
+            continue  # only unedited replies by members count
+        if c.get("lastEditedAt"):
+            edited += bool(ADD_MARK.search(body) or CLOSE_MARK.search(body))
+            continue
+        if CLOSE_MARK.search(body):
+            since, added = str(c.get("createdAt") or ""), []
+        elif ADD_MARK.search(body):
+            added.append({"text": _clean(body.split("\n\n<!--")[0], 1100), "by": who, "url": c.get("url")})
+    discuss, record, ignored = [], [], 0
+    for d in ds:
+        if is_agenda(d):
+            continue
+        if not NODE_MARK.search(str(d.get("body") or "")) or str((d.get("author") or {}).get("login") or "").lower() not in members:
+            ignored += not d.get("closed")  # not a node, or not posted by a member: never on the agenda
+            continue
+        st = status_of(d, config, members, gh)
+        line = {"number": st["number"], "url": st["url"], "statement": _clean(st["node"].get("statement"), 160),
+                "space": st["node"].get("space"), "dest": st["dest"], "outcome": st["outcome"],
+                "accept": st["accept"], "reject": st["reject"], "fast_path": st["fast_path"]}
+        age = 0
+        try:
+            age = (now_t - datetime.fromisoformat(str(d.get("createdAt")).replace("Z", "+00:00"))).days
+        except (ValueError, TypeError):
+            pass
+        if st["outcome"] == "withdrawn":
+            continue
+        if st["outcome"].startswith(("lab review", "not admissible")) or (st["outcome"].startswith("waiting") and age >= STALE_DAYS):
+            discuss.append(line)
+        elif st["outcome"].startswith(("admitted", "kept personal")):
+            if st["decided_at"] >= since:  # the latest counted review, not any reply
+                record.append(line)
+    return {"since_last_meeting": since or None, "discuss": discuss, "added": added, "record": record,
+            "ignored_discussions": ignored, "edited_replies_ignored": edited}
+
+
+def agenda_lines(a: dict) -> list[str]:
+    lines = ["# Lab review agenda" + (f" (since {a['since_last_meeting'][:10]})" if a["since_last_meeting"] else "")]
+    lines += ["", "## For discussion", ""]
+    for x in a["discuss"]:
+        lines.append(f"- #{x['number']} ({x['space']}, {x['dest']}): {x['statement']}: {x['outcome']} {x['url']}")
+    for x in a["added"]:
+        lines.append(f"- {x['text']} {x['url']}")
+    if not a["discuss"] and not a["added"]:
+        lines.append("- nothing")
+    lines += ["", "## For the record (decided without the meeting)", ""]
+    lines += [f"- #{x['number']} ({x['space']}): {x['statement']}: {x['outcome']} by {', '.join(x['accept'] or x['fast_path'] or x['reject'])}"
+              for x in a["record"]] or ["- nothing"]
+    notes = []
+    if a.get("ignored_discussions"):
+        notes.append(f"{a['ignored_discussions']} open discussions in the category are not nodes posted by members; not listed")
+    if a.get("edited_replies_ignored"):
+        notes.append(f"{a['edited_replies_ignored']} edited agenda replies were ignored (add the item again instead of editing)")
+    return lines + (["", *[f"Note: {n}" for n in notes]] if notes else [])
