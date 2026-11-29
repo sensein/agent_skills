@@ -4672,6 +4672,73 @@ def cmd_digest(config: dict, do_post: bool = False, since: str | None = None, bo
     return 0
 
 
+def cmd_who_can(config: dict, permission: str, item: str, at: str | None = None, config_path: Path | None = None,
+                client=None, out=None, err=None) -> int:
+    """`colab.py who-can <permission> <item> [--at <date>]`: who may act on an item, by the relationship rules, read now
+    (or against the config as it stood at --at). Writes nothing."""
+    import colab_policy  # noqa: PLC0415
+    out, err = out or sys.stdout, err or sys.stderr
+    _, gh = client or _sync_client()
+    at_cfg = None
+    if at:
+        try:
+            at_cfg = colab_policy.config_at(config_path, at)
+        except ValueError:
+            print(f"who-can: --at needs an ISO date or time, got {at!r}", file=err)
+            return 2
+        if at_cfg is None:
+            print(f"who-can: no config history at {at} (needs --config in a git clone of the meta repo)", file=err)
+            return 2
+    try:
+        res = colab_policy.who_can(permission, item, config, gh, at_cfg)
+    except (ValueError, KeyError) as e:
+        print(f"who-can: {e}", file=err)
+        return 2
+    except OSError as e:  # urllib errors included: a GitHub read failed
+        print(f"who-can: a GitHub read failed ({str(e)[:160]}); nothing decided", file=err)
+        return 1
+    print(json.dumps(res, indent=2), file=out)
+    print(f"who-can {permission} {res['item']}: {', '.join(res['eligible']) or 'nobody listed'} ({res['rule']})"
+          + (f"; {res['needs']}" if res.get("needs") else ""), file=err)
+    return 0
+
+
+def cmd_release_paths(config: dict, repo: str, client=None, out=None, err=None) -> int:
+    """`colab.py release-paths <repo>`: the repo's release branches, detected from workflows (or the fallback)."""
+    import colab_policy  # noqa: PLC0415
+    out, err = out or sys.stdout, err or sys.stderr
+    _, gh = client or _sync_client()
+    try:
+        res = colab_policy.release_paths(gh, config, repo)
+    except ValueError as e:
+        print(f"release-paths: {e}", file=err)
+        return 2
+    print(json.dumps(res, indent=2), file=out)
+    print(f"release-paths {res['repo']}: " + (", ".join(b["name"] for b in res["branches"]) or "none")
+          + ("; tagged releases publish" if res["tags"] else "") + f" ({res['source']})", file=err)
+    return 0
+
+
+def cmd_decisions(config: dict, login: str, since: str | None = None, client=None, out=None, err=None,
+                  now_t: datetime | None = None) -> int:
+    """`colab.py decisions --by <login> [--since 90d]`: a person's approvals, security clears and config changes, so
+    anyone can pull them up and open a review of one. Writes nothing."""
+    import colab_policy  # noqa: PLC0415
+    out, err = out or sys.stdout, err or sys.stderr
+    sync, gh = client or _sync_client()
+    now_t = now_t or datetime.now(timezone.utc)
+    try:
+        start = sync.parse_since(since or "90d", now_t)
+    except ValueError as e:
+        print(f"decisions: {e}", file=err)
+        return 2
+    res = colab_policy.decisions(gh, config, login, start)
+    print(json.dumps(res, indent=2), file=out)
+    print(f"decisions by {res['login']} since {start[:10]}: {len(res['approvals'])} approvals, {len(res['clears'])} security clears, "
+          f"{len(res['config_changes'])} config changes", file=err)
+    return 0
+
+
 def session_counts(config: dict, gh=None, now_t: datetime | None = None, jobs=None) -> dict | None:
     """Active, waiting, and stale sessions from the Session activity issue, read now (no relay needed)."""
     gh = gh or _gh_json
@@ -5048,6 +5115,15 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--post", action="store_true", help="write the digest issue (the only write)")
     p.add_argument("--since", help="ISO date or 1d (default: the last digest, else 24 hours)")
     p.add_argument("--board", action="store_true", help="read the Project for Blocked counts (needs a token that can)")
+    p = sub.add_parser("who-can", help="who may act on an item, by the relationship rules (read now; writes nothing)")
+    p.add_argument("permission", choices=["approve", "clear", "admit-knowledge", "change-role", "critical"])
+    p.add_argument("item", help="<owner>/<repo>#<n> or <repo>#<n>")
+    p.add_argument("--at", help="evaluate against the config as it stood at this date (meta clone history)")
+    p = sub.add_parser("release-paths", help="a repo's release branches, detected from its workflows")
+    p.add_argument("repo")
+    p = sub.add_parser("decisions", help="a person's approvals, security clears and config changes (read now)")
+    p.add_argument("--by", required=True)
+    p.add_argument("--since", help="ISO date or 90d (default 90d)")
     p = sub.add_parser("unassigned", help="the org's repos in no space: new, active, left out on purpose (read now)")
     p.add_argument("--since", help="ISO date or 30d: count repos first seen since then as new (default: the last 7 days)")
     p.add_argument("--active-days", type=int, default=30)
@@ -5160,6 +5236,12 @@ def _main(argv: list[str] | None = None) -> int:
         return cmd_unblock(config, not args.no_board, args.text, args.limit)
     if args.cmd == "digest":
         return cmd_digest(config, args.post, args.since, args.board)
+    if args.cmd == "who-can":
+        return cmd_who_can(config, args.permission, args.item, args.at, args.config or (Path(env_cfg) if env_cfg else None))
+    if args.cmd == "release-paths":
+        return cmd_release_paths(config, args.repo)
+    if args.cmd == "decisions":
+        return cmd_decisions(config, args.by, args.since)
     if args.cmd == "unassigned":
         return cmd_unassigned(config, args.since, args.active_days, args.all)
     if args.cmd == "tag":
