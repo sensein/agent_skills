@@ -389,8 +389,14 @@ def mention(login, members: set[str] | None = None) -> str:
 
 
 def body_for(n: dict, poster: str, dest: str, members: set[str] | None = None, config: dict | None = None,
-             home: bool = False) -> str:
-    """The discussion body for a sanitised node `n`: readable summary first, the node and marker last."""
+             home: bool = False, ping: bool = True) -> str:
+    """The discussion body for a sanitised node `n`: readable summary first, the node and marker last. Never
+    @mentions the poster (no self-mentions); `ping=False` names the leads without notifying them (a batch is announced
+    once instead, so nobody is @mentioned in the post)."""
+    members = {m for m in (members or set()) if m != poster.lower()} if members is not None else None
+    if not ping:
+        members = set()  # a batch: nobody is notified here; the announcement pings the leads once
+    lead_members = members
     cond = n.get("conditions") or {}
     rows = "\n".join(f"| {k} | {quiet(cond.get(k, ''))} |" for k in CONDITIONS)
     links = "\n".join(f"- {quiet(g)}" for g in n.get("grounding") or [])
@@ -401,7 +407,7 @@ def body_for(n: dict, poster: str, dest: str, members: set[str] | None = None, c
     lead_line = ""
     space = n.get("space")
     if config is not None and space in (config.get("spaces") or {}):
-        leads = " ".join(mention(x, members) for x in space_leads(config, space))
+        leads = " ".join(mention(x, lead_members) for x in space_leads(config, space))
         prov = n.get("prov") or {}
         if home and leads:
             lead_line = f"Leads of {space} ({leads}): this is knowledge for the {space} project. Please vote.\n\n"
@@ -429,7 +435,8 @@ def _target(config: dict, node: dict, dest: str) -> str | None:
     return "" if dest in DESTS else None
 
 
-def surface(gh, config: dict, login: str, nid: str | None = None, members: set[str] | None = None) -> list[dict]:
+def surface(gh, config: dict, login: str, nid: str | None = None, members: set[str] | None = None,
+            ping: bool = True) -> list[dict]:
     """Surface the member's recommended nodes that pass the checks (re-run now), each as one discussion of theirs
     (never twice), labelled by destination. A `project` node goes to its space's own private repo when the space has
     one, pinging the space's leads; restricted nodes surface only there, and otherwise stay personal."""
@@ -477,7 +484,7 @@ def surface(gh, config: dict, login: str, nid: str | None = None, members: set[s
         node["curator"] = node.get("curator") or res["curator"]
         title = f"[knowledge] {quiet(_clean(node.get('statement'), 120))}"
         data = gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": title,
-                                     "body": body_for(node, login.lower(), dest, members, config, home=bool(home))}) or {}
+                                     "body": body_for(node, login.lower(), dest, members, config, home=bool(home), ping=ping)}) or {}
         d = ((data.get("createDiscussion") or {}).get("discussion") or {})
         label = label_ids.get(names.get(dest, ""))
         if label and d.get("id"):
@@ -486,7 +493,7 @@ def surface(gh, config: dict, login: str, nid: str | None = None, members: set[s
             except Exception:  # noqa: BLE001  a label is for browsing; the marker decides
                 pass
         mine.add(node["id"])
-        out.append({"id": node["id"], "result": "surfaced", "number": d.get("number"), "url": d.get("url"),
+        out.append({"id": node["id"], "result": "surfaced", "number": d.get("number"), "url": d.get("url"), "space": node.get("space"),
                     "label": names.get(dest) if label else None, "repo": "/".join(where(config, home))})
     return out
 
@@ -748,6 +755,28 @@ def waiting_knowledge(gh, config: dict, members: set[str] | None, now_t: datetim
                     "why": why, "finder": st["finder"], "poster": st["poster"], "blocks": st["node"].get("blocks") or [],
                     "since": d.get("createdAt", ""), "age_days": age})
     return out
+
+
+def announce(gh, config: dict, login: str, results: list[dict], members: set[str] | None, target_ref: str) -> dict:
+    """One comment for a batch of surfaced nodes, @mentioning each space's leads once (never the poster), on an
+    existing issue or PR the leads can read (`owner/repo#n`)."""
+    from colab_policy import parse_item, space_leads  # noqa: PLC0415
+    done = [r for r in results if r.get("result") == "surfaced"]
+    if not done:
+        raise ValueError("nothing was surfaced, so there is nothing to announce")
+    full, number = parse_item(target_ref, config["org"]["name"])
+    spaces = sorted({r.get("space") for r in done if r.get("space")})
+    leads = sorted({x for s in spaces for x in space_leads(config, s)} - {login.lower()})
+    who = " ".join(mention(x, members) for x in leads) or "the leads"
+    lines = [f"{who}: {len(done)} knowledge findings are up for your votes. On each, react 👍 to accept, or 👎 plus a reply "
+             "saying why to reject; two agreeing votes decide. If you use the lab-colab skill, you can tell your assistant "
+             "instead.", ""] + [f"- {r['url']}" for r in done]
+    node_id = (gh.get(f"/repos/{full}/issues/{number}", conditional=False) or {}).get("node_id")
+    if not node_id:
+        raise ValueError(f"{full}#{number} was not found, or this login can't read it")
+    gh.graphql("""mutation($id: ID!, $body: String!) { addComment(input: {subjectId: $id, body: $body}) { clientMutationId } }""",
+               {"id": node_id, "body": "\n".join(lines)})
+    return {"announced": len(done), "on": f"{full}#{number}", "pinged": leads}
 
 
 # --------------------------------------------------------------------------- project knowledge
