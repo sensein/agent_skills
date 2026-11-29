@@ -39,6 +39,7 @@ Hard rules, always:
    - who is blocked, if anyone.
 
    The answers choose the review the change needs (by risk and criticality, never by size; scrutiny goes on what enters a release), the channel and how loudly to ping, and, for a session, whether to take the task on or ask its person first. When a change affects anyone beyond its author, say so in one line: `Affects: … · Risk: … · Blocks or unblocks: … · Review: …`. Name who is blocked (`Blocks: @person`). Write for people: lead with the ask, one comment per stack, no self-mentions. See commands.md, "Impact check".
+10. **Skill or by hand.** Anything a person is asked to do (vote on knowledge, add to the agenda, review a piece) can be done with the skill or by hand on GitHub where feasible: a reaction, or a reply ending in the documented marker. The skill writes the same records a person can write; it never holds a step only it can take.
 
 ## Helper Script Location
 

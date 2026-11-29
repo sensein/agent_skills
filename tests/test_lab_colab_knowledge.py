@@ -144,11 +144,8 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(gh.discussions[0]["labels"]["nodes"], [{"name": "k-group"}])
         self.assertEqual([r["result"] for r in kn.surface(gh, cfg(), "me") if r["result"] == "already surfaced"], ["already surfaced"])
 
-    def test_two_concurring_reviews_admit_and_the_poster_cannot_review(self) -> None:
+    def test_two_concurring_reviews_admit(self) -> None:
         gh = self.surfaced()
-        with self.assertRaises(ValueError):
-            gh.commenter = "me"
-            kn.review(gh, cfg(), "me", 1, "accept", "mine", MEMBERS)
         for who in ("a", "kab"):
             gh.commenter = who
             kn.review(gh, cfg(), who, 1, "accept", "checked the run", MEMBERS)
@@ -157,15 +154,15 @@ class KnowledgeTests(unittest.TestCase):
         g = kn.graph(gh, cfg(), MEMBERS)
         self.assertEqual(g["@graph"][0]["admittedBy"], ["a", "kab"])
 
-    def test_a_finding_posted_for_someone_else_credits_them_and_neither_can_review(self) -> None:
+    def test_a_finding_posted_for_someone_else_credits_them_and_finder_and_poster_may_vote(self) -> None:
         gh = FakeGH()
         res = kn.capture(node(recommend="lab"), cfg(), "me", gh, attributed="Jordan")
         kn.surface(gh, cfg(), "me", members=MEMBERS)
         d = gh.discussions[0]
         self.assertIn("found by @jordan, posted by @me", d["body"])
         self.reply(d, "jordan", "accept")
-        self.reply(d, "a", "accept")
-        self.assertEqual(st(d)["accept"], ["a"])  # the finder's own review doesn't count
+        self.reply(d, "me", "accept")
+        self.assertEqual((st(d)["accept"], st(d)["outcome"]), (["jordan", "me"], "admitted"))  # any two, finder and poster included
         self.assertEqual(res["check"]["ok"], True)
 
     def test_forged_markers_in_node_text_change_nothing(self) -> None:
@@ -203,8 +200,8 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(st(d)["outcome"], "lab review (reviewers disagree)")
         self.reply(d, "a", "reject", at="2026-11-29T04:00:00Z")  # a changes their mind: latest counts
         self.assertEqual(st(d)["outcome"], "kept personal")
-        self.reply(d, "b", "accept", at="2026-11-29T05:00:00Z")  # b's earlier edit voids all of b's reviews
-        self.assertEqual(st(d)["accept"], [])
+        self.reply(d, "b", "accept", at="2026-11-29T05:00:00Z")  # b's edit voided what came before it, not this later vote
+        self.assertEqual(st(d)["accept"], ["b"])
         d["lastEditedAt"] = "2026-11-29T06:00:00Z"
         self.assertEqual(st(d)["reject"], [])
 
@@ -283,6 +280,55 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(len(kn.waiting_knowledge(gh, cfg(), MEMBERS)), 1)
         kn.graph(gh, cfg(), MEMBERS)
 
+
+    def react(self, d, who, content, at="2026-11-29T01:30:00Z"):
+        d.setdefault("reactions", {"totalCount": 0, "nodes": []})
+        d["reactions"]["nodes"].append({"content": content, "createdAt": at, "user": {"login": who}})
+        d["reactions"]["totalCount"] = len(d["reactions"]["nodes"])
+
+    def test_reactions_are_votes_latest_per_person_and_thumbs_down_wants_a_reason(self) -> None:
+        gh = self.surfaced()
+        d = gh.discussions[0]
+        self.react(d, "a", "THUMBS_UP"); self.react(d, "kab", "THUMBS_UP"); self.react(d, "b", "HEART")
+        self.assertEqual((st(d)["outcome"], st(d)["accept"]), ("admitted", ["a", "kab"]))
+        self.react(d, "collab", "THUMBS_DOWN"); self.react(d, "dependabot[bot]", "THUMBS_DOWN")
+        self.assertEqual(st(d)["outcome"], "admitted")              # outsiders and bots don't vote
+        self.react(d, "b", "THUMBS_DOWN")
+        s_ = st(d)
+        self.assertEqual((s_["outcome"], s_["reject_reason_missing"]), ("lab review (reviewers disagree)", ["b"]))
+        d["comments"]["nodes"].append({"body": "the run used old data", "author": {"login": "b"}, "createdAt": "2026-11-29T01:40:00Z"})
+        self.assertEqual(st(d)["reject_reason_missing"], [])
+        self.reply(d, "kab", "reject", at="2026-11-29T02:00:00Z")    # a later review replaces kab's 👍
+        self.assertEqual(st(d)["accept"], ["a"])
+        d["lastEditedAt"] = "2026-11-29T03:00:00Z"                  # the node changed: earlier votes lapse
+        self.assertEqual((st(d)["accept"], st(d)["reject"]), ([], []))
+        d["reactions"]["totalCount"] = 500
+        self.assertIn("too many reactions", st(d)["outcome"])
+
+    def test_fast_path_is_never_the_finder_or_poster_and_reasons_must_follow_the_vote(self) -> None:
+        c = cfg(); c["spaces"]["proj"]["stewards"] = ["me", "a"]
+        gh = FakeGH()
+        kn.capture(node(recommend="lab", blocks=["kab"]), c, "me", gh)
+        kn.surface(gh, c, "me", members=MEMBERS)
+        d = gh.discussions[0]
+        gh.commenter = "me"
+        with self.assertRaises(ValueError):
+            kn.review(gh, c, "me", 1, "admit-fast-path", "mine", MEMBERS)
+        self.reply(d, "me", "admit-fast-path")
+        self.assertTrue(kn.status_of(d, c, MEMBERS, gh)["outcome"].startswith("waiting"))
+        self.reply(d, "a", "admit-fast-path", at="2026-11-29T01:10:00Z")
+        self.assertTrue(kn.status_of(d, c, MEMBERS, gh)["outcome"].startswith("admitted (fast path"))
+        gh2 = self.surfaced()
+        d2 = gh2.discussions[0]
+        d2["comments"]["nodes"].append({"body": "early thoughts", "author": {"login": "b"}, "createdAt": "2026-11-29T00:30:00Z"})
+        d2["lastEditedAt"] = "2026-11-29T00:45:00Z"
+        self.react(d2, "b", "THUMBS_DOWN", at="2026-11-29T01:00:00Z")
+        self.assertEqual(st(d2)["reject_reason_missing"], ["b"])   # a reply on an earlier version isn't the reason
+        self.reply(d2, "kab", "reject", at="2026-11-29T01:05:00Z")
+        self.react(d2, "kab", "THUMBS_DOWN", at="2026-11-29T01:06:00Z")
+        self.assertNotIn("kab", st(d2)["reject_reason_missing"])  # their reject review gave the reason
+        self.react(d2, "a", "THUMBS_UP", at="2026-11-29T00:40:00Z")
+        self.assertEqual(st(d2)["lapsed"], ["a"])                  # voted before the edit: cast again
 
     def test_a_reason_cannot_carry_a_verdict(self) -> None:
         gh = self.surfaced()
