@@ -521,7 +521,8 @@ def _knowledge_asks(gh, config: dict, login: str, members: set[str] | None, now_
     from colab_policy import space_leads  # noqa: PLC0415
     waiting = []
     # The lab's knowledge discussions, and each project repo whose space this person leads.
-    for sp in [None] + [x for x in kn.project_spaces(config) if login in space_leads(config, x)]:
+    led = [s for s in (config.get("spaces") or {}) if login in space_leads(config, s)]
+    for sp in [None] + [s for s in led if kn.home_repo(gh, config, s).get("repo")]:
         try:
             waiting += [{**w, "space_repo": sp} for w in kn.waiting_knowledge(gh, config, members, now_t, space=sp)]
         except Exception as err:  # noqa: BLE001  one bad post or repo must not end unblock

@@ -299,24 +299,87 @@ M_CLOSE_DUP = """mutation($id: ID!) { closeDiscussion(input: {discussionId: $id,
 MAX_PAGES = 40
 
 
-def where(config: dict, space: str | None = None) -> tuple[str, str]:
-    """(owner, repo) holding the knowledge discussions: for a space with `knowledge_repo`, that repo (it must be one
-    of the space's repos); otherwise `[knowledge] repo` (owner/name or name), else the meta repo."""
+Q_REPO_INFO = """query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id isPrivate
+  hasDiscussionsEnabled discussionCategories(first: 50) { nodes { name slug } } } }"""
+
+
+def _repo_info(gh, full: str) -> dict:
+    """{private, discussions, category} for owner/name, memoised per run; {} when it can't be read."""
+    memo = _memo(gh).setdefault("repo_info", {})
+    if full not in memo:
+        owner, name = full.split("/", 1)
+        try:
+            r = (gh.graphql(Q_REPO_INFO, {"owner": owner, "name": name}) or {}).get("repository") or {}
+        except (urllib.error.URLError, OSError, RuntimeError, ValueError):
+            r = {}
+        cats = {str(c.get(k) or "").lower() for c in (r.get("discussionCategories") or {}).get("nodes") or [] for k in ("slug", "name")}
+        memo[full] = {} if not r else {"private": r.get("isPrivate") is True, "discussions": bool(r.get("hasDiscussionsEnabled")),
+                                       "categories": cats}
+    return memo[full]
+
+
+def home_repo(gh, config: dict, space: str | None, node: dict | None = None) -> dict:
+    """Where a space's knowledge lives, found rather than configured: the repos the node cites in that space, then the
+    space's other repos, in config order; the first private one that already has the knowledge category wins, else the
+    first private one (which then needs that category: `prompt` says so). No private repo: {"repo": None}, and the
+    knowledge goes to the lab's discussions. `[spaces.<s>] knowledge_repo` overrides the search."""
     from colab import repo_key  # noqa: PLC0415
     org = config["org"]["name"]
-    if space is not None:
-        own = str(((config.get("spaces") or {}).get(space) or {}).get("knowledge_repo") or "")
-        if not own:
-            raise ValueError(f"space {space!r} has no knowledge_repo in the config")
-        if repo_key(own if "/" in own else f"{org}/{own}", org) not in _space_repos(config, space):
+    want = str((config.get("knowledge") or {}).get("category") or "knowledge").lower()
+    spec = ((config.get("spaces") or {}).get(space) or {}) if isinstance(space, str) else {}
+    if not spec:
+        return {"repo": None, "why": "no such space"}
+    own = str(spec.get("knowledge_repo") or "")
+    if own:
+        full = own if "/" in own else f"{org}/{own}"
+        if repo_key(full, org) not in _space_repos(config, space):
             raise ValueError(f"{own} is not one of space {space!r}'s repos")
-        return (own.split("/", 1)[0], own.split("/", 1)[1]) if "/" in own else (org, own)
+        if gh is None:
+            return {"repo": full, "why": "configured"}
+        cands = [full]
+    else:
+        cited = []
+        for g in (node or {}).get("grounding") or []:
+            m = GITHUB_URL.match(str(g).strip()) or SHORT_REF.match(str(g).strip())
+            if m and repo_key(f"{m['owner']}/{m['repo']}", org) in _space_repos(config, space):
+                cited.append(f"{m['owner']}/{m['repo']}")
+        listed = [r if "/" in str(r) else f"{org}/{r}" for r in spec.get("repos") or []]
+        cands = list(dict.fromkeys(cited + listed))
+    private = [c for c in cands if gh is not None and _repo_info(gh, c).get("private")]
+    if not private:
+        return {"repo": None, "why": f"none of {space}'s repos is private (or readable): its knowledge goes to the lab's discussions"}
+    ready = [c for c in private if want in _repo_info(gh, c).get("categories", set())]
+    full = ready[0] if ready else private[0]
+    out = {"repo": full, "why": ("configured" if own else "found") + f": {full} is private"}
+    if not ready:
+        out["prompt"] = (f"{full} holds {space}'s knowledge but has no {want!r} discussion category yet: ask an admin of it to "
+                         f"add one (open-ended format) at https://github.com/{full}/discussions/categories/new; "
+                         f"then `knowledge setup --space {space} --yes` adds the labels")
+    return out
+
+
+def where(config: dict, space: str | None = None, gh=None, node: dict | None = None) -> tuple[str, str]:
+    """(owner, repo) holding the knowledge discussions: for a space, its home repo (found by `home_repo`, ValueError
+    if it has none); otherwise `[knowledge] repo` (owner/name or name), else the meta repo."""
+    org = config["org"]["name"]
+    if space is not None:
+        home = home_repo(gh, config, space, node)
+        if not home.get("repo"):
+            raise ValueError(home.get("why") or f"space {space!r} has no private repo for knowledge")
+        return tuple(home["repo"].split("/", 1))
     repo = str((config.get("knowledge") or {}).get("repo") or config["org"]["meta_repo"])
     return (repo.split("/", 1)[0], repo.split("/", 1)[1]) if "/" in repo else (org, repo)
 
 
-def project_spaces(config: dict) -> list[str]:
-    return sorted(s for s, v in (config.get("spaces") or {}).items() if isinstance(v, dict) and v.get("knowledge_repo"))
+def project_spaces(config: dict, gh=None) -> list[str]:
+    """Spaces whose knowledge has a home repo of their own (configured, or found by `home_repo` when `gh` is given)."""
+    out = []
+    for s, v in (config.get("spaces") or {}).items():
+        if not isinstance(v, dict):
+            continue
+        if v.get("knowledge_repo") or (gh is not None and home_repo(gh, config, s).get("repo")):
+            out.append(s)
+    return sorted(out)
 
 
 def labels_cfg(config: dict) -> dict:
@@ -327,7 +390,7 @@ def category(gh, config: dict, with_labels: bool = False, space: str | None = No
     """(repository id, category id[, {label name: id}]) for the knowledge category (`[knowledge] category`, default
     "knowledge", in `[knowledge] repo`, default the meta repo, or in a space's knowledge_repo). ValueError when it
     doesn't exist."""
-    org, meta = where(config, space)
+    org, meta = where(config, space, gh)
     want = str((config.get("knowledge") or {}).get("category") or "knowledge").lower()
     data = gh.graphql(Q_CATEGORY, {"owner": org, "name": meta}) or {}
     repo = data.get("repository") or {}
@@ -346,7 +409,7 @@ def category(gh, config: dict, with_labels: bool = False, space: str | None = No
 def discussions(gh, config: dict, cat: str, space: str | None = None) -> list[dict]:
     """Every discussion in the category, each with all its comments (paginated) and `_space` (the space whose own
     repo holds it, or None for the lab's). ValueError past MAX_PAGES, so nothing is decided on a partial read."""
-    org, meta = where(config, space)
+    org, meta = where(config, space, gh)
     out, after = [], None
     for _ in range(MAX_PAGES):
         data = gh.graphql(Q_DISCUSSIONS, {"owner": org, "name": meta, "cat": cat, "after": after}) or {}
@@ -426,11 +489,11 @@ def body_for(n: dict, poster: str, dest: str, members: set[str] | None = None, c
             f"<!-- colab-knowledge id={n['id']} author={poster} dest={dest} -->")
 
 
-def _target(config: dict, node: dict, dest: str) -> str | None:
-    """Where a recommended node goes: `project` to its space's own repo when it has one (else the lab's, labelled
-    k-project); `lab` and `public` to the lab's. None: nowhere (restricted outside its space's repo)."""
+def _target(config: dict, node: dict, dest: str, gh=None) -> str | None:
+    """Where a recommended node goes: `project` to its space's home repo when it has a private one (else the lab's,
+    labelled k-project); `lab` and `public` to the lab's. None: not a destination."""
     space = node.get("space")
-    if dest == "project" and space in project_spaces(config):
+    if dest == "project" and home_repo(gh, config, space, node).get("repo"):
         return space
     return "" if dest in DESTS else None
 
@@ -462,7 +525,12 @@ def surface(gh, config: dict, login: str, nid: str | None = None, members: set[s
         if dest not in DESTS:
             continue
         node = sanitise({k: v for k, v in rec.items() if k != "check"})
-        target = _target(config, node, dest)
+        target = _target(config, node, dest, gh)
+        if target:
+            prompt = home_repo(gh, config, target, node).get("prompt")
+            if prompt:
+                out.append({"id": node["id"], "result": "needs setup: " + prompt})
+                continue
         home = target or None
         res = check(node, config, gh, home=home)
         if target is None:
@@ -494,7 +562,7 @@ def surface(gh, config: dict, login: str, nid: str | None = None, members: set[s
                 pass
         mine[node["id"]] = str(d.get("url") or "")
         out.append({"id": node["id"], "result": "surfaced", "number": d.get("number"), "url": d.get("url"), "space": node.get("space"),
-                    "label": names.get(dest) if label else None, "repo": "/".join(where(config, home))})
+                    "label": names.get(dest) if label else None, "repo": "/".join(where(config, home, gh, node))})
     return out
 
 
@@ -811,7 +879,7 @@ def setup(gh, config: dict, space: str | None = None, act: bool = False) -> dict
     """What the knowledge repo (the lab's, or a space's own) needs, and, with `act`, do what the API allows: turn on
     Discussions and create the k- labels. The category can only be made in the browser (GitHub has no API for it), so
     it is listed for an admin. The repo must be private: nothing is changed on a public one."""
-    org, name = where(config, space)
+    org, name = where(config, space, gh)
     repo = (gh.graphql(Q_SETUP, {"owner": org, "name": name}) or {}).get("repository") or {}
     if not repo.get("id"):
         raise ValueError(f"{org}/{name} was not found, or this login can't read it")
