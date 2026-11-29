@@ -109,6 +109,9 @@ class StackTests(unittest.TestCase):
     def test_goal_block_lead_and_validation(self) -> None:
         g = goal()
         self.assertEqual((g["repo"], g["branch"], g["release"], g["lead"], g["lead_ok"]), ("sensein/proj", "stack/x", "main", "a", True))
+        gh = FakeGH(); gh.goal = {**gh.goal, "user": {"login": "outsider"}}
+        with self.assertRaises(ValueError):
+            goal(gh)
         gh = FakeGH(); gh.goal = {**gh.goal, "type": None}
         with self.assertRaises(ValueError):
             goal(gh)
@@ -126,6 +129,7 @@ class StackTests(unittest.TestCase):
         self.assertFalse(g["lead_ok"])
         self.assertEqual(g["stand_in"], ["a", "b"])
         gh.prs = [pr(3, merged=True, state="closed", author="me")]
+        gh.comments[3] = [comment("a")]
         with self.assertRaises(ValueError) as e:
             st.open_release(gh, cfg(), g, MEMBERS)
         self.assertIn("goal lead", str(e.exception))
@@ -184,9 +188,15 @@ class StackTests(unittest.TestCase):
         self.assertTrue(any("from no reviewed piece" in b for b in st.release_summary(gh, cfg(), goal(gh), MEMBERS)["blockers"]))
         gh.compare = {"commits": [{"sha": "m3"}], "total_commits": 1}
         self.assertEqual(st.release_summary(gh, cfg(), goal(gh), MEMBERS - {"a"})["approvers"], [])  # departed lead
+        gh.compare = None
+        self.assertTrue(any("couldn't be compared" in b for b in st.release_summary(gh, cfg(), goal(gh), MEMBERS)["blockers"]))
+        gh.compare = {"commits": [{"sha": "m3"}], "total_commits": 1}
         with self.assertRaises(ValueError):
             st.open_release(gh, cfg(), goal(gh), MEMBERS)
         gh.prs = [pr(3, merged=True, state="closed", author="b")]
+        gh.comments[3] = []
+        self.assertTrue(any("without a counted piece review" in b for b in st.release_summary(gh, cfg(), goal(gh), MEMBERS)["blockers"]))
+        gh.comments[3] = [comment("a")]
         res = st.open_release(gh, cfg(), goal(gh), MEMBERS)
         self.assertEqual((res["release_pr"], res["requested"]), ("r9", ["a"]))
         self.assertEqual(dict(gh.mutations)["requestReviews"], {"id": "R9", "users": ["U-a"]})
@@ -228,7 +238,11 @@ class StackTests(unittest.TestCase):
     def test_cli_review_posts_marker_for_head_sha(self) -> None:
         gh = FakeGH()
         out, err = io.StringIO(), io.StringIO()
-        args = type("A", (), {"pr": "sensein/proj#1", "verdict": "pass", "reason": "tests and diff checked", "session": "s7"})()
+        moved = type("A", (), {"pr": "sensein/proj#1", "verdict": "pass", "reason": "ok", "session": "s7", "sha": SHA2[:10], "base": None})()
+        self.assertEqual(colab.cmd_stack(cfg(), "review", moved, client=(sync, gh), login="a", out=out, err=err), 2)
+        self.assertIn("not the commit you reviewed", err.getvalue())
+        args = type("A", (), {"pr": "sensein/proj#1", "verdict": "pass", "reason": "tests and diff checked", "session": "s7",
+                              "sha": SHA[:12], "base": "stack/x"})()
         self.assertEqual(colab.cmd_stack(cfg(), "review", args, client=(sync, gh), login="a", out=out, err=err), 0, err.getvalue())
         body = dict(gh.mutations)["addComment"]["body"]
         self.assertTrue(st.PIECE_MARK.search(body))

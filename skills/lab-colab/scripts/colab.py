@@ -4814,8 +4814,12 @@ def cmd_stack(config: dict, action: str, args, client=None, login: str | None = 
             if not pr.get("node_id"):
                 raise ValueError(f"{full}#{number} is not a readable PR")
             session = args.session or os.environ.get("CLAUDE_SESSION_ID") or None
-            body = st.review_body(args.verdict, str((pr.get("head") or {}).get("sha") or ""), args.reason, session,
-                                  str((pr.get("base") or {}).get("ref") or ""))
+            head, base = str((pr.get("head") or {}).get("sha") or ""), str((pr.get("base") or {}).get("ref") or "")
+            if not head.startswith(str(args.sha or "").lower()) or len(str(args.sha or "")) < 7:
+                raise ValueError(f"the PR's head is now {head[:10]}, not the commit you reviewed ({args.sha}); review the new head")
+            if args.base and args.base != base:
+                raise ValueError(f"the PR's base is now {base}, not {args.base}; review it against the new base")
+            body = st.review_body(args.verdict, head, args.reason, session, base)
             gh.graphql(st.M_COMMENT, {"id": pr["node_id"], "body": body})
             res = {"pr": f"{full}#{number}", "verdict": args.verdict, "sha": (pr.get("head") or {}).get("sha"), "session": session}
         else:
@@ -4828,6 +4832,10 @@ def cmd_stack(config: dict, action: str, args, client=None, login: str | None = 
                 res = {"goal": goal, "pieces": rows}
             elif action == "merge":
                 res = st.merge_ready(gh, config, goal, members, act=bool(getattr(args, "yes", False)))
+                if res.get("failed"):
+                    print(json.dumps(res, indent=2, default=str), file=out)
+                    print(f"stack: {len(res['failed'])} pieces failed to merge", file=err)
+                    return 1
             elif action == "release":
                 res = st.open_release(gh, config, goal, members) if getattr(args, "open", False) else st.release_summary(gh, config, goal, members)
             else:
@@ -5312,6 +5320,8 @@ def _main(argv: list[str] | None = None) -> int:
     s_ = ssub.add_parser("release"); s_.add_argument("goal"); s_.add_argument("--open", action="store_true")
     s_ = ssub.add_parser("review"); s_.add_argument("pr"); s_.add_argument("verdict", choices=["pass", "changes"])
     s_.add_argument("--reason", required=True); s_.add_argument("--session", default=None)
+    s_.add_argument("--sha", required=True, help="the commit you reviewed (at least 7 hex digits); refused if the head moved")
+    s_.add_argument("--base", default=None, help="the base you reviewed against; refused if it changed")
     p = sub.add_parser("review-agenda", help="the next lab review's agenda; add items needing a joint decision")
     p.add_argument("--text", action="store_true")
     asub = p.add_subparsers(dest="aaction")

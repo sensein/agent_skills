@@ -92,8 +92,8 @@ def goal_of(gh, config: dict, ref: str, members: set[str] | None) -> dict:
             raise ValueError(f"{k} is not a valid branch name")
     if plan["branch"] == plan["release"]:
         raise ValueError("the integration branch can't be the release branch")
-    if members is not None and _norm((it.get("user") or {}).get("login")) not in members and _norm(plan.get("lead", "").lstrip("@")) not in members:
-        raise ValueError("a Goal must be opened by a member or name a member as lead")
+    if members is None or _norm((it.get("user") or {}).get("login")) not in members:
+        raise ValueError("a Goal must be opened by a member (or the member list couldn't be read)")
     if matches_release(plan["branch"], release_paths(gh, config, plan["repo"])):
         raise ValueError(f"the integration branch {plan['branch']} is a release path of {plan['repo']}")
     lead = _norm(plan.get("lead", "").lstrip("@"))
@@ -269,6 +269,7 @@ def pieces(gh, config: dict, goal: dict, members: set[str] | None, detail: bool 
 # --------------------------------------------------------------------------- actions
 
 def review_body(verdict: str, sha: str, reason: str, session: str | None, base: str = "") -> str:
+    """The review reply for one commit and base; the CLI refuses unless that commit is the one the reviewer checked."""
     if verdict not in ("pass", "changes"):
         raise ValueError("verdict must be pass or changes")
     if not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
@@ -294,8 +295,14 @@ def merge_ready(gh, config: dict, goal: dict, members: set[str] | None, act: boo
     for r in rows:
         if r["state"] != "open" or not r.get("ready"):
             continue
-        children = [c for c in rows if c["state"] == "open" and c["base"] == r["head"] and c["head_repo"].lower() == goal["repo"].lower()]
+        # Only same-repo pieces have children, and only the piece author's own stacked PRs are moved: a shared branch's
+        # other PRs are listed for their authors to retarget by hand.
+        stacked = [c for c in rows if c["state"] == "open" and c["base"] == r["head"]
+                   and r["head_repo"].lower() == goal["repo"].lower() and c["head_repo"].lower() == goal["repo"].lower()]
+        children = [c for c in stacked if c["author"] == r["author"]]
         step = {"number": r["number"], "retarget": [c["number"] for c in children]}
+        if len(stacked) > len(children):
+            step["retarget_by_hand"] = [c["number"] for c in stacked if c not in children]
         if not act:
             planned.append(step)
             continue
@@ -308,7 +315,10 @@ def merge_ready(gh, config: dict, goal: dict, members: set[str] | None, act: boo
             if not step["merged"]:
                 raise ValueError("GitHub did not merge it")
             for c in children:
-                gh.graphql(M_RETARGET, {"id": c["node_id"], "base": goal["branch"]})
+                try:
+                    gh.graphql(M_RETARGET, {"id": c["node_id"], "base": goal["branch"]})
+                except (RuntimeError, OSError, urllib.error.URLError) as err:
+                    step.setdefault("retarget_errors", []).append({"number": c["number"], "error": str(err)[:160]})
             done.append(step)
         except (ValueError, RuntimeError, OSError, urllib.error.URLError) as err:
             failed.append({**step, "error": str(err)[:200]})
@@ -350,7 +360,10 @@ def release_summary(gh, config: dict, goal: dict, members: set[str] | None) -> d
         blockers.append(f"{len(open_)} pieces still open: " + ", ".join(f"#{r['number']}" for r in open_))
     if not who:
         blockers.append("no eligible approver: no lead of the scope is a member who didn't author a piece")
-    cmp = gh.get(f"/repos/{goal['repo']}/compare/{goal['release']}...{goal['branch']}", conditional=False) or {}
+    cmp = gh.get(f"/repos/{goal['repo']}/compare/{goal['release']}...{goal['branch']}", conditional=False)
+    if not isinstance(cmp, dict) or "commits" not in cmp:
+        blockers.append(f"{goal['branch']} couldn't be compared with {goal['release']}; check it by hand")
+        cmp = {}
     commits = [c for c in cmp.get("commits") or [] if isinstance(c, dict)]
     known = {r["merge_sha"] for r in merged if r["merge_sha"]}
     stray = [str(c.get("sha") or "")[:10] for c in commits if c.get("sha") not in known]
@@ -365,6 +378,9 @@ def release_summary(gh, config: dict, goal: dict, members: set[str] | None) -> d
         except (ValueError, RuntimeError, OSError, urllib.error.URLError):
             rv = None
         r["piece_review"] = "none found" if not rv else (f"{rv['by']} (self-attested session)" if rv["self_attested"] else rv["by"])
+    unreviewed = [f"#{r['number']}" for r in merged if r["piece_review"] == "none found"]
+    if unreviewed:
+        blockers.append(f"merged without a counted piece review: {', '.join(unreviewed)} (review them now with `stack review`)")
     from colab_knowledge import quiet  # noqa: PLC0415
     lines = [f"Goal: {goal['ref']} ({quiet(goal['title'])}), lead {goal['lead'] or 'none'}.", "",
              f"Human pass: one look at the stack as a whole, in merge order, against the plan; one summary comment. "
