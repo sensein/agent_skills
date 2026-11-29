@@ -4794,6 +4794,51 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
     return 0
 
 
+def cmd_stack(config: dict, action: str, args, client=None, login: str | None = None, out=None, err=None) -> int:
+    """`colab.py stack status|merge|review|release`: planned stacks under a Goal (see colab_stack)."""
+    import os  # noqa: PLC0415
+    import colab_stack as st  # noqa: PLC0415
+    out, err = out or sys.stdout, err or sys.stderr
+    sync, gh = client or _sync_client()
+    login = (login or gh_login()).lower()
+    try:
+        members = sync.org_members(gh, config["org"]["name"])
+        if members is None:
+            raise ValueError("the org's member list could not be read; nothing was decided")
+        if action == "review":
+            from colab_policy import parse_item  # noqa: PLC0415
+            if login not in members:
+                raise ValueError("only a lab member's piece review counts")
+            full, number = parse_item(args.pr, config["org"]["name"])
+            pr = gh.get(f"/repos/{full}/pulls/{number}", conditional=False) or {}
+            if not pr.get("node_id"):
+                raise ValueError(f"{full}#{number} is not a readable PR")
+            session = args.session or os.environ.get("CLAUDE_SESSION_ID") or None
+            body = st.review_body(args.verdict, str((pr.get("head") or {}).get("sha") or ""), args.reason, session)
+            gh.graphql(st.M_COMMENT, {"id": pr["node_id"], "body": body})
+            res = {"pr": f"{full}#{number}", "verdict": args.verdict, "sha": (pr.get("head") or {}).get("sha"), "session": session}
+        else:
+            goal = st.goal_of(gh, config, args.goal, members)
+            if action == "status":
+                rows = st.pieces(gh, config, goal, members)
+                if getattr(args, "text", False):
+                    print("\n".join(st.status_lines(goal, rows)), file=out)
+                    return 0
+                res = {"goal": goal, "pieces": rows}
+            elif action == "merge":
+                res = st.merge_ready(gh, config, goal, members, act=bool(getattr(args, "yes", False)))
+            elif action == "release":
+                res = st.open_release(gh, config, goal, members) if getattr(args, "open", False) else st.release_summary(gh, config, goal, members)
+            else:
+                print(f"stack: unknown action {action!r}", file=err)
+                return 2
+    except (ValueError, OSError, RuntimeError) as e:
+        print(f"stack: {str(e)[:300]}", file=err)
+        return 2
+    print(json.dumps(res, indent=2, default=str), file=out)
+    return 0
+
+
 def cmd_review_agenda(config: dict, action: str | None, args, client=None, login: str | None = None, out=None, err=None) -> int:
     """`colab.py review-agenda [add <item> --why ...|close [--note ...]]`: the next lab review's agenda, built whenever the
     group meets (the skill sets no rhythm); anyone can pull in anything that needs a joint decision."""
@@ -5259,6 +5304,13 @@ def _main(argv: list[str] | None = None) -> int:
     k = ksub.add_parser("withdraw"); k.add_argument("number", type=int)
     k = ksub.add_parser("status"); k.add_argument("number", type=int, nargs="?")
     ksub.add_parser("graph")
+    p = sub.add_parser("stack", help="planned stacks under a Goal: status, merge ready pieces, piece review, release pass")
+    ssub = p.add_subparsers(dest="saction", required=True)
+    s_ = ssub.add_parser("status"); s_.add_argument("goal"); s_.add_argument("--text", action="store_true")
+    s_ = ssub.add_parser("merge"); s_.add_argument("goal"); s_.add_argument("--yes", action="store_true", help="merge (default: dry run)")
+    s_ = ssub.add_parser("release"); s_.add_argument("goal"); s_.add_argument("--open", action="store_true")
+    s_ = ssub.add_parser("review"); s_.add_argument("pr"); s_.add_argument("verdict", choices=["pass", "changes"])
+    s_.add_argument("--reason", required=True); s_.add_argument("--session", default=None)
     p = sub.add_parser("review-agenda", help="the next lab review's agenda; add items needing a joint decision")
     p.add_argument("--text", action="store_true")
     asub = p.add_subparsers(dest="aaction")
@@ -5388,6 +5440,8 @@ def _main(argv: list[str] | None = None) -> int:
                             args.repo, args.sensitive, args.post)
     if args.cmd == "knowledge":
         return cmd_knowledge(config, args.kaction, args)
+    if args.cmd == "stack":
+        return cmd_stack(config, args.saction, args)
     if args.cmd == "review-agenda":
         return cmd_review_agenda(config, args.aaction, args)
     if args.cmd == "release-paths":
