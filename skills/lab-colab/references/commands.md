@@ -47,6 +47,23 @@ The line is an assessment, not a gate. People can correct it, and a wrong one is
 - `brief` and `credit` start personal (your items and contributions, including external ones from the Contributions field), and widen to a group or org on request. Phrases like "my work in dandi" or "what is the pydra team doing" map to `--me` within `--org dandi`, or `--group pydra`.
 - `distill` writes only in `[org] name`, whatever the context: in an external context it proposes items in a lab repo that link to the external item by URL.
 
+
+## The verbs (start here)
+
+People and their agents use seven verbs; everything below them is machinery the verbs call, kept documented for maintainers and for a release of compatibility.
+
+| Verb | Calls | Writes |
+|---|---|---|
+| `setup` | the onboarding check; `version` | hooks and settings, on request |
+| `inbox` | `unblock` (asks, ranked) and `next` (open tasks); `--events` is the older `inbox` | nothing |
+| `pick [item]` | the security gate (`lease` refusals), a hold (`colab-lease` marker), assignment, `<git dir>/colab-claim` | one comment and an assignment on the item |
+| `report [item] --file F [--handoff]` | the leak scan; releases the hold | one comment on the item (issue, PR or discussion) |
+| `post <kind> "<title>"` | `idea`/`question`: a discussion (Ideas, Q&A); `task`: an issue; `knowledge`: `knowledge capture` + surfacing; `critical`; `agenda`: `review-agenda add` | one discussion, issue or reply |
+| `vote <item> <verdict>` | `knowledge review` (accept, reject, fast-path) or `stack review` (pass, changes, `--sha`) | one reply |
+| `brief [--post|--agenda|--knowledge]` | `brief --org`; `digest --post`; `review-agenda`; `knowledge status` | the digest issue, with `--post` |
+
+`report agenda --text "..."` marks a lab review as held. Every verb starts with the version check (cached, never blocking).
+
 ## Summary
 
 | Command | Writes | Lease | Human step |
@@ -63,7 +80,7 @@ The line is an assessment, not a gate. People can correct it, and a wrong one is
 | handoff | Checkpoint comment, lease comment | Renews | None |
 | capture | Staging PR in the meta repo | No | Lead reviews the PR |
 | brief | Nothing by default (`brief --org`: a local last-look file) | No | Read the output |
-| run | Local run directory; progress comments; staging PR | Renewed by beats | Lead reviews the staging PR |
+| run | Local run directory; progress and Observations as comments on the item | Renewed by beats | Lead reads them on the item |
 | link | Issue body | No | None |
 | tag | Labels on one issue; the label itself on first use | No | A steward confirms a removed tier label |
 | credit | Proposed roles; `colab.py credit` writes nothing | No | Person confirms roles |
@@ -351,7 +368,7 @@ The impact check (proposed Constitution rule 9, agent_skills#90) uses them to na
 
 **Reads.** Session results, the claimed issue, the commits made, and the model used.
 
-**Writes.** Personal knowledge nodes, through `colab.py knowledge capture`, in your own store. No PR: knowledge has its own lifecycle (see `knowledge`). Observations from `/colab run` keep their staging PR.
+**Writes.** Personal knowledge nodes, through `colab.py knowledge capture`, in your own store. No PR: knowledge has its own lifecycle (see `knowledge`). Observations from `run` go on the item as a comment.
 
 **Steps.**
 
@@ -548,7 +565,7 @@ A space with a restricted repo shows counts only. Restricted repos are never nam
 6. Commands run in the workspace, without a shell, in their own process group. At the budget (or `--step-timeout`) the group gets TERM, then KILL after a short grace; no command gets time beyond the budget. The verify command's last stdout line is the metric: a finite number, or JSON such as `{"metric": 0.8, "compute": 0.5, "notes": "..."}`. NaN, Infinity, booleans, a missing metric, or an invalid `compute` (not a finite number >= 0, or text starting with one) is recorded as a crash. The engine writes no NaN or Infinity anywhere.
 7. Each step appends a row to `results.tsv` and a line to `log.md`, keeps stdout and stderr under `logs/`, appends a PROV-style line to `provenance.jsonl` (the engine also logs `start`, `confirm-verify`, `prepare-workspace`, `finish`, `stage`, `cleanup`), and writes `observations/<run-id>-<iteration>.json`. An Observation holds the parameters, git commit, container digest (`--container-digest` or `COLAB_CONTAINER_DIGEST`; null if unknown), Slurm job id (`--slurm-job` or `SLURM_JOB_ID`; null if none), metric value, compute, wall seconds, run-relative paths to the logs, and the provenance: `agent`, `acting_for` (the GitHub login), `verify_sha256`, `measured_by` (`verify`, or `manual` for `--metric-value`), and `prov:wasGeneratedBy` (this step's activity, informed by the monitored slice's start activity). It is created once, read-only, with a content hash. It is never rewritten.
 8. Thresholds for the loop breaker (`--patience`, `--max-failures`, `--stall-seconds`, `--reserve-seconds`, `--usage-file`, `--governance-file`, `--min-trust-score`, `--break-on-drift`, `--metric-guardrail`) are given to `start` and stored in `run.json`. A `duct` `info.json` and a `kya` verdict plug in there.
-9. `colab.py run finish --run-dir <dir>` closes the slice. `colab.py run stage --run-dir <dir> --meta <meta clone>` scans the Observations (the same logic as `colab.py scan`, including `[scan] command`), then copies them into `.colab/staging/observations/<run-id>/`. A scan finding stages nothing new and never touches files from an earlier clean stage. `--open-pr` branches from `origin/main`, commits, pushes, and opens the PR. Then `handoff` and `capture`, which cite the Observations as grounding.
+9. `colab.py run finish --run-dir <dir>` closes the slice. `colab.py run stage --run-dir <dir>` posts the Observations where the task lives: one comment on the Experiment issue (a short table, the records in a collapsed block, scanned first; the same records are posted once). `--meta <clone> [--open-pr]` also copies them into the meta repo for a group that wants that.
 10. `colab.py run cleanup <run-id> --yes` removes the run's workspace: `git worktree remove` and `prune`, and deletes the `colab-run/<id>` branch (a copied workspace is deleted). It keeps the run directory (logs, Observations) unless `--delete-run-dir`, and refuses while the run is active unless `--force`.
 
 **Guardrails.**
@@ -558,8 +575,7 @@ A space with a restricted repo shows counts only. Restricted repos are never nam
 - **Job interpreter.** `job.sbatch` calls the interpreter recorded at start (`--python`, `[run] python`, else the one that ran `start`), and checks it is Python 3.11 or newer before anything else. It never calls a bare `python3`.
 - Local logs are append-only (one `O_APPEND` write per line). The directory lock carries an owner token: a stale lock (dead owner on this host, or older than the stale window by the filesystem's own clock) is broken by renaming it away, and put back if it turns out not to be the stale one; release removes only a lock with our token. Iteration numbers are allocated under that lock, so parallel steps never collide or exceed the iteration budget, and a duplicate observation id is a clean refusal.
 - A progress comment and every staged file is scanned first. A finding withholds the comment or stages nothing.
-- Observations record the member the agent acts for. They are proposals: the item's Lead reviews the staging PR.
-- Never merge the staging PR from the run.
+- Observations record the member the agent acts for; the item's Lead reads them on the issue.
 
 ## link
 

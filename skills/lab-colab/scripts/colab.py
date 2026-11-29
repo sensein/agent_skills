@@ -4,39 +4,23 @@
 The tool is re-entrant: every run observes the org, diffs it against the
 desired config and the rollout state, and proposes the next actions.
 
-Subcommands
-  status        Observe the org with `gh` and print a JSON snapshot.
-  plan          Diff config + snapshot + rollout state into ordered actions (dry run).
-  apply         Run the plan's `gh` actions; needs --yes. File changes are never
-                applied here: they are printed as local steps for a reviewed PR.
-  seed          Write the meta-repo starter files into a local checkout.
-  render-forms  Write one issue form per work type into a directory (org-wide: the .github repo).
-  next          List Ready, agent-ready, unblocked, unleased items on the org Project that are not flagged
-                by the injection scan; personal first, then the lab (--me, --group <name>, --org <name>).
-  context       Print the resolved context (--me, --group <name>, --org <name>) as JSON.
-  scan          Leak-scan files or stdin; exit 1 on any finding. --injection runs the prompt-injection
-                rules instead. --selftest checks that every seeded case of both is caught.
-  security      `status <item>`, `clear <item> --reason ...`, `ignore-author <login> --reason ...`: the Security
-                gate. Two people: a steward who is not the item's assignee or claimant clears; each writes an
-                audit record on [security] audit_issue, and every reader's CLI ignores a clear without one.
-  links         Parse and validate the fenced ```links block of an issue body.
-  tag           Add or remove allow-listed labels (space:<name>, [[labels]]) on one issue in [org] name; creates
-                a label on first use. Uses your own gh login; --dry-run prints the calls.
-  lease         Compose a claim lease marker for an issue comment (default 45 minutes).
-  beat          Session heartbeat: refresh this session's Session activity comment and renew
-                its lease. Called by Claude Code hooks; throttled; costs no model tokens; a no-op (no GitHub
-                write) unless the worktree has a colab-claim file or --session/--job/--item is given.
-  seed-marketplace  Write the private plugin-marketplace repo's starter files (one plugin per skill).
-  setup         Onboarding check in plain words (gh sign-in, org membership, meta clone, Python, hooks), one next
-                step per problem; --install-hooks merges the heartbeat hooks, --clone copies the meta repo, --json
-                for agents, --operator (optional relay only) adds the bus entry, the operators team, and the lesser
-                assistant token.
-  bus           Optional relay ([bus] enabled = true only). `status`: which bus holds the lease (colab-state), in
-                plain words; `handback <id>`: return the lease to a bus (operators only).
-  run           Run a claimed Experiment issue in an isolated workspace under budgets (start, step, loop,
-                check, finish, stage, status). Delegates to colab_run.py; see `colab.py run --help`.
-  gate          Record a passed gate for a space in a local rollout.json and
-                switch on that phase's features for it.
+Group + agents teamwork (people ask their assistant; the assistant runs these with their own login)
+  setup    Check (and fix what it can of) a member's setup; every use also checks for the latest skill.
+  inbox    What is waiting on you (asks, reviews, votes, ranked by who they hold up) and what you could pick up.
+  pick     Pick up a task, or with none named the next open one; say so on it and hold it.
+  report   Post the outputs back where the task came from; --handoff when it isn't finished.
+  post     Something new: an idea, question, task, knowledge finding, critical issue or lab review agenda item.
+  vote     Vote on a knowledge finding (accept, reject, fast-path) or review a stack piece (pass, changes).
+  brief    What's happening across the org; --post is the nightly digest, --agenda the lab review agenda,
+           --knowledge the findings and their votes.
+
+For maintainers
+  plan     Diff the config, the org and the rollout into ordered actions (dry run); apply runs them (--yes).
+  scan     Leak-scan files or stdin before a public push; exit 1 on any finding.
+  stack    Planned stacks under a Goal: status, merge ready pieces, release.
+
+Older commands (sync, next, unblock, digest, knowledge, review-agenda, critical, lease, beat, who-can, ...) still
+work for a release and are run by the verbs and the hooks; see references/commands.md.
 """
 from __future__ import annotations
 
@@ -4889,6 +4873,38 @@ def cmd_stack(config: dict, action: str, args, client=None, login: str | None = 
     return 0
 
 
+def cmd_verb(config: dict, args, client=None, login: str | None = None, out=None, err=None) -> int:
+    """`pick`, `report`, `post`, `vote`: the teamwork verbs (colab_verbs), each one ordinary GitHub record."""
+    import colab_verbs as cv  # noqa: PLC0415
+    out, err = out or sys.stdout, err or sys.stderr
+    sync, gh = client or _sync_client()
+    login = (login or gh_login()).lower()
+
+    def text_of() -> str:
+        f = getattr(args, "file", None)
+        return f.read_text() if f else (getattr(args, "text", "") or "")
+    try:
+        if args.cmd == "pick":
+            res = cv.pick(config, args.item, gh, login)
+        elif args.cmd == "report":
+            if getattr(args, "item", None) == "agenda":  # a lab review was held: the next agenda starts after it
+                import colab_knowledge as kn  # noqa: PLC0415
+                res = kn.agenda_close(gh, config, login, text_of(), sync.org_members(gh, config["org"]["name"]))
+            else:
+                res = cv.report(config, args.item, text_of(), gh, login, handoff=args.handoff)
+        elif args.cmd == "post":
+            members = sync.org_members(gh, config["org"]["name"])
+            res = cv.post(config, args.kind, args.title, text_of(), gh, login, args.repo, args.space, members, args.yes)
+        else:
+            members = sync.org_members(gh, config["org"]["name"])
+            res = cv.vote(config, args.target, args.verdict, args.reason, gh, login, members, args.sha)
+    except (ValueError, OSError, RuntimeError) as e:
+        print(f"{args.cmd}: {str(e)[:300]}", file=err)
+        return 2
+    print(json.dumps(res, indent=2, default=str), file=out)
+    return 0
+
+
 def cmd_review_agenda(config: dict, action: str | None, args, client=None, login: str | None = None, out=None, err=None) -> int:
     """`colab.py review-agenda [add <item> --why ...|close [--note ...]]`: the next lab review's agenda, built whenever the
     group meets (the skill sets no rhythm); anyone can pull in anything that needs a joint decision."""
@@ -5268,7 +5284,20 @@ def main(argv: list[str] | None = None) -> int:
 def _main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", type=Path, help="config TOML (default: meta-repo copy if given, else bundled)")
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="{setup,inbox,pick,report,post,vote,brief,plan,apply,scan,stack}",
+                            title="group + agents teamwork (older commands still work, unlisted)")
+    p = sub.add_parser("pick", help="pick up a task (or, with none named, the next open one) and say so on it")
+    p.add_argument("item", nargs="?")
+    p = sub.add_parser("report", help="post the outputs back where the task came from; --handoff if unfinished")
+    p.add_argument("item", nargs="?"); p.add_argument("--file", type=Path); p.add_argument("--text", default="")
+    p.add_argument("--handoff", action="store_true")
+    p = sub.add_parser("post", help="something new: an idea, question, task, knowledge finding, critical issue or agenda item")
+    p.add_argument("kind", choices=("idea", "question", "task", "knowledge", "critical", "agenda"))
+    p.add_argument("title", nargs="?", default=""); p.add_argument("--file", type=Path); p.add_argument("--text", default="")
+    p.add_argument("--repo"); p.add_argument("--space"); p.add_argument("--yes", action="store_true", help="critical: post it (default: show it)")
+    p = sub.add_parser("vote", help="vote on a knowledge finding (accept, reject, fast-path) or review a stack piece (pass, changes)")
+    p.add_argument("target"); p.add_argument("verdict", choices=("accept", "reject", "fast-path", "pass", "changes"))
+    p.add_argument("--reason", required=True); p.add_argument("--sha", help="a stack piece: the commit you reviewed")
     sub.add_parser("status")
     for name in ("plan", "apply"):
         p = sub.add_parser(name)
@@ -5306,7 +5335,9 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--since", help="ISO date/time or a span like 30d; default: your last sync ([sync] lookback_days the first time)")
     p.add_argument("--budget", type=int, help="API calls for this run (default [sync] budget_calls)")
     p.add_argument("--dry-run", action="store_true", help="say what would change; write nothing")
-    p = sub.add_parser("inbox", help="what is new since your last look, for your spaces and subscriptions (read now)")
+    p = sub.add_parser("inbox", help="what is waiting on you (asks, reviews, votes) and what you could pick up")
+    p.add_argument("--events", action="store_true", help=argparse.SUPPRESS)  # the older inbox: new events since your last look
+    p.add_argument("--limit", type=int, default=15, help=argparse.SUPPRESS)
     g = p.add_mutually_exclusive_group()
     g.add_argument("--me", action="store_true", help="your own subscriptions and the spaces you steward (the default)")
     g.add_argument("--space", help="one space, and what it subscribes to")
@@ -5315,8 +5346,12 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-sync", action="store_true", help="skip the cheap sync at the start")
     p.add_argument("--file-issue", metavar="EVENT_ID", help="file ONE delivery issue for this event, with your login")
     p.add_argument("--to", help="with --file-issue: the repo (in [org] name) to file it in; never a looser tier")
-    p = sub.add_parser("brief", help="what's new across the whole org (--org), read now with your login; writes nothing")
-    p.add_argument("--org", action="store_true", required=True, help="the org-wide view (space briefs stay agent-run)")
+    p = sub.add_parser("brief", help="what's happening across the org; --post: the nightly digest; --agenda: the lab review agenda; --knowledge: findings and votes")
+    p.add_argument("--org", action="store_true", help=argparse.SUPPRESS)  # the default view; kept for older calls
+    p.add_argument("--post", action="store_true", help="post it as the nightly digest issue (what the digest workflow runs)")
+    p.add_argument("--agenda", action="store_true", help="the next lab review's agenda")
+    p.add_argument("--knowledge", action="store_true", help="knowledge findings and where their votes stand")
+    p.add_argument("--space", help="with --knowledge: a space's own knowledge repo")
     p.add_argument("--since", help="ISO date or 7d (default: your last look, else 7 days)")
     p.add_argument("--peek", action="store_true", help="do not move your last look")
     p.add_argument("--no-board", action="store_true", help="skip the Project (no Blocked counts)")
@@ -5445,6 +5480,8 @@ def _main(argv: list[str] | None = None) -> int:
         return cmd_version(vcfg, quiet=args.quiet, fresh=args.fresh)
     config = load_config(args.config or (Path(env_cfg) if env_cfg else None))
     org, meta = config["org"]["name"], config["org"]["meta_repo"]
+    if args.cmd in ("inbox", "pick", "report", "post", "vote", "brief") and not os.environ.get("COLAB_NO_VERSION_CHECK"):
+        cmd_version(config, quiet=True, out=sys.stderr)  # every use checks for the latest skill (cached; never blocks)
 
     if args.cmd == "status":
         print(json.dumps(observe(config), indent=2))
@@ -5489,12 +5526,23 @@ def _main(argv: list[str] | None = None) -> int:
     if args.cmd == "sync":
         return cmd_sync(config, args.me, args.group, args.space, args.since, args.dry_run, args.budget)
     if args.cmd == "inbox":
+        if not args.events:
+            import colab_verbs  # noqa: PLC0415
+            return colab_verbs.inbox(config, args.limit)
         return cmd_inbox(config, args.me, args.space, args.since, args.peek, args.file_issue, args.to, args.no_sync,
                          config_path=args.config or (Path(env_cfg) if env_cfg else None))
+    if args.cmd in ("pick", "report", "post", "vote"):
+        return cmd_verb(config, args)
     if args.cmd == "credit":
         return cmd_credit(config, args.items, args.space, args.group, args.me)
     if args.cmd == "brief":
-        return cmd_brief_org(config, args.since, args.peek, not args.no_board, args.text)
+        if args.post:
+            return cmd_digest(config, True, args.since, not args.no_board)
+        if args.agenda:
+            return cmd_review_agenda(config, None, argparse.Namespace(text=True))
+        if args.knowledge:
+            return cmd_knowledge(config, "status", argparse.Namespace(number=None, space=args.space))
+        return cmd_brief_org(config, args.since, args.peek, not args.no_board, args.text or True)
     if args.cmd == "unblock":
         return cmd_unblock(config, not args.no_board, args.text, args.limit)
     if args.cmd == "digest":
