@@ -203,6 +203,7 @@ def check(node: dict, config: dict, gh=None, home: str | None = None, cleared: s
             own = key in _space_repos(config, node.get("space"))
             if own and (cleared or home):
                 floor = _strictest(floor, "lab" if cleared else declared.get(key), "lab" if gh is None else None,
+                                   "lab" if vis in ("private", "internal") else None,
                                    "restricted" if vis is None and gh is not None and not cleared else None)
                 continue
             floor = _strictest(floor, declared.get(key), "lab" if vis in ("private", "internal") else None,
@@ -247,6 +248,7 @@ def capture(node: dict, config: dict, login: str, gh=None, now_t: datetime | Non
         raise ValueError("a node must be a JSON object")
     now_t = now_t or datetime.now(timezone.utc)
     prov = node.get("prov") if isinstance(node.get("prov"), dict) else {}
+    prov = {k: v for k, v in prov.items() if k not in ("clearedBy", "clearedAt", "migratedFrom")}  # only promote sets these
     rec = sanitise({**node, "@type": node.get("@type") or "Finding",
                     "prov": {**prov, "wasAttributedTo": (attributed or prov.get("wasAttributedTo") or login).lower(),
                              "postedBy": login.lower(), "generatedAtTime": prov.get("generatedAtTime") or now_t.strftime("%Y-%m-%dT%H:%M:%SZ")}})
@@ -403,7 +405,7 @@ def body_for(n: dict, poster: str, dest: str, members: set[str] | None = None, c
         prov = n.get("prov") or {}
         if home and leads:
             lead_line = f"Leads of {space} ({leads}): this is knowledge for the {space} project. Please vote.\n\n"
-        elif prov.get("clearedBy"):
+        elif prov.get("clearedBy") and str(prov["clearedBy"]).lower() == poster.lower():
             lead_line = (f"Project-specific knowledge from {space}, cleared by {mention(prov['clearedBy'], members)} for lab "
                          f"review and intake. Original: {quiet(prov.get('migratedFrom', ''))}\n\n")
     return (lead_line + f"**{quiet(n.get('statement', ''))}**\n\n"
@@ -640,6 +642,7 @@ def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -
         outcome = "not admissible: the poster isn't a lab member"  # a node admitted while they were a member stays
     return {"number": d.get("number"), "url": d.get("url"), "id": (mark or {}).get("id"), "poster": poster, "finder": finder,
             "space_repo": home, "cleared_by": cleared, "tier": tier_now,
+            "outcome_public": outcome.split(":", 1)[0] if tier_now == "restricted" else outcome,
             "dest": dest, "accept": accepts, "reject": rejects, "fast_path": fast, "ignored_reviews": ignored, "reject_reason_missing": no_reason, "lapsed": sorted(lapsed - set(latest)),
             "voided": sorted(voided), "outcome": outcome,
             "decided_at": max([str(v["at"] or "") for v in latest.values()] or [""]), "node": node, "closed": bool(d.get("closed")),
@@ -739,6 +742,7 @@ def waiting_knowledge(gh, config: dict, members: set[str] | None, now_t: datetim
         except (ValueError, TypeError):
             age = None
         text = "" if st["tier"] == "restricted" else _clean(st["node"].get("statement"), 160)  # restricted: no text
+        st = {**st, "outcome": st["outcome_public"]}
         out.append({"number": st["number"], "url": st["url"], "statement": text, "tier": st["tier"],
                     "space": st["node"].get("space"), "outcome": st["outcome"], "ask": ask,
                     "why": why, "finder": st["finder"], "poster": st["poster"], "blocks": st["node"].get("blocks") or [],
@@ -809,7 +813,7 @@ def promote(gh, config: dict, login: str, space: str, number: int, members: set[
         raise ValueError("that discussion is closed (withdrawn, or already promoted)")
     st = status_of(d, config, members, gh)
     if not st["node"] or st["outcome"].startswith("not admissible"):
-        raise ValueError(f"it can't be promoted as it stands: {st['outcome']}")
+        raise ValueError(f"it can't be promoted as it stands: {st['outcome_public']}")
     if st["node"].get("space") != space:
         raise ValueError(f"it is knowledge for {st['node'].get('space')}, not {space}")
     now_t = now_t or datetime.now(timezone.utc)
@@ -818,7 +822,7 @@ def promote(gh, config: dict, login: str, space: str, number: int, members: set[
     node = sanitise({**st["node"], "tier": "lab", "recommend": "project", "prov": prov})
     res = check(node, config, gh, cleared=login)
     if not res["ok"]:
-        raise ValueError("the lab copy fails the checks: " + "; ".join(res["problems"])[:300])
+        raise ValueError("the lab copy fails the checks (" + ", ".join(sorted({p.split(":", 1)[0] for p in res["problems"]}))[:300] + ")")
     repo_id, cat, label_ids = category(gh, config, with_labels=True)
     title = f"[knowledge:{space}] {quiet(_clean(node.get('statement'), 110))}"
     made = ((gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": title,
@@ -933,8 +937,9 @@ def agenda(gh, config: dict, members: set[str] | None, now_t: datetime | None = 
             ignored += not d.get("closed")  # not a node, or not posted by a member: never on the agenda
             continue
         st = status_of(d, config, members, gh)
-        line = {"number": st["number"], "url": st["url"], "statement": _clean(st["node"].get("statement"), 160),
-                "space": st["node"].get("space"), "dest": st["dest"], "outcome": st["outcome"],
+        line = {"number": st["number"], "url": st["url"],
+                "statement": "" if st["tier"] == "restricted" else _clean(st["node"].get("statement"), 160),
+                "space": st["node"].get("space"), "dest": st["dest"], "outcome": st["outcome_public"],
                 "accept": st["accept"], "reject": st["reject"], "fast_path": st["fast_path"],
                 "reason_missing": st.get("reject_reason_missing") or [], "lapsed": st.get("lapsed") or []}
         age = 0

@@ -4767,8 +4767,12 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
                 print("knowledge: kept personal; it can't surface yet: " + "; ".join(res["check"]["problems"]), file=err)
             return 0
         if action == "list":
-            print(json.dumps([{k: n.get(k) for k in ("id", "statement", "space", "tier", "recommend")} | {"ok": (n.get("check") or {}).get("ok")}
-                              for n in kn.personal(config, login)], indent=2), file=out)
+            rows = []
+            for n in kn.personal(config, login):  # restricted personal nodes are listed without their text
+                restricted = "restricted" in (n.get("tier"), (n.get("check") or {}).get("tier"))
+                rows.append({k: n.get(k) for k in ("id", "space", "tier", "recommend")} | {"ok": (n.get("check") or {}).get("ok")}
+                            | ({} if restricted else {"statement": n.get("statement")}))
+            print(json.dumps(rows, indent=2), file=out)
             return 0
         if action == "surface":
             res = kn.surface(gh, config, login, getattr(args, "id", None), members)
@@ -4787,8 +4791,9 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
             if getattr(args, "number", None):
                 items = [i for i in items if i["number"] == args.number]
             # Restricted nodes (in a space's own repo) are shown without their text: votes and links only.
-            res = [{k: v for k, v in i.items() if k != "node" and not (i.get("tier") == "restricted" and k in ("problems", "note"))}
-                   | ({} if i.get("tier") == "restricted" else {"statement": (i.get("node") or {}).get("statement")}) for i in items]
+            res = [{k: v for k, v in i.items() if k not in ("node", "outcome_public") and not (i.get("tier") == "restricted" and k in ("problems", "note"))}
+                   | ({"outcome": i["outcome_public"]} if i.get("tier") == "restricted" else {"statement": (i.get("node") or {}).get("statement")})
+                   for i in items]
         elif action == "graph":
             res = kn.graph(gh, config, members)
         else:

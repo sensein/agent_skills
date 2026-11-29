@@ -704,3 +704,10 @@ class ProjectKnowledgeTests(unittest.TestCase):
         self.assertTrue(s_["outcome"].startswith("waiting"))
         lab["author"] = {"login": "kab"}                                    # a copy someone else posted isn't cleared
         self.assertIn("restricted", kn.status_of(lab, c, MEMBERS, gh)["outcome"])
+        s2 = kn.status_of(lab, c, MEMBERS, gh)
+        self.assertEqual((s2["tier"], s2["outcome_public"]), ("restricted", "not admissible"))
+        a_ = kn.agenda(gh, c, MEMBERS)
+        self.assertEqual([x["statement"] for x in a_["discuss"]], [""])    # never restricted text on the agenda
+        self.assertEqual(a_["discuss"][0]["outcome"], "not admissible")
+        n2 = kn.capture({**node(), "prov": {"clearedBy": "a", "migratedFrom": "x"}}, c, "kab", gh)
+        self.assertNotIn("clearedBy", kn.personal(c, "kab")[0]["prov"])   # only promote sets a clearance
