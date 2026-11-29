@@ -55,7 +55,7 @@ class FakeGH:
     def graphql(self, query, variables=None):
         variables = variables or {}
         if "discussionCategories" in query:
-            return {"repository": {"id": "R1", "discussionCategories": {"nodes": [{"id": "C1", "name": "Knowledge", "slug": "knowledge"}]},
+            return {"repository": {"id": "R1", "isPrivate": True, "discussionCategories": {"nodes": [{"id": "C1", "name": "Knowledge", "slug": "knowledge"}]},
                                    "labels": {"nodes": [{"id": "L1", "name": "k-group"}, {"id": "L2", "name": "k-public"}]}}}
         if "discussions(first" in query:
             return {"repository": {"discussions": {"pageInfo": {"hasNextPage": False}, "nodes": self.discussions}}}
@@ -193,10 +193,10 @@ class KnowledgeTests(unittest.TestCase):
         d = gh.discussions[0]
         self.reply(d, "a", "accept")
         self.reply(d, "ci-bot", "accept", bot=True)
-        self.reply(d, "stranger", "accept")
+        self.reply(d, "departed", "accept", edited="2026-11-29T00:40:00Z")  # not a member now; edited, so voided
         self.reply(d, "b", "accept", edited="2026-11-29T02:00:00Z")
         s_ = st(d)
-        self.assertEqual((s_["accept"], s_["voided"]), (["a"], ["b"]))
+        self.assertEqual((s_["accept"], s_["voided"]), (["a"], ["b", "departed"]))
         self.reply(d, "kab", "reject", at="2026-11-29T03:00:00Z")
         self.assertEqual(st(d)["outcome"], "lab review (reviewers disagree)")
         self.reply(d, "a", "reject", at="2026-11-29T04:00:00Z")  # a changes their mind: latest counts
@@ -205,6 +205,48 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(st(d)["accept"], [])
         d["lastEditedAt"] = "2026-11-29T06:00:00Z"
         self.assertEqual(st(d)["reject"], [])
+
+    def test_review_by_someone_who_has_left_still_counts_and_public_needs_a_group_lead(self) -> None:
+        gh = self.surfaced()
+        d = gh.discussions[0]
+        self.reply(d, "a", "accept"); self.reply(d, "departed", "accept")
+        self.assertEqual(st(d)["outcome"], "admitted")
+
+    def test_public_promotion_accepted_by_group_lead_only(self) -> None:
+        gh = FakeGH(vis={"proj": "public"})
+        kn.capture(node(recommend="public", tier="public"), cfg(), "me", gh)
+        kn.surface(gh, cfg(), "me", members=MEMBERS)
+        d = gh.discussions[0]
+        c = cfg(); c["org"]["leads"] = ["kab"]
+        s = lambda: kn.status_of(d, c, MEMBERS, gh)["outcome"]
+        self.reply(d, "a", "accept-public")
+        self.assertEqual(s(), "lab review (public promotion)")   # a is not a group lead
+        self.reply(d, "kab", "accept-public")
+        self.assertTrue(s().startswith("accepted for public"))
+        gh.commenter = "a"
+        with self.assertRaises(ValueError):
+            kn.review(gh, c, "a", 1, "accept-public", "ok", MEMBERS)
+        self.assertEqual(kn.graph(gh, c, MEMBERS)["@graph"][0]["publicAcceptedBy"], ["kab"])
+
+    def test_public_knowledge_repo_is_refused(self) -> None:
+        class Public(FakeGH):
+            def graphql(self, query, variables=None):
+                r = super().graphql(query, variables)
+                if "discussionCategories" in query:
+                    r["repository"]["isPrivate"] = False
+                return r
+        with self.assertRaises(ValueError) as e:
+            kn.category(Public(), cfg())
+        self.assertIn("BrainKB", str(e.exception))
+
+    def test_reviewers_fall_back_to_group_leads_when_space_leads_found_or_posted_it(self) -> None:
+        c = cfg(); c["spaces"]["proj"]["stewards"] = ["me", "jordan"]; c["org"]["leads"] = ["me", "kab", "b"]
+        gh = FakeGH()
+        kn.capture(node(recommend="lab", curator="me"), c, "me", gh, attributed="jordan")
+        kn.surface(gh, c, "me", members=MEMBERS)
+        [w] = kn.waiting_knowledge(gh, c, MEMBERS)
+        self.assertEqual(w["ask"], ["b", "kab"])
+        self.assertIn("group leads", w["why"])
 
     def test_a_reason_cannot_carry_a_verdict(self) -> None:
         gh = self.surfaced()
@@ -259,7 +301,7 @@ class KnowledgeTests(unittest.TestCase):
         class NoCat(FakeGH):
             def graphql(self, query, variables=None):
                 if "discussionCategories" in query:
-                    return {"repository": {"id": "R1", "discussionCategories": {"nodes": []}, "labels": {"nodes": []}}}
+                    return {"repository": {"id": "R1", "isPrivate": True, "discussionCategories": {"nodes": []}, "labels": {"nodes": []}}}
                 return super().graphql(query, variables)
         with self.assertRaises(ValueError) as e:
             kn.category(NoCat(), cfg())

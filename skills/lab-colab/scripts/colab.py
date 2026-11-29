@@ -5254,7 +5254,7 @@ def _main(argv: list[str] | None = None) -> int:
     k.add_argument("--attributed", help="credit someone else's finding (you post it; neither of you can review it)")
     ksub.add_parser("list")
     k = ksub.add_parser("surface"); k.add_argument("--id")
-    k = ksub.add_parser("review"); k.add_argument("number", type=int); k.add_argument("verdict", choices=["accept", "reject", "admit-fast-path"])
+    k = ksub.add_parser("review"); k.add_argument("number", type=int); k.add_argument("verdict", choices=["accept", "reject", "admit-fast-path", "accept-public"])
     k.add_argument("--reason", required=True)
     k = ksub.add_parser("withdraw"); k.add_argument("number", type=int)
     k = ksub.add_parser("status"); k.add_argument("number", type=int, nargs="?")
