@@ -168,9 +168,11 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
         members = org_members(gh, config["org"]["name"])
     except (urllib.error.URLError, OSError, ValueError):
         members = None
-    teamwork = waiting_signals(gh, config, since, now_t=now_t, budget=Budget(min(budget.left, 200)), members=members)
+    tw_budget = Budget(min(budget.left, 200))
+    teamwork = waiting_signals(gh, config, since, now_t=now_t, budget=tw_budget, members=members)
+    budget.spend(min(tw_budget.used, budget.left))  # the section's calls count against the digest's budget
     if members is None:
-        teamwork["notes"].append("the org's member list could not be read: names are not filtered to members, and lead gaps are not checked")
+        teamwork["notes"].append("lead gaps were not checked: the org's member list could not be read")
     notes += waiting["notes"]
     named = teamwork["waiting"] or teamwork["blocked"] or teamwork["first_replies"] or teamwork["unreviewed_merges"]
     shown = [view["tier"], *cov["tiers"], *waiting["tiers"], *(["lab"] if named else []),

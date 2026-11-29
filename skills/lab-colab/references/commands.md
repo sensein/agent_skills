@@ -203,7 +203,7 @@ It also has teamwork sections, read with the same token (`colab_waiting.waiting_
 - **Merged without a person's review:** PRs merged in the period with no review by anyone other than the author.
 - **Spaces short of a lead:** listed leads who are not org members, either left or not yet joined.
 
-Restricted repos and items are counted and left out. Names come only from the org's member list as the token sees it; if that list can't be read, the digest says so. The per-person list stays `unblock`, under each member's own login.
+Restricted repos and items are counted and left out. Names come only from the org's member list as the token sees it. If that list can't be read, nobody is named, and the digest says so. Reviews count only if they still stand (approvals, change requests and review comments; dismissed reviews don't), up to 50 per PR. A PR someone reviewed is not counted as waiting for a first reply. The per-person list stays `unblock`, under each member's own login.
 
 **Reads.** Whatever the token in `GH_TOKEN` (or your `gh` login) can read: the same searches as `brief --org`, each space repo's visibility (for coverage), the requested reviewers of waiting PRs, and the meta repo's open issues, to find the digest issue.
 
