@@ -347,7 +347,7 @@ class Piece3ReviewTests(unittest.TestCase):
                 return super().graphql(query, variables)
         v = gather(Broken(hits=hits, comments={"sensein/proj#1": [c("b", "2026-11-22T00:00:00Z", 1)]}), items=[])
         self.assertIn("proj#1", [a["item"] for a in v["asks"]])
-        self.assertTrue(any("read one by one" in n for n in v["notes"]))
+        self.assertTrue(any("not read in bulk" in n for n in v["notes"]))
 
 
 class Piece3BudgetTests(unittest.TestCase):
