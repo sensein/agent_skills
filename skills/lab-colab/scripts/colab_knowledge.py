@@ -364,8 +364,8 @@ def body_for(n: dict, poster: str, dest: str, members: set[str] | None = None) -
             f"Suggested destination: **{dest}** · tier {n.get('tier')} · confidence {n.get('confidence')} · "
             f"curator {mention(n.get('curator', ''), members)}{credit}\n\n"
             f"| Production condition | |\n|---|---|\n{rows}\n\nEvidence:\n{links}\n\n"
-            "To vote, react to this post (👍 accept, 👎 reject, with a reply giving your reason), or run "
-            "`colab.py knowledge review <number> accept|reject --reason \"...\"`.\n\n"
+            "To vote, react to this post (👍 accept, 👎 reject, with a reply giving your reason), or ask your assistant "
+            "with the lab-colab skill, e.g. \"accept this knowledge finding: the run checks out\".\n\n"
             f"<details><summary>Node</summary>\n\n```json\n{json.dumps(n, sort_keys=True)}\n```\n</details>\n\n"
             f"<!-- colab-knowledge id={n['id']} author={poster} dest={dest} -->")
 
@@ -694,8 +694,11 @@ def agenda_add(gh, config: dict, login: str, item: str, why: str, members: set[s
     d = _agenda_of(discussions(gh, config, cat), members)
     if d is None:
         made = gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": AGENDA_TITLE,
-                                     "body": "Items pulled in for the next lab review, added with `colab.py review-agenda add`. "
-                                             "`colab.py review-agenda` builds the agenda; `review-agenda close` marks a meeting as held.\n\n"
+                                     "body": "Items pulled in for the next lab review. To add one, ask your assistant with the "
+                                             "lab-colab skill (\"put X on the lab review agenda, because …\"), or reply here with "
+                                             "the item and why, ending in `<!-- colab-agenda-add -->`. Ask it for \"the lab "
+                                             "review agenda\" to see what's on it, and to \"mark the lab review as held\" after a "
+                                             "meeting.\n\n"
                                              "<!-- colab-agenda -->"}) or {}
         d = {"id": ((made.get("createDiscussion") or {}).get("discussion") or {}).get("id")}
         if not d["id"]:

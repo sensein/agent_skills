@@ -36,6 +36,7 @@ When a change affects anyone beyond its author, record the check in one line on 
 - **Keep it short:** under about 1,500 characters before the fold, with longer reports linked.
 - **No self-mentions:** an agent never @mentions its own person.
 - **Make whose move it is visible:** a review request, an assignee, or a `Waiting on:` line.
+- **Ask in chat terms, not commands:** people use the skill by talking to their assistant, so text meant for people says what to ask ("ask your assistant with the lab-colab skill: …") or what to click, never a `colab.py` command line. Commands belong in what agents read (this file).
 
 **Critical (P0).** `colab.py critical <space> --title ... --body ... [--sensitive] [--post]` drafts an issue that @mentions the space's leads (plus the group leads for a group-wide repo), so GitHub notifies them. It goes in the space's repo, or in the private meta repo when that repo is public and the matter is sensitive. It is shown first, leak-scanned, and opened only with `--post`. Other @mentions in its text are neutralised, so only the leads are notified. It refuses to post when no leads would be notified, or when a sensitive issue would land in a repo that isn't private. An agent never raises one on its own initiative: it tells its person, who decides.
 
