@@ -273,6 +273,7 @@ class KnowledgeTests(unittest.TestCase):
 
     def test_wrong_types_are_not_admissible_not_a_crash(self) -> None:
         self.assertIn("wrong type for space", kn.check(node(space=["x"]), cfg(), FakeGH())["problems"][0])
+        self.assertIn("wrong type for blocks", kn.check(node(blocks=[{}]), cfg(), FakeGH())["problems"][0])
         gh = self.surfaced()
         n = {**json.loads(gh.discussions[0]["body"].split("```json\n")[1].split("\n```")[0]), "space": ["x"]}
         n["id"] = kn.node_id(n)

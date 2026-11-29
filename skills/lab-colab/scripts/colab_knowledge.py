@@ -136,7 +136,8 @@ def check(node: dict, config: dict, gh=None) -> dict:
         return {"ok": False, "problems": ["a node must be a JSON object"], "tier": "restricted", "curator": ""}
     problems: list[str] = []
     bad = [k for k in ("space", "curator", "tier", "statement", "recommend") if node.get(k) is not None and not isinstance(node.get(k), str)]
-    bad += [k for k in ("grounding", "blocks") if node.get(k) is not None and not isinstance(node.get(k), list)]
+    bad += [k for k in ("grounding", "blocks") if node.get(k) is not None
+            and (not isinstance(node.get(k), list) or not all(isinstance(x, str) for x in node.get(k)))]
     if bad:
         return {"ok": False, "problems": [f"wrong type for {', '.join(bad)}"], "tier": "restricted", "curator": ""}
     for f in REQUIRED:
