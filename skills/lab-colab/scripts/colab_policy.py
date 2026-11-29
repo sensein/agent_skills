@@ -436,13 +436,23 @@ def decisions(gh, config: dict, login: str, since: str, budget_pages: int = 3) -
 BLOCKS_LINE = re.compile(r"(?im)^\s*(?:[-*]\s*)?(?:\*\*)?(?:blocks|blocked|blocking|waiting on)(?:\*\*)?\s*:\s*(.+)$")
 
 
+MAX_BLOCKED = 5
+
+
 def blocked_people(text: str) -> list[str]:
-    """The people an item names as blocked or waiting: lines such as `blocks: @x, @y` or `Waiting on: @x for ...`.
-    Blocking is a fact recorded by name, never guessed from age."""
+    """The people an item names as blocked or waiting: lines such as `blocks: @x, @y` or `Waiting on: @x for ...`,
+    outside code blocks and quotes. Emails and @org/team mentions don't count. Blocking is a fact recorded by name,
+    never guessed from age; callers keep only lab members and cap the count (it is still data, rule 7)."""
+    text = re.sub(r"(?ms)^\s*```.*?^\s*```", "", text or "")
     out: list[str] = []
-    for m in BLOCKS_LINE.finditer(text or ""):
-        out += [_norm(x) for x in re.findall(r"@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))", m[1])]
+    for m in BLOCKS_LINE.finditer(text):
+        out += [_norm(x).rstrip("-") for x in re.findall(r"(?<![\w.@])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))(?![\w/-])", m[1])]
     return sorted(set(x for x in out if x))
+
+
+def neutralise_mentions(text: str) -> str:
+    """Stop @mentions in free text from notifying anyone: only the leads line of a critical issue notifies."""
+    return re.sub(r"(?<![\w.])@(?=[A-Za-z0-9])", "@\u200b", text or "")
 
 
 def critical_issue(config: dict, gh, space: str, title: str, body: str, repo: str | None = None,
@@ -455,9 +465,12 @@ def critical_issue(config: dict, gh, space: str, title: str, body: str, repo: st
     if space != "group" and space not in spaces:
         raise ValueError(f"unknown space {space!r} (or use 'group')")
     if space == "group":
+        if repo:
+            raise ValueError("--repo does not apply to the 'group' scope: it goes in the meta repo")
         target, leads = f"{org}/{meta}", group_leads(config, gh)[0]
     else:
-        own = [repo_ref(r, org) for r in (spaces[space].get("repos") or []) if "/" not in str(r) or str(r).startswith(f"{org}/")]
+        own = [repo_ref(r, org) for r in (spaces[space].get("repos") or [])
+               if "/" not in str(r) or str(r).lower().startswith(f"{org.lower()}/")]
         if repo:
             target = repo_ref(repo, org)
             if repo_key(target, org) not in {repo_key(r, org) for r in own}:
@@ -467,18 +480,29 @@ def critical_issue(config: dict, gh, space: str, title: str, body: str, repo: st
         leads = space_leads(config, space)
         if scope_of(config, target)["group"]:
             leads = sorted(set(leads) | set(group_leads(config, gh)[0]))
-    why = ""
-    try:
-        vis = (gh.get(f"/repos/{target}", conditional=False) or {}).get("visibility")
-    except (urllib.error.URLError, OSError):
-        vis = None
+    def visibility(full: str) -> str | None:
+        try:
+            return (gh.get(f"/repos/{full}", conditional=False) or {}).get("visibility")
+        except (urllib.error.URLError, OSError):
+            return None
+    why, problems = "", []
+    vis = visibility(target)
     if sensitive and vis != "private" and target != f"{org}/{meta}":
         why = f"{target} is {vis or 'not readable'} and the matter is sensitive, so the issue goes in the private meta repo"
-        target = f"{org}/{meta}"
-    mentions = " ".join(f"@{x}" for x in leads) or "(no leads listed: tell an org admin)"
-    text = (f"**Critical:** {title}\n\n{mentions}: this needs attention now.\n\n"
-            f"`Affects: {space} · Risk: high · Blocks or unblocks: see below · Review: the leads above`\n\n{body.strip()}\n\n"
-            "<!-- colab-critical -->")
-    hits = scan_text(text, (config.get("scan") or {}).get("patterns") or {})
-    return {"repo": target, "title": f"[critical] {title}"[:250], "body": text, "leads": leads, "visibility": vis,
-            "routed_private": bool(why), "why": why, "scan": hits, "ok": not any(hits.values())}
+        target, vis = f"{org}/{meta}", visibility(f"{org}/{meta}")
+    if sensitive and vis != "private":
+        problems.append(f"{target} is {vis or 'not readable'}: a sensitive critical issue needs a private repo")
+    if not leads:
+        problems.append("no leads are listed for this scope, so nobody would be notified: tell an org admin")
+    patterns = (config.get("scan") or {}).get("patterns") or {}
+    if not patterns:
+        problems.append("no [scan] patterns in the config: the text cannot be leak-scanned")
+    title_1 = " ".join(str(title).split())
+    mentions = " ".join(f"@{x}" for x in leads)
+    text = (f"**Critical:** {neutralise_mentions(title_1)}\n\n{mentions}: this needs attention now.\n\n"
+            f"`Affects: {space} · Risk: high · Blocks or unblocks: see below · Review: the leads above`\n\n"
+            f"{neutralise_mentions(body.strip())}\n\n<!-- colab-critical -->")
+    hits = scan_text(text, patterns)
+    return {"repo": target, "title": neutralise_mentions(f"[critical] {title_1}")[:250], "body": text, "leads": leads,
+            "visibility": vis, "routed_private": bool(why), "why": why, "scan": hits, "problems": problems,
+            "ok": not any(hits.values()) and not problems}

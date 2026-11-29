@@ -4718,15 +4718,23 @@ def cmd_critical(config: dict, space: str, title: str, body: str, repo: str | No
         return 2
     print(json.dumps({k: v for k, v in plan_.items() if k != "body"}, indent=2), file=out)
     print(plan_["body"], file=out)
-    if not plan_["ok"]:
+    if any(plan_["scan"].values()):
         print(f"critical: the leak scan found {plan_['scan']}; describe it without the secret or data, then try again", file=err)
         return 3
+    for problem in plan_["problems"]:
+        print(f"critical: {problem}", file=err)
+    if plan_["problems"]:
+        return 2
     if plan_["why"]:
         print(f"critical: {plan_['why']}", file=err)
     if not post:
         print(f"critical: not opened; pass --post to open it in {plan_['repo']}", file=err)
         return 0
-    issue = gh.send("POST", f"/repos/{plan_['repo']}/issues", {"title": plan_["title"], "body": plan_["body"]})
+    try:
+        issue = gh.send("POST", f"/repos/{plan_['repo']}/issues", {"title": plan_["title"], "body": plan_["body"]})
+    except OSError as e:  # urllib errors included
+        print(f"critical: not opened, GitHub refused it ({str(e)[:160]}); tell the leads another way", file=err)
+        return 1
     print(f"critical: opened {(issue or {}).get('html_url', '')}", file=err)
     return 0
 
