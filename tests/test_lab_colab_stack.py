@@ -33,12 +33,12 @@ def cfg():
 
 def pr(n, base="stack/x", head=None, author="me", sha=SHA, state="open", merged=False, body="<!-- colab-session=s1 -->"):
     return {"number": n, "title": f"piece {n}", "user": {"login": author}, "html_url": f"u{n}", "node_id": f"P{n}",
-            "base": {"ref": base}, "head": {"ref": head or f"p{n}", "sha": sha}, "state": state,
-            "merged_at": "2026-11-29" if merged else None, "body": body, "mergeable": True}
+            "base": {"ref": base}, "head": {"ref": head or f"p{n}", "sha": sha, "repo": {"full_name": "sensein/proj"}}, "state": state,
+            "merged_at": "2026-11-29" if merged else None, "body": body, "mergeable": True, "merge_commit_sha": f"m{n}" if merged else None}
 
 
-def comment(who, verdict="pass", sha=SHA, session="s2", edited=False, bot=False):
-    tail = f" sha={sha}" + (f" session={session}" if session else "")
+def comment(who, verdict="pass", sha=SHA, session="s2", edited=False, bot=False, base="stack/x"):
+    tail = f" sha={sha} base={base}" + (f" session={session}" if session else "")
     return {"user": {"login": who, "type": "Bot" if bot else "User"}, "created_at": "2026-11-29T01:00:00Z",
             "updated_at": "2026-11-29T02:00:00Z" if edited else "2026-11-29T01:00:00Z", "html_url": "c",
             "body": f"ok\n\n<!-- colab-piece-review verdict={verdict}{tail} -->"}
@@ -47,7 +47,8 @@ def comment(who, verdict="pass", sha=SHA, session="s2", edited=False, bot=False)
 class FakeGH:
     def __init__(self):
         self.prs = [pr(1), pr(2, base="p1"), pr(3, merged=True, state="closed", author="b")]
-        self.comments = {1: [comment("a")], 2: [comment("a")]}
+        self.comments = {1: [comment("a")], 2: [comment("a", base="p1")]}
+        self.compare = {"commits": [{"sha": "m3"}], "total_commits": 1}
         self.ci = {SHA: [{"conclusion": "success"}]}
         self.patch = "+x = 1"
         self.goal = {"user": {"login": "a"}, "title": "Teamwork", "html_url": "g", "type": {"name": "Goal"}, "body": GOAL_BODY, "labels": []}
@@ -73,8 +74,13 @@ class FakeGH:
         if "/issues/" in path and "/comments" in path:
             n = int(path.split("/issues/")[1].split("/")[0])
             return self.comments.get(n, []) if "page=1" in path else []
+        if "/compare/" in path:
+            return self.compare
+        if "/check-suites" in path:
+            return {"check_suites": [{"app": {"slug": "github-actions"}, "status": "completed"}]}
         if "/check-runs" in path:
-            return {"check_runs": self.ci.get(path.split("/commits/")[1].split("/")[0], [])}
+            runs = self.ci.get(path.split("/commits/")[1].split("/")[0], [])
+            return {"check_runs": runs, "total_count": len(runs)}
         if path.endswith("/status"):
             return {"statuses": []}
         if path.startswith("/repos/sensein/proj"):
@@ -152,22 +158,21 @@ class StackTests(unittest.TestCase):
         gh = FakeGH(); gh.comments[1] = [comment("me", session="s9")]  # the author's agent in another session
         self.assertTrue({x["number"]: x for x in st.pieces(gh, cfg(), goal(gh), MEMBERS)}[1]["ready"])
 
-    def test_release_base_is_never_ready(self) -> None:
+    def test_release_path_integration_branch_is_refused(self) -> None:
         gh = FakeGH()
         gh.goal["body"] = GOAL_BODY.replace("branch: stack/x", "branch: master")
-        gh.prs = [pr(1, base="master")]
-        r = st.pieces(gh, cfg(), goal(gh), MEMBERS)[0]
-        self.assertFalse(r["ready"])
-        self.assertIn("release path", " ".join(r["waits"]))
+        with self.assertRaises(ValueError) as e:
+            goal(gh)
+        self.assertIn("release path", str(e.exception))
 
-    def test_merge_retargets_children_first_and_dry_run_merges_nothing(self) -> None:
+    def test_merge_then_retarget_children_and_dry_run_merges_nothing(self) -> None:
         gh = FakeGH()
         dry = st.merge_ready(gh, cfg(), goal(gh), MEMBERS)
         self.assertEqual(dry["would_merge"], [{"number": 1, "retarget": [2]}])
         self.assertFalse([m for m in gh.mutations if m[0] in ("mergePullRequest", "updatePullRequest")])
         res = st.merge_ready(gh, cfg(), goal(gh), MEMBERS, act=True)
         names = [m[0] for m in gh.mutations]
-        self.assertLess(names.index("updatePullRequest"), names.index("mergePullRequest"))
+        self.assertLess(names.index("mergePullRequest"), names.index("updatePullRequest"))
         self.assertEqual(dict(gh.mutations)["mergePullRequest"], {"id": "P1", "sha": SHA})
         self.assertTrue(res["merged"][0]["merged"])
 
@@ -175,12 +180,50 @@ class StackTests(unittest.TestCase):
         gh = FakeGH()
         s = st.release_summary(gh, cfg(), goal(gh), MEMBERS)
         self.assertEqual((s["approvers"], s["open"]), (["a"], [1, 2]))  # b authored #3
+        gh.compare = {"commits": [{"sha": "m3"}, {"sha": "direct"}], "total_commits": 2}
+        self.assertTrue(any("from no reviewed piece" in b for b in st.release_summary(gh, cfg(), goal(gh), MEMBERS)["blockers"]))
+        gh.compare = {"commits": [{"sha": "m3"}], "total_commits": 1}
+        self.assertEqual(st.release_summary(gh, cfg(), goal(gh), MEMBERS - {"a"})["approvers"], [])  # departed lead
         with self.assertRaises(ValueError):
             st.open_release(gh, cfg(), goal(gh), MEMBERS)
         gh.prs = [pr(3, merged=True, state="closed", author="b")]
         res = st.open_release(gh, cfg(), goal(gh), MEMBERS)
         self.assertEqual((res["release_pr"], res["requested"]), ("r9", ["a"]))
         self.assertEqual(dict(gh.mutations)["requestReviews"], {"id": "R9", "users": ["U-a"]})
+
+    def test_review_bound_to_base_failures_dont_stop_others_and_fork_heads_arent_parents(self) -> None:
+        gh = FakeGH()
+        gh.prs[1]["base"]["ref"] = "stack/x"            # #2 retargeted by hand: its review was against p1
+        r2 = {x["number"]: x for x in st.pieces(gh, cfg(), goal(gh), MEMBERS)}[2]
+        self.assertTrue(any("given against base p1" in i["why"] for i in r2["ignored_reviews"]))
+        self.assertFalse(r2["ready"])
+        gh = FakeGH()
+        gh.prs.append(pr(4))
+        gh.comments[4] = [comment("a")]
+        def boom(query, variables=None, _orig=gh.graphql):
+            if "mergePullRequest" in query and variables["id"] == "P1":
+                raise RuntimeError("head moved")
+            return _orig(query, variables)
+        gh.graphql = boom
+        res = st.merge_ready(gh, cfg(), goal(gh), MEMBERS, act=True)
+        self.assertEqual(([f["number"] for f in res["failed"]], [m["number"] for m in res["merged"]]), ([1], [4]))
+        self.assertFalse([m for m in gh.mutations if m[0] == "updatePullRequest"])  # #2 not retargeted: #1 failed
+        gh = FakeGH()
+        gh.prs[0]["head"] = {"ref": "main", "sha": SHA, "repo": {"full_name": "fork/proj"}}
+        gh.prs.append(pr(5, base="main"))
+        self.assertNotIn(5, [x["number"] for x in st.pieces(gh, cfg(), goal(gh), MEMBERS)])
+
+    def test_ci_needs_all_pages_suites_and_named_checks(self) -> None:
+        gh = FakeGH()
+        gh.ci[SHA] = []
+        self.assertEqual(st._ci(gh, cfg(), "sensein/proj", SHA), "none")
+        gh.ci[SHA] = [{"name": "tests", "conclusion": "success"}]
+        c = cfg(); c["stack"] = {"required_checks": ["tests", "lint"]}
+        self.assertEqual(st._ci(gh, c, "sensein/proj", SHA), "pending")
+        gh.ci[SHA].append({"name": "lint", "conclusion": "failure"})
+        self.assertEqual(st._ci(gh, c, "sensein/proj", SHA), "fail")
+        c["stack"]["required_checks"] = ["tests"]
+        self.assertEqual(st._ci(gh, c, "sensein/proj", SHA), "pass")
 
     def test_cli_review_posts_marker_for_head_sha(self) -> None:
         gh = FakeGH()
@@ -189,7 +232,7 @@ class StackTests(unittest.TestCase):
         self.assertEqual(colab.cmd_stack(cfg(), "review", args, client=(sync, gh), login="a", out=out, err=err), 0, err.getvalue())
         body = dict(gh.mutations)["addComment"]["body"]
         self.assertTrue(st.PIECE_MARK.search(body))
-        self.assertIn(f"sha={SHA} session=s7", body)
+        self.assertIn(f"sha={SHA} base=stack/x session=s7", body)
         self.assertEqual(colab.cmd_stack(cfg(), "review", args, client=(sync, gh), login="stranger", out=out, err=err), 2)
         out = io.StringIO()
         self.assertEqual(colab.cmd_stack(cfg(), "status", type("A", (), {"goal": "sensein/proj#10", "text": True})(),

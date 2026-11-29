@@ -4814,7 +4814,8 @@ def cmd_stack(config: dict, action: str, args, client=None, login: str | None = 
             if not pr.get("node_id"):
                 raise ValueError(f"{full}#{number} is not a readable PR")
             session = args.session or os.environ.get("CLAUDE_SESSION_ID") or None
-            body = st.review_body(args.verdict, str((pr.get("head") or {}).get("sha") or ""), args.reason, session)
+            body = st.review_body(args.verdict, str((pr.get("head") or {}).get("sha") or ""), args.reason, session,
+                                  str((pr.get("base") or {}).get("ref") or ""))
             gh.graphql(st.M_COMMENT, {"id": pr["node_id"], "body": body})
             res = {"pr": f"{full}#{number}", "verdict": args.verdict, "sha": (pr.get("head") or {}).get("sha"), "session": session}
         else:
