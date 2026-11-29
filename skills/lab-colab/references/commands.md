@@ -399,14 +399,15 @@ Knowledge never goes through a PR. Lab knowledge lives only in a private repo: t
    - Node text is cleaned before posting, so text inside a node can't forge a marker.
 2. `colab.py knowledge list` shows your personal nodes; `colab.py knowledge surface [--id]` surfaces recommended ones later.
 3. Vote, in the browser or with the skill:
-   - **In the browser:** react to the discussion's post with 👍 to accept or 👎 to reject. A 👎 wants a reply from you saying why; without one it still counts as a reject, and the agenda shows "👎 with no reason".
+   - **In the browser:** react to the discussion's post with 👍 to accept or 👎 to reject. A 👎 wants a top-level reply from you saying why (threaded replies aren't read); without one it still counts as a reject, and the agenda shows "👎 with no reason". After the node is edited, earlier votes lapse: remove your reaction and add it again (the agenda lists who needs to).
    - **With the skill:** `colab.py knowledge review <n> accept|reject --reason "..."` posts a review reply. By hand, the same reply is your reason followed by a last line `<!-- colab-knowledge-review verdict=accept -->` (or `verdict=reject`).
 
    The rules:
    - anyone with access may vote, the finder and the poster included; two agreeing votes decide;
    - the voter is GitHub's record of who reacted or replied, never a name in text; bots and outside collaborators never count; a vote by someone who has since left still counts (the repo is private, so they had access when they voted), and when the outside collaborators can't be listed (that needs an org owner's token) only members' votes count;
-   - a person and their agents count as one voter, and only their latest vote counts, reaction or review;
-   - an edited review reply voids that person's review, and a vote older than the node's last edit doesn't count (react again);
+   - a person and their agents count as one voter, and only their latest vote counts, reaction or review (a review reply wins a tie in the same second);
+   - the fast path is one person admitting alone, so it's never the finder or the poster;
+   - an edited review reply voids that review and their earlier votes (a later vote still counts), and a vote older than the node's last edit doesn't count;
    - the verdict marker must end the reply.
 4. `colab.py knowledge status [<n>]` gives each node's outcome, computed now:
    - **admitted:** two accepts and no rejects;

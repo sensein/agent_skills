@@ -477,24 +477,32 @@ def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -
     voided: set[str] = set()
     ignored = 0
     events = []
-    replied: set[str] = set()
+    reasons = []  # (who, at) of unedited plain replies on the current version, and of reject reviews
+    node_at = str(d.get("lastEditedAt") or "")
     for c in (d.get("comments") or {}).get("nodes") or []:
         who = str((c.get("author") or {}).get("login") or "").lower()
+        at = str(c.get("createdAt") or "")
         r = REVIEW_MARK.search(str(c.get("body") or ""))
         if not r:
-            replied.add(who)  # a plain reply: the reason for a 👎
+            if not c.get("lastEditedAt") and at >= node_at:
+                reasons.append((who, at))  # a plain top-level reply: the reason for a 👎
             continue
-        events.append({"who": who, "verdict": r["verdict"], "at": str(c.get("createdAt") or ""), "url": c.get("url"),
-                       "bot": (c.get("author") or {}).get("__typename") == "Bot", "edited": bool(c.get("lastEditedAt")), "via": "review"})
+        if r["verdict"] == "reject":
+            reasons.append((who, at))
+        # rank 1: on a tie in the same second, the review reply (the explicit record) wins over a reaction
+        events.append({"who": who, "verdict": r["verdict"], "at": at, "rank": 1, "url": c.get("url"),
+                       "bot": (c.get("author") or {}).get("__typename") == "Bot", "edited": bool(c.get("lastEditedAt")),
+                       "edited_at": str(c.get("lastEditedAt") or ""), "via": "review"})
     rx = d.get("reactions") or {}
     if int(rx.get("totalCount") or 0) > len(rx.get("nodes") or []):
         problems.append("too many reactions to read in full")
     for x in rx.get("nodes") or []:
         verdict = {"THUMBS_UP": "accept", "THUMBS_DOWN": "reject"}.get(str(x.get("content") or ""))
         if verdict:
-            events.append({"who": str((x.get("user") or {}).get("login") or "").lower(), "verdict": verdict,
+            events.append({"who": str((x.get("user") or {}).get("login") or "").lower(), "verdict": verdict, "rank": 0,
                            "at": str(x.get("createdAt") or ""), "url": d.get("url"), "bot": False, "edited": False, "via": "reaction"})
-    for e in sorted(events, key=lambda e: e["at"]):
+    lapsed: set[str] = set()
+    for e in sorted(events, key=lambda e: (e["at"], e["rank"])):
         who = e["who"]
         # Someone who has since left still counts: the repo is private (category() refuses otherwise), so a vote means
         # they had access when they cast it. Outside collaborators never count; if they can't be listed, only members do.
@@ -504,24 +512,29 @@ def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -
         if members is not None and who not in members and (gh is None or (outside := _outside(config, gh)) is None or who in outside):
             ignored += 1
             continue
-        if e["edited"]:
-            voided.add(who)
+        if e["edited"]:  # an edited review voids that review, and their earlier votes; a later vote still counts
             ignored += 1
+            if latest.get(who, {}).get("at", "") <= e["edited_at"]:
+                latest.pop(who, None)
+                voided.add(who)
             continue
-        if e["at"] < str(d.get("lastEditedAt") or ""):
+        if e["at"] < node_at:
             ignored += 1  # a vote on an earlier version of the node
+            lapsed.add(who)
             continue
         latest[who] = {"verdict": e["verdict"], "at": e["at"], "url": e["url"], "via": e["via"]}
-    for who in voided:
-        latest.pop(who, None)
+        voided.discard(who)
+        lapsed.discard(who)
     accepts = sorted(w for w, v in latest.items() if v["verdict"] == "accept")
     rejects = sorted(w for w, v in latest.items() if v["verdict"] == "reject")
-    no_reason = sorted(w for w, v in latest.items() if v["verdict"] == "reject" and v["via"] == "reaction" and w not in replied)
+    no_reason = sorted(w for w, v in latest.items() if v["verdict"] == "reject" and v["via"] == "reaction"
+                       and not any(rw == w and ra >= node_at for rw, ra in reasons))
     leads = space_leads(config, node.get("space")) if node.get("space") in (config.get("spaces") or {}) else []
     dest = mark["dest"] if mark else None
     # The fast path is for unblocking lab work; a public promotion always takes two reviews.
+    # One person admitting alone: never the finder or the poster, and never a public promotion.
     fast = sorted(w for w, v in latest.items() if v["verdict"] == "admit-fast-path" and w in leads and node.get("blocks")
-                  and dest != "public")
+                  and dest != "public" and w not in (poster, finder))
     if d.get("closed"):
         outcome = "withdrawn"
     elif problems:
@@ -541,15 +554,16 @@ def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -
     if outsider and not outcome.startswith(("admitted", "accepted for public", "kept personal", "withdrawn")):
         outcome = "not admissible: the poster isn't a lab member"  # a node admitted while they were a member stays
     return {"number": d.get("number"), "url": d.get("url"), "id": (mark or {}).get("id"), "poster": poster, "finder": finder,
-            "dest": dest, "accept": accepts, "reject": rejects, "fast_path": fast, "ignored_reviews": ignored, "reject_reason_missing": no_reason,
+            "dest": dest, "accept": accepts, "reject": rejects, "fast_path": fast, "ignored_reviews": ignored, "reject_reason_missing": no_reason, "lapsed": sorted(lapsed - set(latest)),
             "voided": sorted(voided), "outcome": outcome,
             "decided_at": max([str(v["at"] or "") for v in latest.values()] or [""]), "node": node, "closed": bool(d.get("closed")),
             "problems": problems, "note": problems_note}
 
 
 def review(gh, config: dict, login: str, number: int, verdict: str, reason: str, members: set[str] | None = None) -> dict:
-    """Post one review reply. Neither the poster nor the finder can review; a fast-path admission needs a lead of the
-    node's space and a node that names who it unblocks, and is listed at the next lab review."""
+    """Post one review reply. Anyone may accept or reject, the finder and poster included; a fast-path admission needs
+    a lead of the node's space who neither found nor posted it, and a node that names who it unblocks, and is listed at
+    the next lab review."""
     from colab_policy import space_leads  # noqa: PLC0415
     if verdict not in ("accept", "reject", "admit-fast-path"):
         raise ValueError("verdict must be accept, reject or admit-fast-path")
@@ -565,6 +579,8 @@ def review(gh, config: dict, login: str, number: int, verdict: str, reason: str,
             raise ValueError("only a lead of the node's space can admit on the fast path")
         if st["dest"] == "public":
             raise ValueError("a public promotion takes two reviews; the fast path is for unblocking lab work")
+        if login.lower() in (st["poster"], st["finder"]):
+            raise ValueError("the fast path is one person admitting alone, so never the finder or the poster")
         if not st["node"].get("blocks"):
             raise ValueError("the fast path is for unblocking items: the node must name who it unblocks (\"blocks\")")
     body = f"**{verdict}**: {_clean(reason, 1500)}\n\n<!-- colab-knowledge-review verdict={verdict} -->"
@@ -737,7 +753,7 @@ def agenda(gh, config: dict, members: set[str] | None, now_t: datetime | None = 
         line = {"number": st["number"], "url": st["url"], "statement": _clean(st["node"].get("statement"), 160),
                 "space": st["node"].get("space"), "dest": st["dest"], "outcome": st["outcome"],
                 "accept": st["accept"], "reject": st["reject"], "fast_path": st["fast_path"],
-                "reason_missing": st.get("reject_reason_missing") or []}
+                "reason_missing": st.get("reject_reason_missing") or [], "lapsed": st.get("lapsed") or []}
         age = 0
         try:
             age = (now_t - datetime.fromisoformat(str(d.get("createdAt")).replace("Z", "+00:00"))).days
@@ -759,6 +775,7 @@ def agenda_lines(a: dict) -> list[str]:
     lines += ["", "## For discussion", ""]
     for x in a["discuss"]:
         miss = f" (👎 with no reason from {', '.join(x['reason_missing'])})" if x.get("reason_missing") else ""
+        miss += f" (votes from before the last edit, to cast again: {', '.join(x['lapsed'])})" if x.get("lapsed") else ""
         lines.append(f"- #{x['number']} ({x['space']}, {x['dest']}): {x['statement']}: {x['outcome']}{miss} {x['url']}")
     for x in a["added"]:
         lines.append(f"- {x['text']} {x['url']}")
