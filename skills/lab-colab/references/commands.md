@@ -373,7 +373,7 @@ The impact check (proposed Constitution rule 9, agent_skills#90) uses them to na
 - **Capture.** A member's agent writes what was learned as a node in the member's own store.
 - **Surface.** A node the agent recommends, and that passes the machine checks, surfaces for review automatically, as a discussion in the meta repo's Knowledge category. The member doesn't approve each one; they may withdraw it.
 - **Review.** Reviewers pick it up by pull: `unblock` asks the space's leads and the node's curator, adding the group leads (`[org] leads`, else the org admins) when too few of those are left to supply the reviews still needed (finders, posters and people who already reviewed are left out). The nightly digest lists every node waiting, with who is asked.
-- **Admit.** Two concurring reviews from two different people other than the author admit it to the lab graph. Everything else goes to the lab review meeting.
+- **Admit.** Two agreeing votes from two different people (anyone with access, the finder and poster included) admit it to the lab graph: a 👍/👎 on the post in the browser, or a review with the skill. Everything else goes to the lab review meeting.
 
 Knowledge never goes through a PR. Lab knowledge lives only in a private repo: the commands refuse a knowledge repo that is public, or whose visibility can't be read. Public knowledge goes to BrainKB, not to a public GitHub repo.
 
@@ -398,12 +398,16 @@ Knowledge never goes through a PR. Lab knowledge lives only in a private repo: t
    - The discussion is labelled by its destination (`k-group` or `k-public`; `[knowledge] labels`), for browsing. The marker at the end of the post decides.
    - Node text is cleaned before posting, so text inside a node can't forge a marker.
 2. `colab.py knowledge list` shows your personal nodes; `colab.py knowledge surface [--id]` surfaces recommended ones later.
-3. `colab.py knowledge review <n> accept|reject --reason "..."` posts a review reply. The rules:
-   - the reviewer is GitHub's author of the reply, never a name in its text, and not a bot; a new review must come from a current member, and a review by someone who has since left still counts (the repo is private, so they had access when they wrote it), but an outside collaborator's never does, and when the outside collaborators can't be listed (that needs an org owner's token) only members' reviews count, so a former member's review may show only when an owner runs it;
-   - a person and their agents count as one reviewer;
-   - neither the poster nor the person the node is credited to can review it;
-   - one review per person counts, their latest;
-   - an edited review voids that person's review, and a review older than the node's last edit doesn't count;
+3. Vote, in the browser or with the skill:
+   - **In the browser:** react to the discussion's post with 👍 to accept or 👎 to reject. A 👎 wants a top-level reply from you saying why (threaded replies aren't read); without one it still counts as a reject, and the agenda shows "👎 with no reason". After the node is edited, earlier votes lapse: remove your reaction and add it again (the agenda lists who needs to).
+   - **With the skill:** `colab.py knowledge review <n> accept|reject --reason "..."` posts a review reply. By hand, the same reply is your reason followed by a last line `<!-- colab-knowledge-review verdict=accept -->` (or `verdict=reject`).
+
+   The rules:
+   - anyone with access may vote, the finder and the poster included; two agreeing votes decide;
+   - the voter is GitHub's record of who reacted or replied, never a name in text; bots and outside collaborators never count; a vote by someone who has since left still counts (the repo is private, so they had access when they voted), and when the outside collaborators can't be listed (that needs an org owner's token) only members' votes count;
+   - a person and their agents count as one voter, and only their latest vote counts, reaction or review (a review reply wins a tie in the same second);
+   - the fast path is one person admitting alone, so it's never the finder or the poster;
+   - an edited review reply voids that review and their earlier votes (a later vote still counts), and a vote older than the node's last edit doesn't count;
    - the verdict marker must end the reply.
 4. `colab.py knowledge status [<n>]` gives each node's outcome, computed now:
    - **admitted:** two accepts and no rejects;
@@ -435,8 +439,8 @@ The group decides when it meets; the skill sets no rhythm. Whenever it does, the
 1. `colab.py review-agenda [--text]` builds the next lab review's agenda.
    - **For discussion:** knowledge where reviewers disagree, nodes that fail the checks, nodes still short of two reviews after 7 days, and items members pulled in since the last meeting.
    - **For the record:** knowledge admitted (including the fast path), accepted for public, or kept personal without the meeting since then.
-2. `colab.py review-agenda add "<item>" --why "..."` pulls in anything that needs a joint decision. Items are replies in the "Lab review agenda" discussion, created on first use.
-3. `colab.py review-agenda close [--note ...]` marks a meeting as held; the next agenda starts after it.
+2. `colab.py review-agenda add "<item>" --why "..."` pulls in anything that needs a joint decision. Items are replies in the "Lab review agenda" discussion, created on first use. By hand, reply there with the item and why, ending in a last line `<!-- colab-agenda-add -->`.
+3. `colab.py review-agenda close [--note ...]` marks a meeting as held; the next agenda starts after it. By hand, reply there ending in `<!-- colab-agenda-closed -->`.
 
 Only unedited replies by org members count, in open agenda discussions a member started (title plus marker); look-alikes are ignored. Editing an add or close reply voids it: add the item again instead. Discussions that aren't nodes posted by a member never reach the agenda or `unblock`, and knowledge posts @mention only org members.
 
@@ -463,7 +467,7 @@ The integration branch is never the release branch or any release path, the repo
    - the secrets/paths/participant scan over its diff is clean (a file with no diff, such as a binary, counts as unscanned);
    - the latest piece review for its current head commit and current base passes (a piece reviewed while stacked on another is reviewed again once retargeted);
    - GitHub reports it mergeable.
-2. `colab.py stack review <repo#pr> pass|changes --sha <commit you reviewed> [--base <branch>] --reason "..." [--session <id>]` posts a piece review for that commit and base; it is refused if the PR's head or base has moved since. It counts when it's by a member, not a bot, and unedited. A pass from another member counts outright. A pass from the author's own agent counts only when it names a session other than the one in the PR body (`<!-- colab-session=<id> -->`), and is shown as self-attested in `status` and in the release summary, since sessions can't be verified. A "changes" verdict counts from anyone. A new commit or a new base needs a new review.
+2. `colab.py stack review <repo#pr> pass|changes --sha <commit you reviewed> [--base <branch>] --reason "..." [--session <id>]` posts a piece review for that commit and base; it is refused if the PR's head or base has moved since. It counts when it's by a member, not a bot, and unedited. A pass from another member counts outright. A pass from the author's own agent counts only when it names a session other than the one in the PR body (`<!-- colab-session=<id> -->`), and is shown as self-attested in `status` and in the release summary, since sessions can't be verified. A "changes" verdict counts from anyone. A new commit or a new base needs a new review. By hand, the reply ends in `<!-- colab-piece-review verdict=pass sha=<full head sha> base=<base branch> -->`.
 3. `colab.py stack merge <goal> [--yes]` merges every ready piece into the integration branch, in base order (dry run without `--yes`). Each piece's base and head are re-read just before its merge, and the piece author's own PRs stacked on it are retargeted to the integration branch only after it merged (others are listed to retarget by hand). One failed merge doesn't stop the others; the result lists merged, failed and waiting pieces. Ready pieces merge without waiting for later ones; other work keeps going.
 4. `colab.py stack release <goal> [--open]` prepares the one human pass: the merged pieces in merge order with who reviewed each, and the approvers (a lead of the repo's scope who is a member, group leads for a group-wide or tracked repo, never an author of a piece). Commits on the integration branch that no merged piece brought in (direct pushes), a merged piece without a passing piece review, or a failed comparison block the pass. `--open` opens the PR from the integration branch into the release branch with that summary and requests reviews from the approvers, so the pass shows up in their `unblock`. It is refused while pieces are open, the goal has no lead, or no one may approve.
 
