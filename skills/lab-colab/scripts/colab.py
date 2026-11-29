@@ -4739,6 +4739,54 @@ def cmd_critical(config: dict, space: str, title: str, body: str, repo: str | No
     return 0
 
 
+def cmd_knowledge(config: dict, action: str, args, client=None, login: str | None = None, out=None, err=None) -> int:
+    """`colab.py knowledge capture|list|surface|review|withdraw|status|graph`: personal knowledge, surfaced for review as
+    discussions in the meta repo's Knowledge category, admitted to the lab graph by two concurring reviews."""
+    import colab_knowledge as kn  # noqa: PLC0415
+    out, err = out or sys.stdout, err or sys.stderr
+    sync, gh = client or _sync_client()
+    login = (login or gh_login()).lower()
+    try:
+        if action == "capture":
+            node = json.loads(Path(args.file).read_text())
+            if getattr(args, "recommend", None):
+                node["recommend"] = args.recommend
+            res = kn.capture(node, config, login, gh)
+            print(json.dumps(res, indent=2), file=out)
+            if res["check"]["ok"] and node.get("recommend") in ("lab", "public"):
+                for r in kn.surface(gh, config, login, res["id"]):
+                    print(f"knowledge: {r['id']}: {r['result']}" + (f" {r.get('url')}" if r.get("url") else ""), file=err)
+            elif not res["check"]["ok"]:
+                print("knowledge: kept personal; it can't surface yet: " + "; ".join(res["check"]["problems"]), file=err)
+            return 0
+        if action == "list":
+            print(json.dumps([{k: n.get(k) for k in ("id", "statement", "space", "tier", "recommend")} | {"ok": (n.get("check") or {}).get("ok")}
+                              for n in kn.personal(config, login)], indent=2), file=out)
+            return 0
+        if action == "surface":
+            res = kn.surface(gh, config, login, getattr(args, "id", None))
+        elif action == "review":
+            res = kn.review(gh, config, login, args.number, args.verdict, args.reason or "")
+        elif action == "withdraw":
+            res = kn.withdraw(gh, config, login, args.number)
+        elif action == "status":
+            _, cat = kn.category(gh, config)
+            items = [kn.status_of(d, config) for d in kn.discussions(gh, config, cat)]
+            if getattr(args, "number", None):
+                items = [i for i in items if i["number"] == args.number]
+            res = [{k: v for k, v in i.items() if k != "node"} for i in items]
+        elif action == "graph":
+            res = kn.graph(gh, config)
+        else:
+            print(f"knowledge: unknown action {action!r}", file=err)
+            return 2
+    except (ValueError, OSError) as e:  # urllib errors included
+        print(f"knowledge: {str(e)[:300]}", file=err)
+        return 2
+    print(json.dumps(res, indent=2), file=out)
+    return 0
+
+
 def cmd_release_paths(config: dict, repo: str, client=None, out=None, err=None) -> int:
     """`colab.py release-paths <repo>`: the repo's release branches, detected from workflows (or the fallback)."""
     import colab_policy  # noqa: PLC0415
@@ -5164,6 +5212,17 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo", help="one of the space's repos (default: its first)")
     p.add_argument("--sensitive", action="store_true", help="security, restricted data or not yet public: never a public repo")
     p.add_argument("--post", action="store_true")
+    p = sub.add_parser("knowledge", help="personal knowledge; surfaced as Knowledge discussions; admitted by two reviews")
+    ksub = p.add_subparsers(dest="kaction", required=True)
+    k = ksub.add_parser("capture"); k.add_argument("--file", required=True, help="the node as JSON")
+    k.add_argument("--recommend", choices=["lab", "public"], help="surface it for review now")
+    ksub.add_parser("list")
+    k = ksub.add_parser("surface"); k.add_argument("--id")
+    k = ksub.add_parser("review"); k.add_argument("number", type=int); k.add_argument("verdict", choices=["accept", "reject", "admit-fast-path"])
+    k.add_argument("--reason", required=True)
+    k = ksub.add_parser("withdraw"); k.add_argument("number", type=int)
+    k = ksub.add_parser("status"); k.add_argument("number", type=int, nargs="?")
+    ksub.add_parser("graph")
     p = sub.add_parser("release-paths", help="a repo's release branches, detected from its workflows")
     p.add_argument("repo")
     p = sub.add_parser("decisions", help="a person's approvals, security clears and config changes (read now)")
@@ -5286,6 +5345,8 @@ def _main(argv: list[str] | None = None) -> int:
     if args.cmd == "critical":
         return cmd_critical(config, args.space, args.title, args.body if args.body is not None else args.body_file.read_text(),
                             args.repo, args.sensitive, args.post)
+    if args.cmd == "knowledge":
+        return cmd_knowledge(config, args.kaction, args)
     if args.cmd == "release-paths":
         return cmd_release_paths(config, args.repo)
     if args.cmd == "decisions":
