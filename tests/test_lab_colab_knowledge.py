@@ -45,6 +45,8 @@ class FakeGH:
         self.discussions, self.mutations = [], []
 
     def get(self, path, cache=False, conditional=True):
+        if path.startswith("/orgs/sensein/outside_collaborators"):
+            return None if getattr(self, "no_outside", False) else [{"login": "collab"}]
         if path.startswith("/orgs/sensein/members"):
             return [{"login": m} for m in ("me", "a", "b", "kab", "jordan")] if "page=1" in path else []
         name = path.rsplit("/", 1)[-1]
@@ -55,7 +57,7 @@ class FakeGH:
     def graphql(self, query, variables=None):
         variables = variables or {}
         if "discussionCategories" in query:
-            return {"repository": {"id": "R1", "discussionCategories": {"nodes": [{"id": "C1", "name": "Knowledge", "slug": "knowledge"}]},
+            return {"repository": {"id": "R1", "isPrivate": True, "discussionCategories": {"nodes": [{"id": "C1", "name": "Knowledge", "slug": "knowledge"}]},
                                    "labels": {"nodes": [{"id": "L1", "name": "k-group"}, {"id": "L2", "name": "k-public"}]}}}
         if "discussions(first" in query:
             return {"repository": {"discussions": {"pageInfo": {"hasNextPage": False}, "nodes": self.discussions}}}
@@ -176,7 +178,7 @@ class KnowledgeTests(unittest.TestCase):
         d = gh.discussions[0]
         mark, parsed, problems = kn.parse(d)
         self.assertEqual((mark["dest"], parsed["space"], problems), ("public", "proj", []))
-        self.assertEqual(st(d)["outcome"], "lab review (public promotion)")
+        self.assertEqual(st(d)["outcome"], "waiting for reviews (0 accept, 0 reject)")
 
     def test_a_hand_made_or_altered_discussion_is_not_admissible(self) -> None:
         gh = self.surfaced()
@@ -193,10 +195,10 @@ class KnowledgeTests(unittest.TestCase):
         d = gh.discussions[0]
         self.reply(d, "a", "accept")
         self.reply(d, "ci-bot", "accept", bot=True)
-        self.reply(d, "stranger", "accept")
+        self.reply(d, "departed", "accept", edited="2026-11-29T00:40:00Z")  # not a member now; edited, so voided
         self.reply(d, "b", "accept", edited="2026-11-29T02:00:00Z")
         s_ = st(d)
-        self.assertEqual((s_["accept"], s_["voided"]), (["a"], ["b"]))
+        self.assertEqual((s_["accept"], s_["voided"]), (["a"], ["b", "departed"]))
         self.reply(d, "kab", "reject", at="2026-11-29T03:00:00Z")
         self.assertEqual(st(d)["outcome"], "lab review (reviewers disagree)")
         self.reply(d, "a", "reject", at="2026-11-29T04:00:00Z")  # a changes their mind: latest counts
@@ -205,6 +207,82 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(st(d)["accept"], [])
         d["lastEditedAt"] = "2026-11-29T06:00:00Z"
         self.assertEqual(st(d)["reject"], [])
+
+    def test_review_by_someone_who_has_left_still_counts_and_public_needs_a_group_lead(self) -> None:
+        gh = self.surfaced()
+        d = gh.discussions[0]
+        self.reply(d, "a", "accept"); self.reply(d, "departed", "accept")
+        self.assertEqual(st(d)["outcome"], "admitted")
+
+    def test_public_promotion_takes_two_reviews_not_the_fast_path(self) -> None:
+        gh = FakeGH(vis={"proj": "public"})
+        kn.capture(node(recommend="public", tier="public", blocks=["kab"]), cfg(), "me", gh)
+        kn.surface(gh, cfg(), "me", members=MEMBERS)
+        d = gh.discussions[0]
+        sp = lambda d: kn.status_of(d, cfg(), MEMBERS, gh)
+        self.reply(d, "a", "admit-fast-path")
+        self.assertTrue(sp(d)["outcome"].startswith("waiting"), sp(d)["outcome"])
+        gh.commenter = "a"
+        with self.assertRaises(ValueError):
+            kn.review(gh, cfg(), "a", 1, "admit-fast-path", "ok", MEMBERS)
+        self.reply(d, "a", "accept", at="2026-11-29T02:00:00Z"); self.reply(d, "kab", "accept", at="2026-11-29T03:00:00Z")
+        self.assertTrue(sp(d)["outcome"].startswith("accepted for public"))
+        self.assertTrue(kn.graph(gh, cfg(), MEMBERS)["@graph"][0]["acceptedForPublic"])
+        self.reply(d, "b", "reject", at="2026-11-29T04:00:00Z")
+        self.assertEqual(sp(d)["outcome"], "lab review (reviewers disagree)")
+
+    def test_public_knowledge_repo_is_refused(self) -> None:
+        class Public(FakeGH):
+            def graphql(self, query, variables=None):
+                r = super().graphql(query, variables)
+                if "discussionCategories" in query:
+                    r["repository"]["isPrivate"] = False
+                return r
+        with self.assertRaises(ValueError) as e:
+            kn.category(Public(), cfg())
+        self.assertIn("BrainKB", str(e.exception))
+
+    def test_reviewers_fall_back_to_group_leads_when_space_leads_found_or_posted_it(self) -> None:
+        c = cfg(); c["spaces"]["proj"]["stewards"] = ["me", "jordan"]; c["org"]["leads"] = ["me", "kab", "b"]
+        gh = FakeGH()
+        kn.capture(node(recommend="lab", curator="me"), c, "me", gh, attributed="jordan")
+        kn.surface(gh, c, "me", members=MEMBERS)
+        [w] = kn.waiting_knowledge(gh, c, MEMBERS)
+        self.assertEqual(w["ask"], ["b", "kab"])
+        self.assertIn("group leads", w["why"])
+
+    def test_outside_collaborators_never_count_and_unknown_list_means_members_only(self) -> None:
+        gh = self.surfaced()
+        d = gh.discussions[0]
+        self.reply(d, "a", "accept"); self.reply(d, "collab", "accept")
+        self.assertEqual(st(d)["accept"], ["a"])
+        d["comments"]["nodes"].pop()
+        self.reply(d, "departed", "accept")
+        g = FakeGH(); g.no_outside = True
+        self.assertEqual(kn.status_of(d, cfg(), MEMBERS, g)["accept"], ["a"])
+        self.assertEqual(kn.status_of(d, cfg(), MEMBERS, FakeGH())["accept"], ["a", "departed"])
+
+    def test_one_accept_in_a_one_lead_space_still_asks_enough_people(self) -> None:
+        c = cfg(); c["spaces"]["proj"]["stewards"] = ["a"]; c["org"]["leads"] = ["kab", "b"]
+        gh = FakeGH()
+        kn.capture(node(recommend="lab", curator="a"), c, "me", gh)
+        kn.surface(gh, c, "me", members=MEMBERS)
+        self.reply(gh.discussions[0], "a", "accept")
+        [w] = kn.waiting_knowledge(gh, c, MEMBERS)
+        self.assertEqual(w["ask"], ["b", "kab"])
+
+    def test_wrong_types_are_not_admissible_not_a_crash(self) -> None:
+        self.assertIn("wrong type for space", kn.check(node(space=["x"]), cfg(), FakeGH())["problems"][0])
+        self.assertIn("wrong type for blocks", kn.check(node(blocks=[{}]), cfg(), FakeGH())["problems"][0])
+        gh = self.surfaced()
+        n = {**json.loads(gh.discussions[0]["body"].split("```json\n")[1].split("\n```")[0]), "space": ["x"]}
+        n["id"] = kn.node_id(n)
+        gh.discussions.append({**gh.discussions[0], "id": "B", "number": 2, "comments": {"nodes": []},
+                               "body": kn.body_for(kn.sanitise({**n, "space": "proj"}), "me", "lab").replace('"space": "proj"', '"space": ["x"]')})
+        self.assertIn("wrong type", st(gh.discussions[1])["outcome"])
+        self.assertEqual(len(kn.waiting_knowledge(gh, cfg(), MEMBERS)), 1)
+        kn.graph(gh, cfg(), MEMBERS)
+
 
     def test_a_reason_cannot_carry_a_verdict(self) -> None:
         gh = self.surfaced()
@@ -259,7 +337,7 @@ class KnowledgeTests(unittest.TestCase):
         class NoCat(FakeGH):
             def graphql(self, query, variables=None):
                 if "discussionCategories" in query:
-                    return {"repository": {"id": "R1", "discussionCategories": {"nodes": []}, "labels": {"nodes": []}}}
+                    return {"repository": {"id": "R1", "isPrivate": True, "discussionCategories": {"nodes": []}, "labels": {"nodes": []}}}
                 return super().graphql(query, variables)
         with self.assertRaises(ValueError) as e:
             kn.category(NoCat(), cfg())

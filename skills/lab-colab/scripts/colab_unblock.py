@@ -513,34 +513,24 @@ def _lead_asks(gh, config: dict, login: str, members: set[str] | None, budget: B
 
 
 def _knowledge_asks(gh, config: dict, login: str, members: set[str] | None, now_t: datetime, asks: dict, notes: list[str]) -> None:
-    """Surfaced knowledge waiting for reviews that this person is asked to look at: they lead its space or curate it,
-    they are neither its poster nor its finder, and they haven't reviewed it."""
+    """Surfaced knowledge waiting for reviews that this person is asked to look at (`colab_knowledge.reviewers_for`:
+    the space's leads and curator, else the group leads; never the finder or poster) and hasn't reviewed."""
     import colab_knowledge as kn  # noqa: PLC0415
-    from colab_policy import space_leads  # noqa: PLC0415
-    if members is None or not (config.get("spaces") or {}):
+    if members is None:
         return
     try:
-        _, cat = kn.category(gh, config)
-    except ValueError:
-        return  # no knowledge category: nothing to review
-    for d in kn.discussions(gh, config, cat):
-        if kn.is_agenda(d) or d.get("closed") or str((d.get("author") or {}).get("login") or "").lower() not in members:
-            continue  # only nodes posted by members become asks (the status check repeats this)
-        st = kn.status_of(d, config, members, gh)
-        if not st["outcome"].startswith("waiting") or login in (st["poster"], st["finder"]):
+        waiting = kn.waiting_knowledge(gh, config, members, now_t)
+    except Exception as err:  # noqa: BLE001  one bad post must not end unblock
+        if "Categories > New" not in str(err):  # no knowledge category yet: nothing to review
+            notes.append(f"knowledge reviews were not checked: {str(err)[:120]}")
+        return
+    for w in waiting:
+        if login not in w["ask"]:
             continue
-        reviewed = {str((c.get("author") or {}).get("login") or "").lower() for c in d["comments"]["nodes"]
-                    if kn.REVIEW_MARK.search(str(c.get("body") or ""))}
-        space = st["node"].get("space")
-        asked = set(space_leads(config, space)) | {str(st["node"].get("curator") or "").lower()}
-        if login in reviewed or login not in asked:
-            continue
-        blocks = st["node"].get("blocks") or []
-        asks[f"knowledge:{st['number']}"] = {
-            "kind": "knowledge_review", "item": f"knowledge #{st['number']}", "url": st["url"], "tier": "lab",
-            "summary": kn._clean(st["node"].get("statement"), 160), "who": sorted(set(blocks)), "since": d.get("createdAt", ""),
-            "age_days": _age(d.get("createdAt", ""), now_t), "holds_up": len(blocks), "untrusted": False,
-            "finder": st["finder"]}
+        asks[f"knowledge:{w['number']}"] = {
+            "kind": "knowledge_review", "item": f"knowledge #{w['number']}", "url": w["url"], "tier": "lab",
+            "summary": w["statement"], "who": sorted(set(w["blocks"])), "since": w["since"], "age_days": w["age_days"],
+            "holds_up": len(w["blocks"]), "untrusted": False, "finder": w["finder"], "asked_because": w["why"]}
 
 
 def unblock_lines(view: dict, limit: int = 25) -> list[str]:
