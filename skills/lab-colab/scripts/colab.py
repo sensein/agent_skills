@@ -4747,10 +4747,10 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
     sync, gh = client or _sync_client()
     login = (login or gh_login()).lower()
     members = None
-    if action in ("status", "review", "graph"):
+    if action in ("status", "review", "graph", "surface", "capture"):
         members = sync.org_members(gh, config["org"]["name"])
         if members is None:
-            print("knowledge: the org's member list could not be read, so reviews won't be counted", file=err)
+            print("knowledge: the org's member list could not be read, so reviews won't be counted and no one is @mentioned", file=err)
     try:
         if action == "capture":
             node = json.loads(Path(args.file).read_text())
@@ -4761,7 +4761,7 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
             res = kn.capture(node, config, login, gh, attributed=getattr(args, "attributed", None))
             print(json.dumps(res, indent=2), file=out)
             if res["check"]["ok"] and node.get("recommend") in ("lab", "public"):
-                for r in kn.surface(gh, config, login, res["id"]):
+                for r in kn.surface(gh, config, login, res["id"], members):
                     print(f"knowledge: {r['id']}: {r['result']}" + (f" {r.get('url')}" if r.get("url") else ""), file=err)
             elif not res["check"]["ok"]:
                 print("knowledge: kept personal; it can't surface yet: " + "; ".join(res["check"]["problems"]), file=err)
@@ -4771,14 +4771,14 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
                               for n in kn.personal(config, login)], indent=2), file=out)
             return 0
         if action == "surface":
-            res = kn.surface(gh, config, login, getattr(args, "id", None))
+            res = kn.surface(gh, config, login, getattr(args, "id", None), members)
         elif action == "review":
             res = kn.review(gh, config, login, args.number, args.verdict, args.reason or "", members)
         elif action == "withdraw":
             res = kn.withdraw(gh, config, login, args.number)
         elif action == "status":
             _, cat = kn.category(gh, config)
-            items = [kn.status_of(d, config, members, gh) for d in kn.discussions(gh, config, cat)]
+            items = [kn.status_of(d, config, members, gh) for d in kn.discussions(gh, config, cat) if not kn.is_agenda(d)]
             if getattr(args, "number", None):
                 items = [i for i in items if i["number"] == args.number]
             res = [{k: v for k, v in i.items() if k != "node"} for i in items]
@@ -4803,6 +4803,8 @@ def cmd_review_agenda(config: dict, action: str | None, args, client=None, login
     login = (login or gh_login()).lower()
     try:
         members = sync.org_members(gh, config["org"]["name"])
+        if members is None:
+            raise ValueError("the org's member list could not be read; nothing was done")
         if action == "add":
             res = kn.agenda_add(gh, config, login, args.item, args.why, members)
         elif action == "close":

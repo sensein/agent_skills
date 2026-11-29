@@ -158,7 +158,7 @@ class KnowledgeTests(unittest.TestCase):
     def test_a_finding_posted_for_someone_else_credits_them_and_neither_can_review(self) -> None:
         gh = FakeGH()
         res = kn.capture(node(recommend="lab"), cfg(), "me", gh, attributed="Jordan")
-        kn.surface(gh, cfg(), "me")
+        kn.surface(gh, cfg(), "me", members=MEMBERS)
         d = gh.discussions[0]
         self.assertIn("found by @jordan, posted by @me", d["body"])
         self.reply(d, "jordan", "accept")
@@ -373,6 +373,44 @@ class AgendaTests(unittest.TestCase):
         unblock._knowledge_asks(gh, cfg(), "a", MEMBERS, now, asks, notes)
         self.assertEqual(asks, {})
 
+    def outsider_node(self, gh, body=None, who="outsider"):
+        n = kn.sanitise({**node(), "id": "evil", "curator": "a"})
+        gh.discussions.append({"id": "E", "number": 77, "title": "[knowledge] x", "closed": False, "url": "e",
+                               "body": body if body is not None else kn.body_for(n, who, "lab"),
+                               "author": {"login": who}, "createdAt": "2026-11-01T00:00:00Z", "lastEditedAt": None,
+                               "comments": {"nodes": []}, "labels": {"nodes": []}})
+
+    def test_outsider_nodes_and_spam_stay_off_asks_agenda_and_graph(self) -> None:
+        import colab_unblock as unblock
+        from datetime import datetime, timezone
+        gh = FakeGH()
+        self.outsider_node(gh)
+        self.assertIn("the poster isn't a lab member", st(gh.discussions[0])["outcome"])
+        asks = {}
+        unblock._knowledge_asks(gh, cfg(), "a", MEMBERS, datetime(2026, 11, 30, tzinfo=timezone.utc), asks, [])
+        self.assertEqual(asks, {})
+        self.outsider_node(gh, body="spam")
+        a = kn.agenda(gh, cfg(), MEMBERS, now_t=datetime(2026, 11, 30, tzinfo=timezone.utc))
+        self.assertEqual((a["discuss"], a["ignored_discussions"]), ([], 2))
+        self.assertIn("not nodes posted by members", "\n".join(kn.agenda_lines(a)))
+
+    def test_agenda_needs_marker_cant_be_withdrawn_and_status_skips_it(self) -> None:
+        gh = FakeGH()
+        gh.commenter = "me"
+        gh.discussions.append({"id": "T", "number": 5, "title": kn.AGENDA_TITLE, "body": "retitled, no marker", "closed": False,
+                               "url": "t", "author": {"login": "me"}, "createdAt": "2026-01-01T00:00:00Z", "lastEditedAt": None,
+                               "comments": {"nodes": [{"body": "**old**: x\n\n<!-- colab-agenda-add -->", "author": {"login": "me"},
+                                                       "createdAt": "2026-01-02T00:00:00Z", "lastEditedAt": None, "url": "o"}]},
+                               "labels": {"nodes": []}})
+        kn.agenda_add(gh, cfg(), "me", "real", "item", MEMBERS)
+        self.assertEqual([x["text"].split("**")[1] for x in kn.agenda(gh, cfg(), MEMBERS)["added"]], ["real"])
+        with self.assertRaises(ValueError):
+            kn.withdraw(gh, cfg(), "me", gh.discussions[-1]["number"])
+        out = io.StringIO()
+        colab.cmd_knowledge(cfg(), "status", type("A", (), {"number": None})(), client=(sync, gh), login="me", out=out, err=io.StringIO())
+        self.assertNotIn(kn.AGENDA_TITLE, out.getvalue())
+        self.assertEqual(len(json.loads(out.getvalue())), 1)  # the retitled look-alike is listed, the real agenda isn't
+
     def test_cli_review_agenda(self) -> None:
         gh = FakeGH()
         gh.commenter = "me"
@@ -388,7 +426,11 @@ class AgendaTests(unittest.TestCase):
 class MentionTests(unittest.TestCase):
     def test_curator_finder_poster_are_mentions_and_odd_names_are_not(self) -> None:
         n = kn.sanitise({**node(curator="satra"), "id": "x", "prov": {"wasAttributedTo": "wilke0818"}})
-        body = kn.body_for(n, "satra", "lab")
+        body = kn.body_for(n, "satra", "lab", {"satra", "wilke0818"})
         self.assertIn("curator @satra · found by @wilke0818, posted by @satra", body)
-        self.assertEqual(kn.mention("a b@evil"), kn._clean("a b@evil", 80))
-        self.assertEqual(kn.mention("-bad"), "-bad")
+        ZW = "@\u200b"
+        self.assertIn(f"curator satra · found by wilke0818", kn.body_for(n, "satra", "lab"))  # members unknown: no pings
+        self.assertEqual(kn.mention("torvalds", {"satra"}), "torvalds")     # not a member: plain text
+        self.assertEqual(kn.mention("@sensein/all", {"satra"}), "sensein/all")
+        self.assertNotIn("@a", kn.mention("x @a", {"a"}).replace(ZW, ""))
+        self.assertEqual(kn.mention("@satra", {"satra"}), "@satra")

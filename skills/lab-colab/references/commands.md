@@ -383,7 +383,7 @@ Knowledge never goes through a PR. Discussions stand in until BrainKB's private 
 
 **Steps.**
 
-1. `colab.py knowledge capture --file node.json [--recommend lab|public] [--attributed <login>]` saves a node (`--attributed` credits someone else's finding: you post it, they are credited, and neither of you can review it): `statement`, `grounding` (links, e.g. `owner/repo#n`), `space`, `tier`, `confidence`, and `conditions` (`data`, `method`, `checked`, `produced_by`), plus an optional `curator` and `blocks` (the people it unblocks). The post @mentions the curator, the finder and the poster, so each is notified. The machine checks are:
+1. `colab.py knowledge capture --file node.json [--recommend lab|public] [--attributed <login>]` saves a node (`--attributed` credits someone else's finding: you post it, they are credited, and neither of you can review it): `statement`, `grounding` (links, e.g. `owner/repo#n`), `space`, `tier`, `confidence`, and `conditions` (`data`, `method`, `checked`, `produced_by`), plus an optional `curator` and `blocks` (the people it unblocks). The post @mentions the curator, the finder and the poster when they are org members, so each is notified; other names stay plain text. The machine checks are:
    - required fields and production conditions;
    - a curator (default: the space's first lead);
    - a tier at least as strict as each cited repo's tier;
@@ -437,7 +437,7 @@ The group decides when it meets; the skill sets no rhythm. Whenever it does, the
 2. `colab.py review-agenda add "<item>" --why "..."` pulls in anything that needs a joint decision. Items are replies in the "Lab review agenda" discussion, created on first use.
 3. `colab.py review-agenda close [--note ...]` marks a meeting as held; the next agenda starts after it.
 
-Only unedited replies by org members count, in the oldest open agenda discussion a member started; look-alikes are ignored.
+Only unedited replies by org members count, in open agenda discussions a member started (title plus marker); look-alikes are ignored. Editing an add or close reply voids it: add the item again instead. Discussions that aren't nodes posted by a member never reach the agenda or `unblock`, and knowledge posts @mention only org members.
 
 ## brief
 

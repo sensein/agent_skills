@@ -524,8 +524,8 @@ def _knowledge_asks(gh, config: dict, login: str, members: set[str] | None, now_
     except ValueError:
         return  # no knowledge category: nothing to review
     for d in kn.discussions(gh, config, cat):
-        if d.get("title") == kn.AGENDA_TITLE:
-            continue
+        if kn.is_agenda(d) or d.get("closed") or str((d.get("author") or {}).get("login") or "").lower() not in members:
+            continue  # only nodes posted by members become asks (the status check repeats this)
         st = kn.status_of(d, config, members, gh)
         if not st["outcome"].startswith("waiting") or login in (st["poster"], st["finder"]):
             continue
