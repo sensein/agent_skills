@@ -4703,6 +4703,42 @@ def cmd_who_can(config: dict, permission: str, item: str, at: str | None = None,
     return 0
 
 
+def cmd_critical(config: dict, space: str, title: str, body: str, repo: str | None = None, sensitive: bool = False,
+                 post: bool = False, client=None, out=None, err=None) -> int:
+    """`colab.py critical <space> --title ... (--body ...|--body-file ...) [--repo] [--sensitive] [--post]`: a P0 issue
+    that @mentions the space's leads (GitHub notifies them). Shown first; opened only with --post. Agents never raise
+    one on their own initiative: their person decides."""
+    import colab_policy  # noqa: PLC0415
+    out, err = out or sys.stdout, err or sys.stderr
+    _, gh = client or _sync_client()
+    try:
+        plan_ = colab_policy.critical_issue(config, gh, space, title, body, repo, sensitive)
+    except ValueError as e:
+        print(f"critical: {e}", file=err)
+        return 2
+    print(json.dumps({k: v for k, v in plan_.items() if k != "body"}, indent=2), file=out)
+    print(plan_["body"], file=out)
+    if any(plan_["scan"].values()):
+        print(f"critical: the leak scan found {plan_['scan']}; describe it without the secret or data, then try again", file=err)
+        return 3
+    for problem in plan_["problems"]:
+        print(f"critical: {problem}", file=err)
+    if plan_["problems"]:
+        return 2
+    if plan_["why"]:
+        print(f"critical: {plan_['why']}", file=err)
+    if not post:
+        print(f"critical: not opened; pass --post to open it in {plan_['repo']}", file=err)
+        return 0
+    try:
+        issue = gh.send("POST", f"/repos/{plan_['repo']}/issues", {"title": plan_["title"], "body": plan_["body"]})
+    except OSError as e:  # urllib errors included
+        print(f"critical: not opened, GitHub refused it ({str(e)[:160]}); tell the leads another way", file=err)
+        return 1
+    print(f"critical: opened {(issue or {}).get('html_url', '')}", file=err)
+    return 0
+
+
 def cmd_release_paths(config: dict, repo: str, client=None, out=None, err=None) -> int:
     """`colab.py release-paths <repo>`: the repo's release branches, detected from workflows (or the fallback)."""
     import colab_policy  # noqa: PLC0415
@@ -5119,6 +5155,15 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("permission", choices=["approve", "clear", "admit-knowledge", "change-role", "critical"])
     p.add_argument("item", help="<owner>/<repo>#<n> or <repo>#<n>")
     p.add_argument("--at", help="evaluate against the config as it stood at this date (meta clone history)")
+    p = sub.add_parser("critical", help="a P0 issue that @mentions the space's leads; shown first, opened with --post")
+    p.add_argument("space", help="a space in [spaces], or 'group'")
+    p.add_argument("--title", required=True)
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--body")
+    g.add_argument("--body-file", type=Path)
+    p.add_argument("--repo", help="one of the space's repos (default: its first)")
+    p.add_argument("--sensitive", action="store_true", help="security, restricted data or not yet public: never a public repo")
+    p.add_argument("--post", action="store_true")
     p = sub.add_parser("release-paths", help="a repo's release branches, detected from its workflows")
     p.add_argument("repo")
     p = sub.add_parser("decisions", help="a person's approvals, security clears and config changes (read now)")
@@ -5238,6 +5283,9 @@ def _main(argv: list[str] | None = None) -> int:
         return cmd_digest(config, args.post, args.since, args.board)
     if args.cmd == "who-can":
         return cmd_who_can(config, args.permission, args.item, args.at, args.config or (Path(env_cfg) if env_cfg else None))
+    if args.cmd == "critical":
+        return cmd_critical(config, args.space, args.title, args.body if args.body is not None else args.body_file.read_text(),
+                            args.repo, args.sensitive, args.post)
     if args.cmd == "release-paths":
         return cmd_release_paths(config, args.repo)
     if args.cmd == "decisions":

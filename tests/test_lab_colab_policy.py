@@ -298,3 +298,80 @@ class AtTests(unittest.TestCase):
             self.assertIsNone(policy.config_at(path, "2025-01-01"))
             with self.assertRaises(ValueError):
                 policy.config_at(path, "garbagexx")
+
+
+class BlockingAndCriticalTests(unittest.TestCase):
+    def test_blocked_people_are_read_from_named_lines(self) -> None:
+        text = "intro\nBlocks: @Wilke0818, @kab\n- **Waiting on:** @satra for A1\nnot @noone here"
+        self.assertEqual(policy.blocked_people(text), ["kab", "satra", "wilke0818"])
+        self.assertEqual(policy.blocked_people("no names"), [])
+
+    def test_critical_goes_to_the_space_repo_or_private_meta_when_sensitive(self) -> None:
+        class Vis(PolicyGH):
+            def get(self, path, cache=False, conditional=True):
+                if path == "/repos/sensein/proj":
+                    return {"visibility": "public"}
+                return super().get(path, cache, conditional)
+        c = cfg()
+        p = policy.critical_issue(c, Vis(), "proj", "main is broken", "CI red since 10:00")
+        self.assertEqual((p["repo"], p["leads"], p["routed_private"]), ("sensein/proj", ["a", "b"], False))
+        self.assertIn("@a @b", p["body"])
+        p = policy.critical_issue(c, Vis(), "proj", "token leaked", "rotate it", sensitive=True)
+        self.assertEqual(p["repo"], "sensein/lab-colab")
+        self.assertTrue(p["routed_private"])
+        with self.assertRaises(ValueError):
+            policy.critical_issue(c, Vis(), "nope", "x", "y")
+        with self.assertRaises(ValueError):
+            policy.critical_issue(c, Vis(), "proj", "x", "y", repo="tools")
+
+    def test_cmd_critical_shows_first_posts_only_with_post_and_refuses_a_leak(self) -> None:
+        class Rec(PolicyGH):
+            sent = []
+            def send(self, method, path, body):
+                self.sent.append((method, path, body["title"]))
+                return {"html_url": "u"}
+        gh = Rec()
+        self.assertEqual(colab.cmd_critical(cfg(), "proj", "down", "x", client=(sync, gh), out=io.StringIO(), err=io.StringIO()), 0)
+        self.assertEqual(gh.sent, [])
+        self.assertEqual(colab.cmd_critical(cfg(), "proj", "down", "x", post=True, client=(sync, gh), out=io.StringIO(), err=io.StringIO()), 0)
+        self.assertEqual(gh.sent, [("POST", "/repos/sensein/proj/issues", "[critical] down")])
+        leak = "token ghp_" + "a" * 36
+        self.assertEqual(colab.cmd_critical(cfg(), "proj", "down", leak, post=True, client=(sync, gh), out=io.StringIO(), err=io.StringIO()), 3)
+        self.assertEqual(len(gh.sent), 1)
+
+
+class Piece2ReviewTests(unittest.TestCase):
+    def test_emails_teams_code_blocks_and_trailing_hyphens(self) -> None:
+        self.assertEqual(policy.blocked_people("Blocks: me@example.com"), [])
+        self.assertEqual(policy.blocked_people("Blocks: @org/team"), [])
+        self.assertEqual(policy.blocked_people("```\nBlocks: @x\n```\nBlocks: @y"), ["y"])
+        self.assertEqual(policy.blocked_people("> Blocks: @v"), [])
+
+    def test_mentions_in_free_text_are_neutralised(self) -> None:
+        class Vis(PolicyGH):
+            def get(self, path, cache=False, conditional=True):
+                return {"visibility": "private"} if path.startswith("/repos/sensein/") and path.count("/") == 3 else super().get(path, cache, conditional)
+        p = policy.critical_issue(cfg(), Vis(), "proj", "ping @everyone\nnow", "cc @stranger, mail me@x.org")
+        self.assertIn("@a @b:", p["body"])
+        self.assertNotIn("@everyone", p["body"].replace("@​", "#"))
+        self.assertNotIn("@stranger", p["body"].replace("@​", "#"))
+        self.assertIn("me@x.org", p["body"])  # emails untouched
+        self.assertNotIn("\n", p["title"])
+
+    def test_refusals_no_leads_public_meta_group_repo_and_send_failure(self) -> None:
+        c = cfg()
+        c["spaces"]["proj"]["stewards"] = []
+        self.assertIn("no leads", " ".join(policy.critical_issue(c, PolicyGH(), "proj", "x", "y")["problems"]))
+        class PublicMeta(PolicyGH):
+            def get(self, path, cache=False, conditional=True):
+                return {"visibility": "public"} if path.count("/") == 3 and path.startswith("/repos/") else super().get(path, cache, conditional)
+        self.assertIn("needs a private repo", " ".join(policy.critical_issue(cfg(), PublicMeta(), "proj", "x", "y", sensitive=True)["problems"]))
+        with self.assertRaises(ValueError):
+            policy.critical_issue(cfg(), PolicyGH(), "group", "x", "y", repo="tools")
+        class Refuses(PolicyGH):
+            def send(self, method, path, body):
+                raise urllib.error.HTTPError(path, 410, "issues disabled", {}, None)
+        err = io.StringIO()
+        self.assertEqual(colab.cmd_critical(cfg(), "proj", "down", "x", post=True, client=(sync, Refuses()), out=io.StringIO(), err=err), 1)
+        self.assertIn("not opened", err.getvalue())
+        self.assertEqual(colab.cmd_critical(c, "proj", "down", "x", post=True, client=(sync, PolicyGH()), out=io.StringIO(), err=io.StringIO()), 2)
