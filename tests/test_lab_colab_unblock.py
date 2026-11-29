@@ -190,3 +190,93 @@ class BlockedTrustTests(unittest.TestCase):
         self.assertNotIn("blocks", by.get("proj#1", {}))   # opened by someone outside the lab
         self.assertNotIn("blocks", by.get("up/lib#2", {}))  # another org's item
         self.assertEqual(len(by["proj#3"]["blocks"]), 5)    # capped
+
+
+class BulkAndLeadTests(unittest.TestCase):
+    def node(self, n, author, comments=(), reviews=()):
+        return {"__typename": "Issue", "id": f"N{n}", "createdAt": "2026-11-01T00:00:00Z", "author": {"login": author, "__typename": "User"},
+                "comments": {"nodes": [{"databaseId": 100 + i, "createdAt": at, "url": f"u{i}", "author": {"login": who, "__typename": "User"}}
+                                       for i, (who, at) in enumerate(comments)]},
+                "reviews": {"nodes": [{"submittedAt": at, "state": "COMMENTED", "author": {"login": who, "__typename": "User"}} for who, at in reviews]}}
+
+    def test_whose_move_is_read_for_every_thread_in_bulk_not_just_recent_ones(self) -> None:
+        hits = [{**t.hit("sensein/proj", n, by="b", comments=1, updated=f"2026-11-{10 + n}T00:00:00Z"), "node_id": f"N{n}"} for n in range(1, 4)]
+        nodes = {"N1": self.node(1, "b", [("b", "2026-11-05T00:00:00Z")]),         # waiting on me, oldest
+                 "N2": self.node(2, "b", [("me", "2026-11-06T00:00:00Z")]),        # waiting on b
+                 "N3": self.node(3, "b", [("b", "2026-11-07T00:00:00Z")])}
+        class Bulk(UnblockGH):
+            calls = 0
+            def graphql(self, query, variables=None):
+                if "nodes(ids:" in query:
+                    Bulk.calls += 1
+                    return {"nodes": [nodes[i] for i in variables["ids"]]}
+                return super().graphql(query, variables)
+        orig = unblock.THREAD_LIMIT
+        try:
+            unblock.THREAD_LIMIT = 1  # even a tiny detail budget keeps every waiting thread in the list
+            v = gather(Bulk(hits=hits), items=[])
+        finally:
+            unblock.THREAD_LIMIT = orig
+        self.assertEqual(sorted(a["item"] for a in v["asks"]), ["proj#1", "proj#3"])
+        self.assertEqual(Bulk.calls, 1)
+
+    def test_lead_asks_first_reply_member_backlog_and_own_items(self) -> None:
+        c2 = people.pcfg()
+        c2["spaces"]["proj"]["stewards"] = ["me", "a"]
+        def item(n, by, assoc, created, pr=False):
+            it = {**t.hit("sensein/proj", n, by=by, pr=pr), "author_association": assoc, "created_at": created}
+            return it
+        found = [item(1, "outsider", "FIRST_TIME_CONTRIBUTOR", "2026-11-20T00:00:00Z"),
+                 item(2, "b", "MEMBER", "2026-08-01T00:00:00Z"),        # a member's old issue: backlog
+                 item(3, "b", "MEMBER", "2026-11-15T00:00:00Z"),        # a member's fresh ask
+                 item(4, "a", "MEMBER", "2026-11-15T00:00:00Z"),        # another lead's own item
+                 item(5, "kab", "MEMBER", "2026-08-01T00:00:00Z", pr=True)]
+        class Lead(UnblockGH):
+            def get(self, path, cache=False, conditional=True):
+                if path.startswith("/search/issues") and "comments%3A0" in path:
+                    return {"items": found}
+                if path.startswith("/search/issues") and "is%3Apr%20is%3Aopen%20updated" in path:
+                    return {"items": [item(5, "kab", "MEMBER", "2026-08-01T00:00:00Z", pr=True)]}
+                if path.endswith("/requested_reviewers"):
+                    return {"users": [{"login": "gone"}], "teams": []}
+                return super().get(path, cache, conditional)
+        v = unblock.gather(Lead(), c2, "me", now_t=NOW, board_items=[{"status": "Ready", "lead": "gone", "spaces": ["proj"],
+                           "content": {"repository": "sensein/proj", "number": 9, "url": "u9", "title": "t"}}],
+                           members={"me", "a", "b", "kab"}, budget=sync.Budget(300))
+        by = {a["item"]: a for a in v["asks"]}
+        self.assertEqual(by["proj#1"]["kind"], "first_response")
+        self.assertTrue(by["proj#1"]["first"])
+        self.assertIn("welcome them", by["proj#1"]["suggestion"])
+        self.assertIn("proj#3", by)
+        self.assertNotIn("proj#2", by)
+        self.assertNotIn("proj#4", by)
+        self.assertEqual(by["proj#5"]["kind"], "first_response")   # a PR counts at any age (kept over the reroute)
+        self.assertEqual(by["proj#9"]["kind"], "orphaned")
+        self.assertIn("its Lead gone has left", by["proj#9"]["suggestion"])
+
+    def test_reroute_when_a_requested_reviewer_left(self) -> None:
+        c2 = people.pcfg()
+        c2["spaces"]["proj"]["stewards"] = ["me", "a"]
+        pr6 = {**t.hit("sensein/proj", 6, by="kab", pr=True, comments=0), "author_association": "MEMBER", "created_at": "2026-11-01T00:00:00Z"}
+        class Lead(UnblockGH):
+            def get(self, path, cache=False, conditional=True):
+                if path.startswith("/search/issues") and "comments%3A0" in path:
+                    return {"items": []}
+                if path.startswith("/search/issues") and "is%3Apr%20is%3Aopen%20updated" in path:
+                    return {"items": [pr6]}
+                if path.endswith("/requested_reviewers"):
+                    return {"users": [{"login": "gone"}], "teams": []}
+                return super().get(path, cache, conditional)
+        v = unblock.gather(Lead(), c2, "me", now_t=NOW, board_items=[], members={"me", "a", "kab"}, budget=sync.Budget(300))
+        [a] = [a for a in v["asks"] if a["kind"] == "reroute"]
+        self.assertEqual((a["requested"], a["suggested"]), (["gone"], ["a", "me"]))
+
+    def test_formal_review_on_my_pr_with_comments_only(self) -> None:
+        hit = {**t.hit("sensein/proj", 7, by="me", pr=True, comments=2), "node_id": "N7"}
+        node = {**self.node(7, "me", [("b", "2026-11-22T00:00:00Z"), ("me", "2026-11-23T00:00:00Z")]), "__typename": "PullRequest"}
+        class Bulk(UnblockGH):
+            def graphql(self, query, variables=None):
+                return {"nodes": [node]} if "nodes(ids:" in query else super().graphql(query, variables)
+        by = {a["item"]: a for a in gather(Bulk(hits=[hit]), items=[])["asks"]}
+        self.assertEqual((by["proj#7"]["kind"], by["proj#7"]["who"]), ("formal_review", ["b"]))
+        self.assertIn("formal review", by["proj#7"]["suggestion"])
