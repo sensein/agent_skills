@@ -4823,11 +4823,13 @@ def cmd_version(config: dict, quiet: bool = False, fresh: bool = False, client=N
     try:
         _, gh = client or _sync_client()
         res = cv.cached_check(gh, config, fresh=fresh)
-    except Exception as e:  # noqa: BLE001  a version check never stops the skill
-        res = {"state": "unknown", "message": f"version check failed: {str(e)[:160]}"}
+    except BaseException as e:  # noqa: BLE001  a version check never stops the skill
+        res = cv.remember_failure(f"version check failed: {str(e)[:160]}")
+    if not isinstance(res, dict):
+        res = {"state": "unknown", "message": "version check gave no result"}
     if quiet:
-        if res["state"] not in ("current", "checkout"):
-            print(f"lab-colab: {res['message']}", file=out)
+        if res.get("state") not in ("current", "checkout", None) and not res.get("repeat"):
+            print(f"lab-colab: {res.get('message', '')}", file=out)
         return 0
     print(json.dumps(res, indent=2, default=str), file=out)
     return 0
@@ -5435,6 +5437,12 @@ def _main(argv: list[str] | None = None) -> int:
                                app=args.app)
         print_setup(checks, args.json)
         return rc
+    if args.cmd == "version":  # must work before (or without) a config: it runs at the start of every use
+        try:
+            vcfg = load_config(args.config or (Path(env_cfg) if env_cfg else None))
+        except BaseException:  # noqa: BLE001  no or bad config: defaults (the org marketplace)
+            vcfg = {}
+        return cmd_version(vcfg, quiet=args.quiet, fresh=args.fresh)
     config = load_config(args.config or (Path(env_cfg) if env_cfg else None))
     org, meta = config["org"]["name"], config["org"]["meta_repo"]
 
@@ -5498,8 +5506,6 @@ def _main(argv: list[str] | None = None) -> int:
                             args.repo, args.sensitive, args.post)
     if args.cmd == "knowledge":
         return cmd_knowledge(config, args.kaction, args)
-    if args.cmd == "version":
-        return cmd_version(config, quiet=args.quiet, fresh=args.fresh)
     if args.cmd == "stack":
         return cmd_stack(config, args.saction, args)
     if args.cmd == "review-agenda":
