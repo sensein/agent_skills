@@ -696,7 +696,7 @@ def agenda_add(gh, config: dict, login: str, item: str, why: str, members: set[s
         made = gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": AGENDA_TITLE,
                                      "body": "Items pulled in for the next lab review. To add one, ask your assistant with the "
                                              "lab-colab skill (\"put X on the lab review agenda, because …\"), or reply here with "
-                                             "the item and why, ending in `<!-- colab-agenda-add -->`. Ask it for \"the lab "
+                                             "the item and why, with `<!-- colab-agenda-add -->` as its last line. Ask it for \"the lab "
                                              "review agenda\" to see what's on it, and to \"mark the lab review as held\" after a "
                                              "meeting.\n\n"
                                              "<!-- colab-agenda -->"}) or {}
@@ -744,7 +744,7 @@ def agenda(gh, config: dict, members: set[str] | None, now_t: datetime | None = 
         if CLOSE_MARK.search(body):
             since, added = str(c.get("createdAt") or ""), []
         elif ADD_MARK.search(body):
-            added.append({"text": _clean(body.split("\n\n<!--")[0], 1100), "by": who, "url": c.get("url")})
+            added.append({"text": _clean(ADD_MARK.sub("", body).rstrip(), 1100), "by": who, "url": c.get("url")})
     discuss, record, ignored = [], [], 0
     for d in ds:
         if is_agenda(d):

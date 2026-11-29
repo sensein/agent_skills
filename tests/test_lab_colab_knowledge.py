@@ -336,6 +336,9 @@ class KnowledgeTests(unittest.TestCase):
         gh2 = FakeGH(); gh2.commenter = "me"
         kn.agenda_add(gh2, cfg(), "me", "x", "y", MEMBERS)
         self.assertNotIn("colab.py", gh2.discussions[0]["body"])
+        gh2.discussions[0]["comments"]["nodes"].append({"body": "Y, because Z <!-- colab-agenda-add -->", "author": {"login": "a"},
+                                                        "createdAt": "2026-11-29T02:00:00Z", "lastEditedAt": None, "url": "h"})
+        self.assertEqual(kn.agenda(gh2, cfg(), MEMBERS)["added"][-1]["text"], "Y, because Z")
 
     def test_a_reason_cannot_carry_a_verdict(self) -> None:
         gh = self.surfaced()
