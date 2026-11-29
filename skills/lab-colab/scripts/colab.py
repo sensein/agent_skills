@@ -4815,6 +4815,26 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
     return 0
 
 
+def cmd_version(config: dict, quiet: bool = False, fresh: bool = False, client=None, out=None) -> int:
+    """`colab.py version [--quiet] [--fresh]`: is this the latest lab-colab? Run at the start of every use. `--quiet`
+    prints only when something needs doing (one line for the person); exit 0 either way, so it never blocks."""
+    import colab_version as cv  # noqa: PLC0415
+    out = out or sys.stdout
+    try:
+        _, gh = client or _sync_client()
+        res = cv.cached_check(gh, config, fresh=fresh)
+    except BaseException as e:  # noqa: BLE001  a version check never stops the skill
+        res = cv.remember_failure(f"version check failed: {str(e)[:160]}")
+    if not isinstance(res, dict):
+        res = {"state": "unknown", "message": "version check gave no result"}
+    if quiet:
+        if res.get("state") not in ("current", "checkout", None) and not res.get("repeat"):
+            print(f"lab-colab: {res.get('message', '')}", file=out)
+        return 0
+    print(json.dumps(res, indent=2, default=str), file=out)
+    return 0
+
+
 def cmd_stack(config: dict, action: str, args, client=None, login: str | None = None, out=None, err=None) -> int:
     """`colab.py stack status|merge|review|release`: planned stacks under a Goal (see colab_stack)."""
     import os  # noqa: PLC0415
@@ -5339,6 +5359,9 @@ def _main(argv: list[str] | None = None) -> int:
     k = ksub.add_parser("setup", help="check (and with --yes, prepare) a knowledge repo: Discussions on, k- labels; lists the browser-only category step")
     k.add_argument("--space"); k.add_argument("--yes", action="store_true")
     ksub.add_parser("graph")
+    p = sub.add_parser("version", help="is this the latest lab-colab (installed copy vs synced vs marketplace vs upstream)?")
+    p.add_argument("--quiet", action="store_true", help="print only when something needs doing")
+    p.add_argument("--fresh", action="store_true", help="ignore the 30-minute cache")
     p = sub.add_parser("stack", help="planned stacks under a Goal: status, merge ready pieces, piece review, release pass")
     ssub = p.add_subparsers(dest="saction", required=True)
     s_ = ssub.add_parser("status"); s_.add_argument("goal"); s_.add_argument("--text", action="store_true")
@@ -5414,6 +5437,12 @@ def _main(argv: list[str] | None = None) -> int:
                                app=args.app)
         print_setup(checks, args.json)
         return rc
+    if args.cmd == "version":  # must work before (or without) a config: it runs at the start of every use
+        try:
+            vcfg = load_config(args.config or (Path(env_cfg) if env_cfg else None))
+        except BaseException:  # noqa: BLE001  no or bad config: defaults (the org marketplace)
+            vcfg = {}
+        return cmd_version(vcfg, quiet=args.quiet, fresh=args.fresh)
     config = load_config(args.config or (Path(env_cfg) if env_cfg else None))
     org, meta = config["org"]["name"], config["org"]["meta_repo"]
 

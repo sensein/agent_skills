@@ -52,6 +52,8 @@ python3.11 "$COLAB/colab.py" --help
 
 The scripts need Python 3.11+ (for `tomllib`; on ORCD plain `python3` is 3.6, so call `python3.11`) and an authenticated `gh` (`gh auth status`). Creating issue types needs an org owner.
 
+**Every use starts with a version check.** Run `python3.11 "$COLAB/colab.py" version --quiet` first. It compares this copy with the newest one synced on disk, the org marketplace's pin, and the newest commit to the skill upstream (cached for 30 minutes). If it prints a line, pass it on to the person in one sentence (e.g. start a new session to load the newer copy), then carry on: it never blocks.
+
 ## The Bootstrap Loop
 
 Run this loop whenever the user asks to set up, continue, or check the rollout. It is safe to re-run: every step observes first.
