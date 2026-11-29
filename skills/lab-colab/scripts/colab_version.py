@@ -8,6 +8,7 @@ if anything, the person should do. Results are cached for CACHE_MINUTES so it st
 """
 from __future__ import annotations
 
+import calendar
 import glob
 import json
 import os
@@ -89,7 +90,21 @@ def upstream(gh, url: str, path: str) -> dict:
     if not isinstance(commits, list) or not commits:
         return {}
     c = commits[0]
-    return {"sha": str(c.get("sha") or ""), "date": str(((c.get("commit") or {}).get("committer") or {}).get("date") or "")}
+    return {"sha": str(c.get("sha") or ""), "date": str(((c.get("commit") or {}).get("committer") or {}).get("date") or ""),
+            "repo": m.group(1)}
+
+
+def included(gh, repo: str, pinned: str, newest: str) -> bool | None:
+    """Whether commit `newest` is already part of `pinned` (the marketplace pins a branch head, which usually is a
+    later commit than the last one touching the skill). None when GitHub can't say."""
+    if _same(pinned, newest):
+        return True
+    try:
+        cmp = gh.get(f"/repos/{repo}/compare/{pinned}...{newest}", conditional=False) or {}
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    status = cmp.get("status")
+    return True if status in ("behind", "identical") else False if status in ("ahead", "diverged") else None
 
 
 def _same(a: str, b: str) -> bool:
@@ -98,7 +113,7 @@ def _same(a: str, b: str) -> bool:
 
 def _age_hours(iso: str, now: float) -> float | None:
     try:
-        return (now - time.mktime(time.strptime(iso[:19], "%Y-%m-%dT%H:%M:%S")) + time.timezone) / 3600
+        return (now - calendar.timegm(time.strptime(iso[:19], "%Y-%m-%dT%H:%M:%S"))) / 3600  # GitHub dates are UTC
     except (ValueError, OverflowError):
         return None
 
@@ -126,7 +141,8 @@ def check(gh, config: dict, here: Path = HERE, now: float | None = None) -> dict
         state = "sync_pending"
         msg = (f"lab-colab {mk['version']} is published but this machine runs {me['version']}; Claude Code picks it up at "
                "the start of a session (if it doesn't within an hour, check the org plugin sync in claude.ai)")
-    elif up and not _same(up["sha"], mk.get("sha", "")) and (_age_hours(up["date"], now) or 0) > BUMP_GRACE_HOURS:
+    elif up and included(gh, up.get("repo", ""), mk.get("sha", ""), up["sha"]) is False \
+            and (_age_hours(up["date"], now) or 0) > BUMP_GRACE_HOURS:
         state = "marketplace_behind"
         msg = (f"the skill changed upstream ({up['sha'][:7]}, {up['date'][:16]}) but the {repo} marketplace still pins "
                f"{mk['version']}; its tracker should bump it hourly")

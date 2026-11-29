@@ -485,6 +485,20 @@ The integration branch is never the release branch or any release path, the repo
 3. `colab.py stack merge <goal> [--yes]` merges every ready piece into the integration branch, in base order (dry run without `--yes`). Each piece's base and head are re-read just before its merge, and the piece author's own PRs stacked on it are retargeted to the integration branch only after it merged (others are listed to retarget by hand). One failed merge doesn't stop the others; the result lists merged, failed and waiting pieces. Ready pieces merge without waiting for later ones; other work keeps going.
 4. `colab.py stack release <goal> [--open]` prepares the one human pass: the merged pieces in merge order with who reviewed each, and the approvers (a lead of the repo's scope who is a member, group leads for a group-wide or tracked repo, never an author of a piece). Commits on the integration branch that no merged piece brought in (direct pushes), a merged piece without a passing piece review, or a failed comparison block the pass. `--open` opens the PR from the integration branch into the release branch with that summary and requests reviews from the approvers, so the pass shows up in their `unblock`. It is refused while pieces are open, the goal has no lead, or no one may approve.
 
+## version
+
+**Purpose.** Make sure every use of the skill runs the latest published copy.
+
+`colab.py version [--quiet] [--fresh]` follows the chain: a commit to the skill on sensein/agent_skills, then the org marketplace (`[plugin] marketplace`, default `sensein/claude-plugins`) pinning it, then claude.ai syncing it to this machine (`~/.claude/plugins/synced/.../lab-colab~gN`). It reports one state:
+- **current:** this copy is the marketplace's pin, and the newest commit to the skill is already part of it;
+- **restart:** a newer copy is already synced on disk; a new Claude Code session loads it;
+- **sync_pending:** the marketplace pins a newer copy than this machine has; Claude Code picks it up at the start of a session;
+- **marketplace_behind:** the skill changed upstream more than two hours ago and the marketplace hasn't pinned it yet;
+- **checkout:** running from a git checkout, not the installed plugin;
+- **unknown:** the marketplace couldn't be read.
+
+Results are cached for 30 minutes (`--fresh` skips the cache). `--quiet` prints one line only when something needs doing, and it always exits 0, so it never blocks the skill.
+
 ## brief
 
 **Purpose.** Summarise what happened, the challenges, and the next steps for a space or the whole lab.
