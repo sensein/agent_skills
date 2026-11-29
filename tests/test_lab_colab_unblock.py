@@ -161,3 +161,32 @@ class TriageAskTests(unittest.TestCase):
         self.assertIn("repo in no space", "\n".join(unblock.unblock_lines(v)))
         v = unblock.gather(Org(), cfg, "b", now_t=NOW, board_items=[], members={"me"}, budget=sync.Budget(100))
         self.assertEqual([a for a in v["asks"] if a["kind"] == "unassigned_repo"], [])
+
+
+class BlockedRankingTests(unittest.TestCase):
+    def test_a_named_blocked_person_ranks_first(self) -> None:
+        hits = [{**t.hit("sensein/proj", 1, by="b", comments=1), "body": "Blocks: @kab, @b"},
+                {**t.hit("sensein/proj", 2, by="b", comments=1), "body": "plain"}]
+        gh = UnblockGH(hits=hits, comments={"sensein/proj#1": [c("b", "2026-11-22T00:00:00Z", 1)],
+                                             "sensein/proj#2": [c("b", "2026-11-01T00:00:00Z", 2)]})
+        v = gather(gh, items=[])
+        self.assertEqual(v["asks"][0]["item"], "proj#1")
+        self.assertEqual(v["asks"][0]["blocks"], ["b", "kab"])
+        self.assertIn("(blocks @b, @kab)", unblock.unblock_lines(v)[0])
+
+
+class BlockedTrustTests(unittest.TestCase):
+    def test_outsiders_and_external_items_never_steer_the_ranking_and_counts_are_capped(self) -> None:
+        many = "Blocks: " + " ".join(f"@m{i}" for i in range(9))
+        hits = [{**t.hit("sensein/proj", 1, by="stranger", comments=1), "body": "Blocks: @kab"},
+                {**t.hit("up/lib", 2, by="b", comments=1), "body": "Blocks: @kab"},
+                {**t.hit("sensein/proj", 3, by="b", comments=1), "body": many + " @b @kab"}]
+        comments = {f"sensein/proj#{n}": [c("b", "2026-11-22T00:00:00Z", n)] for n in (1, 3)}
+        comments["up/lib#2"] = [c("b", "2026-11-22T00:00:00Z", 2)]
+        members = {"me", "b", "kab"} | {f"m{i}" for i in range(9)}
+        v = unblock.gather(UnblockGH(hits=hits, comments=comments), people.pcfg(), "me", now_t=NOW, board_items=[],
+                           members=members, budget=sync.Budget(300))
+        by = {a["item"]: a for a in v["asks"]}
+        self.assertNotIn("blocks", by.get("proj#1", {}))   # opened by someone outside the lab
+        self.assertNotIn("blocks", by.get("up/lib#2", {}))  # another org's item
+        self.assertEqual(len(by["proj#3"]["blocks"]), 5)    # capped
