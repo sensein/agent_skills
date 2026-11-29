@@ -147,10 +147,11 @@ The line is an assessment, not a gate. People can correct it, and a wrong one is
 **Purpose.** Answer "what on my plate is holding others up?": the asks waiting on you, ranked by what they hold up, each with a suggested way to unblock it.
 
 **Reads.** With your own login, at call time:
-- open issues and PRs you are involved in, or are asked to review (the 60 most recently updated, within 120 days);
+- open issues and PRs you are involved in, or are asked to review, within 120 days. Whose move each one is comes from one bulk read for all of them, never a recent-only window, which would drop exactly the threads waiting on you. Decision lists are checked on the first 60 waiting threads;
 - whose move each one is (`inbox` threads);
 - the last comment from the other person, to recognise a decision list;
-- the board: items you lead, their Status, `depends-on` links, and Proposed items in spaces you steward.
+- the board: items you lead, their Status, `depends-on` links, and Proposed items in spaces you steward;
+- for the spaces you lead: open items with no reply, open PRs' requested reviewers, and board items' Leads. These are computed from the current roles, so asks follow a role when its holder changes.
 
 **Writes.** Nothing.
 
@@ -164,6 +165,10 @@ The line is an assessment, not a gate. People can correct it, and a wrong one is
    - `blocked`: you lead it and it is Blocked;
    - `your_move`: someone else spoke last;
    - `proposed`: waiting for a steward of your space;
+   - `first_response`: for a space lead, someone else's open PR or issue in the space that no person has answered yet (at least a day old), counting PRs from anyone, issues from outside the org, and members' issues from the last 30 days. It is marked when it is the author's first contribution there. A known gap: an item whose only comments are a bot's is not found, because GitHub's search counts bot comments;
+   - `reroute`: for a space lead, a review requested from someone who has left the org; re-request it from a current lead;
+   - `orphaned`: for a space lead, a board item whose Lead has left; name a new Lead or close it;
+   - `formal_review`: your PR has comments but no formal review; ask for one, so queues and the digest can see it;
    - `unassigned_repo`: for stewards of the triage space (`[org] triage_space`, default `lab-infra`), a repo in no space for over 14 days: assign it or add it to `[ignored] repos`.
 
    Each ask also gives who is waiting, since when, `holds_up`, a `suggestion` and the link.

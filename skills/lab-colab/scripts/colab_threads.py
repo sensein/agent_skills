@@ -261,3 +261,52 @@ def waiting_by_person(threads: list[dict]) -> dict[str, list[dict]]:
             out.setdefault(who, []).append(t)
     return {k: sorted(v, key=lambda t: -(t.get("age_days") or 0)) for k, v in sorted(out.items())}
 
+
+
+Q_LAST_SPEAKERS = """query($ids: [ID!]!) { nodes(ids: $ids) { __typename
+  ... on Issue { id createdAt author { login __typename } comments(last: 5) { nodes { databaseId createdAt url author { login __typename } } } }
+  ... on PullRequest { id createdAt author { login __typename } comments(last: 5) { nodes { databaseId createdAt url author { login __typename } } }
+       reviews(last: 3) { nodes { submittedAt state url author { login __typename } } } } } }"""
+BULK = 50
+
+
+def last_speakers_bulk(gh, items: list[dict], budget: Budget, bots: set[str] | frozenset = frozenset(),
+                       notes: list[str] | None = None) -> dict[str, list[dict]]:
+    """For many issues and PRs at once (one GraphQL call per 50), the opening post plus the last few comments and
+    reviews, in the same shape as thread_speakers: enough to say whose move it is without one REST call per thread.
+    {node_id: speakers}. A chunk that fails is noted and skipped (its threads fall back to per-item reads); earlier
+    chunks are kept. The budget running out still raises."""
+    def person(a: dict | None) -> tuple[str, bool]:
+        a = a or {}
+        login = str(a.get("login") or "").lower()
+        return login, a.get("__typename") == "Bot" or is_bot({"login": login}, bots)
+    out: dict[str, list[dict]] = {}
+    ids = [i["node_id"] for i in items if i.get("node_id")]
+    for k in range(0, len(ids), BULK):
+        budget.spend()
+        try:
+            data = gh.graphql(Q_LAST_SPEAKERS, {"ids": ids[k:k + BULK]}) or {}
+        except DetailBudget:
+            raise
+        except Exception as err:  # noqa: BLE001  GraphQL errors, HTTP errors: keep what was read
+            if notes is not None:
+                notes.append(f"whose move for {len(ids[k:k + BULK])} threads was read one by one ({str(err)[:80]})")
+            continue
+        for n in (data.get("nodes") or []):
+            if not isinstance(n, dict) or not n.get("id"):
+                continue
+            by, bot = person(n.get("author"))
+            sp = [{"by": by, "at": n.get("createdAt") or "", "kind": "opened", "bot": bot, "url": "", "state": "", "api": ""}]
+            for c in ((n.get("comments") or {}).get("nodes") or []):
+                cb, cbot = person(c.get("author"))
+                sp.append({"by": cb, "at": c.get("createdAt") or "", "kind": "comment", "bot": cbot, "url": c.get("url") or "",
+                           "state": "", "api": f"/issues/comments/{c['databaseId']}" if c.get("databaseId") else ""})
+            for r in ((n.get("reviews") or {}).get("nodes") or []):
+                if not r.get("submittedAt"):
+                    continue
+                rb, rbot = person(r.get("author"))
+                sp.append({"by": rb, "at": r["submittedAt"], "kind": "review", "bot": rbot, "url": r.get("url") or "",
+                           "state": str(r.get("state") or "").lower(), "api": ""})
+            sp.sort(key=lambda s: s["at"])
+            out[n["id"]] = sp
+    return out
