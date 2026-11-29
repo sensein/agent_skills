@@ -4747,10 +4747,10 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
     sync, gh = client or _sync_client()
     login = (login or gh_login()).lower()
     members = None
-    if action in ("status", "review", "graph"):
+    if action in ("status", "review", "graph", "surface", "capture"):
         members = sync.org_members(gh, config["org"]["name"])
         if members is None:
-            print("knowledge: the org's member list could not be read, so reviews won't be counted", file=err)
+            print("knowledge: the org's member list could not be read, so reviews won't be counted and no one is @mentioned", file=err)
     try:
         if action == "capture":
             node = json.loads(Path(args.file).read_text())
@@ -4761,7 +4761,7 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
             res = kn.capture(node, config, login, gh, attributed=getattr(args, "attributed", None))
             print(json.dumps(res, indent=2), file=out)
             if res["check"]["ok"] and node.get("recommend") in ("lab", "public"):
-                for r in kn.surface(gh, config, login, res["id"]):
+                for r in kn.surface(gh, config, login, res["id"], members):
                     print(f"knowledge: {r['id']}: {r['result']}" + (f" {r.get('url')}" if r.get("url") else ""), file=err)
             elif not res["check"]["ok"]:
                 print("knowledge: kept personal; it can't surface yet: " + "; ".join(res["check"]["problems"]), file=err)
@@ -4771,14 +4771,14 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
                               for n in kn.personal(config, login)], indent=2), file=out)
             return 0
         if action == "surface":
-            res = kn.surface(gh, config, login, getattr(args, "id", None))
+            res = kn.surface(gh, config, login, getattr(args, "id", None), members)
         elif action == "review":
             res = kn.review(gh, config, login, args.number, args.verdict, args.reason or "", members)
         elif action == "withdraw":
             res = kn.withdraw(gh, config, login, args.number)
         elif action == "status":
             _, cat = kn.category(gh, config)
-            items = [kn.status_of(d, config, members, gh) for d in kn.discussions(gh, config, cat)]
+            items = [kn.status_of(d, config, members, gh) for d in kn.discussions(gh, config, cat) if not kn.is_agenda(d)]
             if getattr(args, "number", None):
                 items = [i for i in items if i["number"] == args.number]
             res = [{k: v for k, v in i.items() if k != "node"} for i in items]
@@ -4789,6 +4789,34 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
             return 2
     except (ValueError, OSError, RuntimeError) as e:  # urllib and GraphQL errors included
         print(f"knowledge: {str(e)[:300]}", file=err)
+        return 2
+    print(json.dumps(res, indent=2), file=out)
+    return 0
+
+
+def cmd_review_agenda(config: dict, action: str | None, args, client=None, login: str | None = None, out=None, err=None) -> int:
+    """`colab.py review-agenda [add <item> --why ...|close [--note ...]]`: the next lab review's agenda, built whenever the
+    group meets (the skill sets no rhythm); anyone can pull in anything that needs a joint decision."""
+    import colab_knowledge as kn  # noqa: PLC0415
+    out, err = out or sys.stdout, err or sys.stderr
+    sync, gh = client or _sync_client()
+    login = (login or gh_login()).lower()
+    try:
+        members = sync.org_members(gh, config["org"]["name"])
+        if members is None:
+            raise ValueError("the org's member list could not be read; nothing was done")
+        if action == "add":
+            res = kn.agenda_add(gh, config, login, args.item, args.why, members)
+        elif action == "close":
+            res = kn.agenda_close(gh, config, login, getattr(args, "note", "") or "", members)
+        else:
+            a = kn.agenda(gh, config, members)
+            if getattr(args, "text", False):
+                print("\n".join(kn.agenda_lines(a)), file=out)
+                return 0
+            res = a
+    except (ValueError, OSError, RuntimeError) as e:
+        print(f"review-agenda: {str(e)[:300]}", file=err)
         return 2
     print(json.dumps(res, indent=2), file=out)
     return 0
@@ -5231,6 +5259,11 @@ def _main(argv: list[str] | None = None) -> int:
     k = ksub.add_parser("withdraw"); k.add_argument("number", type=int)
     k = ksub.add_parser("status"); k.add_argument("number", type=int, nargs="?")
     ksub.add_parser("graph")
+    p = sub.add_parser("review-agenda", help="the next lab review's agenda; add items needing a joint decision")
+    p.add_argument("--text", action="store_true")
+    asub = p.add_subparsers(dest="aaction")
+    a_ = asub.add_parser("add"); a_.add_argument("item"); a_.add_argument("--why", required=True)
+    a_ = asub.add_parser("close"); a_.add_argument("--note", default="")
     p = sub.add_parser("release-paths", help="a repo's release branches, detected from its workflows")
     p.add_argument("repo")
     p = sub.add_parser("decisions", help="a person's approvals, security clears and config changes (read now)")
@@ -5355,6 +5388,8 @@ def _main(argv: list[str] | None = None) -> int:
                             args.repo, args.sensitive, args.post)
     if args.cmd == "knowledge":
         return cmd_knowledge(config, args.kaction, args)
+    if args.cmd == "review-agenda":
+        return cmd_review_agenda(config, args.aaction, args)
     if args.cmd == "release-paths":
         return cmd_release_paths(config, args.repo)
     if args.cmd == "decisions":
