@@ -162,8 +162,18 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
     except (urllib.error.URLError, OSError) as err:
         raise ValueError(f"the org brief could not be read: {str(err)[:160]}") from None
     waiting = waiting_reviews(gh, config, budget, now_t)
+    from colab_sync import org_members  # noqa: PLC0415
+    from colab_waiting import waiting_lines, waiting_signals  # noqa: PLC0415
+    try:
+        members = org_members(gh, config["org"]["name"])
+    except (urllib.error.URLError, OSError, ValueError):
+        members = None
+    teamwork = waiting_signals(gh, config, since, now_t=now_t, budget=Budget(min(budget.left, 200)), members=members)
+    if members is None:
+        teamwork["notes"].append("the org's member list could not be read: names are not filtered to members, and lead gaps are not checked")
     notes += waiting["notes"]
-    shown = [view["tier"], *cov["tiers"], *waiting["tiers"],
+    named = teamwork["waiting"] or teamwork["blocked"] or teamwork["first_replies"] or teamwork["unreviewed_merges"]
+    shown = [view["tier"], *cov["tiers"], *waiting["tiers"], *(["lab"] if named else []),
              *(["lab" if e["visibility"] != "public" else "public" for e in (unassigned or {}).get("unassigned", [])])]
     tier = _strictest(*shown)
     if tier == "restricted":
@@ -189,6 +199,7 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
         lines.append(f"- plus {waiting['restricted']} in restricted repos or items (count only)")
     if waiting.get("stale"):
         lines.append(f"- plus {waiting['stale']} open PRs with no review, untouched for over {STALE_DAYS} days: close or park them")
+    lines += waiting_lines(teamwork)
     lines += ["", "## Coverage", "", f"- {cov['readable']} of the lab's space repos readable by this token"]
     if cov["unreadable"]:
         lines.append(f"- not readable by this token ({len(cov['unreadable'])}): {', '.join(cov['unreadable'])}")
@@ -199,7 +210,7 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
     lines += [f"- note: {n}" for n in notes]
     lines += ["", "For what is waiting on you in person, run `colab.py unblock` with your own login."]
     return {"markdown": "\n".join(lines) + "\n", "tier": tier, "since": since, "coverage": cov, "brief": view,
-            "waiting": waiting, "state": state}
+            "waiting": waiting, "teamwork": teamwork, "state": state}
 
 
 def last_digest(gh, config: dict, author: str | None) -> dict | None:
