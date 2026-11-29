@@ -64,6 +64,8 @@ ORDER = ["decisions", "review_requested", "first_response", "reroute", "depended
 FIRST_RESPONSE_MIN_DAYS = 1   # younger items are not yet "waiting"
 MEMBER_ISSUE_DAYS = 30        # a member's older unanswered issue is usually their own backlog, not an ask
 REROUTE_CHECKS = 40           # open PRs whose requested reviewers are checked per run
+LEAD_BUDGET = 80              # calls for a lead's checks: at most a third of the run's budget
+NO_LEAD = {"none", "-", "n/a", "na", "tbd", "?", "nobody", "unassigned"}
 QUERY_CHARS = 220             # keep each search query short enough for GitHub
 
 
@@ -184,10 +186,16 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
         else:
             asks[key] = ask
 
-    try:  # duties of a space lead, first, so the thread reads below can't starve them of budget
-        _lead_asks(gh, config, login, members, budget, now_t, board_items, add, notes)
+    # Duties of a space lead run first, on their own slice of the budget, so neither part starves the other.
+    lead_budget = Budget(min(budget.left // 3, LEAD_BUDGET))
+    try:
+        _lead_asks(gh, config, login, members, lead_budget, now_t, board_items, add, notes)
     except DetailBudget:
-        notes.append("the call budget ran out checking your spaces; their asks are partial")
+        notes.append("the call budget for your spaces ran out; their asks are partial")
+    except (urllib.error.URLError, OSError, ValueError) as err:
+        notes.append(f"your spaces were not fully checked: {str(err)[:160]}")
+    finally:
+        budget.spend(min(lead_budget.used, budget.left))
     try:
         # 1-2, 4: open threads I am involved in or asked to review, read in detail
         since = (now_t - timedelta(days=LOOKBACK_DAYS)).strftime("%Y-%m-%d")
@@ -390,7 +398,7 @@ def _search(gh, q: str, budget: Budget, notes: list[str], label: str, sort: str 
                 break
         else:
             notes.append(f"{label}: more than {pages * 100} matches; the {sort == 'created' and 'newest' or 'most recent'} were read")
-    except urllib.error.URLError as err:
+    except (urllib.error.URLError, OSError, ValueError) as err:  # timeouts, resets and bad JSON too
         notes.append(f"{label}: skipped, " + ("GitHub's search rate limit was hit, run again in a minute" if _rate_limited(err)
                                                else f"GitHub said {str(err)[:100]}"))
     return items
@@ -420,8 +428,10 @@ def _lead_asks(gh, config: dict, login: str, members: set[str] | None, budget: B
     if members is not None and board_items:
         for it in board_items:
             c = it.get("content") or {}
-            leads_raw = str(field_value(it, "Lead") or "")
-            names = [x.strip().lstrip("@").lower() for x in re.split(r"[,\s]+", leads_raw) if x.strip()]
+            raw = field_value(it, "Lead")
+            leads_raw = ", ".join(map(str, raw)) if isinstance(raw, list) else str(raw or "")
+            names = [x.strip().strip("[]'\"").lstrip("@").lower() for x in re.split(r"[,\s]+", leads_raw) if x.strip()]
+            names = [x for x in names if x and x not in NO_LEAD]
             people_ = [x for x in names if "/" not in x and not is_bot({"login": x})]  # a team or a bot is not a person who left
             status = str(field_value(it, "Status") or "").strip().lower()
             spaces = field_value(it, "Spaces")
@@ -456,7 +466,7 @@ def _lead_asks(gh, config: dict, login: str, members: set[str] | None, budget: B
                 budget.spend()
                 try:
                     reviews = gh.get(f"/repos/{full}/pulls/{it['number']}/reviews?per_page=20", conditional=False)
-                except urllib.error.URLError:
+                except (urllib.error.URLError, OSError, ValueError):
                     reviews = None
                 if isinstance(reviews, list) and any(
                         str((r.get("user") or {}).get("login") or "").lower() != author and not is_bot(r.get("user"), bots_cfg)
@@ -483,7 +493,7 @@ def _lead_asks(gh, config: dict, login: str, members: set[str] | None, budget: B
                 budget.spend()
                 try:
                     rr = gh.get(f"/repos/{full}/pulls/{it['number']}/requested_reviewers", conditional=False)
-                except urllib.error.URLError:
+                except (urllib.error.URLError, OSError, ValueError):
                     continue
                 gone = sorted({str(u.get("login") or "").lower() for u in (rr or {}).get("users") or []} - members) \
                     if isinstance(rr, dict) else []
