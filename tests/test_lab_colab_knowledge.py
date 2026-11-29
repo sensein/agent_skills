@@ -579,3 +579,135 @@ class MentionTests(unittest.TestCase):
         self.assertEqual(kn.mention("@sensein/all", {"satra"}), "sensein/all")
         self.assertNotIn("@a", kn.mention("x @a", {"a"}).replace(ZW, ""))
         self.assertEqual(kn.mention("@satra", {"satra"}), "@satra")
+
+
+class TwoRepoGH(FakeGH):
+    """The lab's repo (lab-colab) plus a space's own private repo (proj), each with its own discussions."""
+
+    def __init__(self, vis=None):
+        super().__init__(vis or {"proj": "private", "lab-colab": "private"})
+        self.by_repo = {"lab-colab": self.discussions, "proj": []}
+        self.cur = "lab-colab"
+        self.setup_state = {"proj": {"disc": False, "labels": set(), "cat": False}}
+
+    def graphql(self, query, variables=None):
+        variables = variables or {}
+        if "name" in variables and variables.get("name") in self.by_repo:
+            self.cur = variables["name"]
+        if "hasDiscussionsEnabled" in query and "query" in query.split("{")[0]:
+            st_ = self.setup_state.get(variables["name"], {"disc": True, "labels": {"k-group", "k-public", "k-personal", "k-project"}, "cat": True})
+            return {"repository": {"id": f"R-{variables['name']}", "isPrivate": True, "hasDiscussionsEnabled": st_["disc"],
+                                   "discussionCategories": {"nodes": [{"name": "Knowledge", "slug": "knowledge"}] if st_["cat"] else []},
+                                   "labels": {"nodes": [{"name": n} for n in st_["labels"]]}}}
+        if "updateRepository" in query:
+            self.mutations.append(("enable", variables)); self.setup_state["proj"]["disc"] = True
+            return {}
+        if "createLabel" in query:
+            self.mutations.append(("label", variables)); self.setup_state["proj"]["labels"].add(variables["name"])
+            return {}
+        if "discussionCategories" in query:
+            return {"repository": {"id": f"R-{self.cur}", "isPrivate": True,
+                                   "discussionCategories": {"nodes": [{"id": f"C-{self.cur}", "name": "Knowledge", "slug": "knowledge"}]},
+                                   "labels": {"nodes": [{"id": "L1", "name": "k-group"}, {"id": "L2", "name": "k-public"}, {"id": "L4", "name": "k-project"}]}}}
+        if "discussions(first" in query:
+            return {"repository": {"discussions": {"pageInfo": {"hasNextPage": False}, "nodes": self.by_repo[self.cur]}}}
+        if "createDiscussion" in query:
+            repo = variables["repo"].split("-", 1)[1]
+            lst = self.by_repo[repo]
+            n = len(lst) + 1 + (100 if repo == "proj" else 0)
+            lst.append({"id": f"D{repo}{n}", "number": n, "title": variables["title"], "body": variables["body"], "closed": False,
+                        "url": f"https://github.com/sensein/{repo}/discussions/{n}", "author": {"login": self.poster},
+                        "createdAt": "2026-11-29T00:00:00Z", "lastEditedAt": None, "comments": {"nodes": []}, "labels": {"nodes": []}})
+            self.mutations.append(("create", variables))
+            return {"createDiscussion": {"discussion": {"id": f"D{repo}{n}", "number": n, "url": lst[-1]["url"]}}}
+        if "addLabelsToLabelable" in query or "addDiscussionComment" in query or "closeDiscussion" in query:
+            d = next(x for lst in self.by_repo.values() for x in lst if x["id"] == variables["id"])
+            if "addLabelsToLabelable" in query:
+                d["labels"]["nodes"].append({"name": {"L1": "k-group", "L2": "k-public", "L4": "k-project"}[variables["labels"][0]]})
+            elif "addDiscussionComment" in query:
+                d["comments"]["nodes"].append({"body": variables["body"], "author": {"login": self.poster}, "createdAt": "2026-11-29T01:00:00Z"})
+            else:
+                d["closed"] = True
+                self.mutations.append(("close", variables))
+            return {}
+        return super().graphql(query, variables)
+
+
+def pcfg_project():
+    c = cfg()
+    c["spaces"]["proj"]["knowledge_repo"] = "proj"
+    c["tiers"]["restricted"] = ["hush", "proj"]
+    return c
+
+
+class ProjectKnowledgeTests(unittest.TestCase):
+    setUp, react = KnowledgeTests.setUp, KnowledgeTests.react
+
+    def test_where_needs_the_space_to_own_the_repo(self) -> None:
+        c = pcfg_project()
+        self.assertEqual(kn.where(c, "proj"), ("sensein", "proj"))
+        c["spaces"]["proj"]["knowledge_repo"] = "lab-colab"
+        with self.assertRaises(ValueError):
+            kn.where(c, "proj")
+        self.assertEqual(kn.project_spaces(pcfg_project()), ["proj"])
+
+    def test_setup_enables_discussions_creates_labels_and_lists_the_browser_step(self) -> None:
+        gh = TwoRepoGH()
+        dry = kn.setup(gh, pcfg_project(), "proj")
+        self.assertIn("turn on Discussions", dry["needs"])
+        self.assertTrue(dry["browser"] and "no API for categories" in dry["browser"][0])
+        self.assertFalse([m for m in gh.mutations if m[0] in ("enable", "label")])
+        done = kn.setup(gh, pcfg_project(), "proj", act=True)
+        self.assertIn("turned on Discussions", done["done"])
+        self.assertEqual(sorted(gh.setup_state["proj"]["labels"]), ["k-group", "k-personal", "k-project", "k-public"])
+
+    def test_restricted_project_knowledge_surfaces_only_in_its_repo_and_pings_leads(self) -> None:
+        gh = TwoRepoGH(); gh.poster = "me"
+        c = pcfg_project()
+        kn.capture(node(grounding=["sensein/proj#650"], recommend="project"), c, "me", gh)
+        [r] = kn.surface(gh, c, "me", members=MEMBERS)
+        self.assertEqual((r["result"], r["repo"], r["label"]), ("surfaced", "sensein/proj", "k-project"))
+        d = gh.by_repo["proj"][0]
+        self.assertIn("Leads of proj (@a @b)", d["body"])
+        self.assertEqual(gh.by_repo["lab-colab"], [])
+        other = kn.capture(node(statement="another", grounding=["sensein/proj#651"], recommend="lab"), c, "me", gh)["id"]
+        res = {r["id"]: r["result"] for r in kn.surface(gh, c, "me", members=MEMBERS)}
+        self.assertIn("restricted: stays personal", res[other])
+        self.assertEqual(len(gh.by_repo["proj"]), 1)                       # not surfaced twice
+        self.assertIn('"tier": "restricted"', d["body"])                   # stated at its sources' tier
+        [w] = kn.waiting_knowledge(gh, c, MEMBERS, space="proj")
+        self.assertEqual((w["tier"], w["statement"]), ("restricted", ""))   # never the text of restricted knowledge
+        import colab_unblock as unblock
+        from datetime import datetime, timezone
+        asks = {}
+        unblock._knowledge_asks(gh, c, "a", MEMBERS, datetime(2026, 11, 30, tzinfo=timezone.utc), asks, [])
+        [ask] = asks.values()
+        self.assertEqual((ask["tier"], ask["summary"]), ("restricted", "(restricted: open the link to read it)"))
+
+    def test_a_lead_promotes_to_the_lab_as_k_project_and_the_original_closes(self) -> None:
+        gh = TwoRepoGH(); gh.poster = "me"
+        c = pcfg_project()
+        kn.capture(node(grounding=["sensein/proj#650"], recommend="project"), c, "me", gh)
+        kn.surface(gh, c, "me", members=MEMBERS)
+        n = gh.by_repo["proj"][0]["number"]
+        with self.assertRaises(ValueError):
+            kn.promote(gh, c, "kab", "proj", n, MEMBERS)                    # not a lead of proj
+        gh.poster = "a"
+        res = kn.promote(gh, c, "a", "proj", n, MEMBERS)
+        lab = gh.by_repo["lab-colab"][0]
+        self.assertIn("cleared by @a for lab review and intake", lab["body"])
+        self.assertEqual(lab["labels"]["nodes"], [{"name": "k-project"}])
+        self.assertTrue(gh.by_repo["proj"][0]["closed"])
+        self.assertIn(res["to"], gh.by_repo["proj"][0]["comments"]["nodes"][-1]["body"])
+        s_ = kn.status_of(lab, c, MEMBERS, gh)
+        self.assertEqual((s_["tier"], s_["cleared_by"], s_["dest"]), ("lab", "a", "project"))
+        self.assertTrue(s_["outcome"].startswith("waiting"))
+        lab["author"] = {"login": "kab"}                                    # a copy someone else posted isn't cleared
+        self.assertIn("restricted", kn.status_of(lab, c, MEMBERS, gh)["outcome"])
+        s2 = kn.status_of(lab, c, MEMBERS, gh)
+        self.assertEqual((s2["tier"], s2["outcome_public"]), ("restricted", "not admissible"))
+        a_ = kn.agenda(gh, c, MEMBERS)
+        self.assertEqual([x["statement"] for x in a_["discuss"]], [""])    # never restricted text on the agenda
+        self.assertEqual(a_["discuss"][0]["outcome"], "not admissible")
+        n2 = kn.capture({**node(), "prov": {"clearedBy": "a", "migratedFrom": "x"}}, c, "kab", gh)
+        self.assertNotIn("clearedBy", kn.personal(c, "kab")[0]["prov"])   # only promote sets a clearance

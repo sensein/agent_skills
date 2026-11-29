@@ -4747,7 +4747,7 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
     sync, gh = client or _sync_client()
     login = (login or gh_login()).lower()
     members = None
-    if action in ("status", "review", "graph", "surface", "capture"):
+    if action in ("status", "review", "graph", "surface", "capture", "promote"):
         members = sync.org_members(gh, config["org"]["name"])
         if members is None:
             print("knowledge: the org's member list could not be read, so reviews won't be counted and no one is @mentioned", file=err)
@@ -4760,28 +4760,40 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
                 node["recommend"] = args.recommend
             res = kn.capture(node, config, login, gh, attributed=getattr(args, "attributed", None))
             print(json.dumps(res, indent=2), file=out)
-            if res["check"]["ok"] and node.get("recommend") in ("lab", "public"):
+            if res["check"]["ok"] and node.get("recommend") in kn.DESTS:
                 for r in kn.surface(gh, config, login, res["id"], members):
                     print(f"knowledge: {r['id']}: {r['result']}" + (f" {r.get('url')}" if r.get("url") else ""), file=err)
             elif not res["check"]["ok"]:
                 print("knowledge: kept personal; it can't surface yet: " + "; ".join(res["check"]["problems"]), file=err)
             return 0
         if action == "list":
-            print(json.dumps([{k: n.get(k) for k in ("id", "statement", "space", "tier", "recommend")} | {"ok": (n.get("check") or {}).get("ok")}
-                              for n in kn.personal(config, login)], indent=2), file=out)
+            rows = []
+            for n in kn.personal(config, login):  # restricted personal nodes are listed without their text
+                restricted = "restricted" in (n.get("tier"), (n.get("check") or {}).get("tier"))
+                rows.append({k: n.get(k) for k in ("id", "space", "tier", "recommend")} | {"ok": (n.get("check") or {}).get("ok")}
+                            | ({} if restricted else {"statement": n.get("statement")}))
+            print(json.dumps(rows, indent=2), file=out)
             return 0
         if action == "surface":
             res = kn.surface(gh, config, login, getattr(args, "id", None), members)
         elif action == "review":
-            res = kn.review(gh, config, login, args.number, args.verdict, args.reason or "", members)
+            res = kn.review(gh, config, login, args.number, args.verdict, args.reason or "", members, getattr(args, "space", None))
         elif action == "withdraw":
-            res = kn.withdraw(gh, config, login, args.number)
+            res = kn.withdraw(gh, config, login, args.number, getattr(args, "space", None))
+        elif action == "promote":
+            res = kn.promote(gh, config, login, args.space, args.number, members)
+        elif action == "setup":
+            res = kn.setup(gh, config, getattr(args, "space", None), act=bool(getattr(args, "yes", False)))
         elif action == "status":
-            _, cat = kn.category(gh, config)
-            items = [kn.status_of(d, config, members, gh) for d in kn.discussions(gh, config, cat) if not kn.is_agenda(d)]
+            sp = getattr(args, "space", None)
+            _, cat = kn.category(gh, config, space=sp)
+            items = [kn.status_of(d, config, members, gh) for d in kn.discussions(gh, config, cat, space=sp) if not kn.is_agenda(d)]
             if getattr(args, "number", None):
                 items = [i for i in items if i["number"] == args.number]
-            res = [{k: v for k, v in i.items() if k != "node"} for i in items]
+            # Restricted nodes (in a space's own repo) are shown without their text: votes and links only.
+            res = [{k: v for k, v in i.items() if k not in ("node", "outcome_public") and not (i.get("tier") == "restricted" and k in ("problems", "note"))}
+                   | ({"outcome": i["outcome_public"]} if i.get("tier") == "restricted" else {"statement": (i.get("node") or {}).get("statement")})
+                   for i in items]
         elif action == "graph":
             res = kn.graph(gh, config, members)
         else:
@@ -5304,14 +5316,18 @@ def _main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("knowledge", help="personal knowledge; surfaced as Knowledge discussions; admitted by two reviews")
     ksub = p.add_subparsers(dest="kaction", required=True)
     k = ksub.add_parser("capture"); k.add_argument("--file", required=True, help="the node as JSON")
-    k.add_argument("--recommend", choices=["lab", "public"], help="surface it for review now")
-    k.add_argument("--attributed", help="credit someone else's finding (you post it; neither of you can review it)")
+    k.add_argument("--recommend", choices=["lab", "public", "project"], help="surface it for review now (project: in the space's own knowledge repo when it has one)")
+    k.add_argument("--attributed", help="credit someone else's finding (you post it; they are credited)")
     ksub.add_parser("list")
     k = ksub.add_parser("surface"); k.add_argument("--id")
     k = ksub.add_parser("review"); k.add_argument("number", type=int); k.add_argument("verdict", choices=["accept", "reject", "admit-fast-path"])
-    k.add_argument("--reason", required=True)
-    k = ksub.add_parser("withdraw"); k.add_argument("number", type=int)
-    k = ksub.add_parser("status"); k.add_argument("number", type=int, nargs="?")
+    k.add_argument("--reason", required=True); k.add_argument("--space", help="a space's own knowledge repo")
+    k = ksub.add_parser("withdraw"); k.add_argument("number", type=int); k.add_argument("--space")
+    k = ksub.add_parser("status"); k.add_argument("number", type=int, nargs="?"); k.add_argument("--space")
+    k = ksub.add_parser("promote", help="a space lead clears a project finding for lab review (copied to the lab's discussions, k-project)")
+    k.add_argument("number", type=int); k.add_argument("--space", required=True)
+    k = ksub.add_parser("setup", help="check (and with --yes, prepare) a knowledge repo: Discussions on, k- labels; lists the browser-only category step")
+    k.add_argument("--space"); k.add_argument("--yes", action="store_true")
     ksub.add_parser("graph")
     p = sub.add_parser("stack", help="planned stacks under a Goal: status, merge ready pieces, piece review, release pass")
     ssub = p.add_subparsers(dest="saction", required=True)

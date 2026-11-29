@@ -32,14 +32,16 @@ REQUIRED = ("statement", "grounding", "conditions", "tier", "confidence", "space
 CONDITIONS = ("data", "method", "checked", "produced_by")
 FIELDS = ("@type", "id", "statement", "grounding", "space", "tier", "confidence", "conditions", "curator", "recommend",
           "blocks", "prov")
-NODE_MARK = re.compile(r"<!-- colab-knowledge id=(?P<id>[0-9a-f]{16}) author=(?P<author>[A-Za-z0-9-]+) dest=(?P<dest>lab|public) -->\s*\Z")
+NODE_MARK = re.compile(r"<!-- colab-knowledge id=(?P<id>[0-9a-f]{16}) author=(?P<author>[A-Za-z0-9-]+) dest=(?P<dest>lab|public|project) -->\s*\Z")
 REVIEW_MARK = re.compile(r"<!-- colab-knowledge-review verdict=(?P<verdict>accept|reject|admit-fast-path) -->\s*\Z")
 NODE_BLOCK = re.compile(r"```json\n(?P<json>\{[^\n]*\})\n```\n</details>\s*\n\s*<!-- colab-knowledge [^\n]*-->\s*\Z")
 GITHUB_URL = re.compile(r"^https?://github\.com/(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)(?:[/#?].*)?$")
 SHORT_REF = re.compile(r"^(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)#\d+$")
 WEB_URL = re.compile(r"^https?://[^\s/]+\.[^\s/]+(?:/\S*)?$")
 MAX_GROUNDING, MAX_LEN, STATEMENT_MAX, CONDITION_MAX = 20, 300, 1000, 600
-DEFAULT_LABELS = {"lab": "k-group", "public": "k-public", "personal": "k-personal"}
+DEFAULT_LABELS = {"lab": "k-group", "public": "k-public", "personal": "k-personal", "project": "k-project"}
+DESTS = ("lab", "public", "project")
+LABEL_COLORS = {"k-group": "1d76db", "k-public": "0e8a16", "k-personal": "c5def5", "k-project": "fbca04"}
 
 
 def store_dir(org: str, login: str) -> Path:
@@ -126,11 +128,21 @@ def _outside(config: dict, gh) -> set[str] | None:
     return out
 
 
-def check(node: dict, config: dict, gh=None) -> dict:
+def _space_repos(config: dict, space) -> set[str]:
+    from colab import repo_key  # noqa: PLC0415
+    if not isinstance(space, str) or space not in (config.get("spaces") or {}):
+        return set()
+    return {repo_key(str(r), config["org"]["name"]) for r in (config["spaces"][space].get("repos") or [])}
+
+
+def check(node: dict, config: dict, gh=None, home: str | None = None, cleared: str | None = None) -> dict:
     """The machine checks before a node may surface or count: required fields and production conditions, a curator,
     a tier at least as strict as each source's (a GitHub source by its repo's visibility and declared tier; unknown
     fails closed; plain text that isn't a link counts as lab), a public recommendation only for public tier, and no
-    leak or restricted name in its text. {"ok", "problems", "tier", "curator"}."""
+    leak or restricted name in its text. {"ok", "problems", "tier", "curator"}.
+    `home`: the node sits in its own space's private knowledge repo, where restricted is allowed and that space's repo
+    names aren't leaks. `cleared`: a lead of the node's space cleared it for the lab, so sources in that space's repos
+    count as lab and their names aren't leaks (the caller verifies the clearance)."""
     from colab import declared_tiers, repo_key, scan_text  # noqa: PLC0415
     from colab_policy import space_leads  # noqa: PLC0415
     from colab_sync import RANK, _strictest  # noqa: PLC0415
@@ -188,6 +200,12 @@ def check(node: dict, config: dict, gh=None) -> dict:
                         problems.append(f"source not found or not readable: {g[:120]}")
                 except (urllib.error.URLError, OSError, ValueError):
                     problems.append(f"source could not be checked: {g[:120]}")
+            own = key in _space_repos(config, node.get("space"))
+            if own and (cleared or home):
+                floor = _strictest(floor, "lab" if cleared else declared.get(key), "lab" if gh is None else None,
+                                   "lab" if vis in ("private", "internal") else None,
+                                   "restricted" if vis is None and gh is not None and not cleared else None)
+                continue
             floor = _strictest(floor, declared.get(key), "lab" if vis in ("private", "internal") else None,
                                "restricted" if vis is None and gh is not None else None, "lab" if gh is None else None)
         elif not WEB_URL.match(g):
@@ -198,8 +216,11 @@ def check(node: dict, config: dict, gh=None) -> dict:
         tier = _strictest(tier, floor)
     if node.get("recommend") == "public" and tier != "public":
         problems.append("only a public-tier node can be recommended for a public space")
+    if home:  # in its own space's private repo the node simply takes its sources' tier (restricted is fine there)
+        problems = [p for p in problems if not p.startswith("tier ")]
     patterns = dict((config.get("scan") or {}).get("patterns") or {})
-    names = [k.rsplit("/", 1)[-1] for k, t in declared.items() if t == "restricted"]
+    exempt = _space_repos(config, node.get("space")) if (home or cleared) else set()
+    names = [k.rsplit("/", 1)[-1] for k, t in declared.items() if t == "restricted" and k not in exempt]
     if names:
         patterns["restricted_name"] = [r"(?i)(?<![A-Za-z0-9_.-])" + re.escape(n) + r"(?![A-Za-z0-9_-])" for n in names]
     hits = scan_text(json.dumps(node, ensure_ascii=False), patterns)
@@ -227,6 +248,7 @@ def capture(node: dict, config: dict, login: str, gh=None, now_t: datetime | Non
         raise ValueError("a node must be a JSON object")
     now_t = now_t or datetime.now(timezone.utc)
     prov = node.get("prov") if isinstance(node.get("prov"), dict) else {}
+    prov = {k: v for k, v in prov.items() if k not in ("clearedBy", "clearedAt", "migratedFrom")}  # only promote sets these
     rec = sanitise({**node, "@type": node.get("@type") or "Finding",
                     "prov": {**prov, "wasAttributedTo": (attributed or prov.get("wasAttributedTo") or login).lower(),
                              "postedBy": login.lower(), "generatedAtTime": prov.get("generatedAtTime") or now_t.strftime("%Y-%m-%dT%H:%M:%SZ")}})
@@ -273,24 +295,39 @@ M_LABEL = """mutation($id: ID!, $labels: [ID!]!) { addLabelsToLabelable(input: {
 M_COMMENT = """mutation($id: ID!, $body: String!) { addDiscussionComment(input: {discussionId: $id, body: $body}) {
   comment { url } } }"""
 M_CLOSE = """mutation($id: ID!) { closeDiscussion(input: {discussionId: $id, reason: OUTDATED}) { discussion { number } } }"""
+M_CLOSE_DUP = """mutation($id: ID!) { closeDiscussion(input: {discussionId: $id, reason: DUPLICATE}) { discussion { number } } }"""
 MAX_PAGES = 40
 
 
-def where(config: dict) -> tuple[str, str]:
-    """(owner, repo) holding the knowledge discussions: `[knowledge] repo` (owner/name or name), else the meta repo."""
+def where(config: dict, space: str | None = None) -> tuple[str, str]:
+    """(owner, repo) holding the knowledge discussions: for a space with `knowledge_repo`, that repo (it must be one
+    of the space's repos); otherwise `[knowledge] repo` (owner/name or name), else the meta repo."""
+    from colab import repo_key  # noqa: PLC0415
     org = config["org"]["name"]
+    if space is not None:
+        own = str(((config.get("spaces") or {}).get(space) or {}).get("knowledge_repo") or "")
+        if not own:
+            raise ValueError(f"space {space!r} has no knowledge_repo in the config")
+        if repo_key(own if "/" in own else f"{org}/{own}", org) not in _space_repos(config, space):
+            raise ValueError(f"{own} is not one of space {space!r}'s repos")
+        return (own.split("/", 1)[0], own.split("/", 1)[1]) if "/" in own else (org, own)
     repo = str((config.get("knowledge") or {}).get("repo") or config["org"]["meta_repo"])
     return (repo.split("/", 1)[0], repo.split("/", 1)[1]) if "/" in repo else (org, repo)
+
+
+def project_spaces(config: dict) -> list[str]:
+    return sorted(s for s, v in (config.get("spaces") or {}).items() if isinstance(v, dict) and v.get("knowledge_repo"))
 
 
 def labels_cfg(config: dict) -> dict:
     return {**DEFAULT_LABELS, **((config.get("knowledge") or {}).get("labels") or {})}
 
 
-def category(gh, config: dict, with_labels: bool = False):
+def category(gh, config: dict, with_labels: bool = False, space: str | None = None):
     """(repository id, category id[, {label name: id}]) for the knowledge category (`[knowledge] category`, default
-    "knowledge", in `[knowledge] repo`, default the meta repo). ValueError when it doesn't exist."""
-    org, meta = where(config)
+    "knowledge", in `[knowledge] repo`, default the meta repo, or in a space's knowledge_repo). ValueError when it
+    doesn't exist."""
+    org, meta = where(config, space)
     want = str((config.get("knowledge") or {}).get("category") or "knowledge").lower()
     data = gh.graphql(Q_CATEGORY, {"owner": org, "name": meta}) or {}
     repo = data.get("repository") or {}
@@ -306,10 +343,10 @@ def category(gh, config: dict, with_labels: bool = False):
                      "(Discussions > Categories > New, open-ended discussion format)")
 
 
-def discussions(gh, config: dict, cat: str) -> list[dict]:
-    """Every discussion in the category, each with all its comments (paginated). ValueError past MAX_PAGES, so
-    nothing is decided on a partial read."""
-    org, meta = where(config)
+def discussions(gh, config: dict, cat: str, space: str | None = None) -> list[dict]:
+    """Every discussion in the category, each with all its comments (paginated) and `_space` (the space whose own
+    repo holds it, or None for the lab's). ValueError past MAX_PAGES, so nothing is decided on a partial read."""
+    org, meta = where(config, space)
     out, after = [], None
     for _ in range(MAX_PAGES):
         data = gh.graphql(Q_DISCUSSIONS, {"owner": org, "name": meta, "cat": cat, "after": after}) or {}
@@ -325,6 +362,7 @@ def discussions(gh, config: dict, cat: str) -> list[dict]:
             if info.get("hasNextPage"):
                 raise ValueError(f"knowledge discussion #{d.get('number')} has too many replies to read in full")
             d["comments"] = {"nodes": nodes}
+            d["_space"] = space
             out.append(d)
         info = block.get("pageInfo") or {}
         if not info.get("hasNextPage"):
@@ -350,7 +388,8 @@ def mention(login, members: set[str] | None = None) -> str:
     return _clean(login, 80).replace("@", "@\u200b")
 
 
-def body_for(n: dict, poster: str, dest: str, members: set[str] | None = None) -> str:
+def body_for(n: dict, poster: str, dest: str, members: set[str] | None = None, config: dict | None = None,
+             home: bool = False) -> str:
     """The discussion body for a sanitised node `n`: readable summary first, the node and marker last."""
     cond = n.get("conditions") or {}
     rows = "\n".join(f"| {k} | {quiet(cond.get(k, ''))} |" for k in CONDITIONS)
@@ -358,7 +397,18 @@ def body_for(n: dict, poster: str, dest: str, members: set[str] | None = None) -
     blocks = ", ".join("@​" + b for b in n.get("blocks") or []) or "none named"
     who = attributed_to(n)
     credit = (f" · found by {mention(who, members)}" + (f", posted by {mention(poster, members)}" if who != poster else "")) if who else ""
-    return (f"**{quiet(n.get('statement', ''))}**\n\n"
+    from colab_policy import space_leads  # noqa: PLC0415
+    lead_line = ""
+    space = n.get("space")
+    if config is not None and space in (config.get("spaces") or {}):
+        leads = " ".join(mention(x, members) for x in space_leads(config, space))
+        prov = n.get("prov") or {}
+        if home and leads:
+            lead_line = f"Leads of {space} ({leads}): this is knowledge for the {space} project. Please vote.\n\n"
+        elif prov.get("clearedBy") and str(prov["clearedBy"]).lower() == poster.lower():
+            lead_line = (f"Project-specific knowledge from {space}, cleared by {mention(prov['clearedBy'], members)} for lab "
+                         f"review and intake. Original: {quiet(prov.get('migratedFrom', ''))}\n\n")
+    return (lead_line + f"**{quiet(n.get('statement', ''))}**\n\n"
             f"`Affects: {n.get('space')} · Risk: knowledge others may rely on · Blocks or unblocks: {blocks} · "
             f"Vote: 👍 to accept, 👎 plus a reply saying why to reject; two agreeing votes decide, disagreement goes to the lab review`\n\n"
             f"Suggested destination: **{dest}** · tier {n.get('tier')} · confidence {n.get('confidence')} · "
@@ -370,50 +420,80 @@ def body_for(n: dict, poster: str, dest: str, members: set[str] | None = None) -
             f"<!-- colab-knowledge id={n['id']} author={poster} dest={dest} -->")
 
 
+def _target(config: dict, node: dict, dest: str) -> str | None:
+    """Where a recommended node goes: `project` to its space's own repo when it has one (else the lab's, labelled
+    k-project); `lab` and `public` to the lab's. None: nowhere (restricted outside its space's repo)."""
+    space = node.get("space")
+    if dest == "project" and space in project_spaces(config):
+        return space
+    return "" if dest in DESTS else None
+
+
 def surface(gh, config: dict, login: str, nid: str | None = None, members: set[str] | None = None) -> list[dict]:
     """Surface the member's recommended nodes that pass the checks (re-run now), each as one discussion of theirs
-    (never twice), labelled by destination. Restricted nodes stay personal."""
-    repo_id, cat, label_ids = category(gh, config, with_labels=True)
-    mine = set()
-    for d in discussions(gh, config, cat):
-        m = NODE_MARK.search(str(d.get("body") or ""))
-        if m and str((d.get("author") or {}).get("login") or "").lower() == login.lower():
-            mine.add(m["id"])
+    (never twice), labelled by destination. A `project` node goes to its space's own private repo when the space has
+    one, pinging the space's leads; restricted nodes surface only there, and otherwise stay personal."""
     names = labels_cfg(config)
+    repos: dict[str, tuple] = {}
+
+    def repo_for(space_key: str):
+        if space_key not in repos:
+            sp = space_key or None
+            repo_id, cat, label_ids = category(gh, config, with_labels=True, space=sp)
+            mine = set()
+            for d in discussions(gh, config, cat, space=sp):
+                m = NODE_MARK.search(str(d.get("body") or ""))
+                if m and str((d.get("author") or {}).get("login") or "").lower() == login.lower():
+                    mine.add(m["id"])
+            repos[space_key] = (repo_id, cat, label_ids, mine)
+        return repos[space_key]
     out = []
     for rec in personal(config, login):
         if nid and rec.get("id") != nid:
             continue
         dest = rec.get("recommend")
-        if dest not in ("lab", "public"):
+        if dest not in DESTS:
             continue
         node = sanitise({k: v for k, v in rec.items() if k != "check"})
-        res = check(node, config, gh)
+        target = _target(config, node, dest)
+        home = target or None
+        res = check(node, config, gh, home=home)
+        if target is None:
+            continue
+        if home and res["tier"] != node.get("tier"):  # in its space's repo it takes its sources' tier, stated honestly
+            node = sanitise({**node, "tier": res["tier"]})
+            res = check(node, config, gh, home=home)
+        if (res["tier"] == "restricted" or node.get("tier") == "restricted") and not home:
+            out.append({"id": node["id"], "result": "restricted: stays personal (recommend `project` for a space with its "
+                                                    "own knowledge repo)"})
+            continue
+        if not res["ok"]:
+            out.append({"id": node["id"], "result": "not surfaced: " + "; ".join(res["problems"])[:300]})
+            continue
+        repo_id, cat, label_ids, mine = repo_for(target)
         if node["id"] in mine:
             out.append({"id": node["id"], "result": "already surfaced"})
-        elif res["tier"] == "restricted" or node.get("tier") == "restricted":
-            out.append({"id": node["id"], "result": "restricted: stays personal"})
-        elif not res["ok"]:
-            out.append({"id": node["id"], "result": "not surfaced: " + "; ".join(res["problems"])[:300]})
-        else:
-            node["curator"] = node.get("curator") or res["curator"]
-            title = f"[knowledge] {quiet(_clean(node.get('statement'), 120))}"
-            data = gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": title, "body": body_for(node, login.lower(), dest, members)}) or {}
-            d = ((data.get("createDiscussion") or {}).get("discussion") or {})
-            label = label_ids.get(names.get(dest, ""))
-            if label and d.get("id"):
-                try:
-                    gh.graphql(M_LABEL, {"id": d["id"], "labels": [label]})
-                except Exception:  # noqa: BLE001  a label is for browsing; the marker decides
-                    pass
-            out.append({"id": node["id"], "result": "surfaced", "number": d.get("number"), "url": d.get("url"),
-                        "label": names.get(dest) if label else None})
+            continue
+        node["curator"] = node.get("curator") or res["curator"]
+        title = f"[knowledge] {quiet(_clean(node.get('statement'), 120))}"
+        data = gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": title,
+                                     "body": body_for(node, login.lower(), dest, members, config, home=bool(home))}) or {}
+        d = ((data.get("createDiscussion") or {}).get("discussion") or {})
+        label = label_ids.get(names.get(dest, ""))
+        if label and d.get("id"):
+            try:
+                gh.graphql(M_LABEL, {"id": d["id"], "labels": [label]})
+            except Exception:  # noqa: BLE001  a label is for browsing; the marker decides
+                pass
+        mine.add(node["id"])
+        out.append({"id": node["id"], "result": "surfaced", "number": d.get("number"), "url": d.get("url"),
+                    "label": names.get(dest) if label else None, "repo": "/".join(where(config, home))})
     return out
 
 
-def _find(gh, config: dict, number: int) -> dict:
-    _, cat = category(gh, config)
-    for d in discussions(gh, config, cat):
+def _find(gh, config: dict, number: int, space: str | None = None) -> dict:
+    _, cat = category(gh, config, space=space)
+    for d in discussions(gh, config, cat, space=space):
         if int(d.get("number") or 0) == number:
             return d
     raise ValueError(f"no knowledge discussion #{number}")
@@ -451,17 +531,24 @@ def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -
     from colab_policy import space_leads  # noqa: PLC0415
     from colab_threads import is_bot  # noqa: PLC0415
     mark, node, problems = parse(d)
+    tier_now = "restricted"  # until checked: unknown is treated as restricted (no text shown)
     typed = check(node, config, None)["problems"] if node else []
     if typed and typed[0].startswith("wrong type"):
         problems.append(typed[0])
         node = {}  # unusable: never read its fields
     poster = str((d.get("author") or {}).get("login") or "").lower()
     finder = attributed_to(node)
+    home = d.get("_space") if d.get("_space") and d.get("_space") == node.get("space") else None
+    cleared_by = str((node.get("prov") or {}).get("clearedBy") or "").lower() if isinstance(node.get("prov"), dict) else ""
+    # A clearance counts when the lab's copy was posted by the lead who cleared it, and they lead the node's space.
+    cleared = cleared_by if (not home and cleared_by and cleared_by == poster
+                             and cleared_by in space_leads(config, node.get("space"))) else None
     if mark and node:
-        res = check(node, config, gh)
+        res = check(node, config, gh, home=home, cleared=cleared)
+        tier_now = res["tier"]
         problems += [f"check: {p}" for p in res["problems"]]
-        if res["tier"] == "restricted":
-            problems.append("restricted: never admitted")
+        if res["tier"] == "restricted" and not home:
+            problems.append("restricted: never admitted outside its space's own repo")
         if mark["dest"] == "public" and res["tier"] != "public":
             problems.append("a public promotion must be public tier")
     if members is None:
@@ -554,13 +641,16 @@ def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -
     if outsider and not outcome.startswith(("admitted", "accepted for public", "kept personal", "withdrawn")):
         outcome = "not admissible: the poster isn't a lab member"  # a node admitted while they were a member stays
     return {"number": d.get("number"), "url": d.get("url"), "id": (mark or {}).get("id"), "poster": poster, "finder": finder,
+            "space_repo": home, "cleared_by": cleared, "tier": tier_now,
+            "outcome_public": outcome.split(":", 1)[0] if tier_now == "restricted" else outcome,
             "dest": dest, "accept": accepts, "reject": rejects, "fast_path": fast, "ignored_reviews": ignored, "reject_reason_missing": no_reason, "lapsed": sorted(lapsed - set(latest)),
             "voided": sorted(voided), "outcome": outcome,
             "decided_at": max([str(v["at"] or "") for v in latest.values()] or [""]), "node": node, "closed": bool(d.get("closed")),
             "problems": problems, "note": problems_note}
 
 
-def review(gh, config: dict, login: str, number: int, verdict: str, reason: str, members: set[str] | None = None) -> dict:
+def review(gh, config: dict, login: str, number: int, verdict: str, reason: str, members: set[str] | None = None,
+           space: str | None = None) -> dict:
     """Post one review reply. Anyone may accept or reject, the finder and poster included; a fast-path admission needs
     a lead of the node's space who neither found nor posted it, and a node that names who it unblocks, and is listed at
     the next lab review."""
@@ -569,7 +659,7 @@ def review(gh, config: dict, login: str, number: int, verdict: str, reason: str,
         raise ValueError("verdict must be accept, reject or admit-fast-path")
     if not reason.strip():
         raise ValueError("give a reason")
-    d = _find(gh, config, number)
+    d = _find(gh, config, number, space)
     st = status_of(d, config, members, gh)
     if members is not None and login.lower() not in members:
         raise ValueError("only lab members' reviews count")
@@ -588,8 +678,8 @@ def review(gh, config: dict, login: str, number: int, verdict: str, reason: str,
     return {"number": number, "verdict": verdict}
 
 
-def withdraw(gh, config: dict, login: str, number: int) -> dict:
-    d = _find(gh, config, number)
+def withdraw(gh, config: dict, login: str, number: int, space: str | None = None) -> dict:
+    d = _find(gh, config, number, space)
     if str((d.get("author") or {}).get("login") or "").lower() != login.lower():
         raise ValueError("only the poster can withdraw a node")
     if is_agenda(d):
@@ -609,6 +699,7 @@ def graph(gh, config: dict, members: set[str] | None = None) -> dict:
             continue
         if st["outcome"].startswith(("admitted", "accepted for public")) and st["node"]:
             nodes.append({**st["node"], "admittedBy": st["accept"] or st["fast_path"], "discussion": st["url"],
+                          **({"scope": f"project:{st['node'].get('space')}"} if st["dest"] == "project" else {}),
                           **({"acceptedForPublic": True} if st["outcome"].startswith("accepted for public") else {})})
     return {"@context": {"kg": "https://github.com/sensein/lab-colab/knowledge#"}, "@graph": nodes}
 
@@ -630,12 +721,13 @@ def reviewers_for(st: dict, config: dict, gh=None) -> tuple[list[str], str]:
     return sorted(first | more), why
 
 
-def waiting_knowledge(gh, config: dict, members: set[str] | None, now_t: datetime | None = None) -> list[dict]:
+def waiting_knowledge(gh, config: dict, members: set[str] | None, now_t: datetime | None = None,
+                      space: str | None = None) -> list[dict]:
     """Surfaced nodes posted by members that wait for reviews, each with who is asked and who has reviewed."""
     now_t = now_t or datetime.now(timezone.utc)
-    _, cat = category(gh, config)
+    _, cat = category(gh, config, space=space)
     out = []
-    for d in discussions(gh, config, cat):
+    for d in discussions(gh, config, cat, space=space):
         if is_agenda(d) or d.get("closed") or members is None or str((d.get("author") or {}).get("login") or "").lower() not in members:
             continue
         try:
@@ -649,11 +741,103 @@ def waiting_knowledge(gh, config: dict, members: set[str] | None, now_t: datetim
             age = (now_t - datetime.fromisoformat(str(d.get("createdAt")).replace("Z", "+00:00"))).days
         except (ValueError, TypeError):
             age = None
-        out.append({"number": st["number"], "url": st["url"], "statement": _clean(st["node"].get("statement"), 160),
+        text = "" if st["tier"] == "restricted" else _clean(st["node"].get("statement"), 160)  # restricted: no text
+        st = {**st, "outcome": st["outcome_public"]}
+        out.append({"number": st["number"], "url": st["url"], "statement": text, "tier": st["tier"],
                     "space": st["node"].get("space"), "outcome": st["outcome"], "ask": ask,
                     "why": why, "finder": st["finder"], "poster": st["poster"], "blocks": st["node"].get("blocks") or [],
                     "since": d.get("createdAt", ""), "age_days": age})
     return out
+
+
+# --------------------------------------------------------------------------- project knowledge
+
+Q_SETUP = """query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id isPrivate hasDiscussionsEnabled
+  discussionCategories(first: 50) { nodes { name slug } } labels(first: 50, query: "k-") { nodes { name } } } }"""
+M_ENABLE = """mutation($id: ID!) { updateRepository(input: {repositoryId: $id, hasDiscussionsEnabled: true}) {
+  repository { hasDiscussionsEnabled } } }"""
+M_NEW_LABEL = """mutation($id: ID!, $name: String!, $color: String!, $desc: String!) { createLabel(input: {repositoryId: $id,
+  name: $name, color: $color, description: $desc}) { label { name } } }"""
+LABEL_DESCRIPTIONS = {"k-group": "Knowledge affecting the group", "k-public": "Knowledge that should be broadly disseminated",
+                      "k-personal": "Knowledge affecting an individual", "k-project": "Project-specific knowledge"}
+
+
+def setup(gh, config: dict, space: str | None = None, act: bool = False) -> dict:
+    """What the knowledge repo (the lab's, or a space's own) needs, and, with `act`, do what the API allows: turn on
+    Discussions and create the k- labels. The category can only be made in the browser (GitHub has no API for it), so
+    it is listed for an admin. The repo must be private: nothing is changed on a public one."""
+    org, name = where(config, space)
+    repo = (gh.graphql(Q_SETUP, {"owner": org, "name": name}) or {}).get("repository") or {}
+    if not repo.get("id"):
+        raise ValueError(f"{org}/{name} was not found, or this login can't read it")
+    if repo.get("isPrivate") is not True:
+        raise ValueError(f"{org}/{name} is not private: knowledge lives only in private repos; nothing was changed")
+    want_cat = str((config.get("knowledge") or {}).get("category") or "knowledge").lower()
+    have_cat = any(want_cat in (str(c.get("slug") or "").lower(), str(c.get("name") or "").lower())
+                   for c in (repo.get("discussionCategories") or {}).get("nodes") or [])
+    have_labels = {str(x.get("name")) for x in (repo.get("labels") or {}).get("nodes") or []}
+    missing = [n for n in labels_cfg(config).values() if n not in have_labels]
+    steps, done = [], []
+    if not repo.get("hasDiscussionsEnabled"):
+        steps.append("turn on Discussions")
+        if act:
+            gh.graphql(M_ENABLE, {"id": repo["id"]})
+            done.append("turned on Discussions")
+    for label in missing:
+        steps.append(f"create label {label}")
+        if act:
+            gh.graphql(M_NEW_LABEL, {"id": repo["id"], "name": label, "color": LABEL_COLORS.get(label, "ededed"),
+                                     "desc": LABEL_DESCRIPTIONS.get(label, "Knowledge")})
+            done.append(f"created label {label}")
+    browser = [] if have_cat else [f"an admin of {org}/{name} adds a Discussions category named {want_cat!r} (open-ended "
+                                   f"discussion format) in the browser: https://github.com/{org}/{name}/discussions/categories/new "
+                                   "(GitHub has no API for categories)"]
+    return {"repo": f"{org}/{name}", "space": space, "needs": steps, "done": done, "browser": browser,
+            "ready": not browser and (act or not steps)}
+
+
+def promote(gh, config: dict, login: str, space: str, number: int, members: set[str] | None = None,
+            now_t: datetime | None = None) -> dict:
+    """A lead of `space` clears one of its project-knowledge discussions for lab review and intake: a copy goes to
+    the lab's knowledge discussions labelled k-project, saying it is project-specific and who cleared it, at lab tier
+    (the lead's clearance lifts its sources in the space's own repos); the original gets a link and is closed (GitHub
+    can't move a discussion between repos). The lab's copy is then voted on like any other node."""
+    from colab_policy import space_leads  # noqa: PLC0415
+    login = login.lower()
+    if login not in space_leads(config, space):
+        raise ValueError(f"only a lead of {space} can clear its knowledge for the lab")
+    if members is None or login not in members:
+        raise ValueError("the org's member list couldn't be read, or you aren't a member")
+    d = _find(gh, config, number, space)
+    if d.get("closed"):
+        raise ValueError("that discussion is closed (withdrawn, or already promoted)")
+    st = status_of(d, config, members, gh)
+    if not st["node"] or st["outcome"].startswith("not admissible"):
+        raise ValueError(f"it can't be promoted as it stands: {st['outcome_public']}")
+    if st["node"].get("space") != space:
+        raise ValueError(f"it is knowledge for {st['node'].get('space')}, not {space}")
+    now_t = now_t or datetime.now(timezone.utc)
+    prov = {**(st["node"].get("prov") or {}), "clearedBy": login, "clearedAt": now_t.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "migratedFrom": str(d.get("url") or "")}
+    node = sanitise({**st["node"], "tier": "lab", "recommend": "project", "prov": prov})
+    res = check(node, config, gh, cleared=login)
+    if not res["ok"]:
+        raise ValueError("the lab copy fails the checks (" + ", ".join(sorted({p.split(":", 1)[0] for p in res["problems"]}))[:300] + ")")
+    repo_id, cat, label_ids = category(gh, config, with_labels=True)
+    title = f"[knowledge:{space}] {quiet(_clean(node.get('statement'), 110))}"
+    made = ((gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": title,
+                                   "body": body_for(node, login, "project", members, config)}) or {})
+            .get("createDiscussion") or {}).get("discussion") or {}
+    label = label_ids.get(labels_cfg(config)["project"])
+    if label and made.get("id"):
+        try:
+            gh.graphql(M_LABEL, {"id": made["id"], "labels": [label]})
+        except Exception:  # noqa: BLE001  a label is for browsing
+            pass
+    gh.graphql(M_COMMENT, {"id": d["id"], "body": f"Cleared by {mention(login, members)} for lab review and intake; "
+                                                  f"continued in the lab's knowledge discussions: {made.get('url')}"})
+    gh.graphql(M_CLOSE_DUP, {"id": d["id"]})
+    return {"from": d.get("url"), "to": made.get("url"), "number": made.get("number"), "cleared_by": login}
 
 
 # --------------------------------------------------------------------------- the lab review agenda
@@ -753,8 +937,9 @@ def agenda(gh, config: dict, members: set[str] | None, now_t: datetime | None = 
             ignored += not d.get("closed")  # not a node, or not posted by a member: never on the agenda
             continue
         st = status_of(d, config, members, gh)
-        line = {"number": st["number"], "url": st["url"], "statement": _clean(st["node"].get("statement"), 160),
-                "space": st["node"].get("space"), "dest": st["dest"], "outcome": st["outcome"],
+        line = {"number": st["number"], "url": st["url"],
+                "statement": "" if st["tier"] == "restricted" else _clean(st["node"].get("statement"), 160),
+                "space": st["node"].get("space"), "dest": st["dest"], "outcome": st["outcome_public"],
                 "accept": st["accept"], "reject": st["reject"], "fast_path": st["fast_path"],
                 "reason_missing": st.get("reject_reason_missing") or [], "lapsed": st.get("lapsed") or []}
         age = 0
