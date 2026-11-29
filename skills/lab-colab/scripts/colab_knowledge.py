@@ -82,6 +82,46 @@ def attributed_to(node: dict) -> str:
 
 # --------------------------------------------------------------------------- machine checks
 
+def _memo(gh) -> dict:
+    """A per-client cache for one run: repo lookups, the group leads, the outside collaborators."""
+    if gh is None:
+        return {}
+    try:
+        return gh.__dict__.setdefault("_kn_memo", {})
+    except AttributeError:
+        return {}
+
+
+def _group_leads(config: dict, gh) -> list[str]:
+    from colab_policy import group_leads  # noqa: PLC0415
+    m = _memo(gh)
+    if "leads" not in m:
+        m["leads"] = group_leads(config, gh)
+    return m["leads"][0] if m else group_leads(config, gh)[0]
+
+
+def _outside(config: dict, gh) -> set[str] | None:
+    """Lower-cased outside collaborators of the org; None when they can't be read (then only members' reviews count)."""
+    m = _memo(gh)
+    if "outside" in m:
+        return m["outside"]
+    out: set[str] | None = set()
+    try:
+        for page in range(1, 21):
+            batch = gh.get(f"/orgs/{config['org']['name']}/outside_collaborators?per_page=100&page={page}", conditional=False)
+            if not isinstance(batch, list):
+                out = None
+                break
+            out |= {str(x.get("login") or "").lower() for x in batch if isinstance(x, dict)}
+            if len(batch) < 100:
+                break
+    except (urllib.error.URLError, OSError, ValueError, AttributeError):
+        out = None
+    if m is not None:
+        m["outside"] = out
+    return out
+
+
 def check(node: dict, config: dict, gh=None) -> dict:
     """The machine checks before a node may surface or count: required fields and production conditions, a curator,
     a tier at least as strict as each source's (a GitHub source by its repo's visibility and declared tier; unknown
@@ -93,6 +133,10 @@ def check(node: dict, config: dict, gh=None) -> dict:
     if not isinstance(node, dict):
         return {"ok": False, "problems": ["a node must be a JSON object"], "tier": "restricted", "curator": ""}
     problems: list[str] = []
+    bad = [k for k in ("space", "curator", "tier", "statement", "recommend") if node.get(k) is not None and not isinstance(node.get(k), str)]
+    bad += [k for k in ("grounding", "blocks") if node.get(k) is not None and not isinstance(node.get(k), list)]
+    if bad:
+        return {"ok": False, "problems": [f"wrong type for {', '.join(bad)}"], "tier": "restricted", "curator": ""}
     for f in REQUIRED:
         if node.get(f) in (None, "", [], {}):
             problems.append(f"missing {f}")
@@ -129,7 +173,11 @@ def check(node: dict, config: dict, gh=None) -> dict:
             vis = None
             if gh is not None:
                 try:
-                    meta = gh.get(f"/repos/{m['owner']}/{m['repo']}", conditional=False)
+                    memo = _memo(gh).setdefault("repo", {})
+                    path = f"/repos/{m['owner']}/{m['repo']}"
+                    if path not in memo:
+                        memo[path] = gh.get(path, conditional=False)
+                    meta = memo[path]
                     vis = (meta or {}).get("visibility")
                     if meta is None:
                         problems.append(f"source not found or not readable: {g[:120]}")
@@ -422,8 +470,14 @@ def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -
         if not r:
             continue
         # Someone who has since left still counts: the repo is private (category() refuses otherwise), so a reply means
-        # they had access when they wrote it.
+        # they had access when they wrote it. Outside collaborators never count; if they can't be listed, only members do.
         if not who or who in (poster, finder) or (c.get("author") or {}).get("__typename") == "Bot" or is_bot({"login": who}):
+            ignored += 1
+            continue
+        if r["verdict"] == "accept-public" and (mark or {}).get("dest") != "public":
+            ignored += 1  # not a review of a lab node: it doesn't replace their earlier verdict
+            continue
+        if members is not None and who not in members and (gh is None or (outside := _outside(config, gh)) is None or who in outside):
             ignored += 1
             continue
         if c.get("lastEditedAt"):
@@ -440,8 +494,7 @@ def status_of(d: dict, config: dict, members: set[str] | None = None, gh=None) -
     rejects = sorted(w for w, v in latest.items() if v["verdict"] == "reject")
     leads = space_leads(config, node.get("space")) if node.get("space") in (config.get("spaces") or {}) else []
     fast = sorted(w for w, v in latest.items() if v["verdict"] == "admit-fast-path" and w in leads and node.get("blocks"))
-    from colab_policy import group_leads  # noqa: PLC0415
-    glead = set(group_leads(config, gh)[0]) if any(v["verdict"] == "accept-public" for v in latest.values()) else set()
+    glead = set(_group_leads(config, gh)) if any(v["verdict"] == "accept-public" for v in latest.values()) else set()
     public_ok = sorted(w for w, v in latest.items() if v["verdict"] == "accept-public" and w in glead)
     dest = mark["dest"] if mark else None
     if d.get("closed"):
@@ -487,11 +540,16 @@ def review(gh, config: dict, login: str, number: int, verdict: str, reason: str,
         raise ValueError("only lab members' reviews count")
     space = st["node"].get("space")
     if verdict == "accept-public":
-        from colab_policy import group_leads  # noqa: PLC0415
-        if login.lower() not in group_leads(config, gh)[0]:
+        if login.lower() not in _group_leads(config, gh):
             raise ValueError("only a group lead records a public promotion, after the lab review")
         if st["dest"] != "public":
             raise ValueError("accept-public is for nodes suggested for public; use accept")
+        _, cat = category(gh, config)
+        held = [str(c.get("createdAt") or "") for ag in _agendas(discussions(gh, config, cat), members)
+                for c in ag.get("comments", {}).get("nodes", []) if CLOSE_MARK.search(str(c.get("body") or ""))
+                and not c.get("lastEditedAt") and str((c.get("author") or {}).get("login") or "").lower() in (members or set())]
+        if not any(h > str(d.get("createdAt") or "") for h in held):
+            raise ValueError("record a public promotion after the lab review that discussed it (`review-agenda close` marks one held)")
     if verdict == "admit-fast-path":
         if login.lower() not in (space_leads(config, space) if space in (config.get("spaces") or {}) else []):
             raise ValueError("only a lead of the node's space can admit on the fast path")
@@ -525,17 +583,20 @@ def graph(gh, config: dict, members: set[str] | None = None) -> dict:
 
 
 def reviewers_for(st: dict, config: dict, gh=None) -> tuple[list[str], str]:
-    """Who to ask to review a waiting node: its space's leads and its curator, minus the finder and the poster; when
-    that leaves no one, the group leads (minus them too). (logins, why)."""
-    from colab_policy import group_leads, space_leads  # noqa: PLC0415
-    out = {st["poster"], st["finder"]}
+    """Who to ask to review a waiting node: its space's leads and its curator, then the group leads, never the finder,
+    the poster or someone whose review already counts; enough of them to supply the accepts still needed. (logins, why)."""
+    from colab_policy import space_leads  # noqa: PLC0415
+    out = {st["poster"], st["finder"]} | set(st["accept"]) | set(st["reject"]) | set(st.get("fast_path") or [])
+    need = max(2 - len(st["accept"]), 1)
     space = st["node"].get("space")
-    asked = (set(space_leads(config, space)) if space in (config.get("spaces") or {}) else set()) | {str(st["node"].get("curator") or "").lower()}
-    asked = {a for a in asked if a} - out
-    if asked:
-        return sorted(asked), f"leads of {space} and the curator"
-    leads, src = group_leads(config, gh)
-    return sorted(set(leads) - out), f"group leads ({src}): the space's leads and curator found or posted it"
+    first = (set(space_leads(config, space)) if space in (config.get("spaces") or {}) else set()) | {str(st["node"].get("curator") or "").lower()}
+    first = {a for a in first if a} - out
+    if len(first) >= need:
+        return sorted(first), f"leads of {space} and the curator"
+    more = set(_group_leads(config, gh)) - out - first
+    why = "group leads: the space's leads and curator found, posted or already reviewed it" if not first else \
+        f"leads of {space} and the curator, and the group leads (too few left to supply {need} reviews)"
+    return sorted(first | more), why
 
 
 def waiting_knowledge(gh, config: dict, members: set[str] | None, now_t: datetime | None = None) -> list[dict]:
@@ -550,14 +611,12 @@ def waiting_knowledge(gh, config: dict, members: set[str] | None, now_t: datetim
         if not st["outcome"].startswith("waiting"):
             continue
         ask, why = reviewers_for(st, config, gh)
-        reviewed = {str((c.get("author") or {}).get("login") or "").lower() for c in d["comments"]["nodes"]
-                    if REVIEW_MARK.search(str(c.get("body") or ""))}
         try:
             age = (now_t - datetime.fromisoformat(str(d.get("createdAt")).replace("Z", "+00:00"))).days
         except (ValueError, TypeError):
             age = None
         out.append({"number": st["number"], "url": st["url"], "statement": _clean(st["node"].get("statement"), 160),
-                    "space": st["node"].get("space"), "outcome": st["outcome"], "ask": [a for a in ask if a not in reviewed],
+                    "space": st["node"].get("space"), "outcome": st["outcome"], "ask": ask,
                     "why": why, "finder": st["finder"], "poster": st["poster"], "blocks": st["node"].get("blocks") or [],
                     "since": d.get("createdAt", ""), "age_days": age})
     return out

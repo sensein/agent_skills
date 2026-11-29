@@ -177,12 +177,17 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
     import colab_knowledge as kn  # noqa: PLC0415
     try:
         knowledge = kn.waiting_knowledge(gh, config, members, now_t) if members is not None else []
-    except (ValueError, RuntimeError, urllib.error.URLError, OSError) as err:
+    except (RuntimeError, urllib.error.URLError, OSError) as err:
         knowledge = []
-        msg = str(err)
-        notes.append("knowledge waiting for review not read: " + (
-            "the token may lack Discussions read access (add Discussions: read to COLAB_DIGEST_TOKEN)"
-            if "not private" not in msg and "category" not in msg else msg[:160]))
+        notes.append(f"knowledge waiting for review not read ({str(err)[:100]}); the token may lack Discussions read "
+                     "access: add Discussions: read to COLAB_DIGEST_TOKEN")
+    except Exception as err:  # noqa: BLE001  one bad post must not end the digest
+        knowledge = []
+        notes.append(f"knowledge waiting for review not read: {str(err)[:160]}")
+    if knowledge and kn.where(config) != (config["org"]["name"], config["org"]["meta_repo"]):
+        notes.append(f"{len(knowledge)} knowledge nodes wait for review in {'/'.join(kn.where(config))} (count only: "
+                     "it isn't the meta repo, so its readers may differ)")
+        knowledge = []
     named = teamwork["waiting"] or teamwork["blocked"] or teamwork["first_replies"] or teamwork["unreviewed_merges"] or knowledge
     shown = [view["tier"], *cov["tiers"], *waiting["tiers"], *(["lab"] if named else []),
              *(["lab" if e["visibility"] != "public" else "public" for e in (unassigned or {}).get("unassigned", [])])]

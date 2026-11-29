@@ -45,6 +45,8 @@ class FakeGH:
         self.discussions, self.mutations = [], []
 
     def get(self, path, cache=False, conditional=True):
+        if path.startswith("/orgs/sensein/outside_collaborators"):
+            return None if getattr(self, "no_outside", False) else [{"login": "collab"}]
         if path.startswith("/orgs/sensein/members"):
             return [{"login": m} for m in ("me", "a", "b", "kab", "jordan")] if "page=1" in path else []
         name = path.rsplit("/", 1)[-1]
@@ -247,6 +249,47 @@ class KnowledgeTests(unittest.TestCase):
         [w] = kn.waiting_knowledge(gh, c, MEMBERS)
         self.assertEqual(w["ask"], ["b", "kab"])
         self.assertIn("group leads", w["why"])
+
+    def test_outside_collaborators_never_count_and_unknown_list_means_members_only(self) -> None:
+        gh = self.surfaced()
+        d = gh.discussions[0]
+        self.reply(d, "a", "accept"); self.reply(d, "collab", "accept")
+        self.assertEqual(st(d)["accept"], ["a"])
+        d["comments"]["nodes"].pop()
+        self.reply(d, "departed", "accept")
+        g = FakeGH(); g.no_outside = True
+        self.assertEqual(kn.status_of(d, cfg(), MEMBERS, g)["accept"], ["a"])
+        self.assertEqual(kn.status_of(d, cfg(), MEMBERS, FakeGH())["accept"], ["a", "departed"])
+
+    def test_one_accept_in_a_one_lead_space_still_asks_enough_people(self) -> None:
+        c = cfg(); c["spaces"]["proj"]["stewards"] = ["a"]; c["org"]["leads"] = ["kab", "b"]
+        gh = FakeGH()
+        kn.capture(node(recommend="lab", curator="a"), c, "me", gh)
+        kn.surface(gh, c, "me", members=MEMBERS)
+        self.reply(gh.discussions[0], "a", "accept")
+        [w] = kn.waiting_knowledge(gh, c, MEMBERS)
+        self.assertEqual(w["ask"], ["b", "kab"])
+
+    def test_wrong_types_are_not_admissible_not_a_crash(self) -> None:
+        self.assertIn("wrong type for space", kn.check(node(space=["x"]), cfg(), FakeGH())["problems"][0])
+
+    def test_accept_public_needs_a_held_lab_review_and_lab_nodes_ignore_it(self) -> None:
+        gh = FakeGH(vis={"proj": "public"})
+        kn.capture(node(recommend="public", tier="public"), cfg(), "me", gh)
+        kn.surface(gh, cfg(), "me", members=MEMBERS)
+        c = cfg(); c["org"]["leads"] = ["kab"]
+        gh.commenter = "kab"
+        with self.assertRaises(ValueError) as e:
+            kn.review(gh, c, "kab", 1, "accept-public", "ok", MEMBERS)
+        self.assertIn("after the lab review", str(e.exception))
+        kn.agenda_add(gh, c, "kab", "promote #1", "public", MEMBERS)
+        kn.agenda_close(gh, c, "kab", "held", MEMBERS)
+        kn.review(gh, c, "kab", 1, "accept-public", "agreed at the review", MEMBERS)
+        self.assertTrue(kn.status_of(gh.discussions[0], c, MEMBERS, gh)["outcome"].startswith("accepted for public"))
+        lab = self.surfaced(statement="a lab node")
+        d = lab.discussions[0]
+        self.reply(d, "kab", "accept"); self.reply(d, "kab", "accept-public", at="2026-11-29T02:00:00Z")
+        self.assertEqual(kn.status_of(d, c, MEMBERS, lab)["accept"], ["kab"])
 
     def test_a_reason_cannot_carry_a_verdict(self) -> None:
         gh = self.surfaced()

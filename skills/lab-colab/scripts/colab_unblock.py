@@ -520,7 +520,7 @@ def _knowledge_asks(gh, config: dict, login: str, members: set[str] | None, now_
         return
     try:
         waiting = kn.waiting_knowledge(gh, config, members, now_t)
-    except ValueError as err:
+    except Exception as err:  # noqa: BLE001  one bad post must not end unblock
         if "Categories > New" not in str(err):  # no knowledge category yet: nothing to review
             notes.append(f"knowledge reviews were not checked: {str(err)[:120]}")
         return

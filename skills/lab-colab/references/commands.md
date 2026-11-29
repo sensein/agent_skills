@@ -372,7 +372,7 @@ The impact check (proposed Constitution rule 9, agent_skills#90) uses them to na
 **Purpose.** Knowledge is personal first, and becomes lab knowledge only when the group accepts it. Each step:
 - **Capture.** A member's agent writes what was learned as a node in the member's own store.
 - **Surface.** A node the agent recommends, and that passes the machine checks, surfaces for review automatically, as a discussion in the meta repo's Knowledge category. The member doesn't approve each one; they may withdraw it.
-- **Review.** Reviewers pick it up by pull: `unblock` asks the space's leads and the node's curator, or the group leads when those found or posted it (`[org] leads`, else the org admins). The nightly digest lists every node waiting, with who is asked.
+- **Review.** Reviewers pick it up by pull: `unblock` asks the space's leads and the node's curator, adding the group leads (`[org] leads`, else the org admins) when too few of those are left to supply the reviews still needed (finders, posters and people who already reviewed are left out). The nightly digest lists every node waiting, with who is asked.
 - **Admit.** Two concurring reviews from two different people other than the author admit it to the lab graph. Everything else goes to the lab review meeting.
 
 Knowledge never goes through a PR. Lab knowledge lives only in a private repo: the commands refuse a knowledge repo that is public, or whose visibility can't be read. Public knowledge goes to BrainKB, not to a public GitHub repo.
@@ -399,7 +399,7 @@ Knowledge never goes through a PR. Lab knowledge lives only in a private repo: t
    - Node text is cleaned before posting, so text inside a node can't forge a marker.
 2. `colab.py knowledge list` shows your personal nodes; `colab.py knowledge surface [--id]` surfaces recommended ones later.
 3. `colab.py knowledge review <n> accept|reject --reason "..."` posts a review reply. The rules:
-   - the reviewer is GitHub's author of the reply, never a name in its text, and not a bot; a new review must come from a current member, and a review by someone who has since left still counts (the repo is private, so they had access when they wrote it);
+   - the reviewer is GitHub's author of the reply, never a name in its text, and not a bot; a new review must come from a current member, and a review by someone who has since left still counts (the repo is private, so they had access when they wrote it), but an outside collaborator's never does, and when the outside collaborators can't be listed only members' reviews count;
    - a person and their agents count as one reviewer;
    - neither the poster nor the person the node is credited to can review it;
    - one review per person counts, their latest;
@@ -409,7 +409,7 @@ Knowledge never goes through a PR. Lab knowledge lives only in a private repo: t
    - **admitted:** two accepts and no rejects;
    - **kept personal:** two rejects;
    - **lab review:** the reviewers disagree, or it's a public promotion, which always goes to the meeting;
-   - **accepted for public:** after the lab review, a group lead records it with `review <n> accept-public --reason ...` (no rejects); it is then ready for BrainKB, and counts as lab knowledge meanwhile;
+   - **accepted for public:** a group lead records it with `review <n> accept-public --reason ...` after a lab review held since the node surfaced (`review-agenda close`), with no rejects; it is then ready for BrainKB, and counts as lab knowledge meanwhile;
    - **waiting for reviews.**
 
    Before anything counts, a surfaced node is re-checked:
