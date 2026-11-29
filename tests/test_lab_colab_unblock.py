@@ -348,3 +348,23 @@ class Piece3ReviewTests(unittest.TestCase):
         v = gather(Broken(hits=hits, comments={"sensein/proj#1": [c("b", "2026-11-22T00:00:00Z", 1)]}), items=[])
         self.assertIn("proj#1", [a["item"] for a in v["asks"]])
         self.assertTrue(any("read one by one" in n for n in v["notes"]))
+
+
+class Piece3BudgetTests(unittest.TestCase):
+    def test_lead_checks_get_their_own_slice_and_a_timeout_does_not_crash(self) -> None:
+        c2 = people.pcfg()
+        c2["spaces"]["proj"]["stewards"] = ["me"]
+        hits = [t.hit("sensein/proj", 1, by="b", comments=1)]
+        class Slow(UnblockGH):
+            def get(self, path, cache=False, conditional=True):
+                if path.startswith("/search/issues") and "comments%3A0" in path:
+                    raise TimeoutError("read timed out")
+                return super().get(path, cache, conditional)
+        v = unblock.gather(Slow(hits=hits, comments={"sensein/proj#1": [c("b", "2026-11-22T00:00:00Z", 1)]}), c2, "me",
+                           now_t=NOW, board_items=[{"status": "Ready", "lead": "['none']", "spaces": ["proj"],
+                                                   "content": {"repository": "sensein/proj", "number": 9, "url": "u", "title": "t"}}],
+                           members={"me", "b"}, budget=sync.Budget(300))
+        kinds = {a["item"]: a["kind"] for a in v["asks"]}
+        self.assertEqual(kinds.get("proj#1"), "your_move")   # the thread asks survive
+        self.assertNotIn("proj#9", kinds)                     # a placeholder Lead is not someone who left
+        self.assertTrue(any("first replies: skipped" in n for n in v["notes"]))
