@@ -1247,6 +1247,15 @@ def cmd_stage(args, config: dict, colab_mod, runner=subprocess.run) -> int:
             raise RunError(f"observation changed after it was written: {f.name}")
     allow = bool(getattr(args, "allow_restricted_aggregates", False))
     if not getattr(args, "meta", None):  # where the task lives: the Experiment issue
+        ref = spec["issue_ref"]
+        if spec.get("restricted") or spec.get("tier") == "restricted":
+            raise RunError("a restricted run's Observations aren't posted on the issue; stage them with --meta <clone> "
+                           "(the private meta repo)")
+        vis = runner(["gh", "api", f"repos/{ref['owner']}/{ref['repo']}", "--jq", ".visibility"], capture_output=True, text=True)
+        visibility = (vis.stdout or "").strip() if vis.returncode == 0 else ""
+        if not visibility or (visibility == "public" and spec.get("tier") != "public"):
+            raise RunError(f"{spec['issue']} is in a {visibility or 'unreadable'} repo but the run is {spec.get('tier')} tier; "
+                           "stage with --meta <clone> instead")
         records = [stage_projection(json.loads(f.read_text()), allow) for f in files]
         body = observations_comment(spec, records)
         sha = OBS_MARK.search(body)["sha"]
@@ -1257,8 +1266,10 @@ def cmd_stage(args, config: dict, colab_mod, runner=subprocess.run) -> int:
                 print(jdumps({"scan": "finding"}))
                 print("scan findings: nothing was posted", file=sys.stderr)
                 return 1
-        ref = spec["issue_ref"]
-        posted = _posted_shas(ref, spec["run_id"], runner, gh_login())
+        login = gh_login()
+        if not login:
+            raise RunError("no GitHub login (gh auth status), so a repeat post can't be ruled out; nothing was posted")
+        posted = _posted_shas(ref, spec["run_id"], runner, login)
         if posted is None:
             raise RunError(f"couldn't read the comments on {spec['issue']}; nothing was posted")
         if sha in posted:

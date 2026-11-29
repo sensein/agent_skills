@@ -64,6 +64,8 @@ People and their agents use seven verbs; everything below them is machinery the 
 
 `report agenda --text "..."` marks a lab review as held. Every verb starts with the version check (cached, never blocking).
 
+`pick` refuses what the security gate refuses, and also a closed item, one waiting on an open dependency, one someone else holds, and one whose comments can't be read. `report` ends the hold by editing the person's own hold comment to expire now. `post` refuses an external repo, asks for `--yes` before posting to a public one, refuses to post when the config has no scan patterns, and neutralises @mentions in the text. The older `inbox` keeps its meaning whenever one of its own flags is given (`--events`, `--space`, `--since`, `--peek`, `--file-issue`). `run stage` posts on the issue only when the issue's repo is at least as private as the run (never for restricted runs; those use `--meta`).
+
 ## Summary
 
 | Command | Writes | Lease | Human step |

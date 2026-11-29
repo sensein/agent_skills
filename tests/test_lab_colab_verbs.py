@@ -58,9 +58,17 @@ class VerbTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.wt = Path(self.tmp.name)
         subprocess.run(["git", "init", "-q", str(self.wt)], check=True)
-        orig = colab.lease_refusal
-        colab.lease_refusal = lambda *a, **k: None  # the security gate itself is tested elsewhere
-        self.addCleanup(lambda: setattr(colab, "lease_refusal", orig))
+        self.comments, self.patched = [], []
+        stubs = {"lease_refusal": lambda *a, **k: None,  # the security gate itself is tested elsewhere
+                 "_gh_json": lambda args: [],
+                 "recent_comments": lambda path, gh=None: self.comments,
+                 "_own_comment": lambda path, marker, match, author=None, **k: next(
+                     (c for c in self.comments if marker.search(c["body"]) and c["user"]["login"] == author), None),
+                 "_gh_send": lambda method, path, data: self.patched.append((path, data)) or {"ok": True}}
+        for name, fn in stubs.items():
+            orig = getattr(colab, name)
+            setattr(colab, name, fn)
+            self.addCleanup(setattr, colab, name, orig)
 
     def test_pick_says_so_holds_assigns_and_remembers_then_report_releases(self) -> None:
         gh = GH()
@@ -73,8 +81,10 @@ class VerbTests(unittest.TestCase):
         self.assertEqual((self.wt / ".git" / "colab-claim").read_text().strip(), "sensein/proj#7")
         with self.assertRaises(ValueError):
             cv.pick(tk.cfg(), None, gh, "me", worktree=self.wt)                   # already on one: report first
+        self.comments.append({"id": 55, "body": bodies[0], "user": {"login": "me"}})
         out = cv.report(tk.cfg(), None, "results: 3 of 3 checks pass", gh, "me", worktree=self.wt)
-        self.assertEqual(out["reported"], "sensein/proj#7")
+        self.assertEqual((out["reported"], out["hold_released"]), ("sensein/proj#7", True))
+        self.assertIn("issues/comments/55", self.patched[-1][0])                  # the hold itself is ended
         self.assertIn("**Done** (me's agent)", gh.posts[-1][1]["body"])
         self.assertFalse((self.wt / ".git" / "colab-claim").exists())
 
@@ -101,6 +111,31 @@ class VerbTests(unittest.TestCase):
         self.assertIn(f"sha={SHA} base=stack/x", gh.posts[-1][1]["body"])
         with self.assertRaises(ValueError):
             cv.vote(tk.cfg(), "sensein/proj#9", "maybe", "x", gh, "me", tk.MEMBERS)
+
+    def test_pick_refuses_someone_elses_hold_closed_items_and_unreadable_comments(self) -> None:
+        self.comments = [{"body": colab.compose_lease("kab", 1), "user": {"login": "kab"}}]
+        with self.assertRaises(ValueError) as e:
+            cv.pick(tk.cfg(), "sensein/proj#7", GH(), "me", worktree=self.wt)
+        self.assertIn("kab's agent holds it", str(e.exception))
+        self.comments = None
+        with self.assertRaises(ValueError):
+            cv.pick(tk.cfg(), "sensein/proj#7", GH(), "me", worktree=self.wt)
+        self.comments = []
+        gh = GH()
+        orig = gh.get
+        gh.get = lambda path, **k: {"node_id": "I7", "state": "closed"} if path.endswith("/issues/7") else orig(path, **k)
+        with self.assertRaises(ValueError):
+            cv.pick(tk.cfg(), "sensein/proj#7", gh, "me", worktree=self.wt)
+
+    def test_post_refuses_external_and_public_without_yes(self) -> None:
+        gh = GH()
+        with self.assertRaises(ValueError):
+            cv.post(tk.cfg(), "task", "x", "y", gh, "me", repo="other-org/x")
+        orig = gh.get
+        gh.get = lambda path, **k: {"private": False, "visibility": "public"} if path == "/repos/sensein/proj" else orig(path, **k)
+        with self.assertRaises(ValueError):
+            cv.post(tk.cfg(), "task", "x", "y", gh, "me", repo="proj")
+        self.assertEqual(cv.post(tk.cfg(), "task", "x", "y", gh, "me", repo="proj", yes=True)["task"]["number"], 11)
 
     def test_pick_refuses_what_the_gate_refuses(self) -> None:
         colab.lease_refusal = lambda *a, **k: "flagged"

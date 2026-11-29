@@ -51,7 +51,10 @@ def _discussion(gh, ref: dict) -> dict | None:
 def _clean_text(config: dict, text: str) -> None:
     """Every post is scanned first (secrets, paths, participant ids, restricted names): a finding stops it."""
     from colab import scan_text  # noqa: PLC0415
-    hits = scan_text(text, (config.get("scan") or {}).get("patterns") or {})
+    patterns = (config.get("scan") or {}).get("patterns") or {}
+    if not patterns:
+        raise ValueError("no [scan] patterns in the config, so the text can't be scanned; nothing was posted")
+    hits = scan_text(text, patterns)
     if any(hits.values()):
         raise ValueError(f"the scan found something in the text ({ {k: v for k, v in hits.items() if v} }); nothing was posted")
 
@@ -126,6 +129,9 @@ def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None =
     refusal = lease_refusal(config, ref["ref"], acting_for=login)
     if refusal:
         raise ValueError(f"refused: {refusal}")
+    why = claim_blockers(ref, gh, login)
+    if why:
+        raise ValueError(f"not picked: {why}")
     hours = hours if hours is not None else float((config.get("sessions") or {}).get("lease_minutes", 45)) / 60
     body = f"Picking this up ({login}'s agent). I'll report back here.\n\n{compose_lease(login, hours)}"
     url = _comment(gh, config, ref, body)
@@ -137,6 +143,42 @@ def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None =
     if git_dir:
         (git_dir / "colab-claim").write_text(ref["ref"] + "\n")
     return {"picked": ref["ref"], "url": url, "hold_hours": hours, "remembered": bool(git_dir)}
+
+
+def claim_blockers(ref: dict, gh, login: str) -> str | None:
+    """Why this person may not pick the item now, or None: it is closed, something it depends on is still open, or
+    someone else holds it. Unreadable comments fail closed (a live hold can't be ruled out)."""
+    import colab  # noqa: PLC0415
+    it = gh.get(f"/repos/{ref['full']}/issues/{ref['n']}", conditional=False) or {}
+    if not it:
+        return f"{ref['ref']} was not found, or this login can't read it"
+    if it.get("state") and it.get("state") != "open":
+        return f"{ref['ref']} is closed"
+    path = f"repos/{ref['full']}/issues/{ref['n']}"
+    blockers = colab._gh_json(["api", f"{path}/dependencies/blocked_by"]) or []
+    if any(isinstance(b, dict) and b.get("state") == "open" for b in blockers):
+        return f"{ref['ref']} waits on an open item it depends on"
+    comments = colab.recent_comments(path)
+    if comments is None:
+        return f"{ref['ref']}'s comments couldn't be read, so a live hold can't be ruled out"
+    held = colab.live_lease(comments)
+    if held and held["user"].lower() != login.lower():
+        return f"{held['user']}'s agent holds it until {held['until']:%Y-%m-%d %H:%M} UTC"
+    return None
+
+
+def _release(ref: dict, login: str) -> bool:
+    """End this person's hold on the item: their own hold comment is edited to expire now (a new marker can't
+    shorten an older, longer one)."""
+    import colab  # noqa: PLC0415
+    from datetime import datetime, timezone  # noqa: PLC0415
+    path = f"repos/{ref['full']}/issues/{ref['n']}"
+    mine = colab._own_comment(path, colab.LEASE, lambda m: m["user"].lower() == login.lower(), author=login)
+    if not mine:
+        return False
+    now = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    text = colab.LEASE.sub(f"<!-- colab-lease user={login} until={now} -->", mine["body"])
+    return bool(colab._gh_send("PATCH", f"repos/{ref['full']}/issues/comments/{mine['id']}", {"body": text}))
 
 
 def _git_dir(here: Path) -> Path | None:
@@ -152,7 +194,7 @@ def report(config: dict, item: str | None, text: str, gh, login: str, handoff: b
            worktree: Path | None = None) -> dict:
     """Post the outputs back where the task came from (issue, PR or discussion), and release the hold. `handoff`
     says it isn't finished: what was done, what's next, for whoever picks it up."""
-    from colab import claimed_item, compose_lease  # noqa: PLC0415
+    from colab import claimed_item  # noqa: PLC0415
     here = worktree or Path.cwd()
     item = item or claimed_item(str(here))
     if not item:
@@ -161,12 +203,13 @@ def report(config: dict, item: str | None, text: str, gh, login: str, handoff: b
         raise ValueError("give the outputs to report (a file or text)")
     ref = parse_ref(item, config["org"]["name"])
     lead = "Handoff (not finished)" if handoff else "Done"
-    body = f"**{lead}** ({login}'s agent):\n\n{text.strip()}\n\n{compose_lease(login, 0)}"
+    body = f"**{lead}** ({login}'s agent):\n\n{text.strip()}"
     url = _comment(gh, config, ref, body)
+    released = ref["kind"] != "discussions" and _release(ref, login)
     git_dir = _git_dir(here)
     if git_dir and (git_dir / "colab-claim").exists() and (git_dir / "colab-claim").read_text().strip() == ref["ref"]:
         (git_dir / "colab-claim").unlink()
-    return {"reported": ref["ref"], "url": url, "handoff": handoff}
+    return {"reported": ref["ref"], "url": url, "handoff": handoff, "hold_released": released}
 
 
 # --------------------------------------------------------------------------- post
@@ -202,6 +245,14 @@ def post(config: dict, kind: str, title: str, text: str, gh, login: str, repo: s
         rc = cmd_critical(config, space, title, text, repo, False, yes, client=(None, gh), out=out, err=out)
         return {"critical": out.getvalue()[-1500:], "posted": bool(yes and rc == 0)}
     _clean_text(config, title + "\n" + text)
+    from colab import is_external, repo_key  # noqa: PLC0415
+    from colab_policy import neutralise_mentions  # noqa: PLC0415
+    if is_external(repo_key(full, org)):
+        raise ValueError(f"{full} is outside {org}: external repos are read-only here")
+    vis = (gh.get(f"/repos/{full}", conditional=False) or {})
+    if vis.get("private") is not True and vis.get("visibility") not in ("private", "internal") and not yes:
+        raise ValueError(f"{full} is public (or couldn't be read): confirm with --yes that this may be posted publicly")
+    text = neutralise_mentions(text)
     if kind == "task":
         res = gh.graphql("""query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }""",
                          {"owner": full.split("/")[0], "name": full.split("/")[1]}) or {}
@@ -238,18 +289,29 @@ def vote(config: dict, target: str, verdict: str, reason: str, gh, login: str, m
         head, base = str((pr.get("head") or {}).get("sha") or ""), str((pr.get("base") or {}).get("ref") or "")
         if not sha or len(sha) < 7 or not head.startswith(sha.lower()):
             raise ValueError(f"name the commit you reviewed (--sha); the PR's head is now {head[:10]}")
-        if members is None or login not in members:
+        if members is None:
+            raise ValueError("the org's member list couldn't be read; nothing was posted")
+        if login not in members:
             raise ValueError("only a lab member's piece review counts")
-        body = st.review_body(verdict, head, reason, None, base)
+        import os  # noqa: PLC0415
+        body = st.review_body(verdict, head, reason, os.environ.get("CLAUDE_SESSION_ID") or None, base)
         gh.graphql(st.M_COMMENT, {"id": pr["node_id"], "body": body})
         return {"voted": ref["ref"], "verdict": verdict}
     kv = {"accept": "accept", "reject": "reject", "fast-path": "admit-fast-path"}.get(verdict)
     if not kv:
         raise ValueError("verdict is accept, reject or fast-path (knowledge), or pass or changes (a stack piece)")
-    lab = kn.where(config)
+    if members is None:
+        raise ValueError("the org's member list couldn't be read; nothing was posted")
+    lab = "/".join(kn.where(config)).lower()
     space = None
-    if (ref["owner"], ref["repo"]) != lab:  # a project's own knowledge repo: find its space
-        space = next((s for s in (config.get("spaces") or {}) if kn.home_repo(gh, config, s).get("repo") == ref["full"]), None)
+    if ref["full"].lower() != lab:  # a project's own knowledge repo: find its space
+        for s in (config.get("spaces") or {}):
+            try:
+                if str(kn.home_repo(gh, config, s).get("repo") or "").lower() == ref["full"].lower():
+                    space = s
+                    break
+            except ValueError:
+                continue  # an unreadable repo in another space doesn't stop this vote
         if space is None:
             raise ValueError(f"{ref['full']} isn't a knowledge home of any space")
     return kn.review(gh, config, login, ref["n"], kv, reason, members, space)

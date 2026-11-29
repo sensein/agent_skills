@@ -610,11 +610,14 @@ class StageTests(unittest.TestCase):
             r = self._ran(root)
             colab_mod, config = self._config()
             posted: list[dict] = []
+            self.visibility = "private"
 
             def fake(cmd, **kw):
                 if "--paginate" in cmd:  # existing comments: ours, as posted so far
                     out = "\n".join(json.dumps({"u": "me", "b": p["body"]}) for p in posted)
                     return subprocess.CompletedProcess(cmd, 0, out, "")
+                if "--jq" in cmd and cmd[-1] == ".visibility":
+                    return subprocess.CompletedProcess(cmd, 0, self.visibility + "\n", "")
                 posted.append(json.loads(kw["input"]))
                 return subprocess.CompletedProcess(cmd, 0, "{}", "")
             args = argparse.Namespace(run_dir=r["run_dir"], meta=None, open_pr=False, allow_restricted_aggregates=False)
@@ -631,6 +634,14 @@ class StageTests(unittest.TestCase):
             self.assertIn("| Iteration | Metric | Status |", body)
             self.assertTrue(run.OBS_MARK.search(body))
             self.assertIn("colab:Observation", body)
+            self.visibility = "public"   # a lab-tier run's records never go on a public issue
+            posted.clear()
+            run.gh_login = lambda: "me"
+            try:
+                with self.assertRaises(run.RunError):
+                    run.cmd_stage(args, config, colab_mod, runner=fake)
+            finally:
+                run.gh_login = orig
 
     def test_stage_copies_observations_under_colab_staging(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -5526,7 +5526,8 @@ def _main(argv: list[str] | None = None) -> int:
     if args.cmd == "sync":
         return cmd_sync(config, args.me, args.group, args.space, args.since, args.dry_run, args.budget)
     if args.cmd == "inbox":
-        if not args.events:
+        older = args.events or args.file_issue or args.space or args.peek or args.since or args.no_sync
+        if not older:  # the older inbox's flags keep their meaning
             import colab_verbs  # noqa: PLC0415
             return colab_verbs.inbox(config, args.limit)
         return cmd_inbox(config, args.me, args.space, args.since, args.peek, args.file_issue, args.to, args.no_sync,
@@ -5537,12 +5538,12 @@ def _main(argv: list[str] | None = None) -> int:
         return cmd_credit(config, args.items, args.space, args.group, args.me)
     if args.cmd == "brief":
         if args.post:
-            return cmd_digest(config, True, args.since, not args.no_board)
+            return cmd_digest(config, True, args.since, False)  # as the digest workflow runs it
         if args.agenda:
             return cmd_review_agenda(config, None, argparse.Namespace(text=True))
         if args.knowledge:
             return cmd_knowledge(config, "status", argparse.Namespace(number=None, space=args.space))
-        return cmd_brief_org(config, args.since, args.peek, not args.no_board, args.text or True)
+        return cmd_brief_org(config, args.since, args.peek, not args.no_board, args.text)
     if args.cmd == "unblock":
         return cmd_unblock(config, not args.no_board, args.text, args.limit)
     if args.cmd == "digest":
