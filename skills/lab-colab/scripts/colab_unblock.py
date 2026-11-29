@@ -118,9 +118,9 @@ def suggest(ask: dict) -> str:
         return f"{lead}reply to say it's seen and what happens next, even if the full review comes later"
     if kind == "reroute":
         return (f"re-request the review from a current lead ({', '.join(ask.get('suggested') or []) or 'see who-can approve'}): "
-                f"{', '.join(ask.get('requested') or [])} is no longer in the org")
+                f"{', '.join(ask.get('requested') or [])} is not an org member (left, or not yet joined)")
     if kind == "orphaned":
-        return f"name a new Lead (or take it), or close it: its Lead {ask.get('former') or ''} has left"
+        return f"name a new Lead (or take it), or close it: its Lead {ask.get('former') or ''} is not an org member (left, or not yet joined)"
     if kind == "formal_review":
         return "ask the commenters for a formal review (Approve or Request changes), so queues and the digest can see it"
     if kind == "unassigned_repo":
@@ -453,8 +453,8 @@ def _lead_asks(gh, config: dict, login: str, members: set[str] | None, budget: B
     for q in _chunked_repo_queries(f"is:open comments:0 -author:{login} created:<={cutoff}", repos):
         for it in _search(gh, q, budget, notes, "first replies"):
             author = str((it.get("user") or {}).get("login") or "").lower()
-            if not author or is_bot(it.get("user"), bots_cfg):
-                continue
+            if not author or is_bot(it.get("user"), bots_cfg) or int(it.get("comments") or 0) > 0:
+                continue  # the search index can lag: trust the item's own comment count
             full = repo_of(it)
             assoc = str(it.get("author_association") or "").upper()
             age = _age(it.get("created_at", ""), now_t) or 0

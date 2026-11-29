@@ -196,9 +196,12 @@ class SearchGH(OrgGH):
             self.gets.append(path)
             import urllib.parse
             q = urllib.parse.unquote(path.split("q=")[1].split("&")[0])
-            key = next(k for k, marker in (("merged", "is:merged"), ("waiting_review", "review:required"), ("open_prs", "is:pr is:open"),
-                                          ("opened", "created:>="), ("closed", "closed:>="), ("updated_pr", "is:pr updated:>="),
-                                          ("updated", "updated:>=")) if marker in q)
+            key = next((k for k, marker in (("merged", "is:merged"), ("waiting_review", "review:required"), ("open_prs", "is:pr is:open"),
+                                           ("first_reply", "comments:0"), ("teamwork_open", "is:open updated:>="),
+                                           ("opened", "created:>="), ("closed", "closed:>="), ("updated_pr", "is:pr updated:>="),
+                                           ("updated", "updated:>=")) if marker in q), None)
+            if key is None:
+                return {"total_count": 0, "items": []}
             items = self.results.get(key, []) if "page=1" in path else []
             return {"total_count": self.total.get(key, len(self.results.get(key, []))), "items": items}
         if "/releases?" in path:
