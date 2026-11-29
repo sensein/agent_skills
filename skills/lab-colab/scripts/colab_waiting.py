@@ -69,8 +69,8 @@ def waiting_signals(gh, config: dict, since: str, now_t: datetime | None = None,
         key = repo_key(name, org)
         if name not in vis:
             try:
-                vis[name] = _repo_vis(gh, f"{org}/{name}", budget)
-            except (DetailBudget, urllib.error.URLError, OSError, ValueError):
+                vis[name] = _repo_vis(gh, f"{org}/{name}", budget)  # DetailBudget propagates: noted by the section
+            except (urllib.error.URLError, OSError, ValueError):
                 vis[name] = None  # unknown fails closed
         labels = _labels(it)
         tier = tier_of(vis[name], labels, _strictest(declared.get(key), *label_space_tiers(config, key, labels)))
@@ -83,7 +83,7 @@ def waiting_signals(gh, config: dict, since: str, now_t: datetime | None = None,
         return f"{repo_name(it)}#{it['number']} ({_age(at or it.get('updated_at', ''), now_t)} days)"
 
     def put(person: str, kind: str, entry: str) -> None:
-        if person and (members is None or person in members) and not is_bot({"login": person}, bots):
+        if person and members is not None and person in members and not is_bot({"login": person}, bots):
             out["waiting"].setdefault(person, {"decisions": [], "reviews": [], "replies": []})[kind].append(entry)
 
     try:
@@ -95,11 +95,16 @@ def waiting_signals(gh, config: dict, since: str, now_t: datetime | None = None,
             bulk = last_speakers_bulk(gh, open_items, budget, bots, out["notes"])
         except DetailBudget:
             raise
+        unread = 0
         for it in open_items:
+            author = str((it.get("user") or {}).get("login") or "").lower()
+            if members is not None and not is_external(repo_key(repo_name(it), org)) and author in members:
+                for who in [x for x in blocked_people(str(it.get("body") or "")) if x in members][:5]:
+                    out["blocked"].setdefault(who, []).append(ref(it))  # from the item's text: needs no reply
             sp = bulk.get(it.get("node_id") or "")
             if not sp:
+                unread += 1
                 continue
-            author = str((it.get("user") or {}).get("login") or "").lower()
             people = [s for s in sp if not s["bot"] and s["by"]]
             if not people:
                 continue
@@ -113,32 +118,44 @@ def waiting_signals(gh, config: dict, since: str, now_t: datetime | None = None,
                 put(pending_on, "reviews", ref(it, last["at"]))
             else:
                 put(pending_on, "replies", ref(it, last["at"]))
-            trusted = not is_external(repo_key(repo_name(it), org)) and (members is None or author in members)
-            if trusted:
-                for who in [x for x in blocked_people(str(it.get("body") or "")) if members is None or x in members][:5]:
-                    out["blocked"].setdefault(who, []).append(ref(it))
+        if unread:
+            out["notes"].append(f"whose move was not read for {unread} open threads; the waiting list is partial")
     except DetailBudget:
         out["notes"].append("the call budget ran out reading open threads; waiting and blocked lists are partial")
+    if members is None:
+        out["notes"].append("the org's member list could not be read, so nobody is named in the waiting and blocked lists")
 
     try:
         # Merged in the period with no review by a person other than the author.
         merged = [i for i in _search(gh, f"org:{org} is:pr is:merged merged:>={since[:10]}", budget, out["notes"],
                                      "merged PRs") if not restricted(i)]
-        mbulk = last_speakers_bulk(gh, merged, budget, bots, out["notes"])
+        reviewers = _reviewers_bulk(gh, merged, budget, out["notes"])
+        missing = 0
         for it in merged:
-            sp = mbulk.get(it.get("node_id") or "")
-            if sp is None:
+            seen = reviewers.get(it.get("node_id") or "")
+            if seen is None:
+                missing += 1
                 continue
             author = str((it.get("user") or {}).get("login") or "").lower()
-            if not any(s["kind"] == "review" and s["by"] not in ("", author) and not s["bot"] for s in sp):
+            if not [r for r in seen if r not in ("", author) and not is_bot({"login": r}, bots)]:
                 out["unreviewed_merges"].append(f"{repo_name(it)}#{it['number']} by {author}")
+        if missing:
+            out["notes"].append(f"reviews were not read for {missing} merged PRs; the unreviewed list is partial")
     except DetailBudget:
         out["notes"].append("the call budget ran out reading merged PRs")
 
     try:
         # First replies waiting, per space, with its leads.
         cutoff = (now_t - timedelta(days=FIRST_REPLY_MIN_DAYS)).strftime("%Y-%m-%d")
-        for it in _search(gh, f"org:{org} is:open comments:0 created:<={cutoff}", budget, out["notes"], "first replies", sort="created"):
+        found = _search(gh, f"org:{org} is:open comments:0 created:<={cutoff}", budget, out["notes"], "first replies", sort="created")
+        prs = [i for i in found if "pull_request" in i and (member_of.get(repo_name(i).lower()))]
+        pr_speakers = last_speakers_bulk(gh, prs, budget, bots, out["notes"]) if prs else {}
+        for it in found:
+            if "pull_request" in it:  # search's comments:0 ignores reviews: a PR someone reviewed has had a reply
+                sp = pr_speakers.get(it.get("node_id") or "")
+                au = str((it.get("user") or {}).get("login") or "").lower()
+                if sp is None or any(x["kind"] in ("comment", "review") and x["by"] not in ("", au) and not x["bot"] for x in sp):
+                    continue
             name = repo_name(it).lower()
             spaces = member_of.get(name) or []
             author = str((it.get("user") or {}).get("login") or "").lower()
@@ -170,6 +187,32 @@ def waiting_signals(gh, config: dict, since: str, now_t: datetime | None = None,
                 out["lead_gaps"].append(f"{s}: {', '.join(gone)} not an org member (left, or not yet joined); "
                                         f"still led by {', '.join(x for x in leads if x not in gone)}")
     out["restricted"] = len(restricted_seen)
+    return out
+
+
+Q_REVIEWERS = """query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest { id
+  reviews(first: 50, states: [APPROVED, CHANGES_REQUESTED, COMMENTED]) { nodes { author { login __typename } } } } } }"""
+
+
+def _reviewers_bulk(gh, prs: list[dict], budget: Budget, notes: list[str]) -> dict[str, list[str]]:
+    """{node_id: [reviewer logins]} for merged PRs: reviews that stand (dismissed ones are left out), up to 50 per PR.
+    A failed chunk is noted; its PRs are missing from the result."""
+    out: dict[str, list[str]] = {}
+    ids = [p["node_id"] for p in prs if p.get("node_id")]
+    for k in range(0, len(ids), 50):
+        budget.spend()
+        try:
+            data = gh.graphql(Q_REVIEWERS, {"ids": ids[k:k + 50]}) or {}
+        except DetailBudget:
+            raise
+        except Exception as err:  # noqa: BLE001
+            notes.append(f"reviews for {len(ids[k:k + 50])} merged PRs not read ({str(err)[:80]})")
+            continue
+        for n in data.get("nodes") or []:
+            if isinstance(n, dict) and n.get("id"):
+                out[n["id"]] = [str(((r.get("author") or {}).get("login")) or "").lower()
+                                for r in ((n.get("reviews") or {}).get("nodes") or [])
+                                if ((r.get("author") or {}).get("__typename")) != "Bot"]
     return out
 
 

@@ -106,3 +106,49 @@ class WaitingSignalsTests(unittest.TestCase):
     def test_budget_and_errors_are_notes(self) -> None:
         v = waiting.waiting_signals(FakeGH(), cfg(), "2026-11-22T00:00:00Z", now_t=NOW, budget=sync.Budget(0), members=MEMBERS)
         self.assertTrue(any("budget ran out" in n for n in v["notes"]))
+
+
+class Piece4ReviewTests(unittest.TestCase):
+    def run_(self, gh, members=MEMBERS):
+        return waiting.waiting_signals(gh, cfg(), "2026-11-22T00:00:00Z", now_t=NOW, budget=sync.Budget(100), members=members)
+
+    def test_blocked_is_read_on_an_unanswered_thread(self) -> None:
+        gh = FakeGH(open_items=[item("proj", 1, "b", body="Waiting on: @kab for the merge order")],
+                    nodes={"proj1": node("proj1", "b")})
+        self.assertEqual(self.run_(gh)["blocked"], {"kab": ["proj#1 (2 days)"]})
+
+    def test_without_a_member_list_nobody_is_named(self) -> None:
+        gh = FakeGH(open_items=[item("proj", 1, "outsider", pr=True, body="Blocks: @anyone")],
+                    nodes={"proj1": node("proj1", "outsider", reviews=[("a", "2026-11-25T00:00:00Z", "COMMENTED")])})
+        v = self.run_(gh, members=None)
+        self.assertEqual((v["waiting"], v["blocked"]), ({}, {}))
+        self.assertTrue(any("nobody is named" in n for n in v["notes"]))
+
+    def test_a_reviewed_pr_with_no_comment_is_not_a_first_reply_wait(self) -> None:
+        gh = FakeGH(first=[item("proj", 7, "kab", pr=True, created="2026-11-25T00:00:00Z"),
+                           item("proj", 8, "kab", pr=True, created="2026-11-25T00:00:00Z")],
+                    nodes={"proj7": node("proj7", "kab", reviews=[("a", "2026-11-26T00:00:00Z", "APPROVED")]),
+                           "proj8": node("proj8", "kab")})
+        self.assertEqual(self.run_(gh)["first_replies"]["proj"]["items"], ["proj#8 (4 days)"])
+
+    def test_an_approval_before_many_later_reviews_still_counts(self) -> None:
+        many = [("me", f"2026-11-2{d}T00:00:00Z", "COMMENTED") for d in range(3, 8)]
+        gh = FakeGH(merged=[item("proj", 5, "me", pr=True)],
+                    nodes={"proj5": node("proj5", "me", reviews=[("a", "2026-11-22T00:00:00Z", "APPROVED")] + many)})
+        self.assertEqual(self.run_(gh)["unreviewed_merges"], [])
+
+    def test_a_failed_graphql_chunk_is_noted_not_hidden(self) -> None:
+        class Broken(FakeGH):
+            def graphql(self, query, variables=None):
+                raise RuntimeError("boom")
+        v = self.run_(Broken(open_items=[item("proj", 1, "b")], merged=[item("proj", 5, "me", pr=True)]))
+        self.assertTrue(any("not read for 1 open threads" in n for n in v["notes"]))
+        self.assertTrue(any("reviews were not read for 1 merged PRs" in n for n in v["notes"]))
+
+    def test_running_out_of_budget_is_noted_not_counted_as_restricted(self) -> None:
+        gh = FakeGH(first=[item(f"r{i}", i, "outsider", assoc="NONE", created="2026-11-25T00:00:00Z") for i in range(5)])
+        c = cfg()
+        c["spaces"]["proj"]["repos"] = [f"r{i}" for i in range(5)]
+        v = waiting.waiting_signals(gh, c, "2026-11-22T00:00:00Z", now_t=NOW, budget=sync.Budget(6), members=MEMBERS)
+        self.assertEqual(v["restricted"], 0)
+        self.assertTrue(any("budget ran out" in n for n in v["notes"]))
