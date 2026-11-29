@@ -304,25 +304,30 @@ Q_REPO_INFO = """query($owner: String!, $name: String!) { repository(owner: $own
 
 
 def _repo_info(gh, full: str) -> dict:
-    """{private, discussions, category} for owner/name, memoised per run; {} when it can't be read."""
+    """{private, discussions, categories} for owner/name, memoised per run; {"error": ...} when it can't be read
+    (not memoised, so a transient failure is retried)."""
     memo = _memo(gh).setdefault("repo_info", {})
-    if full not in memo:
-        owner, name = full.split("/", 1)
-        try:
-            r = (gh.graphql(Q_REPO_INFO, {"owner": owner, "name": name}) or {}).get("repository") or {}
-        except (urllib.error.URLError, OSError, RuntimeError, ValueError):
-            r = {}
-        cats = {str(c.get(k) or "").lower() for c in (r.get("discussionCategories") or {}).get("nodes") or [] for k in ("slug", "name")}
-        memo[full] = {} if not r else {"private": r.get("isPrivate") is True, "discussions": bool(r.get("hasDiscussionsEnabled")),
-                                       "categories": cats}
+    if full in memo:
+        return memo[full]
+    owner, name = full.split("/", 1)
+    try:
+        r = (gh.graphql(Q_REPO_INFO, {"owner": owner, "name": name}) or {}).get("repository") or {}
+    except (urllib.error.URLError, OSError, RuntimeError, ValueError) as err:
+        return {"error": str(err)[:160] or "unreadable"}
+    if not r:
+        return {"error": "not found, or this login can't read it"}
+    cats = {str(c.get(k) or "").lower() for c in (r.get("discussionCategories") or {}).get("nodes") or [] for k in ("slug", "name")}
+    memo[full] = {"private": r.get("isPrivate") is True, "discussions": bool(r.get("hasDiscussionsEnabled")), "categories": cats}
     return memo[full]
 
 
 def home_repo(gh, config: dict, space: str | None, node: dict | None = None) -> dict:
-    """Where a space's knowledge lives, found rather than configured: the repos the node cites in that space, then the
-    space's other repos, in config order; the first private one that already has the knowledge category wins, else the
-    first private one (which then needs that category: `prompt` says so). No private repo: {"repo": None}, and the
-    knowledge goes to the lab's discussions. `[spaces.<s>] knowledge_repo` overrides the search."""
+    """Where a space's knowledge lives, found rather than configured, and the same for every node of the space (so
+    posting, status, review and promote always agree): the space's repos in config order; the first private one that
+    already has the knowledge category wins, else the first private one (which then needs that category: `prompt`
+    says so). No private repo: {"repo": None}, and the knowledge goes to the lab's discussions. A repo that can't be
+    read stops the search with an error rather than sending knowledge elsewhere. `[spaces.<s>] knowledge_repo`
+    overrides the search. (`node` is accepted for callers' convenience and ignored.)"""
     from colab import repo_key  # noqa: PLC0415
     org = config["org"]["name"]
     want = str((config.get("knowledge") or {}).get("category") or "knowledge").lower()
@@ -338,23 +343,28 @@ def home_repo(gh, config: dict, space: str | None, node: dict | None = None) -> 
             return {"repo": full, "why": "configured"}
         cands = [full]
     else:
-        cited = []
-        for g in (node or {}).get("grounding") or []:
-            m = GITHUB_URL.match(str(g).strip()) or SHORT_REF.match(str(g).strip())
-            if m and repo_key(f"{m['owner']}/{m['repo']}", org) in _space_repos(config, space):
-                cited.append(f"{m['owner']}/{m['repo']}")
-        listed = [r if "/" in str(r) else f"{org}/{r}" for r in spec.get("repos") or []]
-        cands = list(dict.fromkeys(cited + listed))
-    private = [c for c in cands if gh is not None and _repo_info(gh, c).get("private")]
+        cands = list(dict.fromkeys(r if "/" in str(r) else f"{org}/{r}" for r in spec.get("repos") or []))
+    if gh is None:
+        return {"repo": None, "why": "no GitHub client to look with"}
+    private = []
+    for c in cands:
+        info = _repo_info(gh, c)
+        if info.get("error"):
+            raise ValueError(f"{c} couldn't be read ({info['error']}), so {space}'s knowledge home isn't known; try again")
+        if info.get("private"):
+            private.append(c)
     if not private:
-        return {"repo": None, "why": f"none of {space}'s repos is private (or readable): its knowledge goes to the lab's discussions"}
+        return {"repo": None, "why": f"none of {space}'s repos is private: its knowledge goes to the lab's discussions"}
     ready = [c for c in private if want in _repo_info(gh, c).get("categories", set())]
     full = ready[0] if ready else private[0]
     out = {"repo": full, "why": ("configured" if own else "found") + f": {full} is private"}
     if not ready:
-        out["prompt"] = (f"{full} holds {space}'s knowledge but has no {want!r} discussion category yet: ask an admin of it to "
-                         f"add one (open-ended format) at https://github.com/{full}/discussions/categories/new; "
-                         f"then `knowledge setup --space {space} --yes` adds the labels")
+        steps = [] if _repo_info(gh, full).get("discussions") else ["turn on its Discussions (`knowledge setup --space "
+                                                                     f"{space} --yes` does that)"]
+        steps.append(f"have an admin add a {want!r} discussion category (open-ended format) at "
+                     f"https://github.com/{full}/discussions/categories/new")
+        out["prompt"] = f"{full} holds {space}'s knowledge but isn't set up yet: " + "; then ".join(steps) + \
+            f"; then `knowledge setup --space {space} --yes` adds the labels"
     return out
 
 
@@ -562,7 +572,7 @@ def surface(gh, config: dict, login: str, nid: str | None = None, members: set[s
                 pass
         mine[node["id"]] = str(d.get("url") or "")
         out.append({"id": node["id"], "result": "surfaced", "number": d.get("number"), "url": d.get("url"), "space": node.get("space"),
-                    "label": names.get(dest) if label else None, "repo": "/".join(where(config, home, gh, node))})
+                    "label": names.get(dest) if label else None, "repo": "/".join(where(config, home, gh))})
     return out
 
 
