@@ -372,10 +372,10 @@ The impact check (proposed Constitution rule 9, agent_skills#90) uses them to na
 **Purpose.** Knowledge is personal first, and becomes lab knowledge only when the group accepts it. Each step:
 - **Capture.** A member's agent writes what was learned as a node in the member's own store.
 - **Surface.** A node the agent recommends, and that passes the machine checks, surfaces for review automatically, as a discussion in the meta repo's Knowledge category. The member doesn't approve each one; they may withdraw it.
-- **Review.** Reviewers pick it up by pull (`inbox`, `unblock`).
+- **Review.** Reviewers pick it up by pull: `unblock` asks the space's leads and the node's curator, adding the group leads (`[org] leads`, else the org admins) when too few of those are left to supply the reviews still needed (finders, posters and people who already reviewed are left out). The nightly digest lists every node waiting, with who is asked.
 - **Admit.** Two concurring reviews from two different people other than the author admit it to the lab graph. Everything else goes to the lab review meeting.
 
-Knowledge never goes through a PR. Discussions stand in until BrainKB's private lab space is ready.
+Knowledge never goes through a PR. Lab knowledge lives only in a private repo: the commands refuse a knowledge repo that is public, or whose visibility can't be read. Public knowledge goes to BrainKB, not to a public GitHub repo.
 
 **Reads.** Your personal store (`${XDG_STATE_HOME:-~/.local/state}/lab-colab/knowledge/`, mode 0700), the Knowledge category's discussions (`[knowledge] repo` and `category`, by default the meta repo and `knowledge`), and the repos a node cites, for the tier check.
 
@@ -399,7 +399,7 @@ Knowledge never goes through a PR. Discussions stand in until BrainKB's private 
    - Node text is cleaned before posting, so text inside a node can't forge a marker.
 2. `colab.py knowledge list` shows your personal nodes; `colab.py knowledge surface [--id]` surfaces recommended ones later.
 3. `colab.py knowledge review <n> accept|reject --reason "..."` posts a review reply. The rules:
-   - the reviewer is GitHub's author of the reply, never a name in its text, and must be a lab member, not a bot;
+   - the reviewer is GitHub's author of the reply, never a name in its text, and not a bot; a new review must come from a current member, and a review by someone who has since left still counts (the repo is private, so they had access when they wrote it), but an outside collaborator's never does, and when the outside collaborators can't be listed (that needs an org owner's token) only members' reviews count, so a former member's review may show only when an owner runs it;
    - a person and their agents count as one reviewer;
    - neither the poster nor the person the node is credited to can review it;
    - one review per person counts, their latest;
@@ -408,7 +408,8 @@ Knowledge never goes through a PR. Discussions stand in until BrainKB's private 
 4. `colab.py knowledge status [<n>]` gives each node's outcome, computed now:
    - **admitted:** two accepts and no rejects;
    - **kept personal:** two rejects;
-   - **lab review:** the reviewers disagree, or it's a public promotion, which always goes to the meeting;
+   - **lab review:** the reviewers disagree;
+   - **accepted for public:** a node suggested for public with two accepts and no rejects (a public promotion never takes the fast path). It is then ready for BrainKB, and counts as lab knowledge meanwhile;
    - **waiting for reviews.**
 
    Before anything counts, a surfaced node is re-checked:
@@ -425,15 +426,15 @@ Knowledge never goes through a PR. Discussions stand in until BrainKB's private 
 5. `colab.py knowledge withdraw <n>`: the author takes a surfaced node back.
 6. `colab.py knowledge graph` exports the admitted nodes as JSON-LD, each with the reviewers who admitted it.
 
-Statements are capped at 1,000 characters.
+Statements are capped at 1,000 characters, each production condition at 600.
 
 ### review-agenda
 
 The group decides when it meets; the skill sets no rhythm. Whenever it does, the agenda is built from the Knowledge category:
 
 1. `colab.py review-agenda [--text]` builds the next lab review's agenda.
-   - **For discussion:** knowledge where reviewers disagree, public promotions, nodes that fail the checks, nodes still short of two reviews after 7 days, and items members pulled in since the last meeting.
-   - **For the record:** knowledge admitted (including the fast path) or kept personal without the meeting since then.
+   - **For discussion:** knowledge where reviewers disagree, nodes that fail the checks, nodes still short of two reviews after 7 days, and items members pulled in since the last meeting.
+   - **For the record:** knowledge admitted (including the fast path), accepted for public, or kept personal without the meeting since then.
 2. `colab.py review-agenda add "<item>" --why "..."` pulls in anything that needs a joint decision. Items are replies in the "Lab review agenda" discussion, created on first use.
 3. `colab.py review-agenda close [--note ...]` marks a meeting as held; the next agenda starts after it.
 
