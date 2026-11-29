@@ -290,7 +290,7 @@ def last_speakers_bulk(gh, items: list[dict], budget: Budget, bots: set[str] | f
             raise
         except Exception as err:  # noqa: BLE001  GraphQL errors, HTTP errors: keep what was read
             if notes is not None:
-                notes.append(f"whose move for {len(ids[k:k + BULK])} threads was read one by one ({str(err)[:80]})")
+                notes.append(f"whose move for {len(ids[k:k + BULK])} threads was not read in bulk ({str(err)[:80]})")
             continue
         for n in (data.get("nodes") or []):
             if not isinstance(n, dict) or not n.get("id"):
