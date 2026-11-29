@@ -155,7 +155,9 @@ def claim_blockers(ref: dict, gh, login: str) -> str | None:
     if it.get("state") and it.get("state") != "open":
         return f"{ref['ref']} is closed"
     path = f"repos/{ref['full']}/issues/{ref['n']}"
-    blockers = colab._gh_json(["api", f"{path}/dependencies/blocked_by"]) or []
+    blockers = colab._gh_json(["api", f"{path}/dependencies/blocked_by"])
+    if blockers is None:
+        return f"{ref['ref']}'s dependencies couldn't be read"
     if any(isinstance(b, dict) and b.get("state") == "open" for b in blockers):
         return f"{ref['ref']} waits on an open item it depends on"
     comments = colab.recent_comments(path)
@@ -164,6 +166,8 @@ def claim_blockers(ref: dict, gh, login: str) -> str | None:
     held = colab.live_lease(comments)
     if held and held["user"].lower() != login.lower():
         return f"{held['user']}'s agent holds it until {held['until']:%Y-%m-%d %H:%M} UTC"
+    if held:
+        return f"you already hold it (until {held['until']:%Y-%m-%d %H:%M} UTC); report on it, or keep working"
     return None
 
 
@@ -252,7 +256,7 @@ def post(config: dict, kind: str, title: str, text: str, gh, login: str, repo: s
     vis = (gh.get(f"/repos/{full}", conditional=False) or {})
     if vis.get("private") is not True and vis.get("visibility") not in ("private", "internal") and not yes:
         raise ValueError(f"{full} is public (or couldn't be read): confirm with --yes that this may be posted publicly")
-    text = neutralise_mentions(text)
+    text, title = neutralise_mentions(text), neutralise_mentions(title)
     if kind == "task":
         res = gh.graphql("""query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }""",
                          {"owner": full.split("/")[0], "name": full.split("/")[1]}) or {}
