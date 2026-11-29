@@ -56,6 +56,8 @@ class FakeGH:
 
     def graphql(self, query, variables=None):
         variables = variables or {}
+        if ("hasDiscussionsEnabled" in query or "discussionCategories" in query) and variables.get("name") not in (None, "lab-colab"):
+            return {"repository": {"id": "R2", "isPrivate": True, "hasDiscussionsEnabled": True, "discussionCategories": {"nodes": []}}}
         if "discussionCategories" in query:
             return {"repository": {"id": "R1", "isPrivate": True, "discussionCategories": {"nodes": [{"id": "C1", "name": "Knowledge", "slug": "knowledge"}]},
                                    "labels": {"nodes": [{"id": "L1", "name": "k-group"}, {"id": "L2", "name": "k-public"}]}}}
@@ -589,7 +591,7 @@ class TwoRepoGH(FakeGH):
         super().__init__(vis or {"proj": "private", "lab-colab": "private"})
         self.by_repo = {"lab-colab": self.discussions, "proj": []}
         self.cur = "lab-colab"
-        self.setup_state = {"proj": {"disc": False, "labels": set(), "cat": False}}
+        self.setup_state = {"proj": {"disc": True, "labels": set(), "cat": True}}
 
     def graphql(self, query, variables=None):
         variables = variables or {}
@@ -654,6 +656,7 @@ class ProjectKnowledgeTests(unittest.TestCase):
 
     def test_setup_enables_discussions_creates_labels_and_lists_the_browser_step(self) -> None:
         gh = TwoRepoGH()
+        gh.setup_state["proj"].update(disc=False, cat=False)
         dry = kn.setup(gh, pcfg_project(), "proj")
         self.assertIn("turn on Discussions", dry["needs"])
         self.assertTrue(dry["browser"] and "no API for categories" in dry["browser"][0])
@@ -684,6 +687,29 @@ class ProjectKnowledgeTests(unittest.TestCase):
         unblock._knowledge_asks(gh, c, "a", MEMBERS, datetime(2026, 11, 30, tzinfo=timezone.utc), asks, [])
         [ask] = asks.values()
         self.assertEqual((ask["tier"], ask["summary"]), ("restricted", "(restricted: open the link to read it)"))
+
+    def test_the_home_repo_is_found_not_configured(self) -> None:
+        c = cfg(); c["spaces"]["proj"]["repos"] = ["pub", "proj"]
+        gh = TwoRepoGH(); gh.vis["pub"] = "public"
+        orig = gh.graphql
+        def g(q, v=None):
+            if "hasDiscussionsEnabled" in q and v and v.get("name") == "pub":
+                return {"repository": {"id": "R-pub", "isPrivate": False, "hasDiscussionsEnabled": True, "discussionCategories": {"nodes": []}}}
+            return orig(q, v)
+        gh.graphql = g
+        self.assertEqual(kn.home_repo(gh, c, "proj")["repo"], "sensein/proj")              # the private one
+        self.assertEqual(kn.home_repo(gh, c, "proj", node(grounding=["sensein/pub#1"]))["repo"], "sensein/proj")
+        gh.setup_state["proj"]["cat"] = False
+        gh._kn_memo = {}
+        h = kn.home_repo(gh, c, "proj")
+        self.assertIn("discussions/categories/new", h["prompt"])                              # asks for the category
+        c["spaces"]["proj"]["repos"] = ["pub"]
+        gh._kn_memo = {}
+        self.assertIsNone(kn.home_repo(gh, c, "proj")["repo"])                                # public only: the lab's
+        gh.poster = "me"
+        kn.capture(node(grounding=["sensein/pub#1"], recommend="project"), c, "me", gh)
+        [r] = kn.surface(gh, c, "me", members=MEMBERS)
+        self.assertEqual((r["repo"], r["label"]), ("sensein/lab-colab", "k-project"))
 
     def test_batch_surfaces_quietly_and_announces_once(self) -> None:
         gh = TwoRepoGH(); gh.poster = "me"
