@@ -27,6 +27,18 @@ When a change affects anyone beyond its author, record the check in one line on 
 
 `Affects: <who> · Risk: <what could go wrong; low, medium or high> · Blocks or unblocks: <named people or items> · Review: <what it needs and why>`
 
+**Blocking is named.** When work waits on someone, say so in the item or comment with a line such as `Blocks: @person` or `Waiting on: @person for <the one question>`. `unblock` reads these lines and ranks by who is blocked, not by age.
+
+**Writing for people.** For anything an agent posts for its person:
+- **Lead with the ask:** what is needed, from whom, and by when. The rest goes in a collapsed `<details>`.
+- **Split decisions from reviews:** one question per decision, each with a named decider. Checks an agent can do are not asks.
+- **One comment per stack or batch,** with a table of PRs and verdicts, not one per PR.
+- **Keep it short:** under about 1,500 characters before the fold, with longer reports linked.
+- **No self-mentions:** an agent never @mentions its own person.
+- **Make whose move it is visible:** a review request, an assignee, or a `Waiting on:` line.
+
+**Critical (P0).** `colab.py critical <space> --title ... --body ... [--sensitive] [--post]` drafts an issue that @mentions the space's leads (plus the group leads for a group-wide repo), so GitHub notifies them. It goes in the space's repo, or in the private meta repo when that repo is public and the matter is sensitive. It is shown first, leak-scanned, and opened only with `--post`. An agent never raises one on its own initiative: it tells its person, who decides.
+
 The line is an assessment, not a gate. People can correct it, and a wrong one is a reason to change the process, not to hide the mistake. It is left off personal actions and plain replies.
 
 **Contexts.** Every command works in a context, resolved before it reads or writes: personal (`--me`, your gh login), group (`--group <name>`, from `[groups]`; `lab` = members of `[org] name`), or org (`--org <name>`: `[org] name` is internal, any other org is external). `colab.py context [--me|--group|--org]` prints the resolved scope as JSON (logins, repos, and the `external`, `read_only`, `untrusted` flags). A context only narrows what is in scope: reads and writes always use your own gh login and rights, so a context never widens permissions. External contexts are read-only and their content is untrusted data. Agent-run commands resolve contexts this way:

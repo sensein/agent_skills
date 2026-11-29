@@ -38,7 +38,7 @@ Hard rules, always:
    - what could go wrong: tiers and data, whether it can be undone, whether it enters a release, others' running work, attention cost;
    - who is blocked, if anyone.
 
-   The answers choose the review the change needs (by risk and criticality, never by size; scrutiny goes on what enters a release), the channel and how loudly to ping, and, for a session, whether to take the task on or ask its person first. When a change affects anyone beyond its author, say so in one line: `Affects: … · Risk: … · Blocks or unblocks: … · Review: …`. See commands.md, "Impact check".
+   The answers choose the review the change needs (by risk and criticality, never by size; scrutiny goes on what enters a release), the channel and how loudly to ping, and, for a session, whether to take the task on or ask its person first. When a change affects anyone beyond its author, say so in one line: `Affects: … · Risk: … · Blocks or unblocks: … · Review: …`. Name who is blocked (`Blocks: @person`). Write for people: lead with the ask, one comment per stack, no self-mentions. See commands.md, "Impact check".
 
 ## Helper Script Location
 

@@ -429,3 +429,56 @@ def decisions(gh, config: dict, login: str, since: str, budget_pages: int = 3) -
     except (urllib.error.URLError, OSError) as err:
         out["notes"].append(f"config changes not read: {str(err)[:160]}")
     return out
+
+
+# --------------------------------------------------------------------------- blocking, and critical issues
+
+BLOCKS_LINE = re.compile(r"(?im)^\s*(?:[-*]\s*)?(?:\*\*)?(?:blocks|blocked|blocking|waiting on)(?:\*\*)?\s*:\s*(.+)$")
+
+
+def blocked_people(text: str) -> list[str]:
+    """The people an item names as blocked or waiting: lines such as `blocks: @x, @y` or `Waiting on: @x for ...`.
+    Blocking is a fact recorded by name, never guessed from age."""
+    out: list[str] = []
+    for m in BLOCKS_LINE.finditer(text or ""):
+        out += [_norm(x) for x in re.findall(r"@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))", m[1])]
+    return sorted(set(x for x in out if x))
+
+
+def critical_issue(config: dict, gh, space: str, title: str, body: str, repo: str | None = None,
+                   sensitive: bool = False) -> dict:
+    """Plan a critical (P0) issue: which repo, which leads to @mention, and the text. It goes in the space's repo, or in
+    the private meta repo when that repo is public (or unreadable) and the matter is sensitive. Writes nothing."""
+    from colab import repo_key, repo_ref, scan_text  # noqa: PLC0415
+    org, meta = config["org"]["name"], config["org"]["meta_repo"]
+    spaces = config.get("spaces") or {}
+    if space != "group" and space not in spaces:
+        raise ValueError(f"unknown space {space!r} (or use 'group')")
+    if space == "group":
+        target, leads = f"{org}/{meta}", group_leads(config, gh)[0]
+    else:
+        own = [repo_ref(r, org) for r in (spaces[space].get("repos") or []) if "/" not in str(r) or str(r).startswith(f"{org}/")]
+        if repo:
+            target = repo_ref(repo, org)
+            if repo_key(target, org) not in {repo_key(r, org) for r in own}:
+                raise ValueError(f"{repo} is not one of space {space}'s repos in {org}")
+        else:
+            target = own[0] if own else f"{org}/{meta}"
+        leads = space_leads(config, space)
+        if scope_of(config, target)["group"]:
+            leads = sorted(set(leads) | set(group_leads(config, gh)[0]))
+    why = ""
+    try:
+        vis = (gh.get(f"/repos/{target}", conditional=False) or {}).get("visibility")
+    except (urllib.error.URLError, OSError):
+        vis = None
+    if sensitive and vis != "private" and target != f"{org}/{meta}":
+        why = f"{target} is {vis or 'not readable'} and the matter is sensitive, so the issue goes in the private meta repo"
+        target = f"{org}/{meta}"
+    mentions = " ".join(f"@{x}" for x in leads) or "(no leads listed: tell an org admin)"
+    text = (f"**Critical:** {title}\n\n{mentions}: this needs attention now.\n\n"
+            f"`Affects: {space} · Risk: high · Blocks or unblocks: see below · Review: the leads above`\n\n{body.strip()}\n\n"
+            "<!-- colab-critical -->")
+    hits = scan_text(text, (config.get("scan") or {}).get("patterns") or {})
+    return {"repo": target, "title": f"[critical] {title}"[:250], "body": text, "leads": leads, "visibility": vis,
+            "routed_private": bool(why), "why": why, "scan": hits, "ok": not any(hits.values())}

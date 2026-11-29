@@ -18,6 +18,7 @@ import urllib.error
 from datetime import datetime, timedelta, timezone
 
 from colab_sync import Budget, DetailBudget, _repo_vis, _strictest, quote_within, tier_of
+from colab_policy import blocked_people
 from colab_threads import repo_of, search_involved, thread_speakers, whose_move
 
 DECISION_WORDS = re.compile(r"(?i)\b(decide|decision|decisions|choose|choice|pick|approve|which (?:one|option))\b")
@@ -215,6 +216,12 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
                 add("your_move", full, item["number"], item.get("html_url", ""), item.get("title", ""), labels,
                     who=waiting, since=move["last_at"], age_days=move["age_days"], holds_up=len(waiting), is_pr=is_pr,
                     reviewed_by_me=reviewed_by_me)
+            named = [x for x in blocked_people(str(item.get("body") or "")) if x != login]
+            akey = f"{repo_key(full, org)}#{item['number']}"
+            if named and akey in asks:  # blocking is recorded by name: it ranks by who is blocked, not by age
+                asks[akey]["blocks"] = named
+                asks[akey]["holds_up"] = max(asks[akey]["holds_up"], len(named))
+                asks[akey]["who"] = sorted(set(asks[akey]["who"]) | set(named))
     except DetailBudget:
         notes.append("the call budget ran out reading threads; the list is partial")
     except (urllib.error.URLError, OSError) as err:
@@ -289,6 +296,8 @@ def unblock_lines(view: dict, limit: int = 25) -> list[str]:
     lines = []
     for i, a in enumerate(view["asks"][:limit], 1):
         who = f" — {', '.join(a['who'])} waiting" if a["who"] else ""
+        if a.get("blocks"):
+            who += f" (blocks {', '.join('@' + b for b in a['blocks'])})"
         age = f", {a['age_days']:.0f} days" if a.get("age_days") is not None else ""
         lines.append(f"{i}. {a['item']}: {labels.get(a['kind'], a['kind'])}{who}{age}. Suggest: {a['suggestion']}. {a['url']}")
     if len(view["asks"]) > limit:

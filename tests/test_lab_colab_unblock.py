@@ -161,3 +161,15 @@ class TriageAskTests(unittest.TestCase):
         self.assertIn("repo in no space", "\n".join(unblock.unblock_lines(v)))
         v = unblock.gather(Org(), cfg, "b", now_t=NOW, board_items=[], members={"me"}, budget=sync.Budget(100))
         self.assertEqual([a for a in v["asks"] if a["kind"] == "unassigned_repo"], [])
+
+
+class BlockedRankingTests(unittest.TestCase):
+    def test_a_named_blocked_person_ranks_first(self) -> None:
+        hits = [{**t.hit("sensein/proj", 1, by="b", comments=1), "body": "Blocks: @kab, @carol"},
+                {**t.hit("sensein/proj", 2, by="b", comments=1), "body": "plain"}]
+        gh = UnblockGH(hits=hits, comments={"sensein/proj#1": [c("b", "2026-11-22T00:00:00Z", 1)],
+                                             "sensein/proj#2": [c("b", "2026-11-01T00:00:00Z", 2)]})
+        v = gather(gh, items=[])
+        self.assertEqual(v["asks"][0]["item"], "proj#1")
+        self.assertEqual(v["asks"][0]["blocks"], ["carol", "kab"])
+        self.assertIn("(blocks @carol, @kab)", unblock.unblock_lines(v)[0])
