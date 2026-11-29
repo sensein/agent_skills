@@ -200,7 +200,7 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
     head = token_kind if "token" in token_kind.lower() else f"{token_kind} token"
     lines = [MARKER, f"<!-- colab-digest-at {now_t.strftime('%Y-%m-%dT%H:%M:%SZ')} -->", render_state(state), "",
              f"# {TITLE}: {now_t.strftime('%Y-%m-%d')}", "",
-             f"Since {since[:16].replace('T', ' ')} UTC. Built by `colab.py digest` with the {head}; "
+             f"Since {since[:16].replace('T', ' ')} UTC. Built by the lab-colab digest with the {head}; "
              "it shows only what that token can read. Restricted repos appear as counts only.", "", "## Across the org", ""]
     lines += [line if line.startswith("- ") else f"- {line}" for line in colab_orgview.brief_lines({**view, "unassigned": None})[1:]]
     lines += ["", "## Repos in no space", ""]
@@ -227,7 +227,7 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
     if cov["unreadable"] or cov["unreadable_restricted"]:
         lines.append("- to cover them, an org admin sets a read-only token as the `COLAB_DIGEST_TOKEN` secret (see the workflow)")
     lines += [f"- note: {n}" for n in notes]
-    lines += ["", "For what is waiting on you in person, run `colab.py unblock` with your own login."]
+    lines += ["", "For what is waiting on you in person, ask your assistant with the lab-colab skill: \"what's waiting on me?\""]
     return {"markdown": "\n".join(lines) + "\n", "tier": tier, "since": since, "coverage": cov, "brief": view,
             "waiting": waiting, "teamwork": teamwork, "knowledge": knowledge, "state": state}
 
