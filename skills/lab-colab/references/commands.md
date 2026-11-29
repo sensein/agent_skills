@@ -440,6 +440,33 @@ The group decides when it meets; the skill sets no rhythm. Whenever it does, the
 
 Only unedited replies by org members count, in open agenda discussions a member started (title plus marker); look-alikes are ignored. Editing an add or close reply voids it: add the item again instead. Discussions that aren't nodes posted by a member never reach the agenda or `unblock`, and knowledge posts @mention only org members.
 
+## stack
+
+**Purpose.** Move a larger change to shared code as a planned stack under a Goal. People review the plan once, pieces merge into the stack's integration branch on their own, and people review the stack as a whole when it enters a release.
+
+**The Goal.** An issue of type Goal (or labelled `goal`) with a named lead, its PM, and a plan. Its body holds a fenced `stack` block:
+
+```
+repo: sensein/agent_skills
+branch: stack/teamwork-layer
+release: main
+lead: satra
+```
+
+The integration branch is never the release branch or any release path, the repo must be in the org, and the Goal must be opened by a member. If the goal lead has left or none is named, duties fall back to the space's leads (else the group leads), and the stack can't enter a release until a goal lead is named.
+
+**Steps.**
+
+1. `colab.py stack status <goal> [--text]` lists every piece (PRs into the integration branch, and open PRs stacked on them) and what each waits on. A piece is ready when:
+   - its base is the integration branch, never a release path;
+   - CI passes: with `[stack] required_checks` every named check succeeded; otherwise every check run and status finished well, GitHub Actions is done, and at least one check run exists (no CI counts as not ready);
+   - the secrets/paths/participant scan over its diff is clean (a file with no diff, such as a binary, counts as unscanned);
+   - the latest piece review for its current head commit and current base passes (a piece reviewed while stacked on another is reviewed again once retargeted);
+   - GitHub reports it mergeable.
+2. `colab.py stack review <repo#pr> pass|changes --sha <commit you reviewed> [--base <branch>] --reason "..." [--session <id>]` posts a piece review for that commit and base; it is refused if the PR's head or base has moved since. It counts when it's by a member, not a bot, and unedited. A pass from another member counts outright. A pass from the author's own agent counts only when it names a session other than the one in the PR body (`<!-- colab-session=<id> -->`), and is shown as self-attested in `status` and in the release summary, since sessions can't be verified. A "changes" verdict counts from anyone. A new commit or a new base needs a new review.
+3. `colab.py stack merge <goal> [--yes]` merges every ready piece into the integration branch, in base order (dry run without `--yes`). Each piece's base and head are re-read just before its merge, and the piece author's own PRs stacked on it are retargeted to the integration branch only after it merged (others are listed to retarget by hand). One failed merge doesn't stop the others; the result lists merged, failed and waiting pieces. Ready pieces merge without waiting for later ones; other work keeps going.
+4. `colab.py stack release <goal> [--open]` prepares the one human pass: the merged pieces in merge order with who reviewed each, and the approvers (a lead of the repo's scope who is a member, group leads for a group-wide or tracked repo, never an author of a piece). Commits on the integration branch that no merged piece brought in (direct pushes), a merged piece without a passing piece review, or a failed comparison block the pass. `--open` opens the PR from the integration branch into the release branch with that summary and requests reviews from the approvers, so the pass shows up in their `unblock`. It is refused while pieces are open, the goal has no lead, or no one may approve.
+
 ## brief
 
 **Purpose.** Summarise what happened, the challenges, and the next steps for a space or the whole lab.
