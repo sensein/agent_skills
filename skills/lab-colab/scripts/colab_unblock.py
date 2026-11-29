@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 
 from colab_sync import Budget, DetailBudget, _repo_vis, _strictest, quote_within, tier_of
 from colab_policy import MAX_BLOCKED, blocked_people
-from colab_threads import repo_of, search_involved, thread_speakers, whose_move
+from colab_threads import last_speakers_bulk, repo_of, search_involved, thread_speakers, whose_move
 
 DECISION_WORDS = re.compile(r"(?i)\b(decide|decision|decisions|choose|choice|pick|approve|which (?:one|option))\b")
 NUMBERED = re.compile(r"(?m)^\s*(?:[-*]\s*)?(?:\*\*)?(?:\d{1,2}|[A-Z]\d{1,2})[.):](?:\*\*)?\s+\S"   # 1. / A1) / **A1:**
@@ -57,8 +57,13 @@ def decision_count(text: str, login: str, addressed: bool = False) -> int:
     return n if n >= 3 else 0
 
 
-KIND_RANK = {"decisions": 0, "stack": 1, "review_requested": 2, "depended_on": 3, "blocked": 4, "your_move": 5, "proposed": 6,
-             "unassigned_repo": 7}
+KIND_RANK = {"decisions": 0, "stack": 1, "review_requested": 2, "first_response": 3, "reroute": 3, "depended_on": 4,
+             "blocked": 5, "your_move": 6, "orphaned": 7, "proposed": 8, "formal_review": 9, "unassigned_repo": 10}
+ORDER = ["decisions", "review_requested", "first_response", "reroute", "depended_on", "blocked", "your_move", "orphaned",
+         "proposed", "formal_review"]
+FIRST_RESPONSE_MIN_DAYS = 1   # younger items are not yet "waiting"
+MEMBER_ISSUE_DAYS = 30        # a member's older unanswered issue is usually their own backlog, not an ask
+QUERY_CHARS = 220             # keep each search query short enough for GitHub
 
 
 def group_stacks(asks: list[dict]) -> list[dict]:
@@ -105,6 +110,16 @@ def suggest(ask: dict) -> str:
         return f"finish or hand off: {ask.get('holds_up', 0)} items depend on it"
     if kind == "blocked":
         return "say what it waits on (a person, a decision, a link), or hand it off"
+    if kind == "first_response":
+        lead = "they made their first contribution here: welcome them, and " if ask.get("first") else ""
+        return f"{lead}reply to say it's seen and what happens next, even if the full review comes later"
+    if kind == "reroute":
+        return (f"re-request the review from a current lead ({', '.join(ask.get('suggested') or []) or 'see who-can approve'}): "
+                f"{', '.join(ask.get('requested') or [])} is no longer in the org")
+    if kind == "orphaned":
+        return f"name a new Lead (or take it), or close it: its Lead {ask.get('former') or ''} has left"
+    if kind == "formal_review":
+        return "ask the commenters for a formal review (Approve or Request changes), so queues and the digest can see it"
     if kind == "unassigned_repo":
         return "assign it to a space, or add it to [ignored] repos with a reason (a config PR in the meta repo)"
     if kind == "proposed":
@@ -157,7 +172,7 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
         ask = {"kind": kind, "item": key, "url": url, "tier": tier, "summary": summary, "who": [], "since": "",
                "age_days": None, "holds_up": 0, "untrusted": external, **extra}
         if prev:  # one entry per item: keep the stronger kind, add up what it holds up
-            order = ["decisions", "review_requested", "depended_on", "blocked", "your_move", "proposed"]
+            order = ORDER
             keep, other = (prev, ask) if order.index(prev["kind"]) <= order.index(ask["kind"]) else (ask, prev)
             keep["holds_up"] = max(keep["holds_up"], other["holds_up"])
             keep["who"] = sorted(set(keep["who"]) | set(other["who"]))
@@ -171,9 +186,28 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
         review_urls = review_requested_urls(gh, login, budget)
         hits = sorted(search_involved(gh, login, budget, since=since, open_only=True),
                       key=lambda i: i.get("updated_at") or "", reverse=True)
-        if len(hits) > THREAD_LIMIT:
+        # Whose move it is, for every thread at once (one GraphQL call per 50). The threads waiting on you are the ones
+        # you haven't touched, so a "most recently updated" window would drop exactly them.
+        bulk: dict[str, list[dict]] = {}
+        try:
+            bulk = last_speakers_bulk(gh, hits, budget)
+        except DetailBudget:
+            raise
+        except Exception as err:  # noqa: BLE001  GraphQL unavailable: fall back to reading threads one by one
+            notes.append(f"whose move was read thread by thread ({str(err)[:80]})")
+        def candidate(i: dict) -> bool:
+            sp = bulk.get(i.get("node_id") or "")
+            if sp is None:
+                return True
+            au = str((i.get("user") or {}).get("login") or "").lower()
+            return (whose_move(i, sp, login, now_t)["move"] == "yours" or i.get("html_url") in review_urls
+                    or ("pull_request" in i and au == login and any(s["kind"] == "comment" and s["by"] != login and not s["bot"] for s in sp)))
+        chosen = [i for i in hits if candidate(i)]
+        detail_left = THREAD_LIMIT  # reads of a last comment (to spot a decision list); every candidate is listed
+        if not bulk and len(chosen) > THREAD_LIMIT:
             notes.append(f"{len(hits)} open threads involve you; the {THREAD_LIMIT} most recently updated were read")
-        for item in hits[:THREAD_LIMIT]:
+            chosen = chosen[:THREAD_LIMIT]
+        for item in chosen:
             full = repo_of(item)
             if not full:
                 continue
@@ -183,16 +217,23 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
             if tier_for(full, labels) == "restricted":
                 restricted.add(f"{repo_key(full, org)}#{item['number']}")
                 continue
-            _, speakers = thread_speakers(gh, full, item, budget, since=FAR_FUTURE)  # whose move only; no "new" window
+            speakers = bulk.get(item.get("node_id") or "")
+            if speakers is None:
+                _, speakers = thread_speakers(gh, full, item, budget, since=FAR_FUTURE)  # whose move only; no "new" window
             move = whose_move(item, speakers, login, now_t)
             author = str((item.get("user") or {}).get("login") or "").lower()
             reviewed_by_me = any(s["kind"] == "review" and s["by"] == login for s in speakers)
             decisions = 0
             if move["move"] == "yours" and move["last_by"]:
                 last = [s for s in speakers if s["kind"] == "comment" and s["by"] == move["last_by"]]
-                if last:  # read the last comment from them to recognise a decision list; its text is not kept
+                if last and detail_left <= 0 and not any("decision lists were checked" in n for n in notes):
+                    notes.append(f"decision lists were checked on the first {THREAD_LIMIT} threads waiting on you")
+                if last and detail_left > 0:  # read the last comment from them to recognise a decision list; not kept
+                    detail_left -= 1
                     budget.spend()
                     api = str(last[-1].get("api") or "").replace("https://api.github.com", "", 1)
+                    if api.startswith("/issues/comments/"):  # from the bulk read: complete the repo path
+                        api = f"/repos/{full}{api}"
                     try:
                         c = gh.get(api, conditional=False) if api.startswith("/repos/") else None
                     except (urllib.error.URLError, OSError):
@@ -217,6 +258,10 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
                     who=waiting, since=move["last_at"], age_days=move["age_days"], holds_up=len(waiting), is_pr=is_pr,
                     reviewed_by_me=reviewed_by_me)
             trusted = not is_external(repo_key(full, org)) and (members is None or author in members)
+            commenters = sorted({s["by"] for s in speakers if s["kind"] == "comment" and not s["bot"] and s["by"] not in (login, "")})
+            if is_pr and author == login and commenters and not any(s["kind"] == "review" for s in speakers):
+                add("formal_review", full, item["number"], item.get("html_url", ""), item.get("title", ""), labels,
+                    who=commenters, since=move["last_at"], age_days=move["age_days"], holds_up=0, is_pr=True)
             named = [x for x in blocked_people(str(item.get("body") or "")) if x != login and (members is None or x in members)]
             named = named[:MAX_BLOCKED] if trusted else []  # outsiders' text never steers the ranking
             akey = f"{repo_key(full, org)}#{item['number']}"
@@ -268,6 +313,14 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
             c = mine[tgt].get("content") or {}
             add("depended_on", c["repository"], c["number"], c.get("url", ""), c.get("title", ""),
                 [str(x) for x in (mine[tgt].get("labels") or [])], holds_up=len(srcs), depended_on_by=sorted(srcs))
+    try:  # duties of a space lead: first replies, reviews asked of people who left, orphaned items
+        _lead_asks(gh, config, login, members, budget, now_t, board_items, add, notes)
+    except DetailBudget:
+        notes.append("the call budget ran out checking your spaces; their asks are partial")
+    except (urllib.error.URLError, OSError) as err:
+        limited = "403" in str(err) or "rate" in str(err).lower()
+        notes.append("your spaces were not fully checked: GitHub's search rate limit was hit, run again in a minute"
+                     if limited else f"your spaces were not fully checked: {str(err)[:160]}")
     try:  # repos in no space for over 14 days: asks for the stewards of the triage space only
         import colab_orgview  # noqa: PLC0415
         triage = (config.get("org") or {}).get("triage_space") or colab_orgview.TRIAGE_SPACE
@@ -290,11 +343,106 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
     return {"asks": ranked, "restricted": len(restricted), "notes": notes, "calls_used": budget.used}
 
 
+def _chunked_repo_queries(base: str, repos: list[str]) -> list[str]:
+    """`base` plus as many `repo:` qualifiers as fit in one search query, repeated until every repo is covered."""
+    out, cur = [], []
+    for r in repos:
+        if cur and len(base) + sum(len(x) + 6 for x in cur + [r]) > QUERY_CHARS:
+            out.append(base + " " + " ".join(f"repo:{x}" for x in cur))
+            cur = []
+        cur.append(r)
+    if cur:
+        out.append(base + " " + " ".join(f"repo:{x}" for x in cur))
+    return out
+
+
+def _search(gh, q: str, budget: Budget, per_page: int = 50) -> list[dict]:
+    import urllib.parse  # noqa: PLC0415
+    budget.spend()
+    res = gh.get(f"/search/issues?q={urllib.parse.quote(q)}&sort=created&order=asc&per_page={per_page}", conditional=False)
+    return (res or {}).get("items") or [] if isinstance(res, dict) else []
+
+
+def _lead_asks(gh, config: dict, login: str, members: set[str] | None, budget: Budget, now_t: datetime,
+               board_items: list[dict] | None, add, notes: list[str]) -> None:
+    """Asks for a space lead, computed now from the current relationships, so they follow the role, not the person:
+    others' items with no human reply yet, reviews requested from people who have left, and board items whose Lead
+    has left. Nothing for someone who leads no space."""
+    from colab import field_value, repo_key, repo_ref  # noqa: PLC0415
+    from colab_policy import space_leads  # noqa: PLC0415
+    from colab_threads import is_bot  # noqa: PLC0415
+    org = config["org"]["name"]
+    led = [s for s in (config.get("spaces") or {}) if login in space_leads(config, s)]
+    if not led:
+        return
+    repos = sorted({repo_ref(r, org) for s in led for r in ((config.get("spaces") or {})[s].get("repos") or [])
+                    if "/" not in str(r) or str(r).lower().startswith(f"{org.lower()}/")})
+    if not repos:
+        return
+    cutoff = (now_t - timedelta(days=FIRST_RESPONSE_MIN_DAYS)).strftime("%Y-%m-%d")
+    for q in _chunked_repo_queries(f"is:open comments:0 -author:{login} created:<={cutoff}", repos):
+        for it in _search(gh, q, budget):
+            author = str((it.get("user") or {}).get("login") or "").lower()
+            if not author or is_bot(it.get("user")):
+                continue
+            full = repo_of(it)
+            assoc = str(it.get("author_association") or "").upper()
+            age = _age(it.get("created_at", ""), now_t) or 0
+            item_spaces = [s for s in led if repo_key(full, org) in {repo_key(r, org) for r in (config["spaces"][s].get("repos") or [])}]
+            if author in {x for s in item_spaces for x in space_leads(config, s)}:
+                continue  # a lead's own item in their space
+            if "pull_request" not in it and assoc in ("OWNER", "MEMBER", "COLLABORATOR") and age > MEMBER_ISSUE_DAYS:
+                continue  # a member's older issue: their backlog, not a request waiting on the lead
+            if "pull_request" in it:
+                budget.spend()
+                reviews = gh.get(f"/repos/{full}/pulls/{it['number']}/reviews?per_page=1", conditional=False)
+                if isinstance(reviews, list) and reviews:
+                    continue  # it has a review: not waiting for a first reply
+            first = str(it.get("author_association") or "").upper() in ("FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER")
+            labels = [lab["name"] if isinstance(lab, dict) else str(lab) for lab in it.get("labels", [])]
+            add("first_response", full, it["number"], it.get("html_url", ""), it.get("title", ""), labels,
+                who=[author], since=it.get("created_at", ""), age_days=_age(it.get("created_at", ""), now_t), holds_up=1,
+                first=first, is_pr="pull_request" in it)
+    if members is not None:
+        recent = (now_t - timedelta(days=90)).strftime("%Y-%m-%d")
+        checked = 0
+        for q in _chunked_repo_queries(f"is:pr is:open updated:>={recent}", repos):
+            for it in _search(gh, q, budget):
+                if checked >= 40:
+                    notes.append("more than 40 open PRs in your spaces; reviews asked of former members were checked on the first 40")
+                    break
+                checked += 1
+                full = repo_of(it)
+                budget.spend()
+                rr = gh.get(f"/repos/{full}/pulls/{it['number']}/requested_reviewers", conditional=False)
+                gone = sorted({str(u.get("login") or "").lower() for u in (rr or {}).get("users") or []} - members) \
+                    if isinstance(rr, dict) else []
+                if gone:
+                    spaces = [s for s in led if repo_key(full, org) in {repo_key(r, org) for r in (config["spaces"][s].get("repos") or [])}]
+                    suggested = sorted({x for s in spaces for x in space_leads(config, s)} - {str((it.get("user") or {}).get("login") or "").lower()})
+                    labels = [lab["name"] if isinstance(lab, dict) else str(lab) for lab in it.get("labels", [])]
+                    add("reroute", full, it["number"], it.get("html_url", ""), it.get("title", ""), labels,
+                        who=[str((it.get("user") or {}).get("login") or "").lower()], since=it.get("updated_at", ""),
+                        age_days=_age(it.get("updated_at", ""), now_t), holds_up=1, requested=gone, suggested=suggested, is_pr=True)
+    if members is not None and board_items:
+        for it in board_items:
+            c = it.get("content") or {}
+            lead = str(field_value(it, "Lead") or "").strip().lstrip("@").lower()
+            status = str(field_value(it, "Status") or "").strip().lower()
+            spaces = field_value(it, "Spaces")
+            spaces = spaces if isinstance(spaces, list) else [x.strip() for x in str(spaces or "").split(",") if x.strip()]
+            if lead and lead not in members and status not in ("done", "closed") and set(spaces) & set(led) \
+                    and c.get("repository") and c.get("number"):
+                add("orphaned", c["repository"], c["number"], c.get("url", ""), c.get("title", ""),
+                    [str(x) for x in (it.get("labels") or [])], former=lead)
+
+
 def unblock_lines(view: dict, limit: int = 25) -> list[str]:
     """A short ranked list for a person: who waits, since when, what they need, the suggestion, the link."""
     labels = {"stack": "PRs from the same people waiting on you", "review_requested": "review requested", "decisions": "decisions for you", "depended_on": "others depend on it",
               "blocked": "Blocked, you lead it", "proposed": "Proposed, waiting for a steward", "your_move": "your move",
-              "unassigned_repo": "repo in no space"}
+              "unassigned_repo": "repo in no space", "first_response": "waiting for a first reply",
+              "reroute": "review asked of someone who left", "orphaned": "Lead has left", "formal_review": "comments but no formal review"}
     lines = []
     for i, a in enumerate(view["asks"][:limit], 1):
         who = f" — {', '.join(a['who'])} waiting" if a["who"] else ""
