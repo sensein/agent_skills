@@ -58,7 +58,7 @@ def decision_count(text: str, login: str, addressed: bool = False) -> int:
 
 
 KIND_RANK = {"decisions": 0, "stack": 1, "review_requested": 2, "first_response": 3, "reroute": 3, "depended_on": 4,
-             "blocked": 5, "your_move": 6, "orphaned": 7, "proposed": 8, "formal_review": 9, "unassigned_repo": 10}
+             "blocked": 5, "your_move": 6, "orphaned": 7, "proposed": 8, "formal_review": 9, "unassigned_repo": 10, "knowledge_review": 9}
 ORDER = ["decisions", "review_requested", "first_response", "reroute", "depended_on", "blocked", "your_move", "orphaned",
          "proposed", "formal_review"]
 FIRST_RESPONSE_MIN_DAYS = 1   # younger items are not yet "waiting"
@@ -113,6 +113,9 @@ def suggest(ask: dict) -> str:
         return f"finish or hand off: {ask.get('holds_up', 0)} items depend on it"
     if kind == "blocked":
         return "say what it waits on (a person, a decision, a link), or hand it off"
+    if kind == "knowledge_review":
+        return ("review it: `colab.py knowledge review <n> accept|reject --reason ...` (two reviews from people other than "
+                f"the finder ({ask.get('finder') or 'unknown'}) and the poster admit it)")
     if kind == "first_response":
         lead = "they made their first contribution here: welcome them, and " if ask.get("first") else ""
         return f"{lead}reply to say it's seen and what happens next, even if the full review comes later"
@@ -332,6 +335,10 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
             c = mine[tgt].get("content") or {}
             add("depended_on", c["repository"], c["number"], c.get("url", ""), c.get("title", ""),
                 [str(x) for x in (mine[tgt].get("labels") or [])], holds_up=len(srcs), depended_on_by=sorted(srcs))
+    try:  # knowledge waiting for reviews: for the leads of its space and its curator, unless they posted or found it
+        _knowledge_asks(gh, config, login, members, now_t, asks, notes)
+    except (DetailBudget, urllib.error.URLError, OSError, ValueError, RuntimeError) as err:
+        notes.append(f"knowledge reviews were not checked: {str(err)[:120]}")
     try:  # repos in no space for over 14 days: asks for the stewards of the triage space only
         import colab_orgview  # noqa: PLC0415
         triage = (config.get("org") or {}).get("triage_space") or colab_orgview.TRIAGE_SPACE
@@ -505,12 +512,43 @@ def _lead_asks(gh, config: dict, login: str, members: set[str] | None, budget: B
                         holds_up=1, requested=gone, suggested=suggested, is_pr=True)
 
 
+def _knowledge_asks(gh, config: dict, login: str, members: set[str] | None, now_t: datetime, asks: dict, notes: list[str]) -> None:
+    """Surfaced knowledge waiting for reviews that this person is asked to look at: they lead its space or curate it,
+    they are neither its poster nor its finder, and they haven't reviewed it."""
+    import colab_knowledge as kn  # noqa: PLC0415
+    from colab_policy import space_leads  # noqa: PLC0415
+    if members is None or not (config.get("spaces") or {}):
+        return
+    try:
+        _, cat = kn.category(gh, config)
+    except ValueError:
+        return  # no knowledge category: nothing to review
+    for d in kn.discussions(gh, config, cat):
+        if d.get("title") == kn.AGENDA_TITLE:
+            continue
+        st = kn.status_of(d, config, members, gh)
+        if not st["outcome"].startswith("waiting") or login in (st["poster"], st["finder"]):
+            continue
+        reviewed = {str((c.get("author") or {}).get("login") or "").lower() for c in d["comments"]["nodes"]
+                    if kn.REVIEW_MARK.search(str(c.get("body") or ""))}
+        space = st["node"].get("space")
+        asked = set(space_leads(config, space)) | {str(st["node"].get("curator") or "").lower()}
+        if login in reviewed or login not in asked:
+            continue
+        blocks = st["node"].get("blocks") or []
+        asks[f"knowledge:{st['number']}"] = {
+            "kind": "knowledge_review", "item": f"knowledge #{st['number']}", "url": st["url"], "tier": "lab",
+            "summary": kn._clean(st["node"].get("statement"), 160), "who": sorted(set(blocks)), "since": d.get("createdAt", ""),
+            "age_days": _age(d.get("createdAt", ""), now_t), "holds_up": len(blocks), "untrusted": False,
+            "finder": st["finder"]}
+
+
 def unblock_lines(view: dict, limit: int = 25) -> list[str]:
     """A short ranked list for a person: who waits, since when, what they need, the suggestion, the link."""
     labels = {"stack": "PRs from the same people waiting on you", "review_requested": "review requested", "decisions": "decisions for you", "depended_on": "others depend on it",
               "blocked": "Blocked, you lead it", "proposed": "Proposed, waiting for a steward", "your_move": "your move",
               "unassigned_repo": "repo in no space", "first_response": "waiting for a first reply",
-              "reroute": "review asked of someone who left", "orphaned": "Lead has left", "formal_review": "comments but no formal review"}
+              "reroute": "review asked of someone who left", "knowledge_review": "knowledge waiting for your review", "orphaned": "Lead has left", "formal_review": "comments but no formal review"}
     lines = []
     for i, a in enumerate(view["asks"][:limit], 1):
         who = f" — {', '.join(a['who'])} waiting" if a["who"] else ""

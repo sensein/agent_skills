@@ -169,6 +169,7 @@ The line is an assessment, not a gate. People can correct it, and a wrong one is
    - `reroute`: for a space lead, a review requested from someone who has left the org; re-request it from a current lead;
    - `orphaned`: for a space lead, a board item whose Lead has left; name a new Lead or close it;
    - `formal_review`: your PR has comments but no formal review; ask for one, so queues and the digest can see it;
+   - `knowledge_review`: a surfaced knowledge node waiting for reviews, for the leads of its space and its curator, unless you posted it, found it, or already reviewed it.
    - `unassigned_repo`: for stewards of the triage space (`[org] triage_space`, default `lab-infra`), a repo in no space for over 14 days: assign it or add it to `[ignored] repos`.
 
    Each ask also gives who is waiting, since when, `holds_up`, a `suggestion` and the link.
@@ -382,7 +383,7 @@ Knowledge never goes through a PR. Discussions stand in until BrainKB's private 
 
 **Steps.**
 
-1. `colab.py knowledge capture --file node.json [--recommend lab|public] [--attributed <login>]` saves a node (`--attributed` credits someone else's finding: you post it, they are credited, and neither of you can review it): `statement`, `grounding` (links, e.g. `owner/repo#n`), `space`, `tier`, `confidence`, and `conditions` (`data`, `method`, `checked`, `produced_by`), plus an optional `curator` and `blocks` (the people it unblocks). The machine checks are:
+1. `colab.py knowledge capture --file node.json [--recommend lab|public] [--attributed <login>]` saves a node (`--attributed` credits someone else's finding: you post it, they are credited, and neither of you can review it): `statement`, `grounding` (links, e.g. `owner/repo#n`), `space`, `tier`, `confidence`, and `conditions` (`data`, `method`, `checked`, `produced_by`), plus an optional `curator` and `blocks` (the people it unblocks). The post @mentions the curator, the finder and the poster, so each is notified. The machine checks are:
    - required fields and production conditions;
    - a curator (default: the space's first lead);
    - a tier at least as strict as each cited repo's tier;
@@ -423,6 +424,20 @@ Knowledge never goes through a PR. Discussions stand in until BrainKB's private 
    On the fast path, a lead of the node's space may admit an unblocking item alone with `review <n> admit-fast-path --reason ...`, if the node names who it unblocks (`blocks`). It is listed at the next lab review.
 5. `colab.py knowledge withdraw <n>`: the author takes a surfaced node back.
 6. `colab.py knowledge graph` exports the admitted nodes as JSON-LD, each with the reviewers who admitted it.
+
+Statements are capped at 1,000 characters.
+
+### review-agenda
+
+The group decides when it meets; the skill sets no rhythm. Whenever it does, the agenda is built from the Knowledge category:
+
+1. `colab.py review-agenda [--text]` builds the next lab review's agenda.
+   - **For discussion:** knowledge where reviewers disagree, public promotions, nodes that fail the checks, nodes still short of two reviews after 7 days, and items members pulled in since the last meeting.
+   - **For the record:** knowledge admitted (including the fast path) or kept personal without the meeting since then.
+2. `colab.py review-agenda add "<item>" --why "..."` pulls in anything that needs a joint decision. Items are replies in the "Lab review agenda" discussion, created on first use.
+3. `colab.py review-agenda close [--note ...]` marks a meeting as held; the next agenda starts after it.
+
+Only unedited replies by org members count, in the oldest open agenda discussion a member started; look-alikes are ignored.
 
 ## brief
 

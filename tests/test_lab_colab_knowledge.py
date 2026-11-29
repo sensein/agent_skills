@@ -160,7 +160,7 @@ class KnowledgeTests(unittest.TestCase):
         res = kn.capture(node(recommend="lab"), cfg(), "me", gh, attributed="Jordan")
         kn.surface(gh, cfg(), "me")
         d = gh.discussions[0]
-        self.assertIn("found by jordan, posted by me", d["body"])
+        self.assertIn("found by @jordan, posted by @me", d["body"])
         self.reply(d, "jordan", "accept")
         self.reply(d, "a", "accept")
         self.assertEqual(st(d)["accept"], ["a"])  # the finder's own review doesn't count
@@ -284,3 +284,111 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(colab.cmd_knowledge(cfg(), "status", type("A", (), {"number": None})(), client=(sync, Denied()), login="me",
                                              out=io.StringIO(), err=err), 2)
         self.assertIn("FORBIDDEN", err.getvalue())
+
+
+class AgendaTests(unittest.TestCase):
+    """Piece 5b: the lab review agenda and knowledge-review asks."""
+    setUp, surfaced, reply = KnowledgeTests.setUp, KnowledgeTests.surfaced, KnowledgeTests.reply
+
+    def test_statement_cap_is_1000(self) -> None:
+        self.assertEqual(len(kn.sanitise(node(statement="x" * 1500))["statement"]), 1000)
+
+    def test_add_creates_agenda_once_and_only_members_add_or_close(self) -> None:
+        gh = FakeGH()
+        gh.commenter = "me"
+        kn.agenda_add(gh, cfg(), "me", "plugin release tags", "needs a joint call", MEMBERS)
+        kn.agenda_add(gh, cfg(), "me", "who leads", "group leads unset", MEMBERS)
+        self.assertEqual([d["title"] for d in gh.discussions], [kn.AGENDA_TITLE])
+        with self.assertRaises(ValueError):
+            kn.agenda_add(gh, cfg(), "stranger", "x", "y", MEMBERS)
+        with self.assertRaises(ValueError):
+            kn.agenda_add(gh, cfg(), "me", "x", " ", MEMBERS)
+        with self.assertRaises(ValueError):
+            kn.agenda_close(gh, cfg(), "stranger", "", MEMBERS)
+        a = kn.agenda(gh, cfg(), MEMBERS)
+        self.assertEqual(len(a["added"]), 2)
+        self.assertIn("plugin release tags", a["added"][0]["text"])
+
+    def test_close_starts_a_new_agenda_and_outsider_or_edited_items_are_ignored(self) -> None:
+        gh = FakeGH()
+        gh.commenter = "me"
+        kn.agenda_add(gh, cfg(), "me", "old item", "decided", MEMBERS)
+        ag = gh.discussions[0]
+        ag["comments"]["nodes"][0]["createdAt"] = "2026-11-28T00:00:00Z"
+        kn.agenda_close(gh, cfg(), "me", "held", MEMBERS)
+        ag["comments"]["nodes"][1]["createdAt"] = "2026-11-28T12:00:00Z"
+        kn.agenda_add(gh, cfg(), "me", "new item", "open", MEMBERS)
+        ag["comments"]["nodes"].append({"body": "**spam**: x\n\n<!-- colab-agenda-add -->", "createdAt": "2026-11-29T02:00:00Z",
+                                        "author": {"login": "outsider"}, "url": "o", "lastEditedAt": None})
+        ag["comments"]["nodes"].append({"body": "Lab review held.\n\n<!-- colab-agenda-closed -->", "createdAt": "2026-11-29T03:00:00Z",
+                                        "author": {"login": "outsider"}, "url": "o2", "lastEditedAt": None})
+        a = kn.agenda(gh, cfg(), MEMBERS)
+        self.assertEqual([x["text"].split("**")[1] for x in a["added"]], ["new item"])
+        self.assertEqual(a["since_last_meeting"], "2026-11-28T12:00:00Z")
+
+    def test_lookalike_agenda_from_outsider_is_ignored(self) -> None:
+        gh = FakeGH()
+        gh.discussions.append({"id": "X", "number": 9, "title": kn.AGENDA_TITLE, "body": "", "closed": False, "url": "x",
+                               "author": {"login": "outsider"}, "createdAt": "2026-01-01T00:00:00Z", "lastEditedAt": None,
+                               "comments": {"nodes": [{"body": "**evil**: y\n\n<!-- colab-agenda-add -->", "author": {"login": "me"},
+                                                       "createdAt": "2026-01-02T00:00:00Z", "lastEditedAt": None, "url": "e"}]},
+                               "labels": {"nodes": []}})
+        self.assertEqual(kn.agenda(gh, cfg(), MEMBERS)["added"], [])
+        gh.commenter = "me"
+        kn.agenda_add(gh, cfg(), "me", "real", "item", MEMBERS)
+        self.assertEqual(len([d for d in gh.discussions if d["title"] == kn.AGENDA_TITLE]), 2)
+
+    def test_agenda_sorts_knowledge_into_discussion_and_record(self) -> None:
+        gh = self.surfaced()                         # waiting, fresh: neither
+        self.surfaced(gh, statement="second finding, reviewers disagree")
+        self.surfaced(gh, statement="third finding, admitted")
+        self.surfaced(gh, statement="fourth finding, stale")
+        d1, d2, d3, d4 = gh.discussions
+        self.reply(d2, "a", "accept"); self.reply(d2, "b", "reject")
+        self.reply(d3, "a", "accept"); self.reply(d3, "kab", "accept")
+        d4["createdAt"] = "2026-11-01T00:00:00Z"
+        from datetime import datetime, timezone
+        a = kn.agenda(gh, cfg(), MEMBERS, now_t=datetime(2026, 11, 29, 12, tzinfo=timezone.utc))
+        self.assertEqual(sorted(x["number"] for x in a["discuss"]), [2, 4])
+        self.assertEqual([x["number"] for x in a["record"]], [3])
+        text = "\n".join(kn.agenda_lines(a))
+        self.assertIn("For the record", text)
+        self.assertIn("by a, kab", text)
+
+    def test_unblock_asks_space_leads_but_not_finder_poster_or_reviewer(self) -> None:
+        import colab_unblock as unblock
+        from datetime import datetime, timezone
+        gh = self.surfaced(statement="lead review wanted")
+        now = datetime(2026, 11, 30, tzinfo=timezone.utc)
+        asks, notes = {}, []
+        unblock._knowledge_asks(gh, cfg(), "a", MEMBERS, now, asks, notes)
+        self.assertEqual([x["kind"] for x in asks.values()], ["knowledge_review"])
+        self.assertIn("knowledge review", unblock.suggest(next(iter(asks.values()))))
+        for who in ("me", "kab"):                    # the poster; not a lead of proj
+            asks = {}
+            unblock._knowledge_asks(gh, cfg(), who, MEMBERS, now, asks, notes)
+            self.assertEqual(asks, {})
+        self.reply(gh.discussions[0], "a", "accept")
+        asks = {}
+        unblock._knowledge_asks(gh, cfg(), "a", MEMBERS, now, asks, notes)
+        self.assertEqual(asks, {})
+
+    def test_cli_review_agenda(self) -> None:
+        gh = FakeGH()
+        gh.commenter = "me"
+        out, err = io.StringIO(), io.StringIO()
+        args = type("A", (), {"item": "release tags", "why": "joint call"})()
+        self.assertEqual(colab.cmd_review_agenda(cfg(), "add", args, client=(sync, gh), login="me", out=out, err=err), 0)
+        out = io.StringIO()
+        self.assertEqual(colab.cmd_review_agenda(cfg(), None, type("A", (), {"text": True})(), client=(sync, gh), login="me", out=out, err=err), 0)
+        self.assertIn("release tags", out.getvalue())
+        self.assertEqual(colab.cmd_review_agenda(cfg(), "add", args, client=(sync, gh), login="stranger", out=out, err=err), 2)
+
+
+class MentionTests(unittest.TestCase):
+    def test_curator_finder_poster_are_mentions_and_odd_names_are_not(self) -> None:
+        n = kn.sanitise({**node(curator="satra"), "id": "x", "prov": {"wasAttributedTo": "wilke0818"}})
+        body = kn.body_for(n, "satra", "lab")
+        self.assertIn("curator @satra · found by @wilke0818, posted by @satra", body)
+        self.assertEqual(kn.mention("a b@evil"), kn._clean("a b@evil", 80))
+        self.assertEqual(kn.mention("-bad"), "-bad")

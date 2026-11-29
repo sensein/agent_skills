@@ -4794,6 +4794,32 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
     return 0
 
 
+def cmd_review_agenda(config: dict, action: str | None, args, client=None, login: str | None = None, out=None, err=None) -> int:
+    """`colab.py review-agenda [add <item> --why ...|close [--note ...]]`: the next lab review's agenda, built whenever the
+    group meets (the skill sets no rhythm); anyone can pull in anything that needs a joint decision."""
+    import colab_knowledge as kn  # noqa: PLC0415
+    out, err = out or sys.stdout, err or sys.stderr
+    sync, gh = client or _sync_client()
+    login = (login or gh_login()).lower()
+    try:
+        members = sync.org_members(gh, config["org"]["name"])
+        if action == "add":
+            res = kn.agenda_add(gh, config, login, args.item, args.why, members)
+        elif action == "close":
+            res = kn.agenda_close(gh, config, login, getattr(args, "note", "") or "", members)
+        else:
+            a = kn.agenda(gh, config, members)
+            if getattr(args, "text", False):
+                print("\n".join(kn.agenda_lines(a)), file=out)
+                return 0
+            res = a
+    except (ValueError, OSError, RuntimeError) as e:
+        print(f"review-agenda: {str(e)[:300]}", file=err)
+        return 2
+    print(json.dumps(res, indent=2), file=out)
+    return 0
+
+
 def cmd_release_paths(config: dict, repo: str, client=None, out=None, err=None) -> int:
     """`colab.py release-paths <repo>`: the repo's release branches, detected from workflows (or the fallback)."""
     import colab_policy  # noqa: PLC0415
@@ -5231,6 +5257,11 @@ def _main(argv: list[str] | None = None) -> int:
     k = ksub.add_parser("withdraw"); k.add_argument("number", type=int)
     k = ksub.add_parser("status"); k.add_argument("number", type=int, nargs="?")
     ksub.add_parser("graph")
+    p = sub.add_parser("review-agenda", help="the next lab review's agenda; add items needing a joint decision")
+    p.add_argument("--text", action="store_true")
+    asub = p.add_subparsers(dest="aaction")
+    a_ = asub.add_parser("add"); a_.add_argument("item"); a_.add_argument("--why", required=True)
+    a_ = asub.add_parser("close"); a_.add_argument("--note", default="")
     p = sub.add_parser("release-paths", help="a repo's release branches, detected from its workflows")
     p.add_argument("repo")
     p = sub.add_parser("decisions", help="a person's approvals, security clears and config changes (read now)")
@@ -5355,6 +5386,8 @@ def _main(argv: list[str] | None = None) -> int:
                             args.repo, args.sensitive, args.post)
     if args.cmd == "knowledge":
         return cmd_knowledge(config, args.kaction, args)
+    if args.cmd == "review-agenda":
+        return cmd_review_agenda(config, args.aaction, args)
     if args.cmd == "release-paths":
         return cmd_release_paths(config, args.repo)
     if args.cmd == "decisions":
