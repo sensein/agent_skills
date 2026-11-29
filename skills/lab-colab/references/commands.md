@@ -349,7 +349,7 @@ The impact check (proposed Constitution rule 9, agent_skills#90) uses them to na
 
 **Reads.** Session results, the claimed issue, the commits made, and the model used.
 
-**Writes.** JSON-LD-style files in `.colab/staging/` in the meta repo, delivered as a PR.
+**Writes.** Personal knowledge nodes, through `colab.py knowledge capture`, in your own store. No PR: knowledge has its own lifecycle (see `knowledge`). Observations from `/colab run` keep their staging PR.
 
 **Steps.**
 
@@ -364,6 +364,65 @@ The impact check (proposed Constitution rule 9, agent_skills#90) uses them to na
 - The item's Lead reviews the PR. Approved nodes sync to BrainKB.
 - Restricted nodes never sync to BrainKB.
 - The agent records its work as acting on behalf of the directing member.
+
+
+## knowledge
+
+**Purpose.** Knowledge is personal first, and becomes lab knowledge only when the group accepts it. Each step:
+- **Capture.** A member's agent writes what was learned as a node in the member's own store.
+- **Surface.** A node the agent recommends, and that passes the machine checks, surfaces for review automatically, as a discussion in the meta repo's Knowledge category. The member doesn't approve each one; they may withdraw it.
+- **Review.** Reviewers pick it up by pull (`inbox`, `unblock`).
+- **Admit.** Two concurring reviews from two different people other than the author admit it to the lab graph. Everything else goes to the lab review meeting.
+
+Knowledge never goes through a PR. Discussions stand in until BrainKB's private lab space is ready.
+
+**Reads.** Your personal store (`${XDG_STATE_HOME:-~/.local/state}/lab-colab/knowledge/`, mode 0700), the Knowledge category's discussions (`[knowledge] repo` and `category`, by default the meta repo and `knowledge`), and the repos a node cites, for the tier check.
+
+**Writes.** Your personal store; a discussion when a node surfaces; a reply when you review; closing a discussion when you withdraw your own node.
+
+**Steps.**
+
+1. `colab.py knowledge capture --file node.json [--recommend lab|public] [--attributed <login>]` saves a node (`--attributed` credits someone else's finding: you post it, they are credited, and neither of you can review it): `statement`, `grounding` (links, e.g. `owner/repo#n`), `space`, `tier`, `confidence`, and `conditions` (`data`, `method`, `checked`, `produced_by`), plus an optional `curator` and `blocks` (the people it unblocks). The machine checks are:
+   - required fields and production conditions;
+   - a curator (default: the space's first lead);
+   - a tier at least as strict as each cited repo's tier;
+   - a leak scan that includes the restricted repo names.
+
+   - The tier check covers any github.com link, so a private repo's file or commit counts too. Plain text that isn't a link counts as lab.
+   - A node may be recommended `public` only if its tier is public.
+
+   A recommended node that passes surfaces at once; one that fails stays personal, with the reasons. Restricted nodes never surface.
+
+   Surfacing details:
+   - The discussion is labelled by its destination (`k-group` or `k-public`; `[knowledge] labels`), for browsing. The marker at the end of the post decides.
+   - Node text is cleaned before posting, so text inside a node can't forge a marker.
+2. `colab.py knowledge list` shows your personal nodes; `colab.py knowledge surface [--id]` surfaces recommended ones later.
+3. `colab.py knowledge review <n> accept|reject --reason "..."` posts a review reply. The rules:
+   - the reviewer is GitHub's author of the reply, never a name in its text, and must be a lab member, not a bot;
+   - a person and their agents count as one reviewer;
+   - neither the poster nor the person the node is credited to can review it;
+   - one review per person counts, their latest;
+   - an edited review voids that person's review, and a review older than the node's last edit doesn't count;
+   - the verdict marker must end the reply.
+4. `colab.py knowledge status [<n>]` gives each node's outcome, computed now:
+   - **admitted:** two accepts and no rejects;
+   - **kept personal:** two rejects;
+   - **lab review:** the reviewers disagree, or it's a public promotion, which always goes to the meeting;
+   - **waiting for reviews.**
+
+   Before anything counts, a surfaced node is re-checked:
+   - its marker is present;
+   - its id matches its content;
+   - its marker's author is the poster;
+   - it isn't restricted;
+   - a public promotion is public tier;
+   - the machine checks still pass.
+
+   A node that fails is "not admissible", with the reasons. A withdrawn (closed) node is withdrawn, whatever its reviews. Without the org's member list, nothing is counted.
+
+   On the fast path, a lead of the node's space may admit an unblocking item alone with `review <n> admit-fast-path --reason ...`, if the node names who it unblocks (`blocks`). It is listed at the next lab review.
+5. `colab.py knowledge withdraw <n>`: the author takes a surfaced node back.
+6. `colab.py knowledge graph` exports the admitted nodes as JSON-LD, each with the reviewers who admitted it.
 
 ## brief
 
