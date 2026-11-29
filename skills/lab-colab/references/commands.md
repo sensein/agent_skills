@@ -433,6 +433,17 @@ Knowledge never goes through a PR. Lab knowledge lives only in a private repo: t
 
 Statements are capped at 1,000 characters, each production condition at 600.
 
+### Project knowledge
+
+A project can keep its own knowledge in its own private repo: `[spaces.<name>] knowledge_repo = "<repo>"` (it must be one of the space's repos). For SAILS, that is `sailsprep`.
+
+1. **Set it up.** `colab.py knowledge setup --space <name>` checks the repo; with `--yes` it turns on Discussions and creates the `k-group`, `k-public`, `k-personal` and `k-project` labels. GitHub has no API for discussion categories, so it lists the one browser step for an admin: add a category named `knowledge` (open-ended format). It refuses a repo that isn't private. The agent asks its person before running it with `--yes`.
+2. **Surface there.** `knowledge capture ... --recommend project` posts the node in the space's own repo, labelled `k-project`, and @mentions the space's leads to vote. A node there takes the tier of its sources, so restricted knowledge can live there (and nowhere else). For a space without its own repo, `project` posts in the lab's discussions with the `k-project` label.
+3. **Restricted text stays out of sessions.** Status and `unblock` show restricted nodes by number, link and votes only, never their text. Votes are read from reactions and markers, so counting needs no text.
+4. **Promote to the lab.** A lead of the space clears a node for lab review and intake: `colab.py knowledge promote <n> --space <name>`. The node is copied to the lab's knowledge discussions at lab tier, labelled `k-project`, saying it is project-specific and who cleared it, with a link to the original; the original gets a link back and is closed (GitHub can't move a discussion between repos). The clearance counts only on a copy posted by that lead. The lab's copy is then voted on like any other node.
+
+By hand: react and reply in the project repo's discussion as in the lab's. A promotion is done by the lead's assistant (the copy must be posted by the lead).
+
 ### review-agenda
 
 The group decides when it meets; the skill sets no rhythm. Whenever it does, the agenda is built from the Knowledge category:
