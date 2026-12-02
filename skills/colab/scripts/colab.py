@@ -1964,7 +1964,11 @@ def marketplace_json(config: dict, source, today: date | None = None) -> dict:
     # A plugin keeps its published name when its skill folder is renamed, so members' installs don't change.
     names = {**PLUGIN_NAMES, **(mp.get("plugin_names") or {})}
     plugins = []
-    for name in source.skills():
+    if mp.get("bundle"):  # one plugin holding every skill: commands read /<bundle>:<skill>, and /<skill> alone
+        plugins.append({"name": mp["bundle"], "description": f"Skills from {org}/{src_repo}: invoke as /{mp['bundle']}:<skill>.",
+                        "version": version, "strict": False,
+                        "source": {"source": "url", "url": f"https://github.com/{org}/{src_repo}.git", "sha": sha}})
+    for name in ([] if mp.get("bundle") else source.skills()):
         md = source.skill_md(name)
         if name in skip or md is None:
             continue

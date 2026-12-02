@@ -1059,6 +1059,12 @@ class MarketplaceTests(unittest.TestCase):
         byname = {p["name"]: p["source"]["path"] for p in m["plugins"]}
         self.assertEqual(byname, {"lab-colab": "skills/colab", "duct": "skills/duct"})
 
+    def test_bundle_mode_is_one_plugin_for_the_whole_repo(self) -> None:
+        src = self.Src({"colab": "---\ndescription: C\n---\n", "duct": "---\ndescription: D\n---\n"})
+        cfg = self.cfg(); cfg["marketplace"]["bundle"] = "sensein"
+        [p] = colab.marketplace_json(cfg, src, date(2026, 12, 2))["plugins"]
+        self.assertEqual((p["name"], p["source"]), ("sensein", {"source": "url", "url": "https://github.com/sensein/agent_skills.git", "sha": self.SHA}))
+
     def test_seed_writes_all_files_parameterised_and_never_overwrites(self) -> None:
         src = self.Src({"alpha": "---\ndescription: A\n---\n"})
         cfg = self.cfg(name="acme", source_repo="skills")

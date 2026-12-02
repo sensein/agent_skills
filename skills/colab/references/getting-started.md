@@ -25,7 +25,7 @@ If your assistant doesn't know lab-colab (your Claude account isn't on the lab's
 
 ```text
 /plugin marketplace add sensein/claude-plugins
-/plugin install lab-colab@sensein
+/plugin install sensein@sensein
 ```
 
 ## If you write code (Claude Code and a terminal)

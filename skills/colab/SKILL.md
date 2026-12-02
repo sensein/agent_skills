@@ -43,7 +43,7 @@ Hard rules, always:
 
 ## Invoking it
 
-Type `/colab` (the full form is `/lab-colab:colab`: the plugin is still named lab-colab), or just ask your assistant about lab-colab work; the skill loads on its own.
+In the lab, the skills come as one plugin, `sensein`, installed automatically from the org marketplace: type `/sensein:colab` (handy for browsing what the group has: `/sensein:` lists them all), or `/colab` alone when nothing else claims the name. Installed on its own, outside the group, it is `/colab`. Or just ask your assistant about lab-colab work; the skill loads on its own.
 
 ## Helper Script Location
 

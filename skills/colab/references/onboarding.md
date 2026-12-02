@@ -154,5 +154,5 @@ Members get lab-colab automatically when they sign in to Claude Code with the la
 
 ```text
 /plugin marketplace add sensein/claude-plugins
-/plugin install lab-colab@sensein
+/plugin install sensein@sensein
 ```
