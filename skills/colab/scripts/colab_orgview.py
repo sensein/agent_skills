@@ -209,17 +209,36 @@ def unassigned_lines(view: dict, limit: int = 15) -> list[str]:
     return lines
 
 
-def triage_asks(view: dict, config: dict, login: str) -> list[dict]:
+CONTRIBUTORS_SHOWN = 3
+
+
+def triage_asks(view: dict, config: dict, login: str, gh=None, budget: Budget | None = None) -> list[dict]:
     """For a steward of the triage space (`[org] triage_space`, default lab-infra): one ask per repo unassigned for
-    more than ASK_DAYS, "assign or ignore this repo". Empty for anyone else."""
+    more than ASK_DAYS, "assign or ignore this repo", naming the people who work in it (its top contributors, who
+    can say which space it belongs to). Empty for anyone else."""
     from colab import item_stewards  # noqa: PLC0415
     space = (config.get("org") or {}).get("triage_space") or TRIAGE_SPACE
     if space not in (config.get("spaces") or {}) or login.lower() not in item_stewards(config, [space]):
         return []
-    return [{"kind": "unassigned_repo", "item": e["name"], "url": e["url"], "tier": "lab", "summary": "",
-             "who": [], "since": e["first_seen"], "age_days": float(e["age_days"]), "holds_up": 0, "untrusted": False,
-             "visibility": e["visibility"]}
-            for e in view["unassigned"] if e["age_days"] > ASK_DAYS]
+    org = config["org"]["name"]
+    out = []
+    for e in view["unassigned"]:
+        if e["age_days"] <= ASK_DAYS:
+            continue
+        who: list[str] = []
+        if gh is not None:
+            try:
+                if budget is not None:
+                    budget.spend()
+                people = gh.get(f"/repos/{org}/{e['name']}/contributors?per_page=10", conditional=False) or []
+                who = [str(p.get("login") or "").lower() for p in people if isinstance(p, dict) and p.get("type") == "User"
+                       and str(p.get("login") or "").lower() != login.lower()][:CONTRIBUTORS_SHOWN]
+            except (DetailBudget, urllib.error.URLError, OSError):
+                who = []
+        out.append({"kind": "unassigned_repo", "item": e["name"], "url": e["url"], "tier": "lab", "summary": "",
+                    "who": who, "since": e["first_seen"], "age_days": float(e["age_days"]), "holds_up": 0,
+                    "untrusted": False, "visibility": e["visibility"], "contributors": who})
+    return out
 
 
 # --------------------------------------------------------------------------- org-wide brief (sensein/lab-colab#35)

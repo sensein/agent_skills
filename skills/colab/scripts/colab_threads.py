@@ -161,6 +161,11 @@ def thread_events(gh, config: dict, login: str, start: str, state: dict, now_t: 
             out["complete"] = False
             out["notes"].append(f"more than {SEARCH_PAGES * 100} involved items changed; the oldest were read, the rest come next run")
         cutoff_at = min(smeta.get("cutoffs") or [""]) if order_is_capped(smeta) else ""
+        # Threads that changed since they were last reported, read in bulk (one GraphQL call per 50) rather than one
+        # REST read each; a thread whose new comments may run past the bulk window is read in full below.
+        changed = [i for i in hits if str(i.get("updated_at") or "") > cursors.get(
+            f"{repo_key(repo_of(i) or '', org)}#{i.get('number')}", "") and (not cutoff_at or str(i.get("updated_at") or "") <= cutoff_at)]
+        bulk = last_speakers_bulk(gh, changed, budget, bots, out["notes"]) if changed else {}
         for item in sorted(hits, key=lambda i: i.get("updated_at") or ""):
             if cutoff_at and str(item.get("updated_at") or "") > cutoff_at:
                 break  # past where a capped query stopped: those items come next run, from the watermark
@@ -190,7 +195,14 @@ def thread_events(gh, config: dict, login: str, start: str, state: dict, now_t: 
                 continue
             since = max(start, cursors.get(tkey, ""))
             meta: dict = {}
-            new, speakers = thread_speakers(gh, full, item, budget, since, bots, meta)
+            sp = bulk.get(item.get("node_id") or "")
+            fresh = [s for s in sp or [] if s["kind"] in ("comment", "review") and s["at"] >= since]
+            if sp is not None and not (sum(s["kind"] == "comment" for s in fresh) >= BULK_COMMENTS
+                                       and int(item.get("comments") or 0) > BULK_COMMENTS) \
+                    and sum(s["kind"] == "review" for s in fresh) < BULK_REVIEWS:
+                new, speakers = fresh, sp
+            else:
+                new, speakers = thread_speakers(gh, full, item, budget, since, bots, meta)
             if meta.get("truncated"):
                 out["complete"] = False
                 out["notes"].append(f"{tkey}: more than {COMMENT_PAGES * 100} new comments; the rest come next run")
@@ -268,6 +280,8 @@ Q_LAST_SPEAKERS = """query($ids: [ID!]!) { nodes(ids: $ids) { __typename
   ... on PullRequest { id createdAt author { login __typename } comments(last: 5) { nodes { databaseId createdAt url author { login __typename } } }
        reviews(last: 3) { nodes { submittedAt state url author { login __typename } } } } } }"""
 BULK = 50
+BULK_COMMENTS = 5  # comments(last: 5) in Q_LAST_SPEAKERS
+BULK_REVIEWS = 3   # reviews(last: 3): as many fresh reviews as that means some may be missing, so read in full
 
 
 def last_speakers_bulk(gh, items: list[dict], budget: Budget, bots: set[str] | frozenset = frozenset(),

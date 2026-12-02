@@ -134,6 +134,15 @@ def waiting_reviews(gh, config: dict, budget: Budget, now_t: datetime) -> dict:
     return out
 
 
+CHANGED_SECONDS = 90  # the nightly run's time for the "what changed" read
+
+
+def noise_free(e: dict, config: dict) -> bool:
+    """An event that the summary shows (anything not restricted that isn't hidden as noise counts toward the tier)."""
+    import colab_summary as cs  # noqa: PLC0415
+    return cs.noise_reason(e, "", cs.bot_logins(config)) is None
+
+
 def build(gh, config: dict, now_t: datetime | None = None, since: str | None = None, budget: Budget | None = None,
           token_kind: str = "member", board_items: list[dict] | None = None, previous: dict | None = None,
           dest_tier: str = "lab") -> dict:
@@ -188,8 +197,27 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
         notes.append(f"{len(knowledge)} knowledge nodes wait for review in {'/'.join(kn.where(config))} (count only: "
                      "it isn't the meta repo, so its readers may differ)")
         knowledge = []
+    # What changed, summarised exactly as `inbox` does (colab_summary), over every space's repos.
+    import time as _time  # noqa: PLC0415
+    import colab_summary as cs  # noqa: PLC0415
+    from colab_sync import inbox_events  # noqa: PLC0415
+    changed_events = []
+    try:
+        ev = inbox_events(gh, config, [{"topic": f"space:{s}"} for s in (config.get("spaces") or {})], since,
+                          budget=Budget(min(budget.left, 200), _time.monotonic() + CHANGED_SECONDS))
+        allowed = {"public": {"public"}, "lab": {"public", "lab"}}.get(dest_tier, {"public"})
+        beyond = [e for e in ev["events"] if e.get("tier") not in allowed and e.get("tier") != "restricted"]
+        changed_events = [e for e in ev["events"] if e not in beyond]  # restricted ones become counts in collapse
+        if beyond:
+            notes.append(f"what changed: {len(beyond)} events in repos stricter than this digest's destination (counts only)")
+        if ev.get("not_read") or ev["notes"]:
+            notes.append(f"what changed: {len(ev.get('not_read') or [])} repos not read in time; {len(ev['notes'])} other notes (names withheld)")
+    except (urllib.error.URLError, OSError, ValueError, RuntimeError) as err:
+        notes.append(f"what changed was not read: {str(err)[:120]}")
+    changed = cs.collapse(changed_events, "", cs.bot_logins(config))
     named = teamwork["waiting"] or teamwork["blocked"] or teamwork["first_replies"] or teamwork["unreviewed_merges"] or knowledge
     shown = [view["tier"], *cov["tiers"], *waiting["tiers"], *(["lab"] if named else []),
+             *{e["tier"] for e in changed_events if e.get("tier") != "restricted" and noise_free(e, config)},
              *(["lab" if e["visibility"] != "public" else "public" for e in (unassigned or {}).get("unassigned", [])])]
     tier = _strictest(*shown)
     if tier == "restricted":
@@ -203,6 +231,7 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
              f"Since {since[:16].replace('T', ' ')} UTC. Built by the lab-colab digest with the {head}; "
              "it shows only what that token can read. Restricted repos appear as counts only.", "", "## Across the org", ""]
     lines += [line if line.startswith("- ") else f"- {line}" for line in colab_orgview.brief_lines({**view, "unassigned": None})[1:]]
+    lines += ["", "## What changed (as `inbox` shows it)", ""] + cs.lines(changed)
     lines += ["", "## Repos in no space", ""]
     lines += [f"- {x}" for x in (unassigned_lines(unassigned) if unassigned else [])] or ["- none"]
     lines += ["", f"## Waiting on a review for {WAIT_DAYS} to {STALE_DAYS} days", ""]
