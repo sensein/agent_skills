@@ -84,6 +84,8 @@ class InboxDigestTests(unittest.TestCase):
             rc, out, _ = self.run_inbox(gh, view="digest", peek=True)
             self.assertIn("1 item in proj", out)
             rc, out, _ = self.run_inbox(gh, view="digest")                     # shown, then marked seen
+            receipts = sync.load_state(sync.state_path("receipts", "sensein", "me")).get("seen") or {}
+            self.assertTrue(any(k.endswith("#2") for k in receipts))           # a receipt once the digest was shown
             rc, out, _ = self.run_inbox(gh, view="digest", peek=True)
             self.assertIn("nothing new", out)
         finally:

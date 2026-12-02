@@ -59,13 +59,27 @@ def parse_state(body: str | None) -> dict:
         last = str(entry.get("last_reported") or first)
         if DAY_RE.match(first) and DAY_RE.match(last):
             out[name.lower()] = {"first_seen": first, "last_reported": last}
-    return {"repos": out}
+    res = {"repos": out}
+    since = str(raw.get("receipts_since") or "") if isinstance(raw, dict) else ""
+    if DAY_RE.match(since):
+        res["receipts_since"] = since
+    spaces = raw.get("spaces") if isinstance(raw, dict) else None
+    sp = {k.lower(): {"since": str(v.get("since")), "stewards": str(v.get("stewards") or "")[:300]}
+          for k, v in (spaces.items() if isinstance(spaces, dict) else [])
+          if isinstance(k, str) and NAME_RE.match(k) and isinstance(v, dict) and DAY_RE.match(str(v.get("since") or ""))}
+    if sp:
+        res["spaces"] = sp
+    return res
 
 
 def render_state(state: dict) -> str:
     """The state block as an HTML comment. Every "-" is written as \\u002d, so no repo name can close the comment."""
-    body = json.dumps({"v": 1, "repos": dict(sorted((state.get("repos") or {}).items()))}, sort_keys=True,
-                      ensure_ascii=True, separators=(",", ":"))
+    doc = {"v": 1, "repos": dict(sorted((state.get("repos") or {}).items()))}
+    if state.get("receipts_since"):
+        doc["receipts_since"] = state["receipts_since"]
+    if state.get("spaces"):
+        doc["spaces"] = dict(sorted(state["spaces"].items()))
+    body = json.dumps(doc, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
     return f"<!-- colab-digest-state {body.replace('-', chr(92) + 'u002d')} -->"
 
 
@@ -79,7 +93,7 @@ def next_state(view: dict, previous: dict, now_t: datetime) -> dict:
     for r in view.get("unassigned") or []:
         name = r["name"].lower()
         repos[name] = {"first_seen": (old.get(name) or {}).get("first_seen") or r["first_seen"], "last_reported": today}
-    return {"repos": repos}
+    return {"repos": repos, **{k: previous[k] for k in ("receipts_since", "spaces") if previous.get(k)}}
 
 
 def read_digest_state(gh, config: dict, budget: Budget | None = None,
@@ -271,7 +285,7 @@ def _repo_name(item: dict) -> str:
 
 
 def org_brief(gh, config: dict, since: str, now_t: datetime | None = None, budget: Budget | None = None,
-              board_items: list[dict] | None = None, unassigned: dict | None = None) -> dict:
+              board_items: list[dict] | None = None, unassigned: dict | None = None, baseline: dict | None = None) -> dict:
     """What is going on across `[org] name` since `since`, read now with whatever login or token `gh` holds: one row per
     space (items updated, PRs merged, PRs open, issues opened and closed, PRs waiting on a review, items Blocked on the
     board), releases, repos in no space, and what this login could not read. Restricted repos contribute counts only:
@@ -372,6 +386,30 @@ def org_brief(gh, config: dict, since: str, now_t: datetime | None = None, budge
     if out["no_space"]:
         shown_tiers.append("lab")
     out["tier"] = max(shown_tiers or ["public"], key=lambda t: {"public": 0, "lab": 1, "restricted": 2}[t])
+    try:  # space freshness from seen receipts on the board (lab-colab#55)
+        import colab_receipts as rcp  # noqa: PLC0415
+        number = int(config["org"].get("project_number") or 0)
+        if number:
+            _, ritems = rcp.read_board(gh, config["org"]["name"], number, budget)
+            recent = (now_t - timedelta(days=30)).strftime("%Y-%m-%d")
+            org_l = config["org"]["name"].lower() + "/"
+            from colab import declared_tiers, is_external  # noqa: PLC0415
+            declared_r = declared_tiers(config)
+            active: dict = {}
+            for it in ritems:  # names only for repos that may be named: never restricted, never other orgs' private repos
+                if it["updated_at"][:10] >= recent:
+                    k = it["repo"][len(org_l):] if it["repo"].startswith(org_l) else it["repo"]
+                    if declared_r.get(k) == "restricted" or (is_external(k) and not it["public"]):
+                        continue
+                    active[k] = active.get(k, 0) + 1
+            for name, row in (out.get("no_space") or {}).items():
+                if row.get("updated"):
+                    active[name] = active.get(name, 0) + int(row["updated"])
+            out["freshness"] = rcp.freshness(config, ritems, now_t, active, baseline,
+                                             restricted={s for s, row in out["spaces"].items() if row.get("restricted")})
+            out["freshness_tier"] = "lab"  # it names stewards and spaces: the digest checks it against its destination
+    except Exception as err:  # noqa: BLE001
+        out["notes"].append(f"space freshness not read: {str(err)[:100]}")
     try:  # open board items with no Status: needs triage, split by how long they have been on the board
         import colab_status as cst  # noqa: PLC0415
         number = int(config["org"].get("project_number") or 0)
@@ -429,6 +467,9 @@ def brief_lines(view: dict) -> list[str]:
             lines.append("Active outside any space: " + ", ".join(f"{name} ({row['updated']} updated)" for name, row in top))
     if view.get("unassigned"):
         lines += ["Repos in no space: " + x for x in unassigned_lines(view["unassigned"])]
+    if view.get("freshness"):
+        import colab_receipts as rcp  # noqa: PLC0415
+        lines += ["Space freshness:"] + rcp.freshness_lines(view["freshness"])
     if view.get("triage"):
         import colab_status as cst  # noqa: PLC0415
         t = view["triage"]

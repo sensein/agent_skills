@@ -93,14 +93,22 @@ def safe_title(text, untrusted: bool = False, room: int = 90) -> str:
     return ("(outside) " if untrusted else "") + t
 
 
+def shown(summary: dict, max_spaces: int = 8, items_per_space: int = 2) -> list[dict]:
+    """Exactly the items `lines` prints: each space's top items, conversations first."""
+    out = []
+    for s in summary["spaces"][:max_spaces]:
+        tops = sorted((it for r in s["repos"] for it in r["items"]), key=lambda i: (i["comments"], len(i["people"]), i["at"]), reverse=True)
+        out += tops[:items_per_space]
+    return out
+
+
 def lines(summary: dict, max_spaces: int = 8, items_per_space: int = 2, quote=None) -> list[str]:
     """About one screen: a line per space with counts, its busiest repos, and its top items (conversations first)."""
     out = []
     for s in summary["spaces"][:max_spaces]:
         repos = ", ".join(f"{r['repo']} ({r['total']})" for r in s["repos"][:3]) + ("" if len(s["repos"]) <= 3 else f", +{len(s['repos']) - 3} more")
         out.append(f"- **{s['space']}**: {s['total']} item{'s' if s['total'] != 1 else ''} in {repos}")
-        tops = sorted((it for r in s["repos"] for it in r["items"]), key=lambda i: (i["comments"], len(i["people"]), i["at"]), reverse=True)
-        for it in tops[:items_per_space]:
+        for it in shown({"spaces": [s]}, 1, items_per_space):
             what = "+".join(dict.fromkeys(it["transitions"]))
             talk = f", {it['comments']} comments" if it["comments"] else ""
             title = quote(it["summary"]) if quote else safe_title(it["summary"], it["untrusted"])
