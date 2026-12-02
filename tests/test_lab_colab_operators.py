@@ -23,7 +23,7 @@ from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SKILL = REPO_ROOT / "skills" / "lab-colab"
+SKILL = REPO_ROOT / "skills" / "colab"
 
 
 def _load(name: str, rel: str):
@@ -1054,7 +1054,7 @@ class PlainSetupTests(unittest.TestCase):
     def setup(self, home, **kw):
         runner = kw.pop("runner", None) or setup_runner()
         checks, rc = colab.cmd_setup(kw.pop("cfg", None), kw.pop("install", False), home=home, env=kw.pop("env", {}),
-                                     runner=runner, which=lambda n: f"/usr/bin/{n}", skill_dir=Path("/opt/skills/lab-colab"), **kw)
+                                     runner=runner, which=lambda n: f"/usr/bin/{n}", skill_dir=Path("/opt/skills/colab"), **kw)
         return {c["name"]: c for c in checks}, rc, runner
 
     def test_every_failure_has_one_plain_step_and_details(self) -> None:
@@ -1117,7 +1117,7 @@ class OperatorSetupTests(unittest.TestCase):
         if not cfg_path.exists():
             write_cfg(tmp, buses_toml)
         checks, rc = colab.cmd_setup(cfg_path, False, home=home, env=env, runner=runner or setup_runner(),
-                                     which=lambda n: f"/usr/bin/{n}", skill_dir=Path("/opt/skills/lab-colab"),
+                                     which=lambda n: f"/usr/bin/{n}", skill_dir=Path("/opt/skills/colab"),
                                      operator=True, token_reader=reader, http=http or fake_http())
         return {c["name"]: c for c in checks}, rc, home
 
