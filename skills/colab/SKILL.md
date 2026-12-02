@@ -1,5 +1,5 @@
 ---
-name: lab-colab
+name: colab
 description: >-
   Bootstrap, roll out, and operate a Lab Colab Space: GitHub issues, Projects, and
   repos used as a typed work graph with pull-based subscriptions for a lab,
@@ -41,9 +41,13 @@ Hard rules, always:
    The answers choose the review the change needs (by risk and criticality, never by size; scrutiny goes on what enters a release), the channel and how loudly to ping, and, for a session, whether to take the task on or ask its person first. When a change affects anyone beyond its author, say so in one line: `Affects: … · Risk: … · Blocks or unblocks: … · Review: …`. Name who is blocked (`Blocks: @person`). Write for people: lead with the ask, one comment per stack, no self-mentions. See commands.md, "Impact check".
 10. **Skill or by hand.** Anything a person is asked to do (vote on knowledge, add to the agenda, review a piece) can be done with the skill or by hand on GitHub where feasible: a reaction, or a reply ending in the documented marker. The skill writes the same records a person can write; it never holds a step only it can take.
 
+## Invoking it
+
+Type `/colab` (the full form is `/lab-colab:colab`: the plugin is still named lab-colab), or just ask your assistant about lab-colab work; the skill loads on its own.
+
 ## Helper Script Location
 
-Commands below use `skills/lab-colab/scripts/colab.py`, the path inside this repository. Once installed, the helpers sit next to this file under `<this-skill-dir>/scripts/`. Resolve paths from where this `SKILL.md` lives:
+Commands below use `skills/colab/scripts/colab.py`, the path inside this repository. Once installed, the helpers sit next to this file under `<this-skill-dir>/scripts/`. Resolve paths from where this `SKILL.md` lives:
 
 ```bash
 COLAB="<this-skill-dir>/scripts"
