@@ -2,7 +2,8 @@
 
 The chain: a commit on sensein/agent_skills -> the org marketplace (sensein/claude-plugins) pins it as the plugin's
 `version` and `source.sha` -> claude.ai syncs that to each member's Claude Code -> a versioned folder on disk
-(`.../plugins/synced/<org>/lab-colab~gN`, carrying `.claude-plugin/plugin.json`). This compares the running copy with
+(`.../plugins/synced/<org>/sensein~gN`, the bundled plugin, with this skill at `skills/colab/`; its
+`.claude-plugin/plugin.json` sits at the plugin root). This compares the running copy with
 the newest copy on disk, the marketplace's pin, and the newest commit to the skill upstream, and says in one line what,
 if anything, the person should do. Results are cached for CACHE_MINUTES so it stays cheap.
 """
@@ -38,9 +39,18 @@ def _sha_of(version: str) -> str:
     return m.group(1) if m else ""
 
 
+def plugin_root(here: Path) -> Path:
+    """The plugin this skill folder belongs to: itself (a plugin of one skill) or two levels up (a bundled plugin's
+    skills/<name>/)."""
+    for p in (here, here.parent.parent):
+        if (p / ".claude-plugin" / "plugin.json").is_file():
+            return p
+    return here
+
+
 def installed(here: Path = HERE) -> dict:
     """The running copy: its plugin version, or, in a git checkout, its commit."""
-    v = str(_plugin_json(here).get("version") or "")
+    v = str(_plugin_json(plugin_root(here)).get("version") or "")
     if v:
         return {"kind": "plugin", "version": v, "sha": _sha_of(v), "path": str(here)}
     try:
@@ -50,12 +60,15 @@ def installed(here: Path = HERE) -> dict:
     return {"kind": "checkout", "version": "", "sha": sha, "path": str(here)}
 
 
-def newest_synced(name: str = "lab-colab", root: str = "~/.claude/plugins/synced") -> dict:
+PLUGIN, SKILL = "sensein", "colab"
+
+
+def newest_synced(name: str = PLUGIN, root: str = "~/.claude/plugins/synced") -> dict:
     """The newest synced copy on disk (highest ~gN), as the hooks' launcher picks it."""
     best, bestn = None, -1
     dirs = glob.glob(os.path.expanduser(f"{root}/*/{name}")) + glob.glob(os.path.expanduser(f"{root}/*/{name}~g*"))
     for d in dirs:
-        if not os.path.isfile(os.path.join(d, "SKILL.md")):
+        if not (os.path.isfile(os.path.join(d, "SKILL.md")) or os.path.isfile(os.path.join(d, "skills", SKILL, "SKILL.md"))):
             continue
         m = re.search(r"~g(\d+)$", d)
         n = int(m.group(1)) if m else 0
@@ -67,7 +80,7 @@ def newest_synced(name: str = "lab-colab", root: str = "~/.claude/plugins/synced
     return {"path": best, "version": v, "sha": _sha_of(v)}
 
 
-def marketplace(gh, repo: str, name: str = "lab-colab") -> dict:
+def marketplace(gh, repo: str, name: str = PLUGIN) -> dict:
     """The marketplace's pin for the plugin: {version, sha, url, path}; {} if it can't be read."""
     from colab_policy import _decode  # noqa: PLC0415
     try:
@@ -146,7 +159,7 @@ def check(gh, config: dict, here: Path = HERE, now: float | None = None) -> dict
     upstream isn't pinned yet, past the tracker's grace); checkout (running from a git checkout); unknown."""
     now = now or time.time()
     plug = (config.get("plugin") or {}) if isinstance(config.get("plugin"), dict) else {}
-    repo, name = str(plug.get("marketplace") or "sensein/claude-plugins"), str(plug.get("name") or "lab-colab")
+    repo, name = str(plug.get("marketplace") or "sensein/claude-plugins"), str(plug.get("name") or PLUGIN)
     me, disk = installed(here), newest_synced(name)
     mk = marketplace(gh, repo, name)
     up = upstream(gh, mk.get("url", ""), mk.get("path", "")) if mk else {}
