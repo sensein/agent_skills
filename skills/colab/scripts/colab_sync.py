@@ -512,7 +512,7 @@ def running_jobs(ids: set[str]) -> set[str]:
 # --file-issue, which files exactly one issue the person chose.
 
 SYNC_DEFAULTS = {"budget_calls": 200, "auto_budget_calls": 40, "auto_min_minutes": 10, "lookback_days": 14,
-                 "write_interval_seconds": 1.0, "item_cap": 5000, "external_private": "personal"}
+                 "write_interval_seconds": 1.0, "item_cap": 5000, "external_private": "personal", "triage_stale_days": 30}
 INBOX_LOOKBACK_DAYS = 7
 SYNC_PAGES = 10  # pages of 100 items per repo per run
 
