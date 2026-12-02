@@ -331,3 +331,17 @@ class OrgBriefPartialTests(unittest.TestCase):
         v = orgview.org_brief(Fails({}), brief_cfg(), "2026-11-17T00:00:00Z", now_t=NOW, board_items=[])
         self.assertIn("search for updated (PRs) failed: HTTP 422", v["notes"])
         self.assertEqual(v["failed"], ["updated"])
+
+
+class TriageContributorTests(unittest.TestCase):
+    def test_an_unassigned_repo_ask_names_who_works_in_it(self) -> None:
+        import colab_unblock as unblock
+        cfg = {"org": {"name": "sensein", "meta_repo": "lab-colab"}, "spaces": {"lab-infra": {"stewards": ["me"], "repos": []}}}
+
+        class GH:
+            def get(self, path, cache=False, conditional=True):
+                return [{"login": "kab", "type": "User"}, {"login": "dependabot[bot]", "type": "Bot"}, {"login": "me", "type": "User"}]
+        view = {"unassigned": [{"name": "layalink", "url": "u", "first_seen": "2026-11-01", "age_days": 30, "visibility": "public"}]}
+        [ask] = orgview.triage_asks(view, cfg, "me", GH())
+        self.assertEqual(ask["contributors"], ["kab"])
+        self.assertIn("ask kab (who work in it) which space it belongs to", unblock.suggest(ask))
