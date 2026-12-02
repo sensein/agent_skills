@@ -127,7 +127,9 @@ def suggest(ask: dict) -> str:
     if kind == "formal_review":
         return "ask the commenters for a formal review (Approve or Request changes), so queues and the digest can see it"
     if kind == "unassigned_repo":
-        return "assign it to a space, or add it to [ignored] repos with a reason (a config PR in the meta repo)"
+        who = ask.get("contributors") or []
+        lead = f"ask {', '.join(who)} (who work in it) which space it belongs to, then " if who else ""
+        return f"{lead}assign it to a space, or add it to [ignored] repos with a reason (a config PR in the meta repo)"
     if kind == "proposed":
         return "accept or decline it in the Proposals inbox, with a reason when declining"
     if kind == "your_move":
@@ -226,9 +228,7 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
                     or ("pull_request" in i and au == login and any(s["kind"] == "comment" and s["by"] != login and not s["bot"] for s in sp)))
         chosen = sorted((i for i in hits if candidate(i)), key=waited)  # oldest wait first: decision reads go there
         detail_left = THREAD_LIMIT  # reads of a last comment (to spot a decision list); every candidate is listed
-        if not bulk and len(chosen) > THREAD_LIMIT:
-            notes.append(f"{len(hits)} open threads involve you; the {THREAD_LIMIT} most recently updated were read")
-            chosen = chosen[:THREAD_LIMIT]
+        read = 0
         for item in chosen:
             full = repo_of(item)
             if not full:
@@ -242,6 +242,7 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
             speakers = bulk.get(item.get("node_id") or "")
             if speakers is None:
                 _, speakers = thread_speakers(gh, full, item, budget, since=FAR_FUTURE, bots=bots_cfg)  # whose move only
+            read += 1
             move = whose_move(item, speakers, login, now_t)
             author = str((item.get("user") or {}).get("login") or "").lower()
             reviewed_by_me = any(s["kind"] == "review" and s["by"] == login for s in speakers)
@@ -292,7 +293,10 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
                 asks[akey]["holds_up"] = max(asks[akey]["holds_up"], len(named))
                 asks[akey]["who"] = sorted(set(asks[akey]["who"]) | set(named))
     except DetailBudget:
-        notes.append("the call budget ran out reading threads; the list is partial")
+        done = locals().get("read")
+        total = len(locals().get("chosen") or [])
+        notes.append(f"read {done} of {total} open threads involving you before the time or call budget ran out; run "
+                     "again for the rest" if done is not None and total else "the call budget ran out reading threads; the list is partial")
     except (urllib.error.URLError, OSError) as err:
         notes.append(f"threads stopped early: {str(err)[:200]}")
 
@@ -345,7 +349,7 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
         if triage in (config.get("spaces") or {}) and login in item_stewards(config, [triage]):
             view = colab_orgview.unassigned_repos(gh, config, now_t=now_t, budget=budget,
                                                   state=colab_orgview.read_digest_state(gh, config, budget, author=login)[1])
-            for a in colab_orgview.triage_asks(view, config, login):
+            for a in colab_orgview.triage_asks(view, config, login, gh, budget):
                 asks[f"repo:{a['item']}"] = a
             notes += view["notes"]
     except (DetailBudget, urllib.error.URLError, OSError):
@@ -556,5 +560,5 @@ def unblock_lines(view: dict, limit: int = 25) -> list[str]:
         lines.append(f"... and {len(view['asks']) - limit} more")
     if view["restricted"]:
         lines.append(f"{view['restricted']} restricted items also wait on you (counts only: open them where restricted work runs)")
-    lines += [f"Note: {n}" for n in view["notes"]]
+    lines += [f"Note: {n}" for n in dict.fromkeys(view["notes"])]  # the same note once
     return lines or ["Nothing is waiting on you."]

@@ -55,12 +55,14 @@ People and their agents use seven verbs; everything below them is machinery the 
 | Verb | Calls | Writes |
 |---|---|---|
 | `setup` | the onboarding check; `version` | hooks and settings, on request |
-| `inbox` | `unblock` (asks, ranked) and `next` (open tasks); `--events` is the older `inbox` | nothing |
+| `inbox` | about one screen: what needs you (`unblock`, ranked), what changed since your last look (collapsed by space, repo and item; bots, CI churn and your own activity hidden with a count, `--all` shows them), and open tasks (`next`); `--space`, `--since`, `--peek`, `--seen <ref or space:name>`, `--json` (every event, for agents) | marks what was shown seen (not with `--peek`) |
 | `pick [item]` | the security gate (`lease` refusals), a hold (`colab-lease` marker), assignment, `<git dir>/colab-claim` | one comment and an assignment on the item |
 | `report [item] --file F [--handoff]` | the leak scan; releases the hold | one comment on the item (issue, PR or discussion) |
 | `post <kind> "<title>"` | `idea`/`question`: a discussion (Ideas, Q&A); `task`: an issue; `knowledge`: `knowledge capture` + surfacing; `critical`; `agenda`: `review-agenda add` | one discussion, issue or reply |
 | `vote <item> <verdict>` | `knowledge review` (accept, reject, fast-path) or `stack review` (pass, changes, `--sha`) | one reply |
 | `brief [--post|--agenda|--knowledge]` | `brief --org`; `digest --post`; `review-agenda`; `knowledge status` | the digest issue, with `--post` |
+
+`inbox` reads for about a minute at most (each part has its own time budget) and says what it didn't read; threads changed since your last look are read in bulk, and repo visibility is cached for a day. The nightly digest's "What changed" section uses the same summariser (`colab_summary`), so the two agree.
 
 `report agenda --text "..."` marks a lab review as held. Every verb starts with the version check (cached, never blocking).
 
