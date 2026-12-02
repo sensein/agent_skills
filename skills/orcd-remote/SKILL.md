@@ -156,7 +156,7 @@ scheduler and storage queries only.
 
 ## Claude Code on ORCD with remote control
 
-To keep a Claude Code session running on ORCD for days and drive it from the Claude app, claude.ai/code or a phone, use `scripts/claude_rc/claude-rc-submit.sh` (`check`, `start -p <partition>`, `status`). It runs `claude remote-control` as a chain of Slurm jobs that hand over before each time limit and around maintenance windows, never on a login node. Prerequisites, options and how to stop it are in [references/remote-control.md](references/remote-control.md). The person signs in to Claude once, interactively, in their own ssh session; never handle their credentials.
+To keep a Claude Code session running on ORCD for days and drive it from the Claude app, claude.ai/code or a phone, use `scripts/claude_rc/claude-rc-submit.sh` on a login node: `check`, `start -p <partition> [-d <deadline>] [-a <alert partition>]`, `status`, `watch-status`, `stop`. It runs `claude remote-control` as a chain of Slurm jobs that hand over to pre-started successors before each time limit and around maintenance windows, with e-mail alerts, an in-run watchdog and a watch job; never on a login node. Choose the partition with `orcd_submit.py --plan --cpus 2 --mem 16G --time 2-00:00:00`; never assume one. Judge health from the running server's own log (`status`), not the newest log file. Setup, operation and failure modes are in [references/remote-control.md](references/remote-control.md). The person signs in to Claude and answers the first-run "Enable Remote Control?" prompt once, interactively, in their own ssh session; never handle their credentials.
 
 ## GitHub tools in Claude Code on ORCD
 
@@ -304,6 +304,12 @@ uv run orcd_submit.py --status <jobid>
 | Your agent is killed; the job runs on | a long foreground wait tripped a stall watchdog | Poll with short separate `squeue`/`sacct` calls or the harness's background facility; reattach by job id |
 | Task finishes, then idles ~18 min before exiting | Python 3.12.0 only: `multiprocess` `ResourceTracker.__del__` raises (`RLock._recursion_count` missing) | Pin >= 3.12.1; `os._exit` only masks it |
 | `rsync` fails on a remote path with `(` or `)` | remote shell expands it | Quote for the remote shell: `orcd:"'/p/with (x)/'"`, or tar over ssh |
+| Remote-control job exits: "Remote Control was turned off by your organization's policy" | the signed-in account's org disables it | `claude auth login` with an account whose org allows it |
+| Remote-control job exits: "This folder is already served" | another server serves that folder | One server per folder; `claude-rc-submit.sh stop`, end the other, `start` |
+| Remote-control chain pends on a group partition, `QOSGrpMemLimit` | group QOS memory cap; `--plan` does not check it | `stop`, `start -p` another partition |
+| Every job fails at launch on any partition, `ExitCode 0:53`, no log | personal scratch 1 M inode cap | Clean up from a job with `-o $HOME/... --chdir=$HOME`; `orcd_storage.py` |
+| `JOB NOT ENDING WITH SIGNALS`, node drained | leftover processes outlived the job | Reap the job's own PIDs from `scontrol listpids` (numeric, > 1) before exit; never `kill -1` |
+| "Environment missing" in Claude Desktop | stale list, or wrong account/org selected | Refresh; check account and org; `claude-rc-submit.sh status` |
 
 ## Scripts
 
