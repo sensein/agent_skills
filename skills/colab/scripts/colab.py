@@ -2091,50 +2091,8 @@ def hook_command(config_path: Path | str, python: str, skill_dir: Path = SKILL_D
 
 
 PLUGIN_MARK = "/.claude/plugins/"
-LAUNCHER_TEMPLATE = '''"""sensein colab launcher, written by `colab.py setup --install-hooks`. Do not edit: setup rewrites it.
-
-A plugin install lives in a folder whose name changes on each update (sensein~g3, then ~g4, ...), so a hook that
-named the plugin's colab.py directly would break silently after an update. The heartbeat hooks run this file
-instead: it finds the newest installed copy of the sensein plugin's colab skill and runs it. With no copy found
-it exits 0 quietly, so a hook never fails a session.
-"""
-import glob, os, re, sys
-
-FALLBACK = __FALLBACK__  # the copy that ran setup
-REL = "skills/colab/scripts/colab.py"
-PATTERNS = [  # (rank, glob under the home folder): the `sensein` plugin, named exactly (no forks or lookalikes)
-    (0, ".claude/plugins/synced/*/sensein/" + REL), (0, ".claude/plugins/synced/*/sensein~g*/" + REL),
-    (0, ".claude/plugins/cache/*/sensein/*/" + REL), (0, ".claude/plugins/cache/*/sensein~g*/*/" + REL),
-]
-
-
-def generation(path):
-    found = re.findall(r"~g(\\d+)(?=/)", path)
-    return int(found[-1]) if found else 0
-
-
-def newest(home=None):
-    home = home or os.path.expanduser("~")
-    best, best_key = None, None
-    for rank, pattern in PATTERNS:
-        for script in glob.glob(os.path.join(home, pattern)):
-            try:
-                key = (rank, generation(script), os.path.getmtime(script))
-            except OSError:
-                continue
-            if best_key is None or key > best_key:
-                best, best_key = script, key
-    if best is None and os.path.isfile(FALLBACK):
-        best = FALLBACK
-    return best
-
-
-if __name__ == "__main__":
-    script = newest()
-    if not script:
-        sys.exit(0)
-    os.execv(sys.executable, [sys.executable, script] + sys.argv[1:])
-'''
+LAUNCHER_SOURCE = Path(__file__).resolve().with_name("colab_launcher.py")  # copied out by setup
+LAUNCHER_FALLBACK = "FALLBACK = None  # setup writes the copy that ran it here\n"
 
 
 def launcher_path(env, home: Path) -> Path:
@@ -2143,7 +2101,11 @@ def launcher_path(env, home: Path) -> Path:
 
 
 def launcher_text(skill_dir: Path = SKILL_DIR) -> str:
-    return LAUNCHER_TEMPLATE.replace("__FALLBACK__", repr(f"{skill_dir}/scripts/colab.py"))
+    """scripts/colab_launcher.py, with FALLBACK set to the skill that runs setup."""
+    text = LAUNCHER_SOURCE.read_text()
+    if text.count(LAUNCHER_FALLBACK) != 1:
+        raise OSError(f"{LAUNCHER_SOURCE} has no FALLBACK line to set")
+    return text.replace(LAUNCHER_FALLBACK, f"FALLBACK = {str(skill_dir) + '/scripts/colab.py'!r}  # the copy that ran setup\n")
 
 
 def install_launcher(path: Path, skill_dir: Path = SKILL_DIR) -> tuple[bool, Path | None]:
