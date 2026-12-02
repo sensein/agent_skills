@@ -4338,7 +4338,7 @@ def cmd_sync(config: dict, me: bool = False, group: str | None = None, space: st
     if not auto:  # this member's receipts onto the board (Last seen, Seen by): logins and dates only
         try:
             import colab_receipts as rc  # noqa: PLC0415
-            report["receipts"] = rc.write_to_board(sync, gh, config, login, sync.Budget(int(settings["budget_calls"])),
+            report["receipts"] = rc.write_to_board(sync, gh, config, login, sync.Budget(min(60, int(settings["budget_calls"]))),
                                                    pace=float(settings["write_interval_seconds"]), dry_run=dry_run)
         except Exception as e:  # noqa: BLE001  receipts never break a sync
             report.setdefault("notes", []).append(f"receipts were not written: {str(e)[:120]}")
@@ -4582,8 +4582,7 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
         print("\n".join(cs.lines(summary)), file=out)
         if not peek:  # a receipt for each item shown (refs only): "shown through lab-colab"
             import colab_receipts as rc  # noqa: PLC0415
-            shown = [it["url"] for s_ in summary["spaces"][:8] for r_ in s_["repos"] for it in r_["items"][:2]]
-            rc.record(sync, config, login, shown, now_t)
+            rc.record(sync, config, login, [it["url"] for it in cs.shown(summary)], now_t)  # exactly what was printed
         notes = sorted(result["notes"], key=lambda n: "not read" not in n)  # what wasn't read comes first
         for n in notes[:3]:
             print(f"- note: {n}", file=out)
@@ -4696,7 +4695,8 @@ def cmd_brief_org(config: dict, since: str | None = None, peek: bool = False, bo
 
 
 def cmd_unblock(config: dict, board: bool = True, text: bool = False, limit: int = 25, client=None, login: str | None = None,
-                out=None, err=None, now_t: datetime | None = None, board_items=None, seconds: float | None = None) -> int:
+                out=None, err=None, now_t: datetime | None = None, board_items=None, seconds: float | None = None,
+                record: bool = True) -> int:
     """`colab.py unblock`: what is waiting on you, ranked by what it holds up, with a suggested way to unblock each,
     read now with your own login. Writes nothing (lab-colab#37)."""
     import colab_unblock  # noqa: PLC0415
@@ -4718,8 +4718,9 @@ def cmd_unblock(config: dict, board: bool = True, text: bool = False, limit: int
                                                    None if seconds is None else __import__("time").monotonic() + seconds))
     if text:
         print("\n".join(colab_unblock.unblock_lines(view, limit)), file=out)
-        import colab_receipts as rc  # noqa: PLC0415
-        rc.record(sync, config, login, [a.get("url") or a.get("item") for a in view["asks"][:limit] if a.get("tier") != "restricted"])
+        if record:
+            import colab_receipts as rc  # noqa: PLC0415
+            rc.record(sync, config, login, [a.get("url") or a.get("item") for a in view["asks"][:limit] if a.get("tier") != "restricted"])
     else:
         print(json.dumps(view, indent=2), file=out)
     print(f"unblock: {len(view['asks'])} asks waiting on {login}" + (f", plus {view['restricted']} restricted (counts only)"

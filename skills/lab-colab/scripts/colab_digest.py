@@ -167,7 +167,7 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
         notes.append(f"repos in no space not read: {str(err)[:160] or 'budget'}")
     try:
         view = colab_orgview.org_brief(gh, config, since, now_t=now_t, budget=budget, board_items=board_items,
-                                       unassigned=unassigned)
+                                       unassigned=unassigned, baseline=previous)
     except (urllib.error.URLError, OSError) as err:
         raise ValueError(f"the org brief could not be read: {str(err)[:160]}") from None
     waiting = waiting_reviews(gh, config, budget, now_t)
@@ -224,7 +224,9 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
         raise ValueError("the digest would show restricted content in detail; refusing to build it")
     if RANK[tier] > RANK[dest_tier]:
         raise ValueError(f"the digest is {tier} tier but the meta repo is {dest_tier}; refusing to build it")
-    state = next_state(unassigned, previous, now_t) if unassigned else previous
+    state = next_state(unassigned, previous, now_t) if unassigned else dict(previous)
+    import colab_receipts as rcp  # noqa: PLC0415
+    state.update(rcp.next_baseline(previous, config, view.get("freshness"), now_t))
     head = token_kind if "token" in token_kind.lower() else f"{token_kind} token"
     lines = [MARKER, f"<!-- colab-digest-at {now_t.strftime('%Y-%m-%dT%H:%M:%SZ')} -->", render_state(state), "",
              f"# {TITLE}: {now_t.strftime('%Y-%m-%d')}", "",

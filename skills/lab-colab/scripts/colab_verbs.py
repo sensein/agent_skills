@@ -88,7 +88,8 @@ def inbox(config: dict, limit: int = 8, space: str | None = None, since: str | N
     from colab import cmd_inbox, cmd_unblock  # noqa: PLC0415
     out, err = out or sys.stdout, err or sys.stderr
     print("## Needs you", file=out)
-    rc = cmd_unblock(config, True, True, limit, client=client, login=login, out=out, err=err, seconds=UNBLOCK_SECONDS)
+    rc = cmd_unblock(config, True, True, limit, client=client, login=login, out=out, err=err, seconds=UNBLOCK_SECONDS,
+                     record=not peek)
     print("", file=out)
     rc2 = cmd_inbox(config, space=space, since=since, peek=peek, no_sync=True, client=client, login=login, out=out,
                     err=err, view="digest", show_all=show_all, seconds=EVENTS_SECONDS)

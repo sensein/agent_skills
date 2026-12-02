@@ -96,7 +96,9 @@ class ReceiptTests(unittest.TestCase):
     def test_freshness_not_covered_unseen_stale_and_lopsided(self) -> None:
         items = rc.read_board(GH([node(1, last="2026-11-30", by="a"), node(2, updated="2026-12-01T00:00:00Z"),
                                   node(3, updated="2026-09-01T00:00:00Z"), node(4, last="2026-09-01", by="b", updated="2026-08-01T00:00:00Z")]), "sensein", 67)[1]
-        f = rc.freshness(cfg(), items, NOW, {"layalink": 3})
+        base = {"receipts_since": "2026-09-01", "spaces": {"proj": {"since": "2026-09-01", "stewards": "a,b"}}}
+        f = rc.freshness(cfg(), items, NOW, {"layalink": 3}, base)
+        self.assertFalse(rc.freshness(cfg(), items, NOW)["proj"]["lopsided"])  # no baseline (plain brief): nothing judged
         self.assertTrue(f["ext"]["not_covered"])
         p = f["proj"]
         self.assertEqual((p["last_receipt"], p["unseen"], p["stale"], p["lopsided"]), ({"a": "2026-11-30", "b": "2026-09-01"}, 1, False, True))
@@ -105,16 +107,46 @@ class ReceiptTests(unittest.TestCase):
         self.assertIn("ext: not covered", text)
         self.assertIn(rc.LIMIT, text)
         self.assertFalse(rc.freshness(cfg(), [], NOW)["proj"]["stale"])       # no receipts yet: too new to judge
-        self.assertIn("too new to judge", "\n".join(rc.freshness_lines(rc.freshness(cfg(), [], NOW))))
+        self.assertIn("aren't judged yet", "\n".join(rc.freshness_lines(rc.freshness(cfg(), [], NOW))))
 
     def test_one_proposal_per_space_never_a_config_edit(self) -> None:
         gh = GH([])
         old = rc.read_board(GH([node(4, last="2026-09-01", by="b")]), "sensein", 67)[1]
-        f = rc.freshness(cfg(), old, NOW)
+        base = {"receipts_since": "2026-09-01", "spaces": {"proj": {"since": "2026-09-01", "stewards": "a,b"},
+                                                           "lab-infra": {"since": "2026-09-01", "stewards": "me"}}}
+        f = rc.freshness(cfg(), old, NOW, None, base)
         made = rc.proposals(gh, cfg(), f, "satra", post=True)
-        self.assertEqual(sorted(m["space"] for m in made), ["lab-infra", "proj"])
+        self.assertEqual(sorted(m["space"] for m in made), ["proj"])          # lab-infra has no board items: not judged
         self.assertEqual(rc.proposals(GH([]), cfg(), rc.freshness(cfg(), [], NOW), "satra", post=True), [])  # nothing to judge
         body = next(w for w in gh.writes if "body" in w)["body"]
         self.assertIn("Nothing changes in `[spaces]`", body)
-        gh.get = lambda path, **k: [{"body": w["body"]} for w in gh.writes if "body" in w]
+        gh.get = lambda path, **k: {"items": [{"body": w["body"], "state": "open"} for w in gh.writes if "body" in w]}
         self.assertEqual(rc.proposals(gh, cfg(), f, "satra", post=True), [])  # already open: not again
+        gh.get = lambda path, **k: {"items": [{"body": w["body"], "state": "closed", "closed_at": "2026-11-20T00:00:00Z"}
+                                              for w in gh.writes if "body" in w]}
+        self.assertEqual(rc.proposals(gh, cfg(), f, "satra", post=True, now_t=NOW), [])  # declined lately: not again
+
+    def test_baseline_restarts_when_stewards_change(self) -> None:
+        b1 = rc.next_baseline({}, cfg(), {"_since": "2026-12-01"}, NOW)
+        self.assertEqual((b1["receipts_since"], b1["spaces"]["proj"]), ("2026-12-02", {"since": "2026-12-02", "stewards": "a,b"}))
+        later = datetime(2027, 3, 1, tzinfo=timezone.utc)
+        c = cfg(); c["spaces"]["proj"]["stewards"] = ["a", "c"]
+        b2 = rc.next_baseline(b1, c, None, later)
+        self.assertEqual((b2["receipts_since"], b2["spaces"]["proj"]["since"], b2["spaces"]["ext"]["since"]),
+                         ("2026-12-02", "2027-03-01", "2026-12-02"))
+
+    def test_receipts_are_pruned_and_written_once(self) -> None:
+        board = [node(7)]
+        gh = GH(board)
+        rc.record(sync, cfg(), "me", ["sensein/proj#7"], datetime.now(timezone.utc))
+        self.assertEqual(rc.write_to_board(sync, gh, cfg(), "me")["written"], 1)
+        n = len(gh.writes)
+        self.assertEqual(rc.write_to_board(sync, gh, cfg(), "me")["written"], 0)  # past the watermark: no board read
+        self.assertEqual(len(gh.writes), n)
+        rc.record(sync, cfg(), "me", ["sensein/proj#7"], datetime(2026, 1, 1, tzinfo=timezone.utc))
+        rc.write_to_board(sync, gh, cfg(), "me")
+        self.assertEqual(sync.load_state(sync.state_path("receipts", "sensein", "me"))["seen"], {})  # old one pruned
+
+    def test_typed_seen_by_text_is_dropped(self) -> None:
+        items = rc.read_board(GH([node(1, by="kab agent:x <b>hi</b> me")]), "sensein", 67)[1]
+        self.assertEqual(items[0]["seen_by"], ["kab", "me"])

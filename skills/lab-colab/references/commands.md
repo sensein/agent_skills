@@ -76,7 +76,10 @@ GitHub records no views, so lab-colab keeps receipts: **a receipt means shown th
 - **Recorded** when `inbox` (after the digest is shown), `unblock`, `next` (as `inbox`'s pick list) or `pick` shows an item: who (the login, or `agent:<name>` acting for it: `COLAB_AGENT_NAME`, or `claude-code` under Claude Code) and when, in the member's own state. Refs only, never any item text.
 - **Written** by `sync` to the Project's **Last seen** (date) and **Seen by** (logins only, the last 5) fields, which `plan` manages; idempotent. Receipts for items not on the board stay local. `[sync] seen_reaction = true` also adds a 👀 reaction when someone picks an item.
 - **Space freshness** in `brief --org` and the nightly digest: each steward's last receipt in their space, unseen work (items updated in the last 30 days with no receipt since), active repos in the space and in no space, **stale space** (no steward receipt for `[sync] stale_space_days`, default 60), **lopsided** (several stewards, only one looking), and **not covered** for spaces made only of other orgs' repos.
-- **Proposals, not edits.** When the digest posts, each stale or lopsided space gets one proposal issue in the meta repo for the triage space's stewards (reassign or add a steward, merge, retire, add repos). Agents never edit `[spaces]`.
+- **Judged only with a baseline.** The digest's state block keeps when receipts started and when each space was first seen with its current stewards; a space is judged stale or lopsided only when both are a full `stale_space_days` old and it has items on the board (a change of stewards starts its clock again). A plain `brief --org` shows freshness but judges nothing.
+- **Proposals, not edits.** When the digest posts, each stale or lopsided space gets one proposal issue in the meta repo for the triage space's leads (reassign or add a steward, merge, retire, add repos): never while one is open, and not within 90 days of one being closed. Agents never edit `[spaces]`.
+- **Keep the Project private.** Seen by and Last seen say who was shown which item and when.
+- **Restricted spaces** show counts, never repo names; active repos in no space never name a restricted repo or another org's private one.
 
 ## Summary
 
