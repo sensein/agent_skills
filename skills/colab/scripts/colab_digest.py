@@ -134,6 +134,15 @@ def waiting_reviews(gh, config: dict, budget: Budget, now_t: datetime) -> dict:
     return out
 
 
+CHANGED_SECONDS = 90  # the nightly run's time for the "what changed" read
+
+
+def noise_free(e: dict, config: dict) -> bool:
+    """An event that the summary shows (anything not restricted that isn't hidden as noise counts toward the tier)."""
+    import colab_summary as cs  # noqa: PLC0415
+    return cs.noise_reason(e, "", cs.bot_logins(config)) is None
+
+
 def build(gh, config: dict, now_t: datetime | None = None, since: str | None = None, budget: Budget | None = None,
           token_kind: str = "member", board_items: list[dict] | None = None, previous: dict | None = None,
           dest_tier: str = "lab") -> dict:
@@ -158,25 +167,77 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
         notes.append(f"repos in no space not read: {str(err)[:160] or 'budget'}")
     try:
         view = colab_orgview.org_brief(gh, config, since, now_t=now_t, budget=budget, board_items=board_items,
-                                       unassigned=unassigned)
+                                       unassigned=unassigned, baseline=previous)
     except (urllib.error.URLError, OSError) as err:
         raise ValueError(f"the org brief could not be read: {str(err)[:160]}") from None
     waiting = waiting_reviews(gh, config, budget, now_t)
+    from colab_sync import org_members  # noqa: PLC0415
+    from colab_waiting import waiting_lines, waiting_signals  # noqa: PLC0415
+    try:
+        members = org_members(gh, config["org"]["name"])
+    except (urllib.error.URLError, OSError, ValueError):
+        members = None
+    tw_budget = Budget(min(budget.left, 200))
+    teamwork = waiting_signals(gh, config, since, now_t=now_t, budget=tw_budget, members=members)
+    budget.spend(min(tw_budget.used, budget.left))  # the section's calls count against the digest's budget
+    if members is None:
+        teamwork["notes"].append("lead gaps were not checked: the org's member list could not be read")
     notes += waiting["notes"]
-    shown = [view["tier"], *cov["tiers"], *waiting["tiers"],
+    import colab_knowledge as kn  # noqa: PLC0415
+    try:
+        knowledge = kn.waiting_knowledge(gh, config, members, now_t) if members is not None else []
+    except (RuntimeError, urllib.error.URLError, OSError) as err:
+        knowledge = []
+        notes.append(f"knowledge waiting for review not read ({str(err)[:100]}); the token may lack Discussions read "
+                     "access: add Discussions: read to COLAB_DIGEST_TOKEN")
+    except Exception as err:  # noqa: BLE001  one bad post must not end the digest
+        knowledge = []
+        notes.append(f"knowledge waiting for review not read: {str(err)[:160]}")
+    if knowledge and kn.where(config) != (config["org"]["name"], config["org"]["meta_repo"]):
+        notes.append(f"{len(knowledge)} knowledge nodes wait for review in {'/'.join(kn.where(config))} (count only: "
+                     "it isn't the meta repo, so its readers may differ)")
+        knowledge = []
+    # What changed, summarised exactly as `inbox` does (colab_summary), over every space's repos.
+    import time as _time  # noqa: PLC0415
+    import colab_summary as cs  # noqa: PLC0415
+    from colab_sync import inbox_events  # noqa: PLC0415
+    changed_events = []
+    try:
+        ev = inbox_events(gh, config, [{"topic": f"space:{s}"} for s in (config.get("spaces") or {})], since,
+                          budget=Budget(min(budget.left, 200), _time.monotonic() + CHANGED_SECONDS))
+        allowed = {"public": {"public"}, "lab": {"public", "lab"}}.get(dest_tier, {"public"})
+        beyond = [e for e in ev["events"] if e.get("tier") not in allowed and e.get("tier") != "restricted"]
+        changed_events = [e for e in ev["events"] if e not in beyond]  # restricted ones become counts in collapse
+        if beyond:
+            notes.append(f"what changed: {len(beyond)} events in repos stricter than this digest's destination (counts only)")
+        if ev.get("not_read") or ev["notes"]:
+            notes.append(f"what changed: {len(ev.get('not_read') or [])} repos not read in time; {len(ev['notes'])} other notes (names withheld)")
+    except (urllib.error.URLError, OSError, ValueError, RuntimeError) as err:
+        notes.append(f"what changed was not read: {str(err)[:120]}")
+    changed = cs.collapse(changed_events, "", cs.bot_logins(config))
+    if view.get("freshness") and dest_tier == "public":
+        view.pop("freshness")  # it names stewards and spaces: never in a public repo
+        notes.append("space freshness left out: the meta repo is public")
+    named = teamwork["waiting"] or teamwork["blocked"] or teamwork["first_replies"] or teamwork["unreviewed_merges"] or knowledge
+    shown = [view["tier"], *cov["tiers"], *waiting["tiers"], *(["lab"] if named else []),
+             *([view.get("freshness_tier", "lab")] if view.get("freshness") else []),
+             *{e["tier"] for e in changed_events if e.get("tier") != "restricted" and noise_free(e, config)},
              *(["lab" if e["visibility"] != "public" else "public" for e in (unassigned or {}).get("unassigned", [])])]
     tier = _strictest(*shown)
     if tier == "restricted":
         raise ValueError("the digest would show restricted content in detail; refusing to build it")
     if RANK[tier] > RANK[dest_tier]:
         raise ValueError(f"the digest is {tier} tier but the meta repo is {dest_tier}; refusing to build it")
-    state = next_state(unassigned, previous, now_t) if unassigned else previous
+    state = next_state(unassigned, previous, now_t) if unassigned else dict(previous)
+    import colab_receipts as rcp  # noqa: PLC0415
+    state.update(rcp.next_baseline(previous, config, view.get("freshness"), now_t))
     head = token_kind if "token" in token_kind.lower() else f"{token_kind} token"
     lines = [MARKER, f"<!-- colab-digest-at {now_t.strftime('%Y-%m-%dT%H:%M:%SZ')} -->", render_state(state), "",
              f"# {TITLE}: {now_t.strftime('%Y-%m-%d')}", "",
-             f"Since {since[:16].replace('T', ' ')} UTC. Built by `colab.py digest` with the {head}; "
+             f"Since {since[:16].replace('T', ' ')} UTC. Built by the lab-colab digest with the {head}; "
              "it shows only what that token can read. Restricted repos appear as counts only.", "", "## Across the org", ""]
     lines += [line if line.startswith("- ") else f"- {line}" for line in colab_orgview.brief_lines({**view, "unassigned": None})[1:]]
+    lines += ["", "## What changed (as `inbox` shows it)", ""] + cs.lines(changed)
     lines += ["", "## Repos in no space", ""]
     lines += [f"- {x}" for x in (unassigned_lines(unassigned) if unassigned else [])] or ["- none"]
     lines += ["", f"## Waiting on a review for {WAIT_DAYS} to {STALE_DAYS} days", ""]
@@ -189,6 +250,10 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
         lines.append(f"- plus {waiting['restricted']} in restricted repos or items (count only)")
     if waiting.get("stale"):
         lines.append(f"- plus {waiting['stale']} open PRs with no review, untouched for over {STALE_DAYS} days: close or park them")
+    lines += waiting_lines(teamwork)
+    lines += ["", "## Knowledge waiting for review", ""]
+    lines += [f"- #{k['number']} ({k['space']}): {kn.quiet(k['statement'])}: {k['outcome']}; asked: "
+              f"{', '.join(k['ask']) or 'no one eligible'} ({k['why']}) {k['url']}" for k in knowledge] or ["- none"]
     lines += ["", "## Coverage", "", f"- {cov['readable']} of the lab's space repos readable by this token"]
     if cov["unreadable"]:
         lines.append(f"- not readable by this token ({len(cov['unreadable'])}): {', '.join(cov['unreadable'])}")
@@ -197,9 +262,9 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
     if cov["unreadable"] or cov["unreadable_restricted"]:
         lines.append("- to cover them, an org admin sets a read-only token as the `COLAB_DIGEST_TOKEN` secret (see the workflow)")
     lines += [f"- note: {n}" for n in notes]
-    lines += ["", "For what is waiting on you in person, run `colab.py unblock` with your own login."]
+    lines += ["", "For what is waiting on you in person, ask your assistant with the lab-colab skill: \"what's waiting on me?\""]
     return {"markdown": "\n".join(lines) + "\n", "tier": tier, "since": since, "coverage": cov, "brief": view,
-            "waiting": waiting, "state": state}
+            "waiting": waiting, "teamwork": teamwork, "knowledge": knowledge, "state": state}
 
 
 def last_digest(gh, config: dict, author: str | None) -> dict | None:

@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SKILL = REPO_ROOT / "skills" / "lab-colab"
+SKILL = REPO_ROOT / "skills" / "colab"
 
 
 def _load(name: str, rel: str):
@@ -134,7 +134,9 @@ class PlanTests(unittest.TestCase):
                                    "Create Project view 'Space: other' (TABLE_LAYOUT)",
                                    "Create Project view 'Agent queue' (TABLE_LAYOUT)",
                                    "Create Project view 'Proposals inbox' (TABLE_LAYOUT)",
-                                   "Create Project view 'My work' (BOARD_LAYOUT)"])
+                                   "Create Project view 'My work' (BOARD_LAYOUT)",
+                                   "Create Project view 'Needs triage' (TABLE_LAYOUT)",
+                                   "Create Project view 'Needs triage, 30+ days' (TABLE_LAYOUT)"])
         filters = {a["desc"].split("'")[1]: a["desc"].split("to: ", 1)[1] for a in actions if a["desc"].startswith("Set the filter")}
         self.assertEqual(filters["Space: proj"], "spaces:proj")
         self.assertEqual(filters["Agent queue"], "status:Ready agent-ready:yes")
@@ -1050,6 +1052,18 @@ class MarketplaceTests(unittest.TestCase):
             "name": "alpha", "description": "Alpha skill", "version": "2026.11.10+aaaaaaa", "strict": False,
             "source": {"source": "git-subdir", "url": "https://github.com/sensein/agent_skills.git",
                        "path": "skills/alpha", "sha": self.SHA}})
+
+    def test_a_renamed_skill_folder_keeps_its_published_plugin_name(self) -> None:
+        src = self.Src({"colab": "---\ndescription: C\n---\n", "duct": "---\ndescription: D\n---\n"})
+        m = colab.marketplace_json(self.cfg(), src, date(2026, 12, 2))
+        byname = {p["name"]: p["source"]["path"] for p in m["plugins"]}
+        self.assertEqual(byname, {"lab-colab": "skills/colab", "duct": "skills/duct"})
+
+    def test_bundle_mode_is_one_plugin_for_the_whole_repo(self) -> None:
+        src = self.Src({"colab": "---\ndescription: C\n---\n", "duct": "---\ndescription: D\n---\n"})
+        cfg = self.cfg(); cfg["marketplace"]["bundle"] = "sensein"
+        [p] = colab.marketplace_json(cfg, src, date(2026, 12, 2))["plugins"]
+        self.assertEqual((p["name"], p["source"]), ("sensein", {"source": "url", "url": "https://github.com/sensein/agent_skills.git", "sha": self.SHA}))
 
     def test_seed_writes_all_files_parameterised_and_never_overwrites(self) -> None:
         src = self.Src({"alpha": "---\ndescription: A\n---\n"})

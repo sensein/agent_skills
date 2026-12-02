@@ -80,7 +80,7 @@ python skills/kya/scripts/write_verdict.py \
 Point the loop breaker at the verdict so a compromised or unauthorized slice breaks (with the highest break priority — governance outranks budget, engineering, and validity):
 
 ```bash
-python skills/lab-colab/scripts/monitor_slice.py check \
+python skills/colab/scripts/monitor_slice.py check \
   --experiment-dir "$RUN_DIR" \
   --governance-file "$RUN_DIR/governance.json" \
   --min-trust-score 0.6 --break-on-drift

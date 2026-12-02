@@ -161,6 +161,11 @@ def thread_events(gh, config: dict, login: str, start: str, state: dict, now_t: 
             out["complete"] = False
             out["notes"].append(f"more than {SEARCH_PAGES * 100} involved items changed; the oldest were read, the rest come next run")
         cutoff_at = min(smeta.get("cutoffs") or [""]) if order_is_capped(smeta) else ""
+        # Threads that changed since they were last reported, read in bulk (one GraphQL call per 50) rather than one
+        # REST read each; a thread whose new comments may run past the bulk window is read in full below.
+        changed = [i for i in hits if str(i.get("updated_at") or "") > cursors.get(
+            f"{repo_key(repo_of(i) or '', org)}#{i.get('number')}", "") and (not cutoff_at or str(i.get("updated_at") or "") <= cutoff_at)]
+        bulk = last_speakers_bulk(gh, changed, budget, bots, out["notes"]) if changed else {}
         for item in sorted(hits, key=lambda i: i.get("updated_at") or ""):
             if cutoff_at and str(item.get("updated_at") or "") > cutoff_at:
                 break  # past where a capped query stopped: those items come next run, from the watermark
@@ -190,7 +195,14 @@ def thread_events(gh, config: dict, login: str, start: str, state: dict, now_t: 
                 continue
             since = max(start, cursors.get(tkey, ""))
             meta: dict = {}
-            new, speakers = thread_speakers(gh, full, item, budget, since, bots, meta)
+            sp = bulk.get(item.get("node_id") or "")
+            fresh = [s for s in sp or [] if s["kind"] in ("comment", "review") and s["at"] >= since]
+            if sp is not None and not (sum(s["kind"] == "comment" for s in fresh) >= BULK_COMMENTS
+                                       and int(item.get("comments") or 0) > BULK_COMMENTS) \
+                    and sum(s["kind"] == "review" for s in fresh) < BULK_REVIEWS:
+                new, speakers = fresh, sp
+            else:
+                new, speakers = thread_speakers(gh, full, item, budget, since, bots, meta)
             if meta.get("truncated"):
                 out["complete"] = False
                 out["notes"].append(f"{tkey}: more than {COMMENT_PAGES * 100} new comments; the rest come next run")
@@ -261,3 +273,54 @@ def waiting_by_person(threads: list[dict]) -> dict[str, list[dict]]:
             out.setdefault(who, []).append(t)
     return {k: sorted(v, key=lambda t: -(t.get("age_days") or 0)) for k, v in sorted(out.items())}
 
+
+
+Q_LAST_SPEAKERS = """query($ids: [ID!]!) { nodes(ids: $ids) { __typename
+  ... on Issue { id createdAt author { login __typename } comments(last: 5) { nodes { databaseId createdAt url author { login __typename } } } }
+  ... on PullRequest { id createdAt author { login __typename } comments(last: 5) { nodes { databaseId createdAt url author { login __typename } } }
+       reviews(last: 3) { nodes { submittedAt state url author { login __typename } } } } } }"""
+BULK = 50
+BULK_COMMENTS = 5  # comments(last: 5) in Q_LAST_SPEAKERS
+BULK_REVIEWS = 3   # reviews(last: 3): as many fresh reviews as that means some may be missing, so read in full
+
+
+def last_speakers_bulk(gh, items: list[dict], budget: Budget, bots: set[str] | frozenset = frozenset(),
+                       notes: list[str] | None = None) -> dict[str, list[dict]]:
+    """For many issues and PRs at once (one GraphQL call per 50), the opening post plus the last few comments and
+    reviews, in the same shape as thread_speakers: enough to say whose move it is without one REST call per thread.
+    {node_id: speakers}. A chunk that fails is noted and skipped (its threads fall back to per-item reads); earlier
+    chunks are kept. The budget running out still raises."""
+    def person(a: dict | None) -> tuple[str, bool]:
+        a = a or {}
+        login = str(a.get("login") or "").lower()
+        return login, a.get("__typename") == "Bot" or is_bot({"login": login}, bots)
+    out: dict[str, list[dict]] = {}
+    ids = [i["node_id"] for i in items if i.get("node_id")]
+    for k in range(0, len(ids), BULK):
+        budget.spend()
+        try:
+            data = gh.graphql(Q_LAST_SPEAKERS, {"ids": ids[k:k + BULK]}) or {}
+        except DetailBudget:
+            raise
+        except Exception as err:  # noqa: BLE001  GraphQL errors, HTTP errors: keep what was read
+            if notes is not None:
+                notes.append(f"whose move for {len(ids[k:k + BULK])} threads was not read in bulk ({str(err)[:80]})")
+            continue
+        for n in (data.get("nodes") or []):
+            if not isinstance(n, dict) or not n.get("id"):
+                continue
+            by, bot = person(n.get("author"))
+            sp = [{"by": by, "at": n.get("createdAt") or "", "kind": "opened", "bot": bot, "url": "", "state": "", "api": ""}]
+            for c in ((n.get("comments") or {}).get("nodes") or []):
+                cb, cbot = person(c.get("author"))
+                sp.append({"by": cb, "at": c.get("createdAt") or "", "kind": "comment", "bot": cbot, "url": c.get("url") or "",
+                           "state": "", "api": f"/issues/comments/{c['databaseId']}" if c.get("databaseId") else ""})
+            for r in ((n.get("reviews") or {}).get("nodes") or []):
+                if not r.get("submittedAt"):
+                    continue
+                rb, rbot = person(r.get("author"))
+                sp.append({"by": rb, "at": r["submittedAt"], "kind": "review", "bot": rbot, "url": r.get("url") or "",
+                           "state": str(r.get("state") or "").lower(), "api": ""})
+            sp.sort(key=lambda s: s["at"])
+            out[n["id"]] = sp
+    return out

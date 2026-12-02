@@ -11,8 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MONITOR_PATH = REPO_ROOT / "skills" / "lab-colab" / "scripts" / "monitor_slice.py"
-RUN_SCRIPT = REPO_ROOT / "skills" / "lab-colab" / "scripts" / "colab_run.py"
+MONITOR_PATH = REPO_ROOT / "skills" / "colab" / "scripts" / "monitor_slice.py"
+RUN_SCRIPT = REPO_ROOT / "skills" / "colab" / "scripts" / "colab_run.py"
 
 _spec = importlib.util.spec_from_file_location("monitor_slice", MONITOR_PATH)
 monitor = importlib.util.module_from_spec(_spec)

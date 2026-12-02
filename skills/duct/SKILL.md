@@ -103,7 +103,7 @@ This satisfies the `/colab run` requirement to instrument runs well enough to in
 The captured `info.json` can also be fed straight into the `/colab run` loop breaker so a slice is cut short on runaway memory:
 
 ```bash
-python skills/lab-colab/scripts/monitor_slice.py check \
+python skills/colab/scripts/monitor_slice.py check \
   --experiment-dir "$RUN_DIR" \
   --usage-file "$RUN_DIR/logs/verify-${COLAB_ITERATION}_info.json" \
   --max-rss-bytes 8000000000 --max-pmem 90
