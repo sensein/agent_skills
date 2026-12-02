@@ -80,28 +80,37 @@ def _comment(gh, config: dict, ref: dict, body: str) -> str:
 
 # --------------------------------------------------------------------------- inbox
 
-def inbox(config: dict, limit: int = 15, client=None, login: str | None = None, out=None, err=None) -> int:
-    """What is waiting on me (asks, reviews, votes, ranked by who they hold up) and what I could pick up."""
-    from colab import cmd_next, cmd_unblock  # noqa: PLC0415
+def inbox(config: dict, limit: int = 8, space: str | None = None, since: str | None = None, peek: bool = False,
+          show_all: bool = False, client=None, login: str | None = None, out=None, err=None) -> int:
+    """About one screen: what needs you (ranked by who it holds up, as `unblock`), what changed since your last look
+    (collapsed by space, repo and item; bots, CI churn and your own activity hidden with a count), and what you could
+    pick up. What is shown is marked seen afterwards, unless `peek`."""
+    from colab import cmd_inbox, cmd_unblock  # noqa: PLC0415
     out, err = out or sys.stdout, err or sys.stderr
-    print("## Waiting on you", file=out)
-    rc = cmd_unblock(config, True, True, limit, client=client, login=login, out=out, err=err)
+    print("## Needs you", file=out)
+    rc = cmd_unblock(config, True, True, limit, client=client, login=login, out=out, err=err, seconds=UNBLOCK_SECONDS)
+    print("", file=out)
+    rc2 = cmd_inbox(config, space=space, since=since, peek=peek, no_sync=True, client=client, login=login, out=out,
+                    err=err, view="digest", show_all=show_all, seconds=EVENTS_SECONDS)
     print("\n## You could pick up", file=out)
     picks = _next_picks(config, client=client, err=err)
-    shown = [p for p in picks if p.get("claimable")][:5]
+    shown = [p for p in picks if p.get("claimable")][:3]
     for p in shown:
         print(f"- {p.get('repo')}#{p.get('number')}: {p.get('title', '')} {p.get('url', '')}", file=out)
     if not shown:
         print("- nothing open to agents right now", file=out)
-    return rc
+    return rc or (rc2 if isinstance(rc2, int) else 0)
+
+
+UNBLOCK_SECONDS, EVENTS_SECONDS = 30, 30  # the whole inbox stays about a minute, and says what it didn't read
 
 
 def _next_picks(config: dict, client=None, err=None) -> list[dict]:
     from colab import cmd_next  # noqa: PLC0415
     buf = io.StringIO()
     try:
-        with contextlib.redirect_stdout(buf):
-            cmd_next(config, None, 10, client=client, err=err or sys.stderr)
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+            cmd_next(config, None, 10, client=client, err=io.StringIO(), no_sync=True)  # no sync, no second inbox read
         text = buf.getvalue()
         return json.loads(text[text.index("["): text.rindex("]") + 1]) if "[" in text else []
     except (ValueError, OSError, RuntimeError, SystemExit):
