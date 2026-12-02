@@ -1384,8 +1384,7 @@ class SetupTests(unittest.TestCase):
 
     def plugin_skill(self, home: Path, gen: int, plugin: str = "sensein") -> Path:
         """A fake synced-plugin copy of the skill at generation `gen` (sensein~gN/skills/colab)."""
-        skill = home / ".claude" / "plugins" / "synced" / "org1" / f"{plugin}~g{gen}"
-        skill = skill / "skills" / "colab" if plugin == "sensein" else skill
+        skill = home / ".claude" / "plugins" / "synced" / "org1" / f"{plugin}~g{gen}" / "skills" / "colab"
         (skill / "scripts").mkdir(parents=True)
         (skill / "scripts" / "colab.py").write_text("import sys; print('gen%d', sys.argv[1:])\n" % gen)
         return skill
@@ -1399,7 +1398,7 @@ class SetupTests(unittest.TestCase):
             checks, rc = colab.cmd_setup(cfg, True, home=home, env={}, runner=self._runner(), which=lambda n: f"/usr/bin/{n}",
                                          skill_dir=skill)
             self.assertEqual(rc, 0, [c for c in checks if c["status"] == "fail"])
-            launcher = home / ".local" / "share" / "lab-colab" / "bin" / "colab.py"
+            launcher = home / ".local" / "share" / "sensein" / "colab" / "bin" / "colab.py"
             self.assertTrue(launcher.is_file())
             self.assertIn("stable launcher written", self.by_name(checks)["hooks"]["detail"])
             data = json.loads((home / ".claude" / "settings.json").read_text())
@@ -1412,7 +1411,7 @@ class SetupTests(unittest.TestCase):
             self.assertIn("gen3", run())
             self.plugin_skill(home, 4)  # a plugin update: the hook now reaches the newest copy, with no setup re-run
             self.assertIn("gen4 ['beat', 'x']", run())
-            self.plugin_skill(home, 9, plugin="lab-colab")  # the older per-skill plugin never wins over sensein
+            self.plugin_skill(home, 9, plugin="sensein-dev")  # a fork or lookalike folder is never picked
             self.assertIn("gen4", run())
             # re-run from the new copy: the launcher's fallback changes, the hooks are already right
             checks, rc = colab.cmd_setup(cfg, True, home=home, env={}, runner=self._runner(), which=lambda n: f"/usr/bin/{n}",
@@ -1452,12 +1451,63 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(hooks["status"], "ok")  # it works today
             self.assertIn("stable launcher", hooks["note"])  # but says it will break on the next update
             colab.cmd_setup(cfg, True, home=home, env={}, runner=self._runner(), which=lambda n: f"/usr/bin/{n}", skill_dir=skill)
-            launcher = home / ".local" / "share" / "lab-colab" / "bin" / "colab.py"
+            launcher = home / ".local" / "share" / "sensein" / "colab" / "bin" / "colab.py"
             for e in colab.HOOK_EVENTS:
                 [entry] = json.loads(settings.read_text())["hooks"][e]  # in place, not added
                 cmd = entry["hooks"][0]["command"]
                 self.assertEqual(colab.beat_script(cmd), str(launcher))
                 self.assertTrue(cmd.startswith("COLAB_CONFIG=/lab2/cfg.toml "), cmd)  # its own config is kept
+
+    def test_repoint_keeps_hand_edits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = self.cfg_file(tmp)
+            home = Path(tmp) / "home"
+            skill = self.plugin_skill(home, 3)
+            hand = f"GH_CONFIG_DIR=/x COLAB_CONFIG='/lab 2/c.toml' /opt/py {skill}/scripts/colab.py beat --from-hook --background"
+            settings = home / ".claude" / "settings.json"
+            settings.write_text(json.dumps({"hooks": {e: [{"hooks": [{"type": "command", "command": hand}]}] for e in colab.HOOK_EVENTS}}))
+            colab.cmd_setup(cfg, True, home=home, env={}, runner=self._runner(), which=lambda n: f"/usr/bin/{n}", skill_dir=skill)
+            launcher = home / ".local" / "share" / "sensein" / "colab" / "bin" / "colab.py"
+            got = json.loads(settings.read_text())["hooks"]["Stop"][0]["hooks"][0]["command"]
+            self.assertEqual(got, f"GH_CONFIG_DIR=/x COLAB_CONFIG='/lab 2/c.toml' /opt/py {launcher} beat --from-hook --background")
+
+    def test_launcher_with_no_copy_is_not_a_working_hook(self) -> None:
+        import shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = self.cfg_file(tmp)
+            home = Path(tmp) / "home"
+            skill = self.plugin_skill(home, 3)
+            colab.cmd_setup(cfg, True, home=home, env={}, runner=self._runner(), which=lambda n: f"/usr/bin/{n}", skill_dir=skill)
+            shutil.rmtree(home / ".claude" / "plugins")  # the plugin is removed: the launcher would exit quietly every beat
+            checks, rc = self.run_setup(home, env={"COLAB_CONFIG": str(cfg)})
+            hooks = self.by_name(checks)["hooks"]
+            self.assertEqual(hooks["status"], "fail")
+            self.assertIn("finds no installed copy", hooks["detail"])
+            checks, rc = self.run_setup(home, cfg=cfg, install=True)  # setup from a checkout repoints the hooks at it
+            self.assertEqual(rc, 0, [c for c in checks if c["status"] == "fail"])
+            for e in colab.HOOK_EVENTS:
+                [entry] = json.loads((home / ".claude" / "settings.json").read_text())["hooks"][e]
+                self.assertEqual(colab.beat_script(entry["hooks"][0]["command"]), f"{SKILL}/scripts/colab.py")
+
+    def test_unwritable_launcher_folder_is_a_failed_check(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = self.cfg_file(tmp)
+            home = Path(tmp) / "home"
+            skill = self.plugin_skill(home, 3)
+            blocker = Path(tmp) / "data"
+            blocker.write_text("a file, not a folder")
+            checks, rc = colab.cmd_setup(cfg, True, home=home, env={"XDG_DATA_HOME": str(blocker)}, runner=self._runner(),
+                                         which=lambda n: f"/usr/bin/{n}", skill_dir=skill)
+            self.assertEqual(rc, 1)
+            self.assertIn("could not be written", self.by_name(checks)["hooks"]["detail"])
+            self.assertFalse((home / ".claude" / "settings.json").exists())  # no hook pointing at a launcher that isn't there
+
+    def test_setup_written_launcher_is_not_backed_up(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            launcher = Path(tmp) / "bin" / "colab.py"
+            colab.install_launcher(launcher, Path(tmp) / "g3")
+            self.assertEqual(colab.install_launcher(launcher, Path(tmp) / "g4"), (True, None))  # regenerated, no backup
+            self.assertEqual(list(launcher.parent.glob("*bak*")), [])
 
     def test_checkout_install_keeps_a_direct_hook(self) -> None:
         # a repository checkout or ~/.claude/skills copy does not move, so no launcher is written
@@ -1465,7 +1515,7 @@ class SetupTests(unittest.TestCase):
             cfg = self.cfg_file(tmp)
             home = Path(tmp) / "home"
             self.run_setup(home, cfg=cfg, install=True)
-            self.assertFalse((home / ".local" / "share" / "lab-colab" / "bin" / "colab.py").exists())
+            self.assertFalse((home / ".local" / "share" / "sensein" / "colab" / "bin" / "colab.py").exists())
 
     def test_hook_command_quotes_paths_with_spaces(self) -> None:
         import shlex

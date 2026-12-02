@@ -2091,21 +2091,20 @@ def hook_command(config_path: Path | str, python: str, skill_dir: Path = SKILL_D
 
 
 PLUGIN_MARK = "/.claude/plugins/"
-LAUNCHER_TEMPLATE = '''"""lab-colab stable launcher, written by `colab.py setup --install-hooks`. Do not edit: setup rewrites it.
+LAUNCHER_TEMPLATE = '''"""sensein colab launcher, written by `colab.py setup --install-hooks`. Do not edit: setup rewrites it.
 
 A plugin install lives in a folder whose name changes on each update (sensein~g3, then ~g4, ...), so a hook that
 named the plugin's colab.py directly would break silently after an update. The heartbeat hooks run this file
-instead: it finds the newest installed copy of the colab skill's scripts/colab.py and runs it. With no copy found
+instead: it finds the newest installed copy of the sensein plugin's colab skill and runs it. With no copy found
 it exits 0 quietly, so a hook never fails a session.
 """
 import glob, os, re, sys
 
-FALLBACK = %(fallback)r  # the copy that ran setup
-PATTERNS = [  # (rank, glob): the group's `sensein` plugin first, then the older per-skill `lab-colab` plugin
-    (1, "~/.claude/plugins/synced/*/sensein*/skills/colab/scripts/colab.py"),
-    (1, "~/.claude/plugins/cache/*/sensein*/*/skills/colab/scripts/colab.py"),
-    (0, "~/.claude/plugins/synced/*/lab-colab*/scripts/colab.py"),
-    (0, "~/.claude/plugins/cache/*/lab-colab*/*/scripts/colab.py"),
+FALLBACK = __FALLBACK__  # the copy that ran setup
+REL = "skills/colab/scripts/colab.py"
+PATTERNS = [  # (rank, glob under the home folder): the `sensein` plugin, named exactly (no forks or lookalikes)
+    (0, ".claude/plugins/synced/*/sensein/" + REL), (0, ".claude/plugins/synced/*/sensein~g*/" + REL),
+    (0, ".claude/plugins/cache/*/sensein/*/" + REL), (0, ".claude/plugins/cache/*/sensein~g*/*/" + REL),
 ]
 
 
@@ -2114,10 +2113,11 @@ def generation(path):
     return int(found[-1]) if found else 0
 
 
-def newest():
+def newest(home=None):
+    home = home or os.path.expanduser("~")
     best, best_key = None, None
     for rank, pattern in PATTERNS:
-        for script in glob.glob(os.path.expanduser(pattern)):
+        for script in glob.glob(os.path.join(home, pattern)):
             try:
                 key = (rank, generation(script), os.path.getmtime(script))
             except OSError:
@@ -2139,11 +2139,11 @@ if __name__ == "__main__":
 
 def launcher_path(env, home: Path) -> Path:
     """Where setup puts the stable launcher: one per member, outside every plugin folder."""
-    return Path(env.get("XDG_DATA_HOME") or home / ".local" / "share") / "lab-colab" / "bin" / "colab.py"
+    return Path(env.get("XDG_DATA_HOME") or home / ".local" / "share") / "sensein" / "colab" / "bin" / "colab.py"
 
 
 def launcher_text(skill_dir: Path = SKILL_DIR) -> str:
-    return LAUNCHER_TEMPLATE % {"fallback": f"{skill_dir}/scripts/colab.py"}
+    return LAUNCHER_TEMPLATE.replace("__FALLBACK__", repr(f"{skill_dir}/scripts/colab.py"))
 
 
 def install_launcher(path: Path, skill_dir: Path = SKILL_DIR) -> tuple[bool, Path | None]:
@@ -2156,14 +2156,46 @@ def install_launcher(path: Path, skill_dir: Path = SKILL_DIR) -> tuple[bool, Pat
         pass
     path.parent.mkdir(parents=True, exist_ok=True)
     backup = None
-    if path.exists():
+    if path.exists() and not is_launcher(path):  # a file setup wrote is regenerated, not piled up as backups
         backup = path.with_name(f"{path.name}.colab-bak-{datetime.now().strftime('%Y%m%d%H%M%S%f')}")
         shutil.copy2(path, backup)
-    tmp = path.with_name(path.name + ".colab-tmp")
+    tmp = path.with_name(f"{path.name}.colab-tmp-{os.getpid()}")
     tmp.write_text(text)
     os.chmod(tmp, 0o755)
     tmp.replace(path)
     return True, backup
+
+
+LAUNCHER_MARK = '"""sensein colab launcher, written by `colab.py setup --install-hooks`.'
+
+
+def is_launcher(path: Path | str | None) -> bool:
+    """A launcher setup wrote (its first line), as opposed to any other colab.py."""
+    try:
+        with open(path) as f:
+            return f.readline().startswith(LAUNCHER_MARK)
+    except (OSError, TypeError, UnicodeDecodeError):
+        return False
+
+
+def launcher_target(path: Path | str, home: Path | str | None = None) -> str | None:
+    """The colab.py a launcher would run now (None when it finds no copy and would exit quietly)."""
+    import importlib.util
+    try:
+        spec = importlib.util.spec_from_file_location("colab_launcher", str(path))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.newest(str(home) if home else None)
+    except Exception:  # an unreadable or broken launcher runs nothing
+        return None
+
+
+def beat_hook_working(command: str, home: Path | str | None = None) -> bool:
+    """A live beat hook that will really beat: a launcher counts only when it finds a copy to run."""
+    if not beat_hook_live(command):
+        return False
+    script = beat_script(command)
+    return not is_launcher(script) or launcher_target(script, home) is not None
 
 
 def in_plugin_folder(script: str | None) -> bool:
@@ -2234,7 +2266,18 @@ def merge_hooks(settings: dict, command: str, repoint=None) -> list[str]:
                 if not (isinstance(h, dict) and is_beat_hook(str(h.get("command", "")))):
                     continue
                 found = True
-                if beat_hook_live(h["command"]) and not (repoint and repoint(h["command"])):
+                live = beat_hook_live(h["command"])
+                if live and not (repoint and repoint(h["command"])):
+                    continue
+                m = BEAT_SCRIPT.search(h["command"])
+                token = re.match(r"(\S+|\"[^\"]*\"|'[^']*')\s+beat\b", m.group(0)) if (live and m) else None
+                if token:  # hand edits survive: only the script changes
+                    new = (h["command"][:m.start()] + shlex.quote(beat_script(command) or "")
+                           + h["command"][m.start() + len(token.group(1)):])
+                    if h["command"] != new:
+                        h["command"] = new
+                        if event not in changed:
+                            changed.append(event)
                     continue
                 new = command
                 old_cfg = HOOK_CONFIG.search(h["command"])
@@ -2522,11 +2565,17 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
     def beat_cmd(cfg, py):
         return hook_command(cfg, py, skill_dir, script=launcher)
 
+    def stranded(command: str) -> bool:  # a launcher hook that finds no copy to run and so never beats
+        return beat_hook_live(command) and not beat_hook_working(command, home)
+
     def pinned(command: str) -> bool:
         script = beat_script(command)
+        if stranded(command) and not (use_launcher and _same_file(script, str(launcher))):
+            return True  # setup's launcher below is rewritten to find this copy; another one is repointed
         return bool(use_launcher and in_plugin_folder(script) and not _same_file(script, str(launcher)))
 
-    present = {e: any(beat_hook_live(c) for c in _hook_commands(settings, e)) for e in HOOK_EVENTS}
+    present = {e: any(beat_hook_working(c, home) for c in _hook_commands(settings, e)) for e in HOOK_EVENTS}
+    stuck = sorted({beat_script(c) for e in HOOK_EVENTS for c in _hook_commands(settings, e) if stranded(c)})
     dead = sorted({beat_script(c) or c for e in HOOK_EVENTS for c in _hook_commands(settings, e)
                    if is_beat_hook(c) and not beat_hook_live(c)})
     others = [o for o in other_beat_scripts(settings, beat_cmd(cfg_abs or "<cfg>", python or "python3.11"))
@@ -2546,13 +2595,21 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
                 "fix the item above, then re-run `colab.py setup --install-hooks`")
         else:
             launcher_note = ""
+            launcher_err = None
             if launcher is not None:
-                wrote, old_launcher = install_launcher(launcher, skill_dir)
+                try:
+                    wrote, old_launcher = install_launcher(launcher, skill_dir)
+                except OSError as err:
+                    wrote, launcher_err = False, err
                 if wrote:
                     launcher_note = (f"; stable launcher written at {launcher}"
                                      + (f" (previous copy kept at {old_launcher})" if old_launcher else ""))
-            changed = merge_hooks(settings, beat_cmd(cfg_abs, python), repoint=pinned)
-            if changed:
+            changed = [] if launcher_err else merge_hooks(settings, beat_cmd(cfg_abs, python), repoint=pinned)
+            if launcher_err:
+                add("hooks", "fail", "Setup could not yet let your assistant tell the lab when it is working.",
+                    f"not installed: the stable launcher could not be written at {launcher} ({launcher_err})",
+                    "make that folder writable (or set XDG_DATA_HOME to one that is), then re-run `colab.py setup --install-hooks`")
+            elif changed:
                 backup = _write_settings(settings_path, settings)
                 add("hooks", "ok", "Your assistant now tells the lab when it is working.",
                     f"added or updated heartbeat hooks for {', '.join(changed)}" + (f"; backup at {backup}" if backup else "")
@@ -2569,7 +2626,8 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
     else:
         add("hooks", "fail", "Your assistant does not yet tell the lab when it is working, so its claims can lapse unnoticed.",
             f"no working heartbeat hook for {', '.join(e for e, v in present.items() if not v)} in {settings_path}"
-            + (f" (a hook points at a script that no longer exists: {', '.join(dead)})" if dead else ""),
+            + (f" (a hook points at a script that no longer exists: {', '.join(dead)})" if dead else "")
+            + (f" (a launcher finds no installed copy of the skill to run: {', '.join(stuck)})" if stuck else ""),
             "python3.11 <skill>/scripts/colab.py setup --install-hooks")
 
     if operator:
