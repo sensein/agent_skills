@@ -32,7 +32,7 @@ class GH:
     def get(self, path, cache=False, conditional=True):
         if path.endswith("marketplace.json"):
             m = {"plugins": [{"name": "lab-colab", "version": f"2026.11.25+{self.pin[:7]}",
-                              "source": {"url": "https://github.com/sensein/agent_skills.git", "path": "skills/lab-colab", "sha": self.pin}}]}
+                              "source": {"url": "https://github.com/sensein/agent_skills.git", "path": "skills/colab", "sha": self.pin}}]}
             return {"content": base64.b64encode(json.dumps(m).encode()).decode(), "encoding": "base64"}
         if "/commits?path=" in path:
             return [{"sha": self.newest, "commit": {"committer": {"date": self.date}}}]
@@ -99,7 +99,7 @@ class VersionHardeningTests(VersionTests):
         class NoSha(GH):
             def get(self, path, cache=False, conditional=True):
                 if path.endswith("marketplace.json"):
-                    m = {"plugins": [{"name": "lab-colab", "version": "2026.11.25", "source": {"url": "https://github.com/sensein/agent_skills.git", "path": "skills/lab-colab"}}]}
+                    m = {"plugins": [{"name": "lab-colab", "version": "2026.11.25", "source": {"url": "https://github.com/sensein/agent_skills.git", "path": "skills/colab"}}]}
                     return {"content": base64.b64encode(json.dumps(m).encode()).decode(), "encoding": "base64"}
                 return super().get(path, cache, conditional)
         self.assertEqual(cv.check(NoSha(), people.pcfg(), here)["state"], "current")      # equal versions, no sha
