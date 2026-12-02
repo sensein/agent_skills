@@ -129,12 +129,22 @@ def pr_refs(item: dict) -> dict | None:
     return {"base": base, "head": head, "head_repo": head_repo} if base else None
 
 
+LONG_LIVED = re.compile(r"(?i)^(main|master|develop|devel|dev|trunk|gh-pages|release|releases?/.*|integration/.*|stack/.*|hotfix/.*)$")
+CHAIN_FANOUT = 3  # a branch with more open PRs on it than this is a shared base (gitflow), not a stack piece
+
+
+def goal_branch_ok(branch: str) -> bool:
+    """A Goal's integration branch may be `stack/...` or any short-lived name, never a long-lived one such as main or
+    develop: a Goal naming one would hide every PR into it."""
+    return bool(branch) and (branch.lower().startswith("stack/") or not LONG_LIVED.match(branch))
+
+
 def stack_groups(prs: list[dict], goals: list[dict] | None = None) -> dict:
     """Group PRs into stacks. `prs`: {"repo": owner/name, "number", "base", "head", "head_repo", "url"?, "title"?,
     "state"?}; `goals`: open Goals as from open_goals ({"ref", "repo", "branch", "url", "title"}).
     Returns {"stacks": [{"key", "repo", "goal", "goal_url", "base", "numbers" (base order), "urls", "open"}],
     "of": {"owner/name#n": stack key}}. A PR in no stack is in neither."""
-    goals = goals or []
+    goals = [g for g in goals or [] if goal_branch_ok(str(g.get("branch") or ""))]
     by_repo: dict[str, list[dict]] = {}
     for p in prs:
         if p.get("repo") and p.get("number") is not None and p.get("base"):
@@ -143,7 +153,17 @@ def stack_groups(prs: list[dict], goals: list[dict] | None = None) -> dict:
     of: dict[str, str] = {}
     for repo, rows in by_repo.items():
         rows = list({int(r["number"]): r for r in rows}.values())
-        heads = {str(r["head"]): r for r in rows if r.get("head") and str(r.get("head_repo") or repo).lower() == repo}
+        def own(r: dict) -> bool:  # head in this repo (not a fork; a deleted fork's head is unknown, so not)
+            return str(r.get("head_repo") or "").lower() == repo
+        def live(r: dict) -> bool:
+            return str(r.get("state") or "open").lower() == "open"
+        fanout: dict[str, int] = {}
+        for r in rows:
+            if live(r):
+                fanout[str(r["base"])] = fanout.get(str(r["base"]), 0) + 1
+        # a chain links open PRs only, both heads in this repo, never through a long-lived or widely shared branch
+        heads = {str(r["head"]): r for r in rows if r.get("head") and own(r) and live(r)
+                 and not LONG_LIVED.match(str(r["head"])) and fanout.get(str(r["head"]), 0) <= CHAIN_FANOUT}
         parent = {int(r["number"]): int(r["number"]) for r in rows}
         def find(n: int) -> int:
             while parent[n] != n:
@@ -151,7 +171,7 @@ def stack_groups(prs: list[dict], goals: list[dict] | None = None) -> dict:
                 n = parent[n]
             return n
         for r in rows:  # child's base is the parent's head
-            up = heads.get(str(r["base"]))
+            up = heads.get(str(r["base"])) if own(r) and live(r) else None
             if up is not None and int(up["number"]) != int(r["number"]):
                 parent[find(int(r["number"]))] = find(int(up["number"]))
         goal_of = {g["branch"]: g for g in goals if str(g.get("repo") or "").lower() == repo and g.get("branch")}
@@ -176,7 +196,7 @@ def stack_groups(prs: list[dict], goals: list[dict] | None = None) -> dict:
                     placed.add(int(r["number"]))
                     order.append(r)
                     nxt += [c for c in comp if str(c["base"]) == str(r.get("head")) and int(c["number"]) not in placed
-                            and str(r.get("head_repo") or repo).lower() == repo]
+                            and heads.get(str(r.get("head"))) is r]
                 level = sorted(nxt, key=lambda r: int(r["number"]))
             order += sorted((r for r in comp if int(r["number"]) not in placed), key=lambda r: int(r["number"]))
             base = str(roots[0]["base"]) if roots else str(order[0]["base"])
@@ -230,7 +250,8 @@ def open_goals(gh, config: dict, members: set[str] | None, budget=None) -> list[
                 k, _, v = line.partition(":")
                 if k.strip() in ("repo", "branch") and v.strip():
                     plan[k.strip()] = v.strip()
-            if not plan.get("repo") or not BRANCH.fullmatch(plan.get("branch", "")) or ".." in plan["branch"]:
+            if not plan.get("repo") or not BRANCH.fullmatch(plan.get("branch", "")) or ".." in plan["branch"] \
+                    or not goal_branch_ok(plan["branch"]):
                 continue
             if plan["repo"].split("/")[0].lower() != org.lower():
                 continue

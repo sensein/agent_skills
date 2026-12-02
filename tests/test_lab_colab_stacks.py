@@ -83,6 +83,43 @@ class WhoseMoveTests(unittest.TestCase):
         self.assertEqual((item["base_ref"], item["head_ref"], item["head_repo"]), ("feat/a", "feat/b", "sensein/proj"))
 
 
+class ReviewFixTests(unittest.TestCase):
+    """Findings from the independent review of agent_skills#116."""
+
+    def test_a_fork_pr_on_a_members_branch_does_not_hide_it(self) -> None:
+        g = cst.stack_groups([pr(1, "main", "feat"), pr(2, "feat", "x", head_repo="evil/proj")])
+        self.assertEqual(g["of"], {})
+        g = cst.stack_groups([pr(1, "main", "feat"), {**pr(2, "feat", "x"), "head_repo": ""}])  # a deleted fork
+        self.assertEqual(g["of"], {})
+
+    def test_gitflow_develop_is_a_shared_base_not_a_stack(self) -> None:
+        rows = [pr(10, "main", "develop"), pr(11, "develop", "f1"), pr(12, "develop", "f2"), pr(13, "develop", "f3")]
+        self.assertEqual(cst.stack_groups(rows)["of"], {})
+        wide = [pr(1, "main", "base")] + [pr(n, "base", f"f{n}") for n in range(2, 7)]  # five PRs on one branch
+        self.assertEqual(cst.stack_groups(wide)["of"], {})
+        goals = [{"ref": "sensein/x#1", "repo": "sensein/proj", "branch": "main", "url": "", "title": ""}]
+        self.assertEqual(cst.stack_groups([pr(8, "main", "q")], goals)["of"], {})  # a Goal on main hides nothing
+
+    def test_closed_prs_never_link_a_chain(self) -> None:
+        g = cst.stack_groups([pr(1, "main", "a", state="merged"), pr(2, "a", "b")])
+        self.assertEqual(g["of"], {})
+
+    def test_a_third_persons_question_is_a_real_turn(self) -> None:
+        item = {"pull_request": {}, "user": {"login": "me"}, "requested_reviewers": [{"login": "bob"}]}
+        speakers = [sp("me", "2026-11-10T00:00:00Z", "opened"), sp("carol", "2026-11-11T00:00:00Z")]
+        mv = th.whose_move(item, speakers, "me", NOW)
+        self.assertEqual((mv["move"], mv["reason"]), ("yours", "last_spoke"))
+        speakers.append(sp("me", "2026-11-12T00:00:00Z"))  # answered: back to waiting on the reviewer
+        self.assertEqual(th.whose_move(item, speakers, "me", NOW)["waiting_on"], ["bob"])
+
+    def test_tag_stacks_uses_goals(self) -> None:
+        threads = [{"item": "proj#9", "kind": "pull_request", "url": "u9", "move": "yours", "waiting_on": ["me"],
+                    "age_days": 1, "base_ref": "stack/x", "head_ref": "p9", "head_repo": "sensein/proj"}]
+        goals = [{"ref": "sensein/lab-colab#47", "repo": "sensein/proj", "branch": "stack/x", "url": "G", "title": "t"}]
+        stacks = th.tag_stacks(threads, goals, org="sensein")
+        self.assertEqual([s["goal"] for s in stacks], ["sensein/lab-colab#47"])
+
+
 class StackGroupTests(unittest.TestCase):
     def test_a_chain_is_one_stack_in_base_order(self) -> None:
         g = cst.stack_groups([pr(12, "b", "c"), pr(10, "main", "a"), pr(11, "a", "b"), pr(20, "main", "z")])
@@ -265,6 +302,15 @@ class BoardTests(unittest.TestCase):
         gh = BoardGH(board=[self.board_item(8, "main", "q")])
         res = sync.prune_board(gh, pp.pcfg(), "me", {}, yes=False, now_t=NOW, sleep=lambda s: None)
         self.assertEqual([(r["item"], r["why"][:6]) for r in res["remove"]], [("sensein/proj#8", "PRs ar")])
+
+    def test_prune_keeps_credit_with_nowhere_to_go_and_never_touches_closed_prs(self) -> None:
+        closed = self.board_item(9, "main", "z", "b: review")
+        closed["content"]["state"] = "MERGED"
+        gh = BoardGH(board=[self.board_item(8, "main", "q", "kab: review"), self.board_item(7, "main", "w"), closed])
+        res = sync.prune_board(gh, pp.pcfg(), "me", {}, yes=True, now_t=NOW, sleep=lambda s: None)
+        self.assertEqual(res["removed"], ["sensein/proj#7"])
+        self.assertEqual([k["item"] for k in res["kept"]], ["sensein/proj#8"])
+        self.assertEqual([v["item"] for k, v in gh.writes if k == "delete"], ["PVTI_7"])
 
     def test_a_piece_whose_goal_cannot_take_its_contributions_is_kept(self) -> None:
         gh = BoardGH(pulls=[rest_pr(5, "stack/x", "p1")], board=[self.board_item(5, "stack/x", "p1", "kab: review")])

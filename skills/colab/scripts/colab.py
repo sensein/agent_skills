@@ -4566,9 +4566,10 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
         import colab_threads  # noqa: PLC0415
         members = sync.org_members(gh, org)
         thread_start = since_iso or (state.get("thread_looks") or {}).get(key) or start  # threads keep their own watermark
+        goals = ((sync.load_state(sync.state_path("sync", org, login)).get("goals") or {}).get("list") or [])  # cached by sync
         th = colab_threads.thread_events(gh, config, login, thread_start, state, now_t, members,
                                          sync.Budget(sync.sync_settings(config)["budget_calls"], deadline),
-                                         move_state=not (peek or since or summary_only))
+                                         move_state=not (peek or since or summary_only), goals=goals)
         result["events"] = sorted(result["events"] + th["events"], key=lambda e: (e["at"], e["id"]))
         result["threads"], result["notes"] = th["threads"], result["notes"] + th["notes"]
         result["stacks"] = th.get("stacks") or []  # a stack is listed once, never as its separate PRs
