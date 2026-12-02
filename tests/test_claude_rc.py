@@ -31,7 +31,8 @@ class ClaudeRcPlanTest(unittest.TestCase):
         stub = bin_ / "scontrol"   # `scontrol show reservation -o` prints the file's content
         stub.write_text(f"#!/bin/sh\ncat '{self.reservation}'\n")
         stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
-        self.env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "TZ": "UTC",
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("RC_")}
+        self.env = {**clean, "PATH": f"{bin_}:{os.environ['PATH']}", "TZ": "UTC",
                     "RC_DIR": self.tmp.name, "RC_WORKDIR": self.tmp.name}
 
     def run_rc(self, *args, now, deadline, max_run=172800):
@@ -136,6 +137,113 @@ class ClaudeRcPlanTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn(f"RC_WORKDIR={work.resolve()}", out.stdout)
         self.assertIn("-p long -t 2880 -c 2 --mem=16G", out.stdout)
+
+    def _record(self, name):
+        log = Path(self.tmp.name) / f"{name}.calls"
+        self._stub(name, f'echo "$*" >> \'{log}\'')
+        return log
+
+    def _calls(self, log):
+        return log.read_text().splitlines() if log.exists() else []
+
+    def _func(self, *names):
+        return "".join(subprocess.run(["sed", "-n", f"/^{n}() {{/,/^}}/p", str(SBATCH)], capture_output=True,
+                                      text=True, check=True).stdout for n in names)
+
+    def _vars(self, *names):
+        return "".join(subprocess.run(["sed", "-n", f"/^{n}=/p", str(SBATCH)], capture_output=True,
+                                      text=True, check=True).stdout for n in names)
+
+    def test_reap_kills_only_this_jobs_numeric_pids(self):
+        self._stub("scontrol", "printf 'PID JOBID STEPID LOCALID GLOBALID\\n-1 555 batch 0 0\\n1 555 batch 0 0\\n"
+                               "4321 555 batch - -\\n4322 555 0 0 0\\n999 777 batch - -\\n'; echo \"$SELF 555 batch - -\"")
+        self._stub("sleep", "exit 0")
+        prog = 'kill() { echo "KILL $*"; }; SELF=$$; export SELF; SLURM_JOB_ID=555\n' + self._func("reap_job") + "reap_job\n"
+        out = subprocess.run(["bash", "-c", prog], env=self.env, capture_output=True, text=True).stdout
+        kills = [l for l in out.splitlines() if l.startswith("KILL")]
+        self.assertEqual(kills, ["KILL -TERM 4321 4322", "KILL -KILL 4321 4322"])
+
+    def _watch(self, now, deadline, running="", **env):
+        self._stub("squeue", f'case "$*" in *"-t R"*) printf "{running}" ;; esac')
+        sb = self._record("sbatch")
+        e = {**self.env, "RC_NOW": str(now), "RC_DEADLINE": str(deadline), "USER": "user", **env}
+        subprocess.run(["bash", str(SBATCH), "watch"], env=e, capture_output=True, text=True, check=True)
+        return self._calls(sb)
+
+    def test_watch_alerts_when_no_server_is_live_and_resubmits(self):
+        now = epoch("2026-12-01 00:00")
+        calls = self._watch(now, now + 86400)
+        alerts = [c for c in calls if "--mail-type=BEGIN" in c]
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("-J claude-rc ALERT: no live server", alerts[0])
+        self.assertIn("-p mit_quicktest", alerts[0])
+        watch = [c for c in calls if "claude-rc-watch" in c]
+        self.assertEqual(len(watch), 1)
+        self.assertIn("--begin=now+30minutes", watch[0])
+        self.assertTrue(watch[0].endswith("claude-rc.sbatch watch"))
+
+    def test_watch_quiet_while_the_running_servers_log_grows(self):
+        now = epoch("2026-12-01 00:00")
+        log = Path(self.tmp.name) / "claude-rc-42.out"
+        log.write_text("x")
+        os.utime(log, (now - 60, now - 60))
+        calls = self._watch(now, now + 86400, running="42\\n", RC_ALERT_PARTITION="alerts")
+        self.assertFalse([c for c in calls if "--mail-type=BEGIN" in c])
+        self.assertEqual(len(calls), 1)
+        self.assertIn("-p alerts", calls[0])
+
+    def test_watch_stops_after_deadline(self):
+        now = epoch("2026-12-01 00:00")
+        self.assertEqual(self._watch(now, now - 60), [])
+
+    def test_watchdog_alerts_then_restarts_a_silent_server(self):
+        self._stub("sleep", "exit 0")
+        sb = self._record("sbatch")
+        log = Path(self.tmp.name) / "silent.out"
+        log.write_text("x")
+        prog = ('kill() { [ "$1" = -0 ] && return 0; echo "KILL $*"; }; child=1; SLURM_JOB_ID=7; '
+                f'LOG={log}; RC_DIR={self.tmp.name}\n' + self._vars("WARN_IDLE", "STALL_IDLE")
+                + self._func("alert", "watchdog") + "watchdog\n")
+        out = subprocess.run(["bash", "-c", prog], env=self.env, capture_output=True, text=True, check=True).stdout
+        alerts = self._calls(sb)
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("server silent 900s", alerts[0])
+        self.assertIn("restarting server", out)
+        self.assertTrue((Path(self.tmp.name) / ".stalled-7").exists())
+
+    def test_start_submits_the_watch_job(self):
+        env, _ = self._start_env()
+        work = Path(self.tmp.name) / "work"
+        work.mkdir()
+        out = self.submit(env, "start", "-p", "long", "-w", str(work), "-a", "alerts")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        watch = [l for l in out.stdout.splitlines() if "claude-rc-watch" in l]
+        self.assertEqual(len(watch), 1)
+        self.assertIn("-p alerts", watch[0])
+        self.assertIn("RC_ALERT_PARTITION=alerts", watch[0])
+
+    def test_status_reads_the_running_servers_log_not_the_newest(self):
+        self._stub("squeue", 'case "$*" in *"-t R"*) printf "2026-12-02T10:00:00 42\\n2026-12-01T00:00:00 41\\n" ;; esac')
+        old, new = Path(self.tmp.name) / "claude-rc-41.out", Path(self.tmp.name) / "claude-rc-42.out"
+        old.write_text("SERVER LINE\n")
+        new.write_text("waiting for predecessor 41\n")
+        os.utime(old, (1, 1))
+        out = self.submit({**self.env, "USER": "user"}, "status")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("SERVER LINE", out.stdout)
+        self.assertNotIn("waiting for predecessor", out.stdout)
+
+    def test_stop_cancels_the_chain_and_its_watch(self):
+        sc = self._record("scancel")
+        out = self.submit({**self.env, "USER": "user"}, "stop")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self._calls(sc), ["-u user -n claude-rc", "-u user -n claude-rc-watch"])
+
+    def test_watch_status_lists_the_watch_job(self):
+        sq = self._record("squeue")
+        out = self.submit({**self.env, "USER": "user"}, "watch-status")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertTrue(any("-n claude-rc-watch" in c for c in self._calls(sq)))
 
 
 if __name__ == "__main__":

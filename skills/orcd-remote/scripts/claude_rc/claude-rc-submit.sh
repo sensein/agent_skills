@@ -3,10 +3,13 @@
 # Run ON the cluster (a login node is fine). See ../../references/remote-control.md.
 #
 #   claude-rc-submit.sh check                     prerequisites + partitions you can use
-#   claude-rc-submit.sh status                    your claude-rc jobs and the latest log lines
-#   claude-rc-submit.sh start [-d DEADLINE] -p PARTITION [-c CPUS] [-m MEM] [-w WORKDIR]
+#   claude-rc-submit.sh status                    your claude-rc jobs and the running server's latest log lines
+#   claude-rc-submit.sh watch-status              the watch job and the last alert
+#   claude-rc-submit.sh stop                      cancel the chain and its watch job
+#   claude-rc-submit.sh start [-d DEADLINE] -p PARTITION [-c CPUS] [-m MEM] [-w WORKDIR] [-a ALERT_PARTITION]
 #
 # DEADLINE is anything `date -d` reads ("2026-12-20 09:00", "+14 days"); default +14 days.
+# ALERT_PARTITION runs the alert and watch jobs; default mit_quicktest.
 # State and logs go to $RC_DIR (default: a claude-rc folder in ~/orcd/scratch), never $HOME.
 set -eo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -51,16 +54,30 @@ check() {
 
 status() {
   squeue -u "$USER" -n claude-rc -o '%i %T %P %M %L %S %N'
-  local last
-  last=$(ls -t "$RC_DIR"/claude-rc-*.out 2>/dev/null | head -1 || true)
-  [ -n "$last" ] && { echo "--- $last"; tail -n 8 "$last" | sed -E "s/\x1b\[[0-9;?]*[A-Za-z]//g"; }
+  local job log
+  job=$(squeue -h -u "$USER" -n claude-rc -t R -o '%S %i' | sort | head -1 | cut -d' ' -f2)
+  log=$RC_DIR/claude-rc-$job.out
+  [ -n "$job" ] && [ -f "$log" ] || { echo "no running server"; return 0; }
+  echo "--- $log (last write $(( $(date +%s) - $(stat -c %Y "$log") ))s ago)"
+  tail -n 8 "$log" | sed -E "s/\x1b\[[0-9;?]*[A-Za-z]//g"
   return 0
 }
 
+watch_status() {
+  squeue -u "$USER" -n claude-rc-watch -o '%i %T %P %S'
+  if [ -s "$RC_DIR/.alert-state" ]; then echo "last alert: $(date -Is -d @"$(cat "$RC_DIR/.alert-state")")"
+  else echo "no open alert"; fi
+}
+
+stop() {
+  scancel -u "$USER" -n claude-rc
+  scancel -u "$USER" -n claude-rc-watch
+}
+
 start() {
-  local deadline="+14 days" part="" cpus=2 mem=16G work="$SCR" opt
-  while getopts "d:p:c:m:w:" opt; do
-    case $opt in d) deadline=$OPTARG ;; p) part=$OPTARG ;; c) cpus=$OPTARG ;; m) mem=$OPTARG ;; w) work=$OPTARG ;; *) exit 2 ;; esac
+  local deadline="+14 days" part="" cpus=2 mem=16G work="$SCR" alert=mit_quicktest opt
+  while getopts "d:p:c:m:w:a:" opt; do
+    case $opt in d) deadline=$OPTARG ;; p) part=$OPTARG ;; c) cpus=$OPTARG ;; m) mem=$OPTARG ;; w) work=$OPTARG ;; a) alert=$OPTARG ;; *) exit 2 ;; esac
   done
   [ -n "$part" ] || { echo "Pick a partition with -p (see: $0 check)"; exit 2; }
   [ -n "$RC_DIR" ] || { echo "~/orcd/scratch is missing; set RC_DIR to a folder on your scratch"; exit 2; }
@@ -70,11 +87,11 @@ start() {
   [ -n "$work" ] && [ -d "$work" ] || { echo "No such folder: $given"; exit 2; }
   home=$(readlink -f "$HOME")
   case "$home/" in "${work%/}/"*) echo "Don't serve your home folder or a folder above it (it holds your keys and sign-ins); pick a folder on scratch"; exit 2 ;; esac
-  case "$work$RC_DIR$mem$cpus" in *,*) echo "Folders and sizes can't contain commas"; exit 2 ;; esac
+  case "$work$RC_DIR$mem$cpus$alert" in *,*) echo "Folders and sizes can't contain commas"; exit 2 ;; esac
   [ -z "${ANTHROPIC_API_KEY:-}" ] || { echo "Unset ANTHROPIC_API_KEY first: remote control uses your claude.ai sign-in, and jobs would inherit the key"; exit 2; }
   check >/dev/null || { echo "Prerequisites missing; run: $0 check"; exit 1; }
-  if squeue -h -u "$USER" -n claude-rc -o %i | grep -q .; then
-    echo "You already have claude-rc jobs (cancel them first with scancel -n claude-rc):"; status; exit 1
+  if squeue -h -u "$USER" -n claude-rc,claude-rc-watch -o %i | grep -q .; then
+    echo "You already have claude-rc jobs (cancel them first with: $0 stop):"; status; exit 1
   fi
   local D T MAX L
   D=$(date -d "$deadline" +%s)
@@ -84,19 +101,22 @@ start() {
   [ "$MAX" -ge "$MIN_PART" ] || { echo "Partition $part allows only $T per job; the chain needs at least 12 hours. Pick another (see: $0 check)."; exit 2; }
   [ "$MAX" -le 172800 ] || MAX=172800
   mkdir -p "$RC_DIR"; chmod 700 "$RC_DIR"
-  install -m 700 "$HERE/claude-rc.sbatch" "$RC_DIR/claude-rc.sbatch"   # successors use this copy, so skill updates don't break the chain
+  install -m 700 "$HERE/claude-rc.sbatch" "$RC_DIR/claude-rc.sbatch"
   L=$(RC_DIR=$RC_DIR RC_DEADLINE=$D RC_MAX_RUN=$MAX bash "$RC_DIR/claude-rc.sbatch" limit)
   [ "$L" -ge 30 ] || { echo "Less than 30 minutes before the deadline or a maintenance window; pick a later deadline."; exit 2; }
   echo "partition $part (MaxTime $T), deadline $(date -Is -d @"$D"), first run ${L} min, serving $work"
   echo "(the folder must be trusted: run \`claude\` there once and answer Yes, or the session waits at that prompt)"
-  sbatch -p "$part" -t "$L" -c "$cpus" --mem="$mem" -o "$RC_DIR/%x-%j.out" \
-    --export="ALL,RC_DEADLINE=$D,RC_PARTITION=$part,RC_MAX_RUN=$MAX,RC_CPUS=$cpus,RC_MEM=$mem,RC_DIR=$RC_DIR,RC_WORKDIR=$work" \
-    "$RC_DIR/claude-rc.sbatch"
+  local env="ALL,RC_DEADLINE=$D,RC_PARTITION=$part,RC_MAX_RUN=$MAX,RC_CPUS=$cpus,RC_MEM=$mem,RC_DIR=$RC_DIR,RC_WORKDIR=$work,RC_ALERT_PARTITION=$alert"
+  sbatch -p "$part" -t "$L" -c "$cpus" --mem="$mem" -o "$RC_DIR/%x-%j.out" --export="$env" "$RC_DIR/claude-rc.sbatch"
+  sbatch -p "$alert" -t 5 -c 1 --mem=200M --begin=now+30minutes -J claude-rc-watch -o /dev/null \
+    --export="$env" "$RC_DIR/claude-rc.sbatch" watch
 }
 
 case "${1:-}" in
   check) check ;;
   status) status ;;
+  watch-status) watch_status ;;
+  stop) stop ;;
   start) shift; start "$@" ;;
-  *) sed -n '2,10p' "$0"; exit 2 ;;
+  *) sed -n '2,13p' "$0"; exit 2 ;;
 esac
