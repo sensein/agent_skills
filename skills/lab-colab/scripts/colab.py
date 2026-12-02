@@ -4459,11 +4459,16 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
         (now_t - timedelta(days=sync.INBOX_LOOKBACK_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     item_topics = [t for t in topics if not t["topic"].startswith("involved:")]
     cutoff = (now_t - timedelta(days=REPO_CURSOR_MAX_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    repo_since = {r: max(c, cutoff) for r, c in ((state.get("looks_repo") or {}).get(key) or {}).items() if not since_iso}
+    behind = ((state.get("looks_repo") or {}).get(key) or {}) if not since_iso else {}
+    repo_since = {r: max(c, cutoff) for r, c in behind.items()}
+    clipped = sorted(r for r, c in behind.items() if c < cutoff)
     result = sync.inbox_events(gh, config, item_topics, start, budget=sync.Budget(200, deadline),
                                since_by_repo=repo_since) if item_topics else \
         {"events": [], "unreadable": [], "notes": [], "since": start}
     result["threads"] = []
+    if clipped:
+        result["notes"].insert(0, f"{len(clipped)} repos weren't read for over {REPO_CURSOR_MAX_DAYS} days; only their last "
+                                  f"{REPO_CURSOR_MAX_DAYS} days are shown")
     if len(item_topics) < len(topics):  # involved:me: new comments and reviews, and whose move it is (lab-colab#32)
         import colab_threads  # noqa: PLC0415
         members = sync.org_members(gh, org)

@@ -998,7 +998,10 @@ def inbox_events(gh, config: dict, topics: list[dict], since: str, budget_calls:
     from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
     skipped: list[str] = []
     with ThreadPoolExecutor(max_workers=INBOX_WORKERS) as pool:
-        futures = {repo: pool.submit(one, repo) for repo in sorted(sources)}
+        # Repos behind (with their own cursor) go first, oldest first, so a deadline never skips the same ones twice.
+        behind = sorted((r for r in sources if (since_by_repo or {}).get(r)), key=lambda r: since_by_repo[r])
+        order = behind + sorted(r for r in sources if r not in set(behind))
+        futures = {repo: pool.submit(one, repo) for repo in order}
         for repo, fut in futures.items():
             try:
                 res = fut.result()
