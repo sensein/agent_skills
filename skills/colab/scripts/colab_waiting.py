@@ -24,6 +24,17 @@ def _age(at: str, now_t: datetime) -> int:
         return 0
 
 
+def _typed(gh, q: str, budget: Budget, notes: list[str], label: str, sort: str = "updated") -> list[dict]:
+    """The same search for issues and for PRs, combined: GitHub rejects (422) some searches that name neither."""
+    seen, out = set(), []
+    for i in _search(gh, f"{q} is:issue", budget, notes, label, sort) + _search(gh, f"{q} is:pr", budget, notes, label, sort):
+        key = i.get("html_url") or i.get("node_id") or id(i)
+        if key not in seen:
+            seen.add(key)
+            out.append(i)
+    return out
+
+
 def _search(gh, q: str, budget: Budget, notes: list[str], label: str, sort: str = "updated") -> list[dict]:
     items: list[dict] = []
     try:
@@ -89,7 +100,7 @@ def waiting_signals(gh, config: dict, since: str, now_t: datetime | None = None,
     try:
         # Who is waiting on whom, and who is named as blocked: open threads that moved recently.
         recent = (now_t - timedelta(days=OPEN_DAYS)).strftime("%Y-%m-%d")
-        open_items = [i for i in _search(gh, f"org:{org} is:open updated:>={recent}", budget, out["notes"], "open threads")
+        open_items = [i for i in _typed(gh, f"org:{org} is:open updated:>={recent}", budget, out["notes"], "open threads")
                       if not restricted(i)]
         try:
             bulk = last_speakers_bulk(gh, open_items, budget, bots, out["notes"])
@@ -147,7 +158,7 @@ def waiting_signals(gh, config: dict, since: str, now_t: datetime | None = None,
     try:
         # First replies waiting, per space, with its leads.
         cutoff = (now_t - timedelta(days=FIRST_REPLY_MIN_DAYS)).strftime("%Y-%m-%d")
-        found = _search(gh, f"org:{org} is:open comments:0 created:<={cutoff}", budget, out["notes"], "first replies", sort="created")
+        found = _typed(gh, f"org:{org} is:open comments:0 created:<={cutoff}", budget, out["notes"], "first replies", sort="created")
         prs = [i for i in found if "pull_request" in i and (member_of.get(repo_name(i).lower()))]
         pr_speakers = last_speakers_bulk(gh, prs, budget, bots, out["notes"]) if prs else {}
         for it in found:
