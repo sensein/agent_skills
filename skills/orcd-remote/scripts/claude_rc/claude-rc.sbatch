@@ -11,9 +11,12 @@
 #   RC_DEADLINE   epoch seconds to stop serving (required)
 #   RC_DIR        state and logs (default: a claude-rc folder in ~/orcd/scratch)
 #   RC_WORKDIR    folder remote control serves (default ~/orcd/scratch)
+#   RC_ALERT_PARTITION  partition for alert and watch jobs (default mit_quicktest)
 #   RC_PARTITION, RC_MAX_RUN, RC_CPUS, RC_MEM   carried to successors
 # `RC_DEADLINE=<epoch> bash claude-rc.sbatch limit` prints the first run's minutes;
-# `RC_DEADLINE=<epoch> bash claude-rc.sbatch plan <run end epoch>` prints the successor's "begin minutes".
+# `RC_DEADLINE=<epoch> bash claude-rc.sbatch plan <run end epoch>` prints the successor's "begin minutes";
+# `claude-rc.sbatch watch` is the watch job: alerts when no server is live, then resubmits itself.
+# RC_NOW (epoch) replaces the clock in limit, plan and watch.
 
 umask 077
 : "${RC_DEADLINE:?submit with --export=ALL,RC_DEADLINE=<epoch seconds>}"
@@ -22,12 +25,16 @@ MAX_RUN=${RC_MAX_RUN:-172800}
 RC_PARTITION=${RC_PARTITION:-${SLURM_JOB_PARTITION:-}}
 RC_CPUS=${RC_CPUS:-2}
 RC_MEM=${RC_MEM:-16G}
+RC_ALERT_PARTITION=${RC_ALERT_PARTITION:-mit_quicktest}
 LEAD=7200
+WARN_IDLE=900
+STALL_IDLE=1800
+REALERT=10800
 RC_DIR=${RC_DIR:-$(readlink -f ~/orcd/scratch)/claude-rc}
 RC_WORKDIR=${RC_WORKDIR:-$(readlink -f ~/orcd/scratch)}
 RC_SCRIPT=$RC_DIR/claude-rc.sbatch
 RC_SUB=(-p "$RC_PARTITION" -c "$RC_CPUS" --mem="$RC_MEM" -o "$RC_DIR/%x-%j.out")
-RC_ENV="ALL,RC_DEADLINE=$deadline,RC_PARTITION=$RC_PARTITION,RC_MAX_RUN=$MAX_RUN,RC_CPUS=$RC_CPUS,RC_MEM=$RC_MEM,RC_DIR=$RC_DIR,RC_WORKDIR=$RC_WORKDIR"
+RC_ENV="ALL,RC_DEADLINE=$deadline,RC_PARTITION=$RC_PARTITION,RC_MAX_RUN=$MAX_RUN,RC_CPUS=$RC_CPUS,RC_MEM=$RC_MEM,RC_DIR=$RC_DIR,RC_WORKDIR=$RC_WORKDIR,RC_ALERT_PARTITION=$RC_ALERT_PARTITION"
 export PATH=$HOME/.local/bin:$PATH
 
 third_tuesday() {
@@ -95,9 +102,37 @@ chain_successor() {
     --export="$RC_ENV,RC_PRED=$SLURM_JOB_ID" "$RC_SCRIPT" && touch "$marker"
 }
 
+alert() {
+  sbatch -p "$RC_ALERT_PARTITION" -t 1 -c 1 --mem=100M --mail-type=BEGIN -o /dev/null \
+    -J "claude-rc ALERT: $1" --wrap true >/dev/null 2>&1 && echo "$(date -Is) alert sent: $1"
+}
+
+watch_chain() {
+  local now ok=0 j f ms me last state=$RC_DIR/.alert-state
+  now=${RC_NOW:-$(date +%s)}
+  for j in $(squeue -h -u "$USER" -n claude-rc -t R -o %i); do
+    f=$RC_DIR/claude-rc-$j.out
+    [ -f "$f" ] && [ $(( now - $(stat -c %Y "$f") )) -lt "$WARN_IDLE" ] && ok=1
+  done
+  if [ "$ok" = 1 ]; then
+    [ -e "$state" ] && { alert "recovered"; rm -f "$state"; }
+  else
+    read -r ms me < <(maint_window "$now")
+    if [ "$now" -lt "$deadline" ] && ! { [ "$now" -ge "$ms" ] && [ "$now" -lt "$me" ]; }; then
+      last=$(cat "$state" 2>/dev/null || echo 0)
+      if [ $(( now - last )) -ge "$REALERT" ]; then alert "no live server"; echo "$now" > "$state"; fi
+    fi
+  fi
+  if [ "$now" -lt "$deadline" ]; then
+    sbatch -p "$RC_ALERT_PARTITION" -t 5 -c 1 --mem=200M --begin=now+30minutes \
+      -J claude-rc-watch -o /dev/null --export="$RC_ENV" "$RC_SCRIPT" watch >/dev/null
+  fi
+}
+
 case "${1:-}" in
   limit) first_limit; exit 0 ;;
   plan) plan_next "$2"; exit 0 ;;
+  watch) watch_chain; exit 0 ;;
 esac
 
 LOG=$RC_DIR/claude-rc-$SLURM_JOB_ID.out
@@ -119,11 +154,29 @@ fi
 reap_job() {
   local pids sig
   for sig in TERM KILL; do
-    pids=$(scontrol listpids "$SLURM_JOB_ID" 2>/dev/null | awk -v self="$$" 'NR > 1 && $1 != self {print $1}')
+    pids=$(scontrol listpids "$SLURM_JOB_ID" 2>/dev/null | awk -v self="$$" -v job="$SLURM_JOB_ID" 'NR > 1 && $2 == job && $1 ~ /^[0-9]+$/ && $1 > 1 && $1 != self {print $1}')
     [ -n "$pids" ] || return 0
     echo "$(date -Is) reaping $(echo $pids | wc -w) leftover processes with SIG$sig"
     kill -"$sig" $pids 2>/dev/null
     [ "$sig" = TERM ] && sleep 15
+  done
+}
+
+watchdog() {
+  local last=-1 size idle=0 warned=0
+  while kill -0 "$child" 2>/dev/null; do
+    sleep 60
+    size=$(stat -c %s "$LOG" 2>/dev/null || echo 0)
+    if [ "$size" = "$last" ]; then idle=$(( idle + 60 )); else idle=0; warned=0; last=$size; fi
+    if [ "$idle" -ge "$WARN_IDLE" ] && [ "$warned" = 0 ]; then
+      alert "server silent ${idle}s on $(hostname)"; warned=1
+    fi
+    if [ "$idle" -ge "$STALL_IDLE" ]; then
+      echo "$(date -Is) watchdog: no output for ${idle}s, restarting server"
+      touch "$RC_DIR/.stalled-$SLURM_JOB_ID"
+      kill "$child" 2>/dev/null; sleep 15; kill -KILL "$child" 2>/dev/null
+      return
+    fi
   done
 }
 
@@ -150,7 +203,13 @@ for attempt in $(seq 1 20); do
   timeout "${remaining}s" script -qefc "claude remote-control" /dev/null &
   child=$!
   ( sleep 90; kill -0 "$child" 2>/dev/null && chain_successor ) &
+  watchdog &
   wait "$child"; rc=$?
+  if [ -e "$RC_DIR/.stalled-$SLURM_JOB_ID" ]; then
+    rm -f "$RC_DIR/.stalled-$SLURM_JOB_ID"
+    alert "server restarted after stall on $(hostname)"
+    continue
+  fi
   if [ $(( $(date +%s) - t0 )) -lt 90 ] && tail -c 4000 "$LOG" | grep -aq "already served"; then
     echo "$(date -Is) folder still served, retry $attempt"
     sleep 30; continue
@@ -158,4 +217,5 @@ for attempt in $(seq 1 20); do
   break
 done
 echo "$(date -Is) claude remote-control exited rc=$rc"
+[ $(( deadline - $(date +%s) )) -gt 3600 ] && alert "server exited rc=$rc on $(hostname)"
 reap_job
