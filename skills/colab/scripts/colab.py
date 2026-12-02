@@ -1392,8 +1392,12 @@ def merge_ruleset(have: dict, want: dict) -> tuple[dict | None, list[str]]:
 
 
 def ruleset_actions(config: dict, snapshot: dict, names) -> list[dict]:
-    """Create or add to the plan's rulesets on the meta repo (`names`, in order); apply only ever adds to them."""
+    """Create or add to the plan's rulesets on the meta repo (`names`, in order); apply only ever adds to them.
+    `[security] default_branch_ruleset = false` (a group that relies on trust instead) leaves the default-branch ruleset
+    out: plan neither proposes nor adds to it."""
     org, meta = config["org"]["name"], config["org"]["meta_repo"]
+    if (config.get("security") or {}).get("default_branch_ruleset") is False:
+        names = tuple(n for n in names if n != RULESET_DEFAULT)
     out: list[dict] = []
     team = snapshot.get("operators_team")
     team_id = (team or {}).get("id") or TEAM_ID_PLACEHOLDER
