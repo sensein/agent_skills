@@ -328,7 +328,9 @@ fanout_digest_threshold = 20     # above this many subscribers, write one digest
 heartbeat_stale_minutes = 30
 project_sync = true              # keep the org Project's Spaces field current (board bookkeeping, runs in dry-run spaces too)
 project_sync_every = 6           # full Project sweep every N polls; newly opened items are added immediately
-project_add = ["issue"]          # kinds `colab.py sync` (and the relay) adds to the Project: "issue", "pull_request". Issues only keeps PRs off the board
+project_add = ["issue", "pull_request"]  # kinds `colab.py sync` (and the relay) adds to the Project. A PR that is a piece of
+                                 # a stack never goes on the board: the stack's Goal stands for it (`sync --prune` removes
+                                 # pieces already there). ["issue"] keeps every PR off the board
 external_track = "involved"     # external space repos: "involved" = items an org member opened, commented on, reviewed, or fixed
                                  # (a closing PR; assignment or a bare mention does not count); "all" = every item
 external_detail_per_poll = 50    # external items whose comments/reviews/timeline are read per poll (only items updated since

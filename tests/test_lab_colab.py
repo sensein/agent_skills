@@ -705,8 +705,9 @@ class ProjectSyncTests(unittest.TestCase):
         self.assertIn("discussion", err.getvalue())
         self.assertTrue(any(a.get("project_add_unknown_kind") == "discussion" for a in audit))
 
-    def test_bundled_config_defaults_to_issues_only(self) -> None:
-        self.assertEqual(CONFIG["bus"]["project_add"], ["issue"])
+    def test_bundled_config_puts_issues_and_prs_on_the_board(self) -> None:
+        # PRs are on the board; a stack's pieces never are (its Goal stands for it): colab_sync.sync_once
+        self.assertEqual(CONFIG["bus"]["project_add"], ["issue", "pull_request"])
         self.assertEqual(CONFIG["run"]["comment_every"], 5)
 
     def test_pre_baseline_poll_adds_nothing(self) -> None:

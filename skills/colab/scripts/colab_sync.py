@@ -706,6 +706,47 @@ def _list_items(gh, ref: str, since: str, budget: Budget) -> tuple[list[dict], b
     return out, False
 
 
+def _repo_prs(gh, ref: str, since: str | None, budget: Budget) -> list[dict]:
+    """The repo's PRs that decide stack membership: every open PR (a stack is a chain of open PRs) plus closed ones
+    updated since `since` (none when it is None), as rows for colab_stack.stack_groups (base, head and head repo)."""
+    from colab_stack import pr_refs  # noqa: PLC0415
+    rows: dict[int, dict] = {}
+    def take(batch) -> None:
+        for p in batch if isinstance(batch, list) else []:
+            refs = pr_refs(p)
+            if refs and p.get("number") is not None:
+                rows[int(p["number"])] = {"repo": ref.lower(), "number": int(p["number"]), "url": p.get("html_url") or "",
+                                          "state": "merged" if p.get("merged_at") else str(p.get("state") or ""),
+                                          **refs, "head_repo": refs["head_repo"].lower()}
+    for page in range(1, 6):
+        budget.spend()
+        batch = gh.get(f"/repos/{ref}/pulls?state=open&per_page=100&page={page}", conditional=False)
+        take(batch)
+        if not isinstance(batch, list) or len(batch) < 100:
+            break
+    for page in range(1, SYNC_PAGES + 1 if since is not None else 1):
+        budget.spend()
+        batch = gh.get(f"/repos/{ref}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page={page}",
+                       conditional=False)
+        take(batch)
+        if not isinstance(batch, list) or len(batch) < 100 or str((batch[-1] or {}).get("updated_at") or "") < since:
+            break
+    return list(rows.values())
+
+
+def sync_goals(gh, config: dict, state: dict, members: set[str] | None, budget: Budget, now_t) -> list[dict]:
+    """Open Goals (planned stacks), read at most once a day per person and kept in local state (refs and branch
+    names only)."""
+    from datetime import timedelta  # noqa: PLC0415
+    import colab_stack  # noqa: PLC0415
+    cached = state.get("goals") or {}
+    if cached.get("at", "") >= (now_t - timedelta(days=1)).isoformat() and isinstance(cached.get("list"), list):
+        return cached["list"]
+    goals = colab_stack.open_goals(gh, config, members, budget)
+    state["goals"] = {"at": now_t.isoformat(), "list": goals}
+    return goals
+
+
 def restricted_switch(gh, config: dict, cache: dict) -> dict:
     """The rollout's per-space switches, read once from the meta repo (.colab/rollout.json). {} when unreadable."""
     import base64  # noqa: PLC0415
@@ -747,7 +788,8 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
     track_all = bus_cfg.get("external_track", "involved") == "all"
     login = login.lower()
     report = {"login": login, "dry_run": dry_run, "mode": mode, "space": space, "repos": 0, "items_seen": 0, "added": [],
-              "spaces_set": [], "contributions_set": [], "unreadable": [], "personal_only": [], "carried": [], "notes": [], "writes": 0}
+              "spaces_set": [], "contributions_set": [], "unreadable": [], "personal_only": [], "carried": [], "notes": [], "writes": 0,
+              "stacked": [], "goals_credited": []}
     if not number:
         report["notes"].append("[org] project_number is not set: nothing to sync (run the bootstrap plan)")
         return report
@@ -768,6 +810,8 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
     current = {"repo": None, "resume": None}
     cache: dict = {}
     default_since = (now_t - timedelta(days=int(settings["lookback_days"]))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    goal_mine: dict[str, set[str]] = {}  # planned-stack pieces: the caller's kinds, credited to the Goal's board item
+    goals_list: list[dict] | None = None
 
     def write(what: str, query: str, variables: dict):
         if dry_run:
@@ -820,6 +864,16 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
                     continue
             else:
                 group = members
+            stacks = {"stacks": [], "of": {}}
+            if "pull_request" in kinds and any("pull_request" in i for i in items):
+                # A stack is one unit: its pieces never go on the board (its Goal stands for it)
+                from colab_stack import stack_groups  # noqa: PLC0415
+                if goals_list is None:
+                    if "members" not in cache:
+                        budget.spend()
+                        cache["members"] = org_members(gh, org)
+                    goals_list = sync_goals(gh, config, state, cache["members"], budget, now_t)
+                stacks = stack_groups(_repo_prs(gh, ref, start, budget), goals_list)
             last = None
             carried = False
             for item in sorted(items, key=lambda i: i.get("updated_at") or ""):
@@ -829,6 +883,19 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
                     last = item.get("updated_at")
                     continue
                 report["items_seen"] += 1
+                skey = stacks["of"].get(f"{ref.lower()}#{item.get('number')}") if kind == "pull_request" else None
+                if skey:
+                    report["stacked"].append(f"{ref}#{item.get('number')}")
+                    goal = next((st["goal"] for st in stacks["stacks"] if st["key"] == skey and st.get("goal")), "")
+                    if goal and not private_ext and budget.left >= 4:  # the caller's kinds on the piece go to its Goal
+                        budget.spend()
+                        node = (gh.graphql(Q_SYNC_ITEM, {"id": item["node_id"]}) or {}).get("node") or {}
+                        comments, reviews, timeline = item_parts(node)
+                        mine = contributions_from(item, comments, reviews, timeline, {login}, ref).get(login) or []
+                        if mine:
+                            goal_mine.setdefault(goal, set()).update(mine)
+                    last = item.get("updated_at")
+                    continue
                 labels = _labels(item)
                 tier = tier_of(vis, labels, _strictest(declared.get(repo), *label_space_tiers(config, repo, labels)),
                                external, repo in opt_in)
@@ -899,6 +966,31 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
                     current["resume"] = repo
             if last and not dry_run and since is None:
                 cursors[repo] = last
+        for goal_ref, kinds_mine in sorted(goal_mine.items()):
+            g = next((x for x in goals_list or [] if x["ref"] == goal_ref), None)
+            if not g or not g.get("node_id") or budget.left < 4:
+                continue
+            budget.spend()
+            node = (gh.graphql(Q_SYNC_ITEM, {"id": g["node_id"]}) or {}).get("node") or {}
+            pitem = next((p for p in ((node.get("projectItems") or {}).get("nodes") or [])
+                          if ((p or {}).get("project") or {}).get("id") == ids["project"]), None)
+            item_id = (pitem or {}).get("id")
+            if not item_id:
+                item_id = write(f"add {goal_ref}", M_ADD, {"project": ids["project"], "content": g["node_id"]})
+                report["added"].append(goal_ref)
+            if not isinstance(item_id, str) or not ids.get("contributions"):
+                continue
+            existing = {k: v for k, v in parse_contributions(((pitem or {}).get("contributions") or {}).get("text")).items()
+                        if LOGIN_RX.match(k) and v}
+            merged = {**existing, login: sorted(set(existing.get(login, [])) | kinds_mine)}
+            if format_contributions(merged) != format_contributions(existing):
+                write(f"set Contributions {goal_ref}", M_TEXT, {"project": ids["project"], "item": item_id,
+                                                               "field": ids["contributions"], "text": format_contributions(merged)})
+                report["goals_credited"].append(goal_ref)
+        if report["stacked"]:
+            report["stacked_note"] = (f"{len(report['stacked'])} PRs are pieces of a stack and stay off the board: a planned "
+                                   "stack's Goal stands for it (your contributions go there); a chain without a Goal is "
+                                   "listed as one stack in inbox and unblock")
     except DetailBudget:
         report["notes"].append("the call budget for this run is spent; the next run continues from here")
         current["resume"] = current["resume"] or current["repo"]
@@ -913,6 +1005,135 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
             state["resume_repo"] = current["resume"]
         else:
             state.pop("resume_repo", None)
+    return report
+
+
+Q_BOARD_PRS = ("query($org: String!, $number: Int!, $after: String) { organization(login: $org) { projectV2(number: $number) { "
+               "items(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id "
+               "content { __typename ... on PullRequest { number url state baseRefName headRefName "
+               "headRepository { nameWithOwner } repository { nameWithOwner } } } "
+               "contributions: fieldValueByName(name: \"Contributions\") { ... on ProjectV2ItemFieldTextValue { text } } } } } } }")
+M_DELETE = ("mutation($project: ID!, $item: ID!) { deleteProjectV2Item(input: {projectId: $project, itemId: $item}) "
+            "{ deletedItemId } }")
+BOARD_PAGES = 30
+
+
+def prune_board(gh, config: dict, login: str, state: dict, yes: bool = False, budget_calls: int = 400,
+                sleep=None, now_t=None) -> dict:
+    """PRs that do not belong on the board, removed with the caller's login: stack pieces (a stack is one unit, and its
+    Goal stands for it) and, when [bus] project_add leaves out "pull_request", every PR. A dry run unless `yes`.
+    Before a planned-stack piece is removed, its Contributions are merged into the Goal's board item (every login's
+    kinds: they move, nothing is invented), so `credit` keeps them. Removing an item drops its other field values
+    (Status, Lead, Iteration...): the report lists each one, with why. Returns refs and counts only."""
+    import time  # noqa: PLC0415
+    from datetime import datetime, timezone  # noqa: PLC0415
+    from colab import LOGIN_RX, format_contributions, parse_contributions  # noqa: PLC0415
+    from colab_stack import stack_groups  # noqa: PLC0415
+    sleep = sleep or time.sleep
+    now_t = now_t or datetime.now(timezone.utc)
+    settings = sync_settings(config)
+    interval = float(settings["write_interval_seconds"])
+    budget = Budget(budget_calls)
+    org = config["org"]["name"]
+    number = int(config["org"].get("project_number") or 0)
+    wanted = (config.get("bus") or {}).get("project_add", ["issue"])
+    wanted = [wanted] if isinstance(wanted, str) else list(wanted or [])
+    report = {"login": login, "dry_run": not yes, "remove": [], "removed": [], "carried": [], "failed": [], "notes": []}
+    if not number:
+        report["notes"].append("[org] project_number is not set: nothing to prune")
+        return report
+    try:
+        budget.spend(4)
+        ids, _ = project_field_ids(gh, org, number)
+        board: list[dict] = []
+        after = None
+        for _ in range(BOARD_PAGES):
+            budget.spend()
+            data = gh.graphql(Q_BOARD_PRS, {"org": org, "number": number, "after": after}) or {}
+            items = ((((data.get("organization") or {}).get("projectV2") or {}).get("items")) or {})
+            board += [n for n in items.get("nodes") or [] if ((n or {}).get("content") or {}).get("__typename") == "PullRequest"]
+            if not (items.get("pageInfo") or {}).get("hasNextPage"):
+                break
+            after = items["pageInfo"]["endCursor"]
+        else:
+            report["notes"].append(f"the board has more than {BOARD_PAGES * 100} items; only the first were checked")
+        rows = []
+        for n in board:
+            c = n["content"]
+            repo = str((c.get("repository") or {}).get("nameWithOwner") or "").lower()
+            rows.append({"repo": repo, "number": int(c["number"]), "base": c.get("baseRefName") or "",
+                         "head": c.get("headRefName") or "", "url": c.get("url") or "", "state": str(c.get("state") or "").lower(),
+                         "head_repo": str((c.get("headRepository") or {}).get("nameWithOwner") or "").lower(), "_item": n})
+        goals: list[dict] = []
+        groups = {"stacks": [], "of": {}}
+        if "pull_request" in wanted and rows:
+            budget.spend()
+            goals = sync_goals(gh, config, state, org_members(gh, org), budget, now_t)
+            live: list[dict] = []
+            for repo in sorted({r["repo"] for r in rows}):  # open PRs complete the chains the board items belong to
+                live += _repo_prs(gh, repo, None, budget)
+            known = {(r["repo"], r["number"]) for r in live}
+            groups = stack_groups(live + [r for r in rows if (r["repo"], r["number"]) not in known], goals)
+        stack_by_key = {st["key"]: st for st in groups["stacks"]}
+        for r in rows:
+            ref = f"{r['repo']}#{r['number']}"
+            if "pull_request" not in wanted:
+                why, goal = "PRs are not on the board ([bus] project_add)", ""
+            elif ref in groups["of"]:
+                st = stack_by_key[groups["of"][ref]]
+                why, goal = f"a piece of {st['goal'] or 'a stack'}: the stack is one unit", st.get("goal") or ""
+            else:
+                continue
+            report["remove"].append({"item": ref, "why": why, "goal": goal,
+                                     "contributions": ((r["_item"].get("contributions") or {}).get("text") or "")})
+        if not yes or not report["remove"]:
+            return report
+        goal_items: dict[str, dict] = {}
+        for entry in report["remove"]:
+            g = next((x for x in goals if x["ref"] == entry["goal"]), None) if entry["goal"] else None
+            if entry["goal"] and entry["contributions"] and (not g or not g.get("node_id") or not ids.get("contributions")):
+                report["failed"].append(f"{entry['item']}: its Contributions could not be moved to {entry['goal']}; kept")
+                continue
+            if g and entry["contributions"]:
+                if g["ref"] not in goal_items:  # the Goal's board item (added if missing), read once
+                    budget.spend()
+                    node = (gh.graphql(Q_SYNC_ITEM, {"id": g["node_id"]}) or {}).get("node") or {}
+                    pitem = next((p for p in ((node.get("projectItems") or {}).get("nodes") or [])
+                                  if ((p or {}).get("project") or {}).get("id") == ids["project"]), None)
+                    if not pitem:
+                        budget.spend()
+                        reply = gh.graphql(M_ADD, {"project": ids["project"], "content": g["node_id"]}) or {}
+                        sleep(interval)
+                        pitem = {"id": ((reply.get("addProjectV2ItemById") or {}).get("item") or {}).get("id"), "contributions": {}}
+                    goal_items[g["ref"]] = {"id": pitem.get("id"), "text": ((pitem.get("contributions") or {}).get("text") or "")}
+                gi = goal_items[g["ref"]]
+                old = {k: v for k, v in parse_contributions(gi["text"]).items() if LOGIN_RX.match(k) and v}
+                add = {k: v for k, v in parse_contributions(entry["contributions"]).items() if LOGIN_RX.match(k) and v}
+                merged = {k: sorted(set(old.get(k, [])) | set(add.get(k, []))) for k in set(old) | set(add)}
+                if gi["id"] and format_contributions(merged) != format_contributions(old):
+                    budget.spend()
+                    gh.graphql(M_TEXT, {"project": ids["project"], "item": gi["id"], "field": ids["contributions"],
+                                        "text": format_contributions(merged)})
+                    sleep(interval)
+                    gi["text"] = format_contributions(merged)
+                    report["carried"].append(f"{entry['item']} -> {g['ref']}")
+                elif not gi["id"]:
+                    report["failed"].append(f"{entry['item']}: its Goal could not be put on the board; kept")
+                    continue
+            item_id = next(r["_item"]["id"] for r in rows if f"{r['repo']}#{r['number']}" == entry["item"])
+            try:
+                budget.spend()
+                gh.graphql(M_DELETE, {"project": ids["project"], "item": item_id})
+                sleep(interval)
+                report["removed"].append(entry["item"])
+            except (urllib.error.URLError, OSError, GraphQLError) as err:
+                report["failed"].append(f"{entry['item']}: {str(err)[:120]}")
+    except DetailBudget:
+        report["notes"].append("the call budget ran out; run again for the rest")
+    except ProjectLookupError as err:
+        report["notes"].append(f"could not read the Project ({err.what}); nothing was removed")
+    except (urllib.error.URLError, OSError, GraphQLError) as err:
+        report["notes"].append(f"stopped early: {str(err)[:200]}")
     return report
 
 
