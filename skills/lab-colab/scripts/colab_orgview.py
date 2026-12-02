@@ -353,6 +353,21 @@ def org_brief(gh, config: dict, since: str, now_t: datetime | None = None, budge
     if out["no_space"]:
         shown_tiers.append("lab")
     out["tier"] = max(shown_tiers or ["public"], key=lambda t: {"public": 0, "lab": 1, "restricted": 2}[t])
+    try:  # open board items with no Status: needs triage, split by how long they have been on the board
+        import colab_status as cst  # noqa: PLC0415
+        number = int(config["org"].get("project_number") or 0)
+        if number:
+            from colab import declared_tiers, repo_key  # noqa: PLC0415
+            declared = declared_tiers(config)
+            _, board = cst.read_board(gh, config["org"]["name"], number, budget)
+            t = cst.triage(board, now_t, cst.stale_days(config))
+            for k in ("fresh", "stale"):  # restricted repos: counts only
+                hidden = [r for r in t[k] if declared.get(repo_key(r["ref"].split("#")[0], config["org"]["name"])) == "restricted"]
+                t[k] = [r for r in t[k] if r not in hidden]
+                t[f"{k}_restricted"] = len(hidden)
+            out["triage"] = t
+    except Exception as err:  # noqa: BLE001  the triage count is a convenience
+        out["notes"].append(f"needs-triage count not read: {str(err)[:100]}")
     return out
 
 
@@ -393,5 +408,12 @@ def brief_lines(view: dict) -> list[str]:
             lines.append("Active outside any space: " + ", ".join(f"{name} ({row['updated']} updated)" for name, row in top))
     if view.get("unassigned"):
         lines += ["Repos in no space: " + x for x in unassigned_lines(view["unassigned"])]
+    if view.get("triage"):
+        import colab_status as cst  # noqa: PLC0415
+        t = view["triage"]
+        lines += [x.lstrip("- ") for x in cst.triage_lines(t)]
+        extra = t.get("fresh_restricted", 0) + t.get("stale_restricted", 0)
+        if extra:
+            lines.append(f"Needs triage in restricted repos: {extra} (counts only)")
     lines += [f"Note: {n}" for n in view["notes"] + view.get("truncated", [])]
     return lines

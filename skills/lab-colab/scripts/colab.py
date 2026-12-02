@@ -1046,6 +1046,11 @@ def desired_views(config: dict) -> list[dict]:
         {"name": "Proposals inbox", "layout": "TABLE_LAYOUT", "filter": "status:Proposed"},
         {"name": "My work", "layout": "BOARD_LAYOUT", "filter": "assignee:@me"},
     ]
+    days = int(((config.get("sync") or {}).get("triage_stale_days")) or 30)
+    views += [  # open items nobody has given a Status: newest triage, and what has waited a month or more
+        {"name": "Needs triage", "layout": "TABLE_LAYOUT", "filter": f"is:open no:status created:>=@today-{days}d"},
+        {"name": f"Needs triage, {days}+ days", "layout": "TABLE_LAYOUT", "filter": f"is:open no:status created:<@today-{days}d"},
+    ]
     return views
 
 
@@ -4286,7 +4291,7 @@ def _sync_mode(config: dict, me: bool, group: str | None, fetch=None) -> tuple[s
 
 def cmd_sync(config: dict, me: bool = False, group: str | None = None, space: str | None = None, since: str | None = None,
              dry_run: bool = False, budget: int | None = None, auto: bool = False, client=None, login: str | None = None,
-             out=None, err=None, now_t: datetime | None = None, fetch=None) -> int:
+             out=None, err=None, now_t: datetime | None = None, fetch=None, backfill_status: bool = False) -> int:
     """`colab.py sync`: put what the caller can see onto the Project, under the caller's own login (colab_sync.sync_once).
     With auto (the start of `next` and `inbox`), a short budget, at most every [sync] auto_min_minutes, one plain line."""
     out, err = out or sys.stdout, err or sys.stderr
@@ -4310,7 +4315,20 @@ def cmd_sync(config: dict, me: bool = False, group: str | None = None, space: st
     except ValueError as e:
         print(f"sync: {e}", file=err)
         return 2
+    if backfill_status:  # one-shot: Status from GitHub state for the whole board (a dry run first), nothing else
+        res = status_step(sync, gh, config, state, now_t, dry_run, backfill=True,
+                          pace=float(settings["write_interval_seconds"]), budget=budget)
+        if not dry_run:
+            sync.save_state(path, state)
+        print(json.dumps(res, indent=2), file=out)
+        return 0 if not res.get("failed") else 1
     report = sync.sync_once(gh, config, login, state, space, mode, members, since_iso, budget, dry_run, now_t=now_t)
+    if not auto:  # Status from state for items that closed (or reopened) since the last run; history waits for --backfill-status
+        try:
+            report["status"] = status_step(sync, gh, config, state, now_t, dry_run, backfill=False,
+                                           pace=float(settings["write_interval_seconds"]))
+        except Exception as e:  # noqa: BLE001  the Status step never breaks a sync
+            report.setdefault("notes", []).append(f"Status from state was not checked: {str(e)[:120]}")
     if not dry_run:
         sync.save_state(path, state)
     if auto:
@@ -4321,6 +4339,37 @@ def cmd_sync(config: dict, me: bool = False, group: str | None = None, space: st
         return 0
     print(json.dumps(report, indent=2), file=out)
     return 0
+
+
+def status_step(sync, gh, config: dict, state: dict, now_t: datetime, dry_run: bool, backfill: bool, pace: float = 1.0,
+                budget: int | None = None) -> dict:
+    """Status from GitHub state on the Project (colab_status): on a first ordinary run only the watermark is set;
+    afterwards, items that closed since it (or reopened) are updated. `backfill` covers the whole board. A dry run prints
+    counts and refs only."""
+    import colab_status as cst  # noqa: PLC0415
+    org, number = config["org"]["name"], int(config["org"].get("project_number") or 0)
+    if not number:
+        return {"skipped": "no [org] project_number"}
+    stamp = now_t.strftime("%Y-%m-%dT%H:%M:%SZ")
+    if not backfill and not state.get("status_watermark"):
+        if not dry_run:
+            state["status_watermark"] = stamp  # from now on; earlier closures are the backfill's
+        return {"watermark": stamp, "note": "first run: Status is set for items that close from now on; "
+                                            "`sync --backfill-status --dry-run` shows what the history would get"}
+    b = sync.Budget(budget or int(sync.sync_settings(config)["budget_calls"]))
+    project, items = cst.read_board(gh, org, number, b)
+    changes = cst.decide(items, state, backfill=backfill)
+    out = {"dry_run": dry_run, "board_items": len(items), **cst.summary(changes),
+           "needs_triage": {k: len(v) for k, v in cst.triage(items, now_t, cst.stale_days(config)).items() if k != "stale_days"}}
+    if dry_run or not changes:
+        return out
+    field, options = cst.status_field(gh, org, number)
+    if not field:
+        return {**out, "failed": [{"error": "the Project has no Status field"}]}
+    res = cst.apply(gh, project, field, options, changes, state, b, pace=pace)
+    if not backfill:
+        state["status_watermark"] = stamp
+    return {**out, **res}
 
 
 def auto_sync(config: dict, err=None, **kw) -> None:
@@ -5335,6 +5384,9 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--since", help="ISO date/time or a span like 30d; default: your last sync ([sync] lookback_days the first time)")
     p.add_argument("--budget", type=int, help="API calls for this run (default [sync] budget_calls)")
     p.add_argument("--dry-run", action="store_true", help="say what would change; write nothing")
+    p.add_argument("--backfill-status", action="store_true",
+                   help="one-shot: set an empty Status from each closed item's state across the board (Done/Dropped); "
+                        "run with --dry-run first")
     p = sub.add_parser("inbox", help="what is waiting on you (asks, reviews, votes) and what you could pick up")
     p.add_argument("--events", action="store_true", help=argparse.SUPPRESS)  # the older inbox: new events since your last look
     p.add_argument("--limit", type=int, default=15, help=argparse.SUPPRESS)
@@ -5524,7 +5576,8 @@ def _main(argv: list[str] | None = None) -> int:
     if args.cmd == "next":
         return cmd_next(config, args.items, args.limit, args.me, args.group, args.org, no_sync=args.no_sync)
     if args.cmd == "sync":
-        return cmd_sync(config, args.me, args.group, args.space, args.since, args.dry_run, args.budget)
+        return cmd_sync(config, args.me, args.group, args.space, args.since, args.dry_run, args.budget,
+                        backfill_status=args.backfill_status)
     if args.cmd == "inbox":
         older = args.events or args.file_issue or args.space or args.peek or args.since or args.no_sync
         if not older:  # the older inbox's flags keep their meaning

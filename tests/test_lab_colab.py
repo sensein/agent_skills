@@ -134,7 +134,9 @@ class PlanTests(unittest.TestCase):
                                    "Create Project view 'Space: other' (TABLE_LAYOUT)",
                                    "Create Project view 'Agent queue' (TABLE_LAYOUT)",
                                    "Create Project view 'Proposals inbox' (TABLE_LAYOUT)",
-                                   "Create Project view 'My work' (BOARD_LAYOUT)"])
+                                   "Create Project view 'My work' (BOARD_LAYOUT)",
+                                   "Create Project view 'Needs triage' (TABLE_LAYOUT)",
+                                   "Create Project view 'Needs triage, 30+ days' (TABLE_LAYOUT)"])
         filters = {a["desc"].split("'")[1]: a["desc"].split("to: ", 1)[1] for a in actions if a["desc"].startswith("Set the filter")}
         self.assertEqual(filters["Space: proj"], "spaces:proj")
         self.assertEqual(filters["Agent queue"], "status:Ready agent-ready:yes")

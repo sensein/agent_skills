@@ -1,0 +1,74 @@
+"""Status from GitHub state (Done/Dropped on empty Status only, never over a person's; reopened items lose what sync
+set), the approved backfill, and the needs-triage split. No network."""
+from __future__ import annotations
+
+import unittest
+from datetime import datetime, timezone
+
+import test_lab_colab_people as people  # noqa: E402
+
+colab = people.colab
+import colab_status as cst  # noqa: E402
+
+NOW = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+
+def setUpModule() -> None:
+    people.setUpModule()
+
+
+def tearDownModule() -> None:
+    people.tearDownModule()
+
+
+def it(n, open_=False, outcome="Done", status="", closed="2026-11-20T00:00:00Z", since="2026-11-01T00:00:00Z", public=True):
+    return {"item": f"P{n}", "ref": f"o/r#{n}", "public": public, "open": open_, "outcome": None if open_ else outcome,
+            "closed_at": "" if open_ else closed, "on_board_since": since, "status": status}
+
+
+class StatusTests(unittest.TestCase):
+    def test_backfill_sets_only_empty_status_and_maps_reasons(self) -> None:
+        items = [it(1), it(2, outcome="Dropped"), it(3, status="Review"), it(4, outcome=None), it(5, open_=True)]
+        ch = cst.decide(items, {}, backfill=True)
+        self.assertEqual([(c["ref"], c["to"]) for c in ch], [("o/r#1", "Done"), ("o/r#2", "Dropped")])
+        self.assertEqual(cst.summary(ch), {"counts": {"Done": 1, "Dropped": 1}, "refs": {"Done": ["o/r#1"], "Dropped": ["o/r#2"]}})
+
+    def test_ordinary_sync_only_acts_after_its_watermark(self) -> None:
+        items = [it(1, closed="2026-11-20T00:00:00Z"), it(2, closed="2026-11-30T00:00:00Z")]
+        self.assertEqual(cst.decide(items, {}), [])                                   # no watermark yet: nothing
+        ch = cst.decide(items, {"status_watermark": "2026-11-25T00:00:00Z"})
+        self.assertEqual([c["ref"] for c in ch], ["o/r#2"])
+
+    def test_reopened_items_lose_only_what_sync_set(self) -> None:
+        state = {"status_set": {"P1": "Done"}}
+        items = [it(1, open_=True, status="Done"), it(2, open_=True, status="Done")]  # P2's Done was set by a person
+        ch = cst.decide(items, state)
+        self.assertEqual([(c["ref"], c["to"]) for c in ch], [("o/r#1", None)])
+
+    def test_apply_records_writes_and_is_idempotent(self) -> None:
+        class GH:
+            calls = []
+
+            def graphql(self, q, v=None):
+                self.calls.append(v)
+                return {}
+        state = {}
+        res = cst.apply(GH(), "PRJ", "F", {"Done": "o1", "Dropped": "o2"}, cst.decide([it(1)], state, backfill=True), state)
+        self.assertEqual((res["changed"], state["status_set"]), (["o/r#1"], {"P1": "Done"}))
+        self.assertEqual(cst.decide([it(1, status="Done")], state, backfill=True), [])  # done once
+        res = cst.apply(GH(), "PRJ", "F", {}, cst.decide([it(1)], {}, backfill=True), {})
+        self.assertIn("no 'Done' option", res["failed"][0]["error"])
+
+    def test_needs_triage_split_by_days_on_the_board(self) -> None:
+        items = [it(1, open_=True, since="2026-11-25T00:00:00Z"), it(2, open_=True, since="2026-09-01T00:00:00Z"),
+                 it(3, open_=True, status="Proposed")]
+        t = cst.triage(items, NOW, 30)
+        self.assertEqual(([r["ref"] for r in t["fresh"]], [r["ref"] for r in t["stale"]]), (["o/r#1"], ["o/r#2"]))
+        text = "\n".join(cst.triage_lines(t))
+        self.assertIn("Needs triage, 30+ days on the board: 1 (oldest: o/r#2 (91d))", text)
+        self.assertEqual(cst.stale_days({"sync": {"triage_stale_days": 45}}), 45)
+
+    def test_views_include_the_triage_split(self) -> None:
+        names = {v["name"]: v["filter"] for v in colab.desired_views(people.pcfg())}
+        self.assertEqual(names["Needs triage"], "is:open no:status created:>=@today-30d")
+        self.assertEqual(names["Needs triage, 30+ days"], "is:open no:status created:<@today-30d")
