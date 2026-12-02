@@ -1059,6 +1059,13 @@ class MarketplaceTests(unittest.TestCase):
         byname = {p["name"]: p["source"]["path"] for p in m["plugins"]}
         self.assertEqual(byname, {"lab-colab": "skills/colab", "duct": "skills/duct"})
 
+    def test_the_default_branch_ruleset_can_be_switched_off(self) -> None:
+        cfg = json.loads(json.dumps(CONFIG))
+        on = [a for a in colab.ruleset_actions(cfg, {"rulesets": []}, (colab.RULESET_DEFAULT,)) if "ruleset" in a["desc"]]
+        self.assertTrue(on)
+        cfg.setdefault("security", {})["default_branch_ruleset"] = False
+        self.assertEqual(colab.ruleset_actions(cfg, {"rulesets": []}, (colab.RULESET_DEFAULT,)), [])
+
     def test_bundle_mode_is_one_plugin_for_the_whole_repo(self) -> None:
         src = self.Src({"colab": "---\ndescription: C\n---\n", "duct": "---\ndescription: D\n---\n"})
         cfg = self.cfg(); cfg["marketplace"]["bundle"] = "sensein"
