@@ -1046,7 +1046,8 @@ def desired_views(config: dict) -> list[dict]:
         {"name": "Proposals inbox", "layout": "TABLE_LAYOUT", "filter": "status:Proposed"},
         {"name": "My work", "layout": "BOARD_LAYOUT", "filter": "assignee:@me"},
     ]
-    days = int(((config.get("sync") or {}).get("triage_stale_days")) or 30)
+    import colab_status as _cst  # noqa: PLC0415
+    days = _cst.stale_days(config)
     views += [  # open items nobody has given a Status: newest triage, and what has waited a month or more
         {"name": "Needs triage", "layout": "TABLE_LAYOUT", "filter": f"is:open no:status created:>=@today-{days}d"},
         {"name": f"Needs triage, {days}+ days", "layout": "TABLE_LAYOUT", "filter": f"is:open no:status created:<@today-{days}d"},
@@ -4316,12 +4317,17 @@ def cmd_sync(config: dict, me: bool = False, group: str | None = None, space: st
         print(f"sync: {e}", file=err)
         return 2
     if backfill_status:  # one-shot: Status from GitHub state for the whole board (a dry run first), nothing else
-        res = status_step(sync, gh, config, state, now_t, dry_run, backfill=True,
-                          pace=float(settings["write_interval_seconds"]), budget=budget)
-        if not dry_run:
-            sync.save_state(path, state)
+        try:
+            res = status_step(sync, gh, config, state, now_t, dry_run, backfill=True,
+                              pace=float(settings["write_interval_seconds"]), budget=budget or 1000)
+        except (ValueError, OSError, RuntimeError, sync.DetailBudget) as e:
+            print(f"sync: the Status backfill stopped: {str(e)[:200]}", file=err)
+            return 2
+        finally:
+            if not dry_run:
+                sync.save_state(path, state)  # what was written is recorded, even on a stop
         print(json.dumps(res, indent=2), file=out)
-        return 0 if not res.get("failed") else 1
+        return 0 if not res.get("failed") and not res.get("note") else 1
     report = sync.sync_once(gh, config, login, state, space, mode, members, since_iso, budget, dry_run, now_t=now_t)
     if not auto:  # Status from state for items that closed (or reopened) since the last run; history waits for --backfill-status
         try:
@@ -4350,25 +4356,30 @@ def status_step(sync, gh, config: dict, state: dict, now_t: datetime, dry_run: b
     org, number = config["org"]["name"], int(config["org"].get("project_number") or 0)
     if not number:
         return {"skipped": "no [org] project_number"}
-    stamp = now_t.strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = (now_t - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")  # a margin for clock skew; reprocessing is harmless
     if not backfill and not state.get("status_watermark"):
-        if not dry_run:
-            state["status_watermark"] = stamp  # from now on; earlier closures are the backfill's
+        if dry_run:
+            return {"note": "first run: a real sync would start setting Status for items that close from now on"}
+        state["status_watermark"] = stamp  # from now on; earlier closures are the backfill's
         return {"watermark": stamp, "note": "first run: Status is set for items that close from now on; "
                                             "`sync --backfill-status --dry-run` shows what the history would get"}
     b = sync.Budget(budget or int(sync.sync_settings(config)["budget_calls"]))
     project, items = cst.read_board(gh, org, number, b)
+    if not dry_run:
+        cst.prune(items, state)
     changes = cst.decide(items, state, backfill=backfill)
     out = {"dry_run": dry_run, "board_items": len(items), **cst.summary(changes),
            "needs_triage": {k: len(v) for k, v in cst.triage(items, now_t, cst.stale_days(config)).items() if k != "stale_days"}}
     if dry_run or not changes:
+        if not dry_run and backfill and not state.get("status_watermark"):
+            state["status_watermark"] = stamp
         return out
     field, options = cst.status_field(gh, org, number)
     if not field:
         return {**out, "failed": [{"error": "the Project has no Status field"}]}
     res = cst.apply(gh, project, field, options, changes, state, b, pace=pace)
-    if not backfill:
-        state["status_watermark"] = stamp
+    if not res["failed"] and not res.get("note") and (not backfill or not state.get("status_watermark")):
+        state["status_watermark"] = stamp  # a failed item keeps the old watermark, so the next sync retries it
     return {**out, **res}
 
 

@@ -51,13 +51,44 @@ class StatusTests(unittest.TestCase):
 
             def graphql(self, q, v=None):
                 self.calls.append(v)
-                return {}
+                return {"node": {"status": None}} if "node(id" in q else {}
         state = {}
         res = cst.apply(GH(), "PRJ", "F", {"Done": "o1", "Dropped": "o2"}, cst.decide([it(1)], state, backfill=True), state)
         self.assertEqual((res["changed"], state["status_set"]), (["o/r#1"], {"P1": "Done"}))
         self.assertEqual(cst.decide([it(1, status="Done")], state, backfill=True), [])  # done once
         res = cst.apply(GH(), "PRJ", "F", {}, cst.decide([it(1)], {}, backfill=True), {})
         self.assertIn("no 'Done' option", res["failed"][0]["error"])
+
+    def test_a_status_set_since_the_read_is_never_overwritten_and_stale_records_are_dropped(self) -> None:
+        class GH:
+            def __init__(self, live):
+                self.live, self.writes = live, []
+
+            def graphql(self, q, v=None):
+                if "node(id" in q:
+                    return {"node": {"status": {"name": self.live}}}
+                self.writes.append(v)
+                return {}
+        state = {}
+        gh = GH("Review")                                            # a person set Review after the board was read
+        res = cst.apply(gh, "PRJ", "F", {"Done": "o1"}, cst.decide([it(1)], state, backfill=True), state)
+        self.assertEqual((res["skipped"], gh.writes, state.get("status_set")), (["o/r#1"], [], {}))
+        state = {"status_set": {"P1": "Done"}}
+        cst.prune([it(1, status="Review")], state)                   # a person changed what sync had set
+        self.assertEqual(state["status_set"], {})
+
+    def test_a_spent_budget_stops_cleanly_with_what_was_done(self) -> None:
+        import colab_sync as sync
+
+        class GH:
+            def graphql(self, q, v=None):
+                return {"node": {"status": None}} if "node(id" in q else {}
+        state = {}
+        changes = cst.decide([it(1), it(2), it(3)], state, backfill=True)
+        res = cst.apply(GH(), "PRJ", "F", {"Done": "o1"}, changes, state, sync.Budget(5))
+        self.assertEqual(len(res["changed"]), 2)
+        self.assertIn("run it again", res["note"])
+        self.assertEqual(len(state["status_set"]), 2)                # recorded, so a reopen can still clear them
 
     def test_needs_triage_split_by_days_on_the_board(self) -> None:
         items = [it(1, open_=True, since="2026-11-25T00:00:00Z"), it(2, open_=True, since="2026-09-01T00:00:00Z"),

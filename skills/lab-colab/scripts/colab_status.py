@@ -28,6 +28,8 @@ Q_STATUS_FIELD = ("query($org: String!, $n: Int!) { organization(login: $org) { 
 M_SELECT = ("mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) { updateProjectV2ItemFieldValue("
             "input: {projectId: $project, itemId: $item, fieldId: $field, value: {singleSelectOptionId: $option}}) "
             "{ projectV2Item { id } } }")
+Q_ITEM_STATUS = ("query($id: ID!) { node(id: $id) { ... on ProjectV2Item { "
+                 "status: fieldValueByName(name: \"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } }")
 M_CLEAR = ("mutation($project: ID!, $item: ID!, $field: ID!) { clearProjectV2ItemFieldValue("
            "input: {projectId: $project, itemId: $item, fieldId: $field}) { projectV2Item { id } } }")
 STALE_DAYS = 30
@@ -81,6 +83,14 @@ def status_field(gh, org: str, number: int) -> tuple[str | None, dict[str, str]]
     return f.get("id"), {o["name"]: o["id"] for o in f.get("options") or []}
 
 
+def prune(items: list[dict], state: dict) -> None:
+    """Forget what sync set on items that no longer carry it: a person has changed that Status since."""
+    record = state.get("status_set") or {}
+    for it in items:
+        if it["item"] in record and it["status"] != record[it["item"]]:
+            record.pop(it["item"], None)
+
+
 def decide(items: list[dict], state: dict, backfill: bool = False) -> list[dict]:
     """The Status changes to make: set Done/Dropped on empty-Status items that closed (after the watermark, or any with
     `backfill`), and clear a Done/Dropped that sync set on an item that is open again."""
@@ -106,11 +116,25 @@ def apply(gh, project: str, field: str, options: dict[str, str], changes: list[d
           pace: float = 0.0) -> dict:
     """Make the changes, recording each Status sync set (and forgetting it when cleared). Idempotent: an item already
     carrying the value is skipped by `decide` on the next run. One write per `pace` seconds."""
+    from colab_sync import DetailBudget  # noqa: PLC0415
     record = state.setdefault("status_set", {})
-    done, failed = [], []
+    done, failed, skipped = [], [], []
     for ch in changes:
-        if budget is not None:
-            budget.spend()
+        try:
+            if budget is not None:
+                budget.spend(2)
+            # Re-read just before writing: a person may have set a Status since the board was read.
+            now = (((gh.graphql(Q_ITEM_STATUS, {"id": ch["item"]}) or {}).get("node") or {}).get("status") or {}).get("name") or ""
+            if now != ch["status"]:
+                record.pop(ch["item"], None)
+                skipped.append(ch["ref"])
+                continue
+        except DetailBudget:
+            return {"changed": done, "failed": failed, "skipped": skipped,
+                    "note": f"the call budget ran out after {len(done)} of {len(changes)}; run it again for the rest"}
+        except Exception as err:  # noqa: BLE001
+            failed.append({"ref": ch["ref"], "error": str(err)[:120]})
+            continue
         try:
             if ch["to"] is None:
                 gh.graphql(M_CLEAR, {"project": project, "item": ch["item"], "field": field})
@@ -126,7 +150,7 @@ def apply(gh, project: str, field: str, options: dict[str, str], changes: list[d
             failed.append({"ref": ch["ref"], "error": str(err)[:120]})
         if pace:
             time.sleep(pace)
-    return {"changed": done, "failed": failed}
+    return {"changed": done, "failed": failed, "skipped": skipped}
 
 
 def summary(changes: list[dict]) -> dict:

@@ -366,6 +366,8 @@ def org_brief(gh, config: dict, since: str, now_t: datetime | None = None, budge
                 t[k] = [r for r in t[k] if r not in hidden]
                 t[f"{k}_restricted"] = len(hidden)
             out["triage"] = t
+            if any(not r["public"] for k in ("fresh", "stale") for r in t[k]):
+                out["tier"] = "restricted" if out.get("tier") == "restricted" else "lab"  # private refs: never a public digest
     except Exception as err:  # noqa: BLE001  the triage count is a convenience
         out["notes"].append(f"needs-triage count not read: {str(err)[:100]}")
     return out
