@@ -932,7 +932,8 @@ def inbox_topics(config: dict, login: str, space: str | None, lab_subs: list[dic
 INBOX_WORKERS = 8
 
 
-def inbox_events(gh, config: dict, topics: list[dict], since: str, budget_calls: int = 200, budget: Budget | None = None) -> dict:
+def inbox_events(gh, config: dict, topics: list[dict], since: str, budget_calls: int = 200, budget: Budget | None = None,
+                 since_by_repo: dict | None = None) -> dict:
     """What happened since `since` for these topics, read now from GitHub: one entry per item transition (opened,
     closed, published). Summaries of restricted items are never included; external ones are quoted and marked
     untrusted. Nothing is written. {"events": [...], "unreadable": [...], "notes": [...]}."""
@@ -955,13 +956,14 @@ def inbox_events(gh, config: dict, topics: list[dict], since: str, budget_calls:
 
     def one(repo: str) -> dict:
         """One repo's events; the reads run concurrently across repos."""
-        res = {"events": [], "unreadable": [], "notes": []}
+        res = {"events": [], "unreadable": [], "notes": [], "read": repo}
+        rsince = (since_by_repo or {}).get(repo) or since  # a repo that wasn't read last time resumes from its own cursor
         ref = repo_ref(repo, org)
         vis = _repo_vis(gh, ref, budget)
         if vis is None:
             res["unreadable"].append(repo)
             return res
-        items, complete = _list_items(gh, ref, since, budget)
+        items, complete = _list_items(gh, ref, rsince, budget)
         if not complete:
             res["notes"].append(f"{repo}: more than {SYNC_PAGES * 100} items changed; showing the oldest")
         budget.spend()
@@ -977,7 +979,7 @@ def inbox_events(gh, config: dict, topics: list[dict], since: str, budget_calls:
         for rel in releases if isinstance(releases, list) else []:
             envs += envelopes_for("release", repo, vis, rel, declared.get(repo), member_of.get(repo), repo in opt_in)
         for env in envs:
-            if not env["at"] or env["at"] < since:
+            if not env["at"] or env["at"] < rsince:
                 continue
             hit = [t["topic"] for t in topics if matches(t, env)]
             if not hit:
@@ -1008,6 +1010,7 @@ def inbox_events(gh, config: dict, topics: list[dict], since: str, budget_calls:
                 continue
             for k in ("events", "unreadable", "notes"):
                 out[k] += res[k]
+            out.setdefault("read", []).append(res["read"])
     if skipped:
         out["notes"].append(f"{len(skipped)} repos were not read in time or within the call budget; run again for them")
         out["not_read"] = skipped

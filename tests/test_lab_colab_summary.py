@@ -57,7 +57,10 @@ class SummaryTests(unittest.TestCase):
 
 
 class InboxDigestTests(unittest.TestCase):
-    setUp = people.InboxTests.setUp if hasattr(people.InboxTests, "setUp") else unittest.TestCase.setUp
+    def setUp(self):
+        path = sync.state_path("inbox", "sensein", "me")  # each test starts with no inbox state
+        if path.exists():
+            path.unlink()
 
     def run_inbox(self, gh, **kw):
         out, err = io.StringIO(), io.StringIO()
@@ -86,7 +89,7 @@ class InboxDigestTests(unittest.TestCase):
         finally:
             personal.unlink()
 
-    def test_a_repo_not_read_keeps_its_events_for_next_time(self) -> None:
+    def test_a_repo_not_read_resumes_from_its_own_cursor_without_freezing_the_rest(self) -> None:
         personal = colab.personal_subscriptions_path()
         personal.parent.mkdir(parents=True, exist_ok=True)
         personal.write_text('[[subscribe]]\ntopic = "repo:proj"\n')
@@ -102,8 +105,9 @@ class InboxDigestTests(unittest.TestCase):
             rc, out, _ = self.run_inbox(gh, view="digest")                      # not a peek, but a repo wasn't read
             self.assertIn("not read", out)
             sync.inbox_events = orig
-            rc, out, _ = self.run_inbox(gh, view="digest", peek=True)
-            self.assertIn("1 item in proj", out)                                # still there: the watermark held
+            state = sync.load_state(sync.state_path("inbox", "sensein", "me"))
+            self.assertIn("other", state["looks_repo"]["me"])                   # the unread repo resumes on its own
+            self.assertIn("me", state["looks"])                                 # the rest moves on: no freeze
         finally:
             sync.inbox_events = orig
             personal.unlink()

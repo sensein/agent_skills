@@ -4393,6 +4393,7 @@ def file_one_issue(sync, gh, config: dict, env: dict, to: str, login: str, err) 
 
 
 INBOX_SECONDS = 60  # the inbox reads for at most this long, then says what it didn't read
+REPO_CURSOR_MAX_DAYS = 30  # a repo that keeps failing looks back at most this far (and says so)
 
 
 def _seen_key(ref: str, org: str) -> str | None:
@@ -4457,7 +4458,10 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
     start = since_iso or (state.get("looks") or {}).get(key) or \
         (now_t - timedelta(days=sync.INBOX_LOOKBACK_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     item_topics = [t for t in topics if not t["topic"].startswith("involved:")]
-    result = sync.inbox_events(gh, config, item_topics, start, budget=sync.Budget(200, deadline)) if item_topics else \
+    cutoff = (now_t - timedelta(days=REPO_CURSOR_MAX_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    repo_since = {r: max(c, cutoff) for r, c in ((state.get("looks_repo") or {}).get(key) or {}).items() if not since_iso}
+    result = sync.inbox_events(gh, config, item_topics, start, budget=sync.Budget(200, deadline),
+                               since_by_repo=repo_since) if item_topics else \
         {"events": [], "unreadable": [], "notes": [], "since": start}
     result["threads"] = []
     if len(item_topics) < len(topics):  # involved:me: new comments and reviews, and whose move it is (lab-colab#32)
@@ -4519,8 +4523,16 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
     complete = result.get("threads_complete", True)
     if not peek and not since:
         stamp = now_t.strftime("%Y-%m-%dT%H:%M:%SZ")
-        if not result.get("not_read") and not any(": not read (" in n for n in result["notes"]):
-            state.setdefault("looks", {})[key] = stamp  # a repo that wasn't read keeps its events for next time
+        state.setdefault("looks", {})[key] = stamp
+        cursors = state.setdefault("looks_repo", {}).setdefault(key, {})
+        for repo in result.get("read") or []:
+            cursors.pop(repo, None)  # read: it follows the shared watermark again
+        for repo in result.get("not_read") or []:
+            cursors.setdefault(repo, repo_since.get(repo) or start)  # not read: it resumes from where it was
+        for n in result["notes"]:
+            m = re.match(r"^(\S+): not read \(", n)
+            if m:
+                cursors.setdefault(m.group(1), repo_since.get(m.group(1)) or start)
         if complete:
             state.setdefault("thread_looks", {})[key] = stamp
         elif not result.get("threads_until") and not (state.get("thread_looks") or {}).get(key):
