@@ -1945,6 +1945,9 @@ class GhSource:
         return None
 
 
+PLUGIN_NAMES = {"colab": "lab-colab"}  # skill folder -> published plugin name, where they differ
+
+
 def marketplace_json(config: dict, source, today: date | None = None) -> dict:
     """One git-subdir plugin per skill folder in the source repo, pinned to its current main commit."""
     org, mp = config["org"]["name"], config.get("marketplace") or {}
@@ -1952,13 +1955,15 @@ def marketplace_json(config: dict, source, today: date | None = None) -> dict:
     sha = source.sha()
     version = f"{(today or datetime.now(timezone.utc).date()).strftime('%Y.%m.%d')}+{sha[:7]}"
     skip = set(mp.get("exclude") or [])
+    # A plugin keeps its published name when its skill folder is renamed, so members' installs don't change.
+    names = {**PLUGIN_NAMES, **(mp.get("plugin_names") or {})}
     plugins = []
     for name in source.skills():
         md = source.skill_md(name)
         if name in skip or md is None:
             continue
         plugins.append({
-            "name": name,
+            "name": names.get(name, name),
             "description": skill_description(md),
             "version": version,
             "source": {"source": "git-subdir", "url": f"https://github.com/{org}/{src_repo}.git",
