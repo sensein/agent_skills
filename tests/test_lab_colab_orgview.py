@@ -196,9 +196,12 @@ class SearchGH(OrgGH):
             self.gets.append(path)
             import urllib.parse
             q = urllib.parse.unquote(path.split("q=")[1].split("&")[0])
-            key = next(k for k, marker in (("merged", "is:merged"), ("waiting_review", "review:required"), ("open_prs", "is:pr is:open"),
-                                          ("opened", "created:>="), ("closed", "closed:>="), ("updated_pr", "is:pr updated:>="),
-                                          ("updated", "updated:>=")) if marker in q)
+            key = next((k for k, marker in (("merged", "is:merged"), ("waiting_review", "review:required"), ("open_prs", "is:pr is:open"),
+                                           ("first_reply", "comments:0"), ("teamwork_open", "is:open updated:>="),
+                                           ("opened", "created:>="), ("closed", "closed:>="), ("updated_pr", "is:pr updated:>="),
+                                           ("updated", "updated:>=")) if marker in q), None)
+            if key is None:
+                return {"total_count": 0, "items": []}
             items = self.results.get(key, []) if "page=1" in path else []
             return {"total_count": self.total.get(key, len(self.results.get(key, []))), "items": items}
         if "/releases?" in path:
@@ -328,3 +331,17 @@ class OrgBriefPartialTests(unittest.TestCase):
         v = orgview.org_brief(Fails({}), brief_cfg(), "2026-11-17T00:00:00Z", now_t=NOW, board_items=[])
         self.assertIn("search for updated (PRs) failed: HTTP 422", v["notes"])
         self.assertEqual(v["failed"], ["updated"])
+
+
+class TriageContributorTests(unittest.TestCase):
+    def test_an_unassigned_repo_ask_names_who_works_in_it(self) -> None:
+        import colab_unblock as unblock
+        cfg = {"org": {"name": "sensein", "meta_repo": "lab-colab"}, "spaces": {"lab-infra": {"stewards": ["me"], "repos": []}}}
+
+        class GH:
+            def get(self, path, cache=False, conditional=True):
+                return [{"login": "kab", "type": "User"}, {"login": "dependabot[bot]", "type": "Bot"}, {"login": "me", "type": "User"}]
+        view = {"unassigned": [{"name": "layalink", "url": "u", "first_seen": "2026-11-01", "age_days": 30, "visibility": "public"}]}
+        [ask] = orgview.triage_asks(view, cfg, "me", GH())
+        self.assertEqual(ask["contributors"], ["kab"])
+        self.assertIn("ask kab (who work in it) which space it belongs to", unblock.suggest(ask))

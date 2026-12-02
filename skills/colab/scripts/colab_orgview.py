@@ -59,13 +59,27 @@ def parse_state(body: str | None) -> dict:
         last = str(entry.get("last_reported") or first)
         if DAY_RE.match(first) and DAY_RE.match(last):
             out[name.lower()] = {"first_seen": first, "last_reported": last}
-    return {"repos": out}
+    res = {"repos": out}
+    since = str(raw.get("receipts_since") or "") if isinstance(raw, dict) else ""
+    if DAY_RE.match(since):
+        res["receipts_since"] = since
+    spaces = raw.get("spaces") if isinstance(raw, dict) else None
+    sp = {k.lower(): {"since": str(v.get("since")), "stewards": str(v.get("stewards") or "")[:300]}
+          for k, v in (spaces.items() if isinstance(spaces, dict) else [])
+          if isinstance(k, str) and NAME_RE.match(k) and isinstance(v, dict) and DAY_RE.match(str(v.get("since") or ""))}
+    if sp:
+        res["spaces"] = sp
+    return res
 
 
 def render_state(state: dict) -> str:
     """The state block as an HTML comment. Every "-" is written as \\u002d, so no repo name can close the comment."""
-    body = json.dumps({"v": 1, "repos": dict(sorted((state.get("repos") or {}).items()))}, sort_keys=True,
-                      ensure_ascii=True, separators=(",", ":"))
+    doc = {"v": 1, "repos": dict(sorted((state.get("repos") or {}).items()))}
+    if state.get("receipts_since"):
+        doc["receipts_since"] = state["receipts_since"]
+    if state.get("spaces"):
+        doc["spaces"] = dict(sorted(state["spaces"].items()))
+    body = json.dumps(doc, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
     return f"<!-- colab-digest-state {body.replace('-', chr(92) + 'u002d')} -->"
 
 
@@ -79,7 +93,7 @@ def next_state(view: dict, previous: dict, now_t: datetime) -> dict:
     for r in view.get("unassigned") or []:
         name = r["name"].lower()
         repos[name] = {"first_seen": (old.get(name) or {}).get("first_seen") or r["first_seen"], "last_reported": today}
-    return {"repos": repos}
+    return {"repos": repos, **{k: previous[k] for k in ("receipts_since", "spaces") if previous.get(k)}}
 
 
 def read_digest_state(gh, config: dict, budget: Budget | None = None,
@@ -209,17 +223,36 @@ def unassigned_lines(view: dict, limit: int = 15) -> list[str]:
     return lines
 
 
-def triage_asks(view: dict, config: dict, login: str) -> list[dict]:
+CONTRIBUTORS_SHOWN = 3
+
+
+def triage_asks(view: dict, config: dict, login: str, gh=None, budget: Budget | None = None) -> list[dict]:
     """For a steward of the triage space (`[org] triage_space`, default lab-infra): one ask per repo unassigned for
-    more than ASK_DAYS, "assign or ignore this repo". Empty for anyone else."""
+    more than ASK_DAYS, "assign or ignore this repo", naming the people who work in it (its top contributors, who
+    can say which space it belongs to). Empty for anyone else."""
     from colab import item_stewards  # noqa: PLC0415
     space = (config.get("org") or {}).get("triage_space") or TRIAGE_SPACE
     if space not in (config.get("spaces") or {}) or login.lower() not in item_stewards(config, [space]):
         return []
-    return [{"kind": "unassigned_repo", "item": e["name"], "url": e["url"], "tier": "lab", "summary": "",
-             "who": [], "since": e["first_seen"], "age_days": float(e["age_days"]), "holds_up": 0, "untrusted": False,
-             "visibility": e["visibility"]}
-            for e in view["unassigned"] if e["age_days"] > ASK_DAYS]
+    org = config["org"]["name"]
+    out = []
+    for e in view["unassigned"]:
+        if e["age_days"] <= ASK_DAYS:
+            continue
+        who: list[str] = []
+        if gh is not None:
+            try:
+                if budget is not None:
+                    budget.spend()
+                people = gh.get(f"/repos/{org}/{e['name']}/contributors?per_page=10", conditional=False) or []
+                who = [str(p.get("login") or "").lower() for p in people if isinstance(p, dict) and p.get("type") == "User"
+                       and str(p.get("login") or "").lower() != login.lower()][:CONTRIBUTORS_SHOWN]
+            except (DetailBudget, urllib.error.URLError, OSError):
+                who = []
+        out.append({"kind": "unassigned_repo", "item": e["name"], "url": e["url"], "tier": "lab", "summary": "",
+                    "who": who, "since": e["first_seen"], "age_days": float(e["age_days"]), "holds_up": 0,
+                    "untrusted": False, "visibility": e["visibility"], "contributors": who})
+    return out
 
 
 # --------------------------------------------------------------------------- org-wide brief (sensein/lab-colab#35)
@@ -252,7 +285,7 @@ def _repo_name(item: dict) -> str:
 
 
 def org_brief(gh, config: dict, since: str, now_t: datetime | None = None, budget: Budget | None = None,
-              board_items: list[dict] | None = None, unassigned: dict | None = None) -> dict:
+              board_items: list[dict] | None = None, unassigned: dict | None = None, baseline: dict | None = None) -> dict:
     """What is going on across `[org] name` since `since`, read now with whatever login or token `gh` holds: one row per
     space (items updated, PRs merged, PRs open, issues opened and closed, PRs waiting on a review, items Blocked on the
     board), releases, repos in no space, and what this login could not read. Restricted repos contribute counts only:
@@ -353,6 +386,47 @@ def org_brief(gh, config: dict, since: str, now_t: datetime | None = None, budge
     if out["no_space"]:
         shown_tiers.append("lab")
     out["tier"] = max(shown_tiers or ["public"], key=lambda t: {"public": 0, "lab": 1, "restricted": 2}[t])
+    try:  # space freshness from seen receipts on the board (lab-colab#55)
+        import colab_receipts as rcp  # noqa: PLC0415
+        number = int(config["org"].get("project_number") or 0)
+        if number:
+            _, ritems = rcp.read_board(gh, config["org"]["name"], number, budget)
+            recent = (now_t - timedelta(days=30)).strftime("%Y-%m-%d")
+            org_l = config["org"]["name"].lower() + "/"
+            from colab import declared_tiers, is_external  # noqa: PLC0415
+            declared_r = declared_tiers(config)
+            active: dict = {}
+            for it in ritems:  # names only for repos that may be named: never restricted, never other orgs' private repos
+                if it["updated_at"][:10] >= recent:
+                    k = it["repo"][len(org_l):] if it["repo"].startswith(org_l) else it["repo"]
+                    if declared_r.get(k) == "restricted" or (is_external(k) and not it["public"]):
+                        continue
+                    active[k] = active.get(k, 0) + 1
+            for name, row in (out.get("no_space") or {}).items():
+                if row.get("updated"):
+                    active[name] = active.get(name, 0) + int(row["updated"])
+            out["freshness"] = rcp.freshness(config, ritems, now_t, active, baseline,
+                                             restricted={s for s, row in out["spaces"].items() if row.get("restricted")})
+            out["freshness_tier"] = "lab"  # it names stewards and spaces: the digest checks it against its destination
+    except Exception as err:  # noqa: BLE001
+        out["notes"].append(f"space freshness not read: {str(err)[:100]}")
+    try:  # open board items with no Status: needs triage, split by how long they have been on the board
+        import colab_status as cst  # noqa: PLC0415
+        number = int(config["org"].get("project_number") or 0)
+        if number:
+            from colab import declared_tiers, repo_key  # noqa: PLC0415
+            declared = declared_tiers(config)
+            _, board = cst.read_board(gh, config["org"]["name"], number, budget)
+            t = cst.triage(board, now_t, cst.stale_days(config))
+            for k in ("fresh", "stale"):  # restricted repos: counts only
+                hidden = [r for r in t[k] if declared.get(repo_key(r["ref"].split("#")[0], config["org"]["name"])) == "restricted"]
+                t[k] = [r for r in t[k] if r not in hidden]
+                t[f"{k}_restricted"] = len(hidden)
+            out["triage"] = t
+            if any(not r["public"] for k in ("fresh", "stale") for r in t[k]):
+                out["tier"] = "restricted" if out.get("tier") == "restricted" else "lab"  # private refs: never a public digest
+    except Exception as err:  # noqa: BLE001  the triage count is a convenience
+        out["notes"].append(f"needs-triage count not read: {str(err)[:100]}")
     return out
 
 
@@ -393,5 +467,15 @@ def brief_lines(view: dict) -> list[str]:
             lines.append("Active outside any space: " + ", ".join(f"{name} ({row['updated']} updated)" for name, row in top))
     if view.get("unassigned"):
         lines += ["Repos in no space: " + x for x in unassigned_lines(view["unassigned"])]
+    if view.get("freshness"):
+        import colab_receipts as rcp  # noqa: PLC0415
+        lines += ["Space freshness:"] + rcp.freshness_lines(view["freshness"])
+    if view.get("triage"):
+        import colab_status as cst  # noqa: PLC0415
+        t = view["triage"]
+        lines += [x.lstrip("- ") for x in cst.triage_lines(t)]
+        extra = t.get("fresh_restricted", 0) + t.get("stale_restricted", 0)
+        if extra:
+            lines.append(f"Needs triage in restricted repos: {extra} (counts only)")
     lines += [f"Note: {n}" for n in view["notes"] + view.get("truncated", [])]
     return lines

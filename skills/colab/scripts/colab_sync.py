@@ -10,6 +10,7 @@ delivery text rules (external summaries quoted and marked untrusted). Nothing he
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import urllib.error
@@ -512,7 +513,8 @@ def running_jobs(ids: set[str]) -> set[str]:
 # --file-issue, which files exactly one issue the person chose.
 
 SYNC_DEFAULTS = {"budget_calls": 200, "auto_budget_calls": 40, "auto_min_minutes": 10, "lookback_days": 14,
-                 "write_interval_seconds": 1.0, "item_cap": 5000, "external_private": "personal"}
+                 "write_interval_seconds": 1.0, "item_cap": 5000, "external_private": "personal", "triage_stale_days": 30,
+                 "stale_space_days": 60, "unseen_days": 7, "seen_reaction": False}
 INBOX_LOOKBACK_DAYS = 7
 SYNC_PAGES = 10  # pages of 100 items per repo per run
 
@@ -528,17 +530,23 @@ Q_SYNC_ITEM = ("query($id: ID!) { node(id: $id) { __typename "
 
 
 class Budget:
-    """API calls left for this run ({"left": n}); spend() raises DetailBudget when none is left."""
+    """API calls left for this run ({"left": n}); spend() raises DetailBudget when none is left. Safe across
+    threads; with `deadline` (a time.monotonic() value) it also runs out when time does."""
 
-    def __init__(self, calls: int):
+    def __init__(self, calls: int, deadline: float | None = None):
+        import threading  # noqa: PLC0415
         self.left = max(0, int(calls))
         self.used = 0
+        self.deadline = deadline
+        self._lock = threading.Lock()
 
     def spend(self, n: int = 1) -> None:
-        if self.left < n:
-            raise DetailBudget("budget")
-        self.left -= n
-        self.used += n
+        import time  # noqa: PLC0415
+        with self._lock:
+            if self.left < n or (self.deadline is not None and time.monotonic() > self.deadline):
+                raise DetailBudget("budget")
+            self.left -= n
+            self.used += n
 
 
 def member_token() -> str:
@@ -625,15 +633,63 @@ def item_parts(node: dict) -> tuple[list, list, list]:
     return comments, reviews, timeline
 
 
+VIS_TTL_HOURS = 24
+
+
+def _vis_cache_path():
+    from pathlib import Path  # noqa: PLC0415
+    return Path(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")) / "lab-colab" / "visibility.json"
+
+
+def _vis_memo(gh) -> dict:
+    """Repo visibility, kept for VIS_TTL_HOURS on disk (it rarely changes) and per client for the run."""
+    import time  # noqa: PLC0415
+    memo = getattr(gh, "_vis_memo", None)
+    if memo is None:
+        memo = {}
+        if getattr(gh, "token", None) is not None:  # a real client: the disk cache is per user
+            try:
+                saved = json.loads(_vis_cache_path().read_text())
+                cutoff = time.time() - VIS_TTL_HOURS * 3600
+                memo = {k: v for k, v in saved.items() if isinstance(v, list) and len(v) == 2 and v[1] > cutoff}
+            except (OSError, ValueError):
+                memo = {}
+        try:
+            gh._vis_memo = memo
+        except AttributeError:
+            pass
+    return memo
+
+
+def save_vis_cache(gh) -> None:
+    memo = getattr(gh, "_vis_memo", None)
+    if not memo or getattr(gh, "token", None) is None:
+        return
+    try:
+        p = _vis_cache_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(memo))
+    except OSError:
+        pass
+
+
 def _repo_vis(gh, ref: str, budget: Budget) -> str | None:
+    import time  # noqa: PLC0415
+    memo = _vis_memo(gh)
+    key = ref.lower()
+    if key in memo:
+        return memo[key][0]
     budget.spend()
     try:
         meta = gh.get(f"/repos/{ref}", conditional=False)
     except urllib.error.HTTPError as err:
         if err.code in (401, 403, 404):
-            return None
+            return None  # not cached: access can change
         raise
-    return str(meta.get("visibility") or "").lower() or None if isinstance(meta, dict) else None
+    vis = str(meta.get("visibility") or "").lower() or None if isinstance(meta, dict) else None
+    if vis in ("private", "internal"):  # only the stricter answer is kept: a repo made private is never seen as public
+        memo[key] = [vis, time.time()]
+    return vis
 
 
 def _list_items(gh, ref: str, since: str, budget: Budget) -> tuple[list[dict], bool]:
@@ -874,7 +930,11 @@ def inbox_topics(config: dict, login: str, space: str | None, lab_subs: list[dic
     return topics
 
 
-def inbox_events(gh, config: dict, topics: list[dict], since: str, budget_calls: int = 200) -> dict:
+INBOX_WORKERS = 8
+
+
+def inbox_events(gh, config: dict, topics: list[dict], since: str, budget_calls: int = 200, budget: Budget | None = None,
+                 since_by_repo: dict | None = None) -> dict:
     """What happened since `since` for these topics, read now from GitHub: one entry per item transition (opened,
     closed, published). Summaries of restricted items are never included; external ones are quoted and marked
     untrusted. Nothing is written. {"events": [...], "unreadable": [...], "notes": [...]}."""
@@ -883,7 +943,7 @@ def inbox_events(gh, config: dict, topics: list[dict], since: str, budget_calls:
     org = config["org"]["name"]
     member_of = repo_spaces(config)
     declared, opt_in = declared_tiers(config), lab_opt_in(config)
-    budget = Budget(budget_calls)
+    budget = budget or Budget(budget_calls)
     sources: set[str] = set()
     for t in topics:
         scheme, _, value = t["topic"].partition(":")
@@ -894,45 +954,71 @@ def inbox_events(gh, config: dict, topics: list[dict], since: str, budget_calls:
         elif scheme == "label":
             sources |= {k for k in member_of if not is_external(k)}  # labels on other orgs' items never count
     out = {"events": [], "unreadable": [], "notes": [], "since": since}
-    try:
-        for repo in sorted(sources):
-            ref = repo_ref(repo, org)
-            vis = _repo_vis(gh, ref, budget)
-            if vis is None:
-                out["unreadable"].append(repo)
+
+    def one(repo: str) -> dict:
+        """One repo's events; the reads run concurrently across repos."""
+        res = {"events": [], "unreadable": [], "notes": [], "read": repo}
+        rsince = (since_by_repo or {}).get(repo) or since  # a repo that wasn't read last time resumes from its own cursor
+        ref = repo_ref(repo, org)
+        vis = _repo_vis(gh, ref, budget)
+        if vis is None:
+            res["unreadable"].append(repo)
+            return res
+        items, complete = _list_items(gh, ref, rsince, budget)
+        if not complete:
+            res["notes"].append(f"{repo}: more than {SYNC_PAGES * 100} items changed; showing the oldest")
+        budget.spend()
+        releases = gh.get(f"/repos/{ref}/releases?per_page=20", conditional=False) or []
+        envs = []
+        for item in items:
+            if is_delivery(item):
                 continue
-            items, complete = _list_items(gh, ref, since, budget)
-            if not complete:
-                out["notes"].append(f"{repo}: more than {SYNC_PAGES * 100} items changed; showing the oldest")
-            budget.spend()
-            releases = gh.get(f"/repos/{ref}/releases?per_page=20", conditional=False) or []
-            envs = []
-            for item in items:
-                if is_delivery(item):
-                    continue
-                kind = "pull_request" if "pull_request" in item else "issue"
-                labels = _labels(item)
-                envs += envelopes_for(kind, repo, vis, item, _strictest(declared.get(repo), *label_space_tiers(config, repo, labels)),
-                                      member_of.get(repo), repo in opt_in)
-            for rel in releases if isinstance(releases, list) else []:
-                envs += envelopes_for("release", repo, vis, rel, declared.get(repo), member_of.get(repo), repo in opt_in)
-            for env in envs:
-                if not env["at"] or env["at"] < since:
-                    continue
-                hit = [t["topic"] for t in topics if matches(t, env)]
-                if not hit:
-                    continue
-                summary = env["summary"]
-                if summary and env["external"]:
-                    summary = quote_within(summary, 200)
-                out["events"].append({"id": env["id"], "kind": env["kind"], "transition": env["transition"], "repo": env["repo"],
-                                      "source": env["source"], "tier": env["tier"], "at": env["at"], "topics": sorted(set(hit)),
-                                      "summary": summary, "untrusted": bool(env["external"]),
-                                      "_env": env})
-    except DetailBudget:
-        out["notes"].append("the call budget ran out; the oldest events are shown, run again for the rest")
-    except (urllib.error.URLError, OSError) as err:
-        out["notes"].append(f"stopped early: {str(err)[:200]}")
+            kind = "pull_request" if "pull_request" in item else "issue"
+            labels = _labels(item)
+            envs += envelopes_for(kind, repo, vis, item, _strictest(declared.get(repo), *label_space_tiers(config, repo, labels)),
+                                  member_of.get(repo), repo in opt_in)
+        for rel in releases if isinstance(releases, list) else []:
+            envs += envelopes_for("release", repo, vis, rel, declared.get(repo), member_of.get(repo), repo in opt_in)
+        for env in envs:
+            if not env["at"] or env["at"] < rsince:
+                continue
+            hit = [t["topic"] for t in topics if matches(t, env)]
+            if not hit:
+                continue
+            summary = env["summary"]
+            if summary and env["external"]:
+                summary = quote_within(summary, 200)
+            res["events"].append({"id": env["id"], "kind": env["kind"], "transition": env["transition"], "repo": env["repo"],
+                                  "source": env["source"], "tier": env["tier"], "at": env["at"], "topics": sorted(set(hit)),
+                                  "summary": summary, "untrusted": bool(env["external"]),
+                                  "actor": "" if env["tier"] == "restricted" else str(env.get("sender") or "").lower(),
+                                  "spaces": list(env.get("spaces") or []),
+                                  "_env": env})
+        return res
+
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+    skipped: list[str] = []
+    with ThreadPoolExecutor(max_workers=INBOX_WORKERS) as pool:
+        # Repos behind (with their own cursor) go first, oldest first, so a deadline never skips the same ones twice.
+        behind = sorted((r for r in sources if (since_by_repo or {}).get(r)), key=lambda r: since_by_repo[r])
+        order = behind + sorted(r for r in sources if r not in set(behind))
+        futures = {repo: pool.submit(one, repo) for repo in order}
+        for repo, fut in futures.items():
+            try:
+                res = fut.result()
+            except DetailBudget:
+                skipped.append(repo)
+                continue
+            except (urllib.error.URLError, OSError) as err:
+                out["notes"].append(f"{repo}: not read ({str(err)[:120]})")
+                continue
+            for k in ("events", "unreadable", "notes"):
+                out[k] += res[k]
+            out.setdefault("read", []).append(res["read"])
+    if skipped:
+        out["notes"].append(f"{len(skipped)} repos were not read in time or within the call budget; run again for them")
+        out["not_read"] = skipped
+    save_vis_cache(gh)
     out["events"].sort(key=lambda e: (e["at"], e["id"]))
     out["calls_used"] = budget.used
     return out
