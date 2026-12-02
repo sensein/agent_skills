@@ -1,4 +1,4 @@
-"""Tests for `/colab run` (skills/lab-colab/scripts/colab_run.py): the run engine ported from labnb-run.
+"""Tests for `/colab run` (skills/colab/scripts/colab_run.py): the run engine ported from labnb-run.
 
 No network: every start uses --body-file/--offline, or patches the gh calls.
 """
@@ -20,7 +20,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = REPO_ROOT / "skills" / "lab-colab" / "scripts"
+SCRIPTS = REPO_ROOT / "skills" / "colab" / "scripts"
 RUN = SCRIPTS / "colab_run.py"
 COLAB = SCRIPTS / "colab.py"
 
