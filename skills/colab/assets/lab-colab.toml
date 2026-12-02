@@ -187,6 +187,14 @@ type = "SINGLE_SELECT"           # the Security audit issue through the API. `se
 options = ["unreviewed", "flagged", "cleared"]
 
 [[fields]]
+name = "Last seen"               # seen receipts (lab-colab#55): the date someone was last shown this item through lab-colab
+type = "DATE"
+
+[[fields]]
+name = "Seen by"                 # logins only, the last few; written by each member's sync. Shown != read.
+type = "TEXT"
+
+[[fields]]
 name = "Spaces"
 type = "MULTI_SELECT"            # options = the names in [spaces]; never listed here
 

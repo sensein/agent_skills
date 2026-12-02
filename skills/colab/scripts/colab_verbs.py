@@ -88,7 +88,8 @@ def inbox(config: dict, limit: int = 8, space: str | None = None, since: str | N
     from colab import cmd_inbox, cmd_unblock  # noqa: PLC0415
     out, err = out or sys.stdout, err or sys.stderr
     print("## Needs you", file=out)
-    rc = cmd_unblock(config, True, True, limit, client=client, login=login, out=out, err=err, seconds=UNBLOCK_SECONDS)
+    rc = cmd_unblock(config, True, True, limit, client=client, login=login, out=out, err=err, seconds=UNBLOCK_SECONDS,
+                     record=not peek)
     print("", file=out)
     rc2 = cmd_inbox(config, space=space, since=since, peek=peek, no_sync=True, client=client, login=login, out=out,
                     err=err, view="digest", show_all=show_all, seconds=EVENTS_SECONDS)
@@ -99,6 +100,12 @@ def inbox(config: dict, limit: int = 8, space: str | None = None, since: str | N
         print(f"- {p.get('repo')}#{p.get('number')}: {p.get('title', '')} {p.get('url', '')}", file=out)
     if not shown:
         print("- nothing open to agents right now", file=out)
+    if shown and not peek:
+        import colab_receipts as receipts  # noqa: PLC0415
+        import colab_sync as sync  # noqa: PLC0415
+        from colab import gh_login  # noqa: PLC0415
+        receipts.record(sync, config, (login or gh_login()).lower(), [f"{p['repo']}#{p['number']}" for p in shown])
+    print(f"\n_{__import__('colab_receipts').LIMIT}_", file=out)
     return rc or (rc2 if isinstance(rc2, int) else 0)
 
 
@@ -151,6 +158,11 @@ def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None =
     git_dir = _git_dir(here)
     if git_dir:
         (git_dir / "colab-claim").write_text(ref["ref"] + "\n")
+    import colab_receipts as receipts  # noqa: PLC0415
+    import colab_sync as sync  # noqa: PLC0415
+    receipts.record(sync, config, login, [ref["ref"]])
+    if (config.get("sync") or {}).get("seen_reaction") and it.get("node_id"):
+        receipts.react_eyes(gh, it["node_id"])  # optional: a visible 👀 on GitHub itself
     return {"picked": ref["ref"], "url": url, "hold_hours": hours, "remembered": bool(git_dir)}
 
 
