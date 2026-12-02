@@ -82,7 +82,7 @@ def group_stacks(asks: list[dict], goals: list[dict] | None = None, org: str | N
     pr_asks = [a for a in asks if a["kind"] in ("your_move", "review_requested") and a.get("is_pr") and a.get("base_ref")]
     deciding = [a for a in asks if a["kind"] == "decisions" and a.get("is_pr") and a.get("base_ref")]
     rows = [{"repo": a["item"].split("#")[0].lower(), "number": int(a["item"].split("#")[1]), "base": a["base_ref"],
-             "head": a.get("head_ref") or "", "head_repo": key_of(a["head_repo"]) if a.get("head_repo") else a["item"].split("#")[0].lower(),
+             "head": a.get("head_ref") or "", "head_repo": key_of(a["head_repo"]) if a.get("head_repo") else "",
              "url": a["url"]} for a in pr_asks + deciding]
     real = stack_groups(rows, [{**g, "repo": key_of(g.get("repo") or "")} for g in goals or []])
     in_stack: dict[str, list[dict]] = {}

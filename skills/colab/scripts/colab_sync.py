@@ -1020,8 +1020,10 @@ BOARD_PAGES = 30
 
 def prune_board(gh, config: dict, login: str, state: dict, yes: bool = False, budget_calls: int = 400,
                 sleep=None, now_t=None) -> dict:
-    """PRs that do not belong on the board, removed with the caller's login: stack pieces (a stack is one unit, and its
-    Goal stands for it) and, when [bus] project_add leaves out "pull_request", every PR. A dry run unless `yes`.
+    """Open PRs that do not belong on the board, removed with the caller's login: stack pieces (a stack is one unit,
+    and its Goal stands for it) and, when [bus] project_add leaves out "pull_request", every PR. A dry run unless
+    `yes`. Closed and merged PRs are never touched, and a PR holding Contributions with no Goal to move them to is
+    kept (listed under `kept`), so no credit is lost.
     Before a planned-stack piece is removed, its Contributions are merged into the Goal's board item (every login's
     kinds: they move, nothing is invented), so `credit` keeps them. Removing an item drops its other field values
     (Status, Lead, Iteration...): the report lists each one, with why. Returns refs and counts only."""
@@ -1038,7 +1040,7 @@ def prune_board(gh, config: dict, login: str, state: dict, yes: bool = False, bu
     number = int(config["org"].get("project_number") or 0)
     wanted = (config.get("bus") or {}).get("project_add", ["issue"])
     wanted = [wanted] if isinstance(wanted, str) else list(wanted or [])
-    report = {"login": login, "dry_run": not yes, "remove": [], "removed": [], "carried": [], "failed": [], "notes": []}
+    report = {"login": login, "dry_run": not yes, "remove": [], "removed": [], "kept": [], "carried": [], "failed": [], "notes": []}
     if not number:
         report["notes"].append("[org] project_number is not set: nothing to prune")
         return report
@@ -1077,6 +1079,8 @@ def prune_board(gh, config: dict, login: str, state: dict, yes: bool = False, bu
         stack_by_key = {st["key"]: st for st in groups["stacks"]}
         for r in rows:
             ref = f"{r['repo']}#{r['number']}"
+            if r["state"] != "open":
+                continue  # closed and merged PRs are history: never pruned
             if "pull_request" not in wanted:
                 why, goal = "PRs are not on the board ([bus] project_add)", ""
             elif ref in groups["of"]:
@@ -1084,8 +1088,11 @@ def prune_board(gh, config: dict, login: str, state: dict, yes: bool = False, bu
                 why, goal = f"a piece of {st['goal'] or 'a stack'}: the stack is one unit", st.get("goal") or ""
             else:
                 continue
-            report["remove"].append({"item": ref, "why": why, "goal": goal,
-                                     "contributions": ((r["_item"].get("contributions") or {}).get("text") or "")})
+            contrib = ((r["_item"].get("contributions") or {}).get("text") or "")
+            if contrib.strip() and not goal:  # nowhere to move them: removing would lose credit, so it stays
+                report["kept"].append({"item": ref, "why": why + "; it holds Contributions with no Goal to move them to"})
+                continue
+            report["remove"].append({"item": ref, "why": why, "goal": goal, "contributions": contrib})
         if not yes or not report["remove"]:
             return report
         goal_items: dict[str, dict] = {}

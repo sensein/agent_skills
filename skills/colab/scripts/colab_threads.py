@@ -122,7 +122,9 @@ def thread_speakers(gh, ref: str, item: dict, budget: Budget, since: str,
 def whose_move(item: dict, speakers: list[dict], login: str, now_t: datetime) -> dict:
     """Whose move it is on an open thread. On a PR whose open review requests are known (`requested_reviewers`, from
     the REST pull or last_speakers_bulk), the review request decides: "yours" when you are asked to review, "waiting"
-    on the requested reviewers (and teams, as `team:<slug>`) when someone else is; a thank-you comment changes nothing.
+    on the requested reviewers (and teams, as `team:<slug>`) when someone else is and the last word is from a
+    requested reviewer, the author or you; a thank-you comment changes nothing, while a question from anyone else
+    goes by who spoke last. A team request is never resolved to you (team membership is not read).
     A submitted review clears GitHub's request, so the move goes back by who spoke last; re-requesting a review hands
     it over again. Otherwise (issues, PRs with no open request, requests unknown) who spoke last decides: "yours" when
     someone else spoke last, "waiting" (on the last other speaker) when it was you. `reason` says which rule
@@ -144,7 +146,10 @@ def whose_move(item: dict, speakers: list[dict], login: str, now_t: datetime) ->
         if login in requested:
             return {"move": "yours", "waiting_on": [login], "reason": "review_requested", **base}
         pending = [r for r in requested if r and r != login] + teams
-        if pending:
+        author = str((item.get("user") or {}).get("login") or "").lower()
+        # The request decides while the last word is from a requested reviewer, the PR's author, or you (a thank-you,
+        # a "done, please look"); a question from anyone else is a real turn, decided by who spoke last.
+        if pending and (not last["by"] or last["by"] in set(requested) | {login, author}):
             return {"move": "waiting", "waiting_on": pending, "reason": "review_requested", **base}
     if not people:
         return {"move": "unknown", "waiting_on": [], "reason": "last_spoke", **base}
@@ -155,7 +160,7 @@ def whose_move(item: dict, speakers: list[dict], login: str, now_t: datetime) ->
 
 
 def thread_events(gh, config: dict, login: str, start: str, state: dict, now_t: datetime, members: set[str] | None,
-                  budget: Budget, move_state: bool = True) -> dict:
+                  budget: Budget, move_state: bool = True, goals: list[dict] | None = None) -> dict:
     """New `commented` and `reviewed` events on the items the caller is involved in, since `start` and since what was
     already reported per item (state["threads"]), plus whose move it is on each open thread. The caller's own comments
     are not events. With move_state, state["threads"] advances to what was reported and drops closed or old entries.
@@ -267,7 +272,7 @@ def thread_events(gh, config: dict, login: str, start: str, state: dict, now_t: 
             cursors.pop(k)
             moves.pop(k, None)
     out["threads"].sort(key=lambda t: (t["move"] != "yours", -(t["age_days"] or 0)))
-    out["stacks"] = tag_stacks(out["threads"], org=org)
+    out["stacks"] = tag_stacks(out["threads"], goals, org=org)
     return out
 
 
@@ -283,7 +288,7 @@ def tag_stacks(threads: list[dict], goals: list[dict] | None = None, org: str | 
         if t.get("kind") == "pull_request" and t.get("base_ref"):
             repo, _, n = str(t["item"]).rpartition("#")
             prs.append({"repo": repo.lower(), "number": int(n), "base": t["base_ref"], "head": t.get("head_ref") or "",
-                        "head_repo": key_of(t["head_repo"]) if t.get("head_repo") else repo.lower(), "url": t.get("url") or ""})
+                        "head_repo": key_of(t["head_repo"]) if t.get("head_repo") else "", "url": t.get("url") or ""})
     goals = [{**g, "repo": key_of(g.get("repo") or "")} for g in goals or []]
     groups = stack_groups(prs, goals)
     by_key = {s["key"]: {**s, "threads": []} for s in groups["stacks"]}
