@@ -68,6 +68,16 @@ People and their agents use seven verbs; everything below them is machinery the 
 
 `pick` refuses what the security gate refuses, and also a closed item, one waiting on an open dependency, one someone else holds, and one whose comments can't be read. `report` ends the hold by editing the person's own hold comment to expire now. `post` refuses an external repo, asks for `--yes` before posting to a public one, refuses to post when the config has no scan patterns, and neutralises @mentions in the text. The older `inbox` keeps its meaning whenever one of its own flags is given (`--events`, `--space`, `--since`, `--peek`, `--file-issue`). `run stage` posts on the issue only when the issue's repo is at least as private as the run (never for restricted runs; those use `--meta`).
 
+
+### Seen receipts and space freshness
+
+GitHub records no views, so lab-colab keeps receipts: **a receipt means shown through lab-colab, not read; no receipt means not seen through lab-colab.**
+
+- **Recorded** when `inbox` (after the digest is shown), `unblock`, `next` (as `inbox`'s pick list) or `pick` shows an item: who (the login, or `agent:<name>` acting for it: `COLAB_AGENT_NAME`, or `claude-code` under Claude Code) and when, in the member's own state. Refs only, never any item text.
+- **Written** by `sync` to the Project's **Last seen** (date) and **Seen by** (logins only, the last 5) fields, which `plan` manages; idempotent. Receipts for items not on the board stay local. `[sync] seen_reaction = true` also adds a 👀 reaction when someone picks an item.
+- **Space freshness** in `brief --org` and the nightly digest: each steward's last receipt in their space, unseen work (items updated in the last 30 days with no receipt since), active repos in the space and in no space, **stale space** (no steward receipt for `[sync] stale_space_days`, default 60), **lopsided** (several stewards, only one looking), and **not covered** for spaces made only of other orgs' repos.
+- **Proposals, not edits.** When the digest posts, each stale or lopsided space gets one proposal issue in the meta repo for the triage space's stewards (reassign or add a steward, merge, retire, add repos). Agents never edit `[spaces]`.
+
 ## Summary
 
 | Command | Writes | Lease | Human step |

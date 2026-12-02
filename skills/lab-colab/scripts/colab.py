@@ -4335,6 +4335,13 @@ def cmd_sync(config: dict, me: bool = False, group: str | None = None, space: st
                                            pace=float(settings["write_interval_seconds"]))
         except Exception as e:  # noqa: BLE001  the Status step never breaks a sync
             report.setdefault("notes", []).append(f"Status from state was not checked: {str(e)[:120]}")
+    if not auto:  # this member's receipts onto the board (Last seen, Seen by): logins and dates only
+        try:
+            import colab_receipts as rc  # noqa: PLC0415
+            report["receipts"] = rc.write_to_board(sync, gh, config, login, sync.Budget(int(settings["budget_calls"])),
+                                                   pace=float(settings["write_interval_seconds"]), dry_run=dry_run)
+        except Exception as e:  # noqa: BLE001  receipts never break a sync
+            report.setdefault("notes", []).append(f"receipts were not written: {str(e)[:120]}")
     if not dry_run:
         sync.save_state(path, state)
     if auto:
@@ -4573,6 +4580,10 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
         summary = cs.collapse(events, login, cs.bot_logins(config), show_all=show_all)
         print(f"## What changed since {start[:10]}" + (f" in {space}" if space else ""), file=out)
         print("\n".join(cs.lines(summary)), file=out)
+        if not peek:  # a receipt for each item shown (refs only): "shown through lab-colab"
+            import colab_receipts as rc  # noqa: PLC0415
+            shown = [it["url"] for s_ in summary["spaces"][:8] for r_ in s_["repos"] for it in r_["items"][:2]]
+            rc.record(sync, config, login, shown, now_t)
         notes = sorted(result["notes"], key=lambda n: "not read" not in n)  # what wasn't read comes first
         for n in notes[:3]:
             print(f"- note: {n}", file=out)
@@ -4707,6 +4718,8 @@ def cmd_unblock(config: dict, board: bool = True, text: bool = False, limit: int
                                                    None if seconds is None else __import__("time").monotonic() + seconds))
     if text:
         print("\n".join(colab_unblock.unblock_lines(view, limit)), file=out)
+        import colab_receipts as rc  # noqa: PLC0415
+        rc.record(sync, config, login, [a.get("url") or a.get("item") for a in view["asks"][:limit] if a.get("tier") != "restricted"])
     else:
         print(json.dumps(view, indent=2), file=out)
     print(f"unblock: {len(view['asks'])} asks waiting on {login}" + (f", plus {view['restricted']} restricted (counts only)"
@@ -4774,6 +4787,15 @@ def cmd_digest(config: dict, do_post: bool = False, since: str | None = None, bo
     print(d["markdown"], file=out, end="")
     if do_post:
         issue = colab_digest.post(gh, config, d["markdown"], author, existing)
+        try:  # stale or lopsided spaces: one proposal each for the triage space's stewards (never a [spaces] edit)
+            import colab_receipts as rcp  # noqa: PLC0415
+            fresh = (d.get("brief") or {}).get("freshness")
+            if fresh:
+                made = rcp.proposals(gh, config, fresh, author or "", post=True)
+                if made:
+                    print(f"digest: {len(made)} space proposals opened", file=err)
+        except Exception as e:  # noqa: BLE001  proposals never stop the digest
+            print(f"digest: space proposals not opened ({str(e)[:120]})", file=err)
         print(f"digest: {'updated' if existing else 'opened'} {(issue or {}).get('html_url') or ''}", file=err)
     else:
         print("digest: built (not posted; pass --post)", file=err)
