@@ -69,9 +69,48 @@ NO_LEAD = {"none", "-", "n/a", "na", "tbd", "?", "nobody", "unassigned"}
 QUERY_CHARS = 220             # keep each search query short enough for GitHub
 
 
-def group_stacks(asks: list[dict]) -> list[dict]:
-    """Open PRs in one repo, by the same people, waiting on the caller, become one `stack` ask (they hold up each other);
-    a decision list in that repo from the same people is what the stack waits on, so it holds up the stack too."""
+def group_stacks(asks: list[dict], goals: list[dict] | None = None, org: str | None = None) -> list[dict]:
+    """A stack is one ask, never its separate PRs. First the real stacks, from GitHub's base and head branches
+    (colab_stack.stack_groups: PRs into an open Goal's integration branch, or PRs where one's base is another's head):
+    one `stack` ask with `stacked` true, its pieces in base order, and the Goal when planned. Then, among the PRs left,
+    several open PRs in one repo by the same people waiting on the caller become one `stack` ask with `stacked` false
+    (they hold up each other). A decision list in that repo from the same people is what the stack waits on, so it
+    holds up the stack too."""
+    from colab_stack import stack_groups  # noqa: PLC0415
+    from colab import repo_key  # noqa: PLC0415
+    key_of = (lambda r: repo_key(r, org).lower()) if org else (lambda r: str(r).lower())
+    pr_asks = [a for a in asks if a["kind"] in ("your_move", "review_requested") and a.get("is_pr") and a.get("base_ref")]
+    deciding = [a for a in asks if a["kind"] == "decisions" and a.get("is_pr") and a.get("base_ref")]
+    rows = [{"repo": a["item"].split("#")[0].lower(), "number": int(a["item"].split("#")[1]), "base": a["base_ref"],
+             "head": a.get("head_ref") or "", "head_repo": key_of(a["head_repo"]) if a.get("head_repo") else a["item"].split("#")[0].lower(),
+             "url": a["url"]} for a in pr_asks + deciding]
+    real = stack_groups(rows, [{**g, "repo": key_of(g.get("repo") or "")} for g in goals or []])
+    in_stack: dict[str, list[dict]] = {}
+    for a in pr_asks:
+        k = real["of"].get(a["item"].lower())
+        if k:
+            in_stack.setdefault(k, []).append(a)
+    out_list: list[dict] = []
+    for st in real["stacks"]:
+        group = in_stack.get(st["key"]) or []
+        if not group:
+            continue
+        order = {n: i for i, n in enumerate(st["numbers"])}
+        group.sort(key=lambda a: order.get(int(a["item"].split("#")[1]), 0))
+        item = st["key"] if st.get("goal") else f"{group[0]['item']}..#{group[-1]['item'].split('#')[1]}"
+        out_list.append({**group[0], "kind": "stack", "stacked": True, "stack": st["key"], "goal": st.get("goal") or "",
+                         "item": item, "url": st.get("goal_url") or group[0]["url"], "items": [a["item"] for a in group],
+                         "urls": [a["url"] for a in group], "holds_up": len(group),
+                         "age_days": max((a["age_days"] or 0) for a in group),
+                         "who": sorted({w for a in group for w in a["who"]}),
+                         "summary": f"{len(group)} PRs in a stack" + (f" (goal {st['goal']})" if st.get("goal") else ", base order"),
+                         "reviewed_by_me": all(a.get("reviewed_by_me") for a in group)})
+        for a in deciding:  # a decision list on a piece is what the stack waits on: it ranks above the stack
+            if real["of"].get(a["item"].lower()) == st["key"]:
+                a["holds_up"] = max(a["holds_up"], len(group) + 1)
+                a["holds_up_stack"] = item
+    stacked = {id(a) for g in in_stack.values() for a in g}
+    asks = [a for a in asks if id(a) not in stacked]
     groups: dict[tuple, list[dict]] = {}
     for a in asks:
         if a["kind"] in ("your_move", "review_requested") and a.get("is_pr") and a["who"]:
@@ -82,14 +121,14 @@ def group_stacks(asks: list[dict]) -> list[dict]:
             continue
         group.sort(key=lambda a: int(a["item"].split("#")[1]))
         oldest = max((a["age_days"] or 0) for a in group)
-        out.append({**group[0], "kind": "stack", "item": f"{repo}#{group[0]['item'].split('#')[1]}..#{group[-1]['item'].split('#')[1]}",
+        out.append({**group[0], "kind": "stack", "stacked": False, "item": f"{repo}#{group[0]['item'].split('#')[1]}..#{group[-1]['item'].split('#')[1]}",
                     "items": [a["item"] for a in group], "urls": [a["url"] for a in group], "holds_up": len(group),
                     "age_days": oldest, "summary": f"{len(group)} open PRs", "reviewed_by_me": all(a.get("reviewed_by_me") for a in group)})
         for a in out:
             if a["kind"] == "decisions" and a["item"].split("#")[0] == repo and set(a["who"]) & set(who):
                 a["holds_up"] = max(a["holds_up"], len(group) + 1)
                 a["holds_up_stack"] = out[-1]["item"]
-    return out
+    return out + out_list
 
 
 def suggest(ask: dict) -> str:
@@ -245,6 +284,7 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
                 _, speakers = thread_speakers(gh, full, item, budget, since=FAR_FUTURE, bots=bots_cfg)  # whose move only
             progress["read"] += 1
             move = whose_move(item, speakers, login, now_t)
+            refs = {k: item[k] for k in ("base_ref", "head_ref", "head_repo") if is_pr and k in item}  # for stacks
             author = str((item.get("user") or {}).get("login") or "").lower()
             reviewed_by_me = any(s["kind"] == "review" and s["by"] == login for s in speakers)
             decisions = 0
@@ -272,15 +312,15 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
             if decisions:
                 add("decisions", full, item["number"], item.get("html_url", ""), item.get("title", ""), labels,
                     who=waiting, since=move["last_at"], age_days=move["age_days"], holds_up=len(waiting), decisions=decisions,
-                    is_pr=is_pr, reviewed_by_me=reviewed_by_me)
+                    is_pr=is_pr, reviewed_by_me=reviewed_by_me, **refs)
             elif is_pr and author != login and requested:
                 add("review_requested", full, item["number"], item.get("html_url", ""), item.get("title", ""), labels,
                     who=[author], since=item.get("updated_at", ""), age_days=_age(item.get("updated_at", ""), now_t),
-                    holds_up=1, is_pr=True, reviewed_by_me=reviewed_by_me)
+                    holds_up=1, is_pr=True, reviewed_by_me=reviewed_by_me, **refs)
             elif move["move"] == "yours":
                 add("your_move", full, item["number"], item.get("html_url", ""), item.get("title", ""), labels,
                     who=waiting, since=move["last_at"], age_days=move["age_days"], holds_up=len(waiting), is_pr=is_pr,
-                    reviewed_by_me=reviewed_by_me)
+                    reviewed_by_me=reviewed_by_me, **refs)
             trusted = not is_external(repo_key(full, org)) and (members is None or author in members)
             commenters = sorted({s["by"] for s in speakers if s["kind"] == "comment" and not s["bot"] and s["by"] not in (login, "")})
             if is_pr and author == login and commenters and not any(s["kind"] == "review" for s in speakers):
@@ -353,7 +393,14 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
             notes += view["notes"]
     except (DetailBudget, urllib.error.URLError, OSError):
         notes.append("repos in no space were not checked (budget or an API error)")
-    ranked = sorted(group_stacks(list(asks.values())), key=lambda a: (-(a["holds_up"] or 0), KIND_RANK.get(a["kind"], 9),
+    goals: list[dict] = []
+    if any(a.get("base_ref") for a in asks.values()):  # planned stacks: the Goals their pieces belong to
+        try:
+            import colab_stack  # noqa: PLC0415
+            goals = colab_stack.open_goals(gh, config, members, budget)
+        except (DetailBudget, urllib.error.URLError, OSError) as err:
+            notes.append(f"Goals were not read, so planned stacks are grouped by their branches only ({str(err)[:80]})")
+    ranked = sorted(group_stacks(list(asks.values()), goals, org), key=lambda a: (-(a["holds_up"] or 0), KIND_RANK.get(a["kind"], 9),
                                                                     -(a["age_days"] or 0)))
     from colab_threads import is_bot  # noqa: PLC0415
     for a in ranked:
@@ -554,7 +601,10 @@ def unblock_lines(view: dict, limit: int = 25) -> list[str]:
         if a.get("blocks"):
             who += f" (blocks {', '.join('@' + b for b in a['blocks'])})"
         age = f", {a['age_days']:.0f} days" if a.get("age_days") is not None else ""
-        lines.append(f"{i}. {a['item']}: {labels.get(a['kind'], a['kind'])}{who}{age}. Suggest: {a['suggestion']}. {a['url']}")
+        label = labels.get(a["kind"], a["kind"])
+        if a["kind"] == "stack" and a.get("stacked"):
+            label = f"a stack of {len(a.get('items') or [])} PRs waiting on you (base order: {', '.join(a.get('items') or [])})"
+        lines.append(f"{i}. {a['item']}: {label}{who}{age}. Suggest: {a['suggestion']}. {a['url']}")
     if len(view["asks"]) > limit:
         lines.append(f"... and {len(view['asks']) - limit} more")
     if view["restricted"]:

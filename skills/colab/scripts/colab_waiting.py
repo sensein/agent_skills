@@ -122,7 +122,12 @@ def waiting_signals(gh, config: dict, since: str, now_t: datetime | None = None,
             last = people[-1]
             if last["kind"] == "opened":
                 continue  # nobody has answered yet: that is a first-reply wait, below
-            pending_on = author if last["by"] != author else (whose_move(it, sp, author, now_t)["waiting_on"] or [None])[0]
+            mv = whose_move(it, sp, author, now_t)
+            if mv["reason"] == "review_requested":  # an open review request decides, whoever spoke last
+                for who in mv["waiting_on"]:
+                    put(who, "reviews", ref(it, last["at"]))
+                continue
+            pending_on = author if last["by"] != author else (mv["waiting_on"] or [None])[0]
             if not pending_on or pending_on == last["by"]:
                 continue
             if last["kind"] == "review" or ("pull_request" in it and last["by"] == author):
