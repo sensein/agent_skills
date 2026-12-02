@@ -134,7 +134,7 @@ def waiting_reviews(gh, config: dict, budget: Budget, now_t: datetime) -> dict:
     return out
 
 
-CHANGED_SECONDS = 90  # the nightly run's time for the "what changed" read
+CHANGED_SECONDS, CHANGED_CALLS = 180, 300  # the nightly run's time and calls for the "what changed" read
 
 
 def noise_free(e: dict, config: dict) -> bool:
@@ -204,7 +204,7 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
     changed_events = []
     try:
         ev = inbox_events(gh, config, [{"topic": f"space:{s}"} for s in (config.get("spaces") or {})], since,
-                          budget=Budget(min(budget.left, 200), _time.monotonic() + CHANGED_SECONDS))
+                          budget=Budget(CHANGED_CALLS, _time.monotonic() + CHANGED_SECONDS))  # its own budget: a nightly job has time
         allowed = {"public": {"public"}, "lab": {"public", "lab"}}.get(dest_tier, {"public"})
         beyond = [e for e in ev["events"] if e.get("tier") not in allowed and e.get("tier") != "restricted"]
         changed_events = [e for e in ev["events"] if e not in beyond]  # restricted ones become counts in collapse
