@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SKILL = REPO_ROOT / "skills" / "lab-colab"
+SKILL = REPO_ROOT / "skills" / "colab"
 
 
 def _load(name: str, rel: str):
