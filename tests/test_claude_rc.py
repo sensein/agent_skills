@@ -31,7 +31,8 @@ class ClaudeRcPlanTest(unittest.TestCase):
         stub = bin_ / "scontrol"   # `scontrol show reservation -o` prints the file's content
         stub.write_text(f"#!/bin/sh\ncat '{self.reservation}'\n")
         stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
-        self.env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "TZ": "UTC",
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("RC_")}
+        self.env = {**clean, "PATH": f"{bin_}:{os.environ['PATH']}", "TZ": "UTC",
                     "RC_DIR": self.tmp.name, "RC_WORKDIR": self.tmp.name}
 
     def run_rc(self, *args, now, deadline, max_run=172800):
