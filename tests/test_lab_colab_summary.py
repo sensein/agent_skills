@@ -86,8 +86,45 @@ class InboxDigestTests(unittest.TestCase):
         finally:
             personal.unlink()
 
+    def test_a_repo_not_read_keeps_its_events_for_next_time(self) -> None:
+        personal = colab.personal_subscriptions_path()
+        personal.parent.mkdir(parents=True, exist_ok=True)
+        personal.write_text('[[subscribe]]\ntopic = "repo:proj"\n')
+        orig = sync.inbox_events
+        try:
+            gh = people.FakeSyncGH(issues={"sensein/proj": [people.issue(1, by="kab", title="new thing")]})
+            def partial(*a, **k):
+                r = orig(*a, **k)
+                r["not_read"] = ["other"]
+                r["notes"].append("1 repos were not read in time or within the call budget; run again for them")
+                return r
+            sync.inbox_events = partial
+            rc, out, _ = self.run_inbox(gh, view="digest")                      # not a peek, but a repo wasn't read
+            self.assertIn("not read", out)
+            sync.inbox_events = orig
+            rc, out, _ = self.run_inbox(gh, view="digest", peek=True)
+            self.assertIn("1 item in proj", out)                                # still there: the watermark held
+        finally:
+            sync.inbox_events = orig
+            personal.unlink()
+
     def test_seen_keys(self) -> None:
         self.assertEqual(colab._seen_key("sensein/proj#7", "sensein"), "item:proj#7")
         self.assertEqual(colab._seen_key("nipy/nipype#3815", "sensein"), "item:nipy/nipype#3815")
         self.assertEqual(colab._seen_key("space:sails", "sensein"), "space:sails")
         self.assertIsNone(colab._seen_key("nonsense", "sensein"))
+
+
+class SafetyTests(unittest.TestCase):
+    def test_titles_never_ping_link_or_render(self) -> None:
+        t = cs.safe_title('cc @satra and @sensein/all, see #12 ![x](http://e/x.png) [a](b)', untrusted=True)
+        self.assertNotIn("@satra", t)
+        self.assertNotIn("#12", t)
+        self.assertNotIn("![", t)
+        self.assertTrue(t.startswith("(outside) "))
+        s = cs.collapse([ev(1, summary="hi @kab")], "me", set())
+        self.assertNotIn("@kab", "\n".join(cs.lines(s)))
+
+    def test_closing_your_own_item_by_someone_else_is_not_hidden(self) -> None:
+        s = cs.collapse([ev(1, "closed", actor="me")], "me", set())
+        self.assertEqual(s["hidden"], {})

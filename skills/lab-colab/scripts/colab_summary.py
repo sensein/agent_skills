@@ -23,7 +23,7 @@ def noise_reason(e: dict, login: str, bots: set[str]) -> str | None:
     actor = str(e.get("actor") or "").lower()
     if actor and (actor in bots or actor.endswith("[bot]")):
         return "bots"
-    if actor and actor == login.lower() and e.get("transition") in ("opened", "closed", "published"):
+    if actor and actor == login.lower() and e.get("transition") in ("opened", "published"):  # actor is the item's author
         return "yours"
     if e.get("tier") != "restricted" and CI_TITLE.match(str(e.get("summary") or "").strip('"')):
         return "ci"
@@ -84,7 +84,16 @@ def _counts_text(counts: dict) -> str:
     return ", ".join(f"{counts[k]} {k}" for k in order if counts.get(k))
 
 
-def lines(summary: dict, max_spaces: int = 8, items_per_space: int = 2, quote=lambda s: s) -> list[str]:
+def safe_title(text, untrusted: bool = False, room: int = 90) -> str:
+    """A title fit to post: cut first, then @mentions, #refs and Markdown neutralised so nothing pings, links or
+    renders; outside contributions are marked."""
+    t = str(text or "").strip().strip('"')[:room]
+    t = t.replace("@", "@\u200b").replace("#", "#\u200b")
+    t = re.sub(r"([\\`*_\[\]()<>!|~])", r"\\\1", t)
+    return ("(outside) " if untrusted else "") + t
+
+
+def lines(summary: dict, max_spaces: int = 8, items_per_space: int = 2, quote=None) -> list[str]:
     """About one screen: a line per space with counts, its busiest repos, and its top items (conversations first)."""
     out = []
     for s in summary["spaces"][:max_spaces]:
@@ -94,7 +103,8 @@ def lines(summary: dict, max_spaces: int = 8, items_per_space: int = 2, quote=la
         for it in tops[:items_per_space]:
             what = "+".join(dict.fromkeys(it["transitions"]))
             talk = f", {it['comments']} comments" if it["comments"] else ""
-            out.append(f"  - {quote(it['summary'])[:90]} ({what}{talk}) {it['url']}")
+            title = quote(it["summary"]) if quote else safe_title(it["summary"], it["untrusted"])
+            out.append(f"  - {title} ({what}{talk}) {it['url']}")
     if len(summary["spaces"]) > max_spaces:
         rest = summary["spaces"][max_spaces:]
         out.append(f"- and {sum(s['total'] for s in rest)} items in {len(rest)} more spaces (`--space <name>` to see one)")

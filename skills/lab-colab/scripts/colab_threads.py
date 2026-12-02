@@ -198,7 +198,8 @@ def thread_events(gh, config: dict, login: str, start: str, state: dict, now_t: 
             sp = bulk.get(item.get("node_id") or "")
             fresh = [s for s in sp or [] if s["kind"] in ("comment", "review") and s["at"] >= since]
             if sp is not None and not (sum(s["kind"] == "comment" for s in fresh) >= BULK_COMMENTS
-                                       and int(item.get("comments") or 0) > BULK_COMMENTS):
+                                       and int(item.get("comments") or 0) > BULK_COMMENTS) \
+                    and sum(s["kind"] == "review" for s in fresh) < BULK_REVIEWS:
                 new, speakers = fresh, sp
             else:
                 new, speakers = thread_speakers(gh, full, item, budget, since, bots, meta)
@@ -280,6 +281,7 @@ Q_LAST_SPEAKERS = """query($ids: [ID!]!) { nodes(ids: $ids) { __typename
        reviews(last: 3) { nodes { submittedAt state url author { login __typename } } } } } }"""
 BULK = 50
 BULK_COMMENTS = 5  # comments(last: 5) in Q_LAST_SPEAKERS
+BULK_REVIEWS = 3   # reviews(last: 3): as many fresh reviews as that means some may be missing, so read in full
 
 
 def last_speakers_bulk(gh, items: list[dict], budget: Budget, bots: set[str] | frozenset = frozenset(),

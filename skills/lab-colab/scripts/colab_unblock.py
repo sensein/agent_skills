@@ -201,6 +201,7 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
         notes.append(f"your spaces were not fully checked: {str(err)[:160]}")
     finally:
         budget.spend(min(lead_budget.used, budget.left))
+    progress = {"read": 0, "total": 0}
     try:
         # 1-2, 4: open threads I am involved in or asked to review, read in detail
         since = (now_t - timedelta(days=LOOKBACK_DAYS)).strftime("%Y-%m-%d")
@@ -228,7 +229,7 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
                     or ("pull_request" in i and au == login and any(s["kind"] == "comment" and s["by"] != login and not s["bot"] for s in sp)))
         chosen = sorted((i for i in hits if candidate(i)), key=waited)  # oldest wait first: decision reads go there
         detail_left = THREAD_LIMIT  # reads of a last comment (to spot a decision list); every candidate is listed
-        read = 0
+        progress["total"] = len(chosen)
         for item in chosen:
             full = repo_of(item)
             if not full:
@@ -242,7 +243,7 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
             speakers = bulk.get(item.get("node_id") or "")
             if speakers is None:
                 _, speakers = thread_speakers(gh, full, item, budget, since=FAR_FUTURE, bots=bots_cfg)  # whose move only
-            read += 1
+            progress["read"] += 1
             move = whose_move(item, speakers, login, now_t)
             author = str((item.get("user") or {}).get("login") or "").lower()
             reviewed_by_me = any(s["kind"] == "review" and s["by"] == login for s in speakers)
@@ -293,10 +294,8 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
                 asks[akey]["holds_up"] = max(asks[akey]["holds_up"], len(named))
                 asks[akey]["who"] = sorted(set(asks[akey]["who"]) | set(named))
     except DetailBudget:
-        done = locals().get("read")
-        total = len(locals().get("chosen") or [])
-        notes.append(f"read {done} of {total} open threads involving you before the time or call budget ran out; run "
-                     "again for the rest" if done is not None and total else "the call budget ran out reading threads; the list is partial")
+        notes.append(f"read {progress['read']} of {progress['total']} open threads involving you before the time or call "
+                     "budget ran out; run again for the rest" if progress["total"] else "the call budget ran out reading threads; the list is partial")
     except (urllib.error.URLError, OSError) as err:
         notes.append(f"threads stopped early: {str(err)[:200]}")
 

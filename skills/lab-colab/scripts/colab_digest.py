@@ -137,10 +137,10 @@ def waiting_reviews(gh, config: dict, budget: Budget, now_t: datetime) -> dict:
 CHANGED_SECONDS = 90  # the nightly run's time for the "what changed" read
 
 
-def noise_free(e: dict, summary: dict) -> bool:
+def noise_free(e: dict, config: dict) -> bool:
     """An event that the summary shows (anything not restricted that isn't hidden as noise counts toward the tier)."""
     import colab_summary as cs  # noqa: PLC0415
-    return cs.noise_reason(e, "", cs.DEFAULT_BOTS) is None
+    return cs.noise_reason(e, "", cs.bot_logins(config)) is None
 
 
 def build(gh, config: dict, now_t: datetime | None = None, since: str | None = None, budget: Budget | None = None,
@@ -205,14 +205,19 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
     try:
         ev = inbox_events(gh, config, [{"topic": f"space:{s}"} for s in (config.get("spaces") or {})], since,
                           budget=Budget(min(budget.left, 200), _time.monotonic() + CHANGED_SECONDS))
-        changed_events = ev["events"]
-        notes += [f"what changed: {n}" for n in ev["notes"][:2]]
+        allowed = {"public": {"public"}, "lab": {"public", "lab"}}.get(dest_tier, {"public"})
+        beyond = [e for e in ev["events"] if e.get("tier") not in allowed and e.get("tier") != "restricted"]
+        changed_events = [e for e in ev["events"] if e not in beyond]  # restricted ones become counts in collapse
+        if beyond:
+            notes.append(f"what changed: {len(beyond)} events in repos stricter than this digest's destination (counts only)")
+        if ev.get("not_read") or ev["notes"]:
+            notes.append(f"what changed: {len(ev.get('not_read') or [])} repos not read in time; {len(ev['notes'])} other notes (names withheld)")
     except (urllib.error.URLError, OSError, ValueError, RuntimeError) as err:
         notes.append(f"what changed was not read: {str(err)[:120]}")
     changed = cs.collapse(changed_events, "", cs.bot_logins(config))
     named = teamwork["waiting"] or teamwork["blocked"] or teamwork["first_replies"] or teamwork["unreviewed_merges"] or knowledge
     shown = [view["tier"], *cov["tiers"], *waiting["tiers"], *(["lab"] if named else []),
-             *{e["tier"] for e in changed_events if e.get("tier") != "restricted" and noise_free(e, changed)},
+             *{e["tier"] for e in changed_events if e.get("tier") != "restricted" and noise_free(e, config)},
              *(["lab" if e["visibility"] != "public" else "public" for e in (unassigned or {}).get("unassigned", [])])]
     tier = _strictest(*shown)
     if tier == "restricted":

@@ -4424,7 +4424,7 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
         return 1
     if space and space not in (config.get("spaces") or {}):
         raise ContextError(f"unknown space {space!r}")
-    if not no_sync and not summary_only:
+    if not no_sync and not summary_only and not seen:
         auto_sync(config, err=err, client=(sync, gh), login=login, now_t=now_t)
     org = config["org"]["name"]
     lab, bad = sync.normalise_subscriptions(_lab_subscriptions(config, config_path, gh), org)
@@ -4504,7 +4504,8 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
         summary = cs.collapse(events, login, cs.bot_logins(config), show_all=show_all)
         print(f"## What changed since {start[:10]}" + (f" in {space}" if space else ""), file=out)
         print("\n".join(cs.lines(summary)), file=out)
-        for n in result["notes"][:3]:
+        notes = sorted(result["notes"], key=lambda n: "not read" not in n)  # what wasn't read comes first
+        for n in notes[:3]:
             print(f"- note: {n}", file=out)
     else:
         print(json.dumps({"since": start, "topics": [t["topic"] for t in topics], "events": events,
@@ -4518,7 +4519,8 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
     complete = result.get("threads_complete", True)
     if not peek and not since:
         stamp = now_t.strftime("%Y-%m-%dT%H:%M:%SZ")
-        state.setdefault("looks", {})[key] = stamp
+        if not result.get("not_read") and not any(": not read (" in n for n in result["notes"]):
+            state.setdefault("looks", {})[key] = stamp  # a repo that wasn't read keeps its events for next time
         if complete:
             state.setdefault("thread_looks", {})[key] = stamp
         elif not result.get("threads_until") and not (state.get("thread_looks") or {}).get(key):

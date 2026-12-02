@@ -686,7 +686,7 @@ def _repo_vis(gh, ref: str, budget: Budget) -> str | None:
             return None  # not cached: access can change
         raise
     vis = str(meta.get("visibility") or "").lower() or None if isinstance(meta, dict) else None
-    if vis:
+    if vis in ("private", "internal"):  # only the stricter answer is kept: a repo made private is never seen as public
         memo[key] = [vis, time.time()]
     return vis
 
