@@ -407,7 +407,7 @@ def org_brief(gh, config: dict, since: str, now_t: datetime | None = None, budge
                     active[name] = active.get(name, 0) + int(row["updated"])
             out["freshness"] = rcp.freshness(config, ritems, now_t, active, baseline,
                                              restricted={s for s, row in out["spaces"].items() if row.get("restricted")})
-            out["tier"] = "restricted" if out.get("tier") == "restricted" else "lab"  # names stewards and spaces
+            out["freshness_tier"] = "lab"  # it names stewards and spaces: the digest checks it against its destination
     except Exception as err:  # noqa: BLE001
         out["notes"].append(f"space freshness not read: {str(err)[:100]}")
     try:  # open board items with no Status: needs triage, split by how long they have been on the board

@@ -215,8 +215,12 @@ def build(gh, config: dict, now_t: datetime | None = None, since: str | None = N
     except (urllib.error.URLError, OSError, ValueError, RuntimeError) as err:
         notes.append(f"what changed was not read: {str(err)[:120]}")
     changed = cs.collapse(changed_events, "", cs.bot_logins(config))
+    if view.get("freshness") and dest_tier == "public":
+        view.pop("freshness")  # it names stewards and spaces: never in a public repo
+        notes.append("space freshness left out: the meta repo is public")
     named = teamwork["waiting"] or teamwork["blocked"] or teamwork["first_replies"] or teamwork["unreviewed_merges"] or knowledge
     shown = [view["tier"], *cov["tiers"], *waiting["tiers"], *(["lab"] if named else []),
+             *([view.get("freshness_tier", "lab")] if view.get("freshness") else []),
              *{e["tier"] for e in changed_events if e.get("tier") != "restricted" and noise_free(e, config)},
              *(["lab" if e["visibility"] != "public" else "public" for e in (unassigned or {}).get("unassigned", [])])]
     tier = _strictest(*shown)

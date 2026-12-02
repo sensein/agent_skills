@@ -147,6 +147,13 @@ class ReceiptTests(unittest.TestCase):
         rc.write_to_board(sync, gh, cfg(), "me")
         self.assertEqual(sync.load_state(sync.state_path("receipts", "sensein", "me"))["seen"], {})  # old one pruned
 
+    def test_a_receipt_for_an_item_not_yet_on_the_board_is_retried(self) -> None:
+        gh = GH([])
+        rc.record(sync, cfg(), "me", ["sensein/proj#8"], datetime.now(timezone.utc))
+        self.assertEqual(rc.write_to_board(sync, gh, cfg(), "me")["written"], 0)
+        gh.board.append(node(8))
+        self.assertEqual(rc.write_to_board(sync, gh, cfg(), "me")["written"], 1)
+
     def test_typed_seen_by_text_is_dropped(self) -> None:
         items = rc.read_board(GH([node(1, by="kab agent:x <b>hi</b> me")]), "sensein", 67)[1]
         self.assertEqual(items[0]["seen_by"], ["kab", "me"])

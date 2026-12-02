@@ -126,8 +126,7 @@ def write_to_board(sync, gh, config: dict, login: str, budget=None, pace: float 
     cut = (datetime.now(timezone.utc) - timedelta(days=stale_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     for k in [k for k, v in seen.items() if str(v.get("at") or "") < cut]:
         seen.pop(k)  # old receipts are pruned: the board keeps the dates
-    through = str(state.get("written_through") or "")
-    pending = {k: v for k, v in seen.items() if str(v.get("at") or "") > through}
+    pending = {k: v for k, v in seen.items() if str(v.get("written") or "") < str(v.get("at") or "")}  # not on the board yet
     if not number or not pending:
         if not dry_run:
             sync.save_state(path, state)
@@ -144,13 +143,14 @@ def write_to_board(sync, gh, config: dict, login: str, budget=None, pace: float 
     for ref, rc in sorted(pending.items(), key=lambda kv: kv[1]["at"]):
         it = on_board.get(ref)
         if not it:
-            continue
+            continue  # not on the board yet: retried on a later sync (until it is pruned)
         date = rc["at"][:10]
         person = str(rc.get("for") or login).lower()
         names = [x for x in it["seen_by"] if x.lower() != person] + [person]
         names = names[-SEEN_BY_KEEP:]
         if it["last_seen"] >= date and (person in [x.lower() for x in it["seen_by"]] or it["last_seen"] > date):
             skipped += 1  # already there, or someone saw it later and this older receipt adds nothing
+            rc["written"] = rc["at"]
             continue
         if dry_run:
             written.append(ref)
@@ -161,11 +161,11 @@ def write_to_board(sync, gh, config: dict, login: str, budget=None, pace: float 
             gh.graphql(M_DATE, {"project": project, "item": it["item"], "field": last_id, "date": date})
         gh.graphql(M_TEXT, {"project": project, "item": it["item"], "field": by_id, "text": " ".join(names)})
         it["last_seen"], it["seen_by"] = max(it["last_seen"], date), names
+        rc["written"] = rc["at"]
         written.append(ref)
         if pace:
             time.sleep(pace)
     if not dry_run:
-        state["written_through"] = max(v["at"] for v in pending.values())
         sync.save_state(path, state)
     return {"written": len(written), "already": skipped, "refs": written if dry_run else []}
 

@@ -4793,8 +4793,8 @@ def cmd_digest(config: dict, do_post: bool = False, since: str | None = None, bo
             fresh = (d.get("brief") or {}).get("freshness")
             if fresh:
                 made = rcp.proposals(gh, config, fresh, author or "", post=True)
-                if made:
-                    print(f"digest: {len(made)} space proposals opened", file=err)
+                for m in made:
+                    print(f"digest: {m['note']}" if m.get("note") else f"digest: space proposal opened for {m['space']}: {m.get('url')}", file=err)
         except Exception as e:  # noqa: BLE001  proposals never stop the digest
             print(f"digest: space proposals not opened ({str(e)[:120]})", file=err)
         print(f"digest: {'updated' if existing else 'opened'} {(issue or {}).get('html_url') or ''}", file=err)
