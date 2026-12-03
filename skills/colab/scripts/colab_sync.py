@@ -896,6 +896,11 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
                             goal_mine.setdefault(goal, set()).update(mine)
                     last = item.get("updated_at")
                     continue
+                if kind == "pull_request" and item.get("state") != "open" and not (items_state.get(key) or {}).get("project_item"):
+                    report.setdefault("closed_prs_skipped", 0)
+                    report["closed_prs_skipped"] += 1  # a closed PR is history: only open PRs join the board
+                    last = item.get("updated_at")
+                    continue
                 labels = _labels(item)
                 tier = tier_of(vis, labels, _strictest(declared.get(repo), *label_space_tiers(config, repo, labels)),
                                external, repo in opt_in)
