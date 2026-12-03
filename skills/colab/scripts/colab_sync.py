@@ -734,6 +734,31 @@ def _repo_prs(gh, ref: str, since: str | None, budget: Budget) -> list[dict]:
     return list(rows.values())
 
 
+def board_pr_refs(gh, org: str, number: int, state: dict, budget: Budget, now_t):
+    """The PRs on the board, as "owner/name#n" (lower case), whoever added them: read at most once a day and kept in
+    local state (refs only). False when the board has more items than are read, so callers treat every PR as maybe
+    on the board."""
+    from datetime import timedelta  # noqa: PLC0415
+    cached = state.get("board_prs") or {}
+    if cached.get("at", "") >= (now_t - timedelta(days=1)).isoformat() and isinstance(cached.get("refs"), list):
+        return set(cached["refs"])
+    refs: set[str] = set()
+    after = None
+    for _ in range(BOARD_PAGES):
+        budget.spend()
+        data = gh.graphql(Q_BOARD_PRS, {"org": org, "number": number, "after": after}) or {}
+        items = ((((data.get("organization") or {}).get("projectV2") or {}).get("items")) or {})
+        for n in items.get("nodes") or []:
+            c = (n or {}).get("content") or {}
+            if c.get("__typename") == "PullRequest":
+                refs.add(f"{str((c.get('repository') or {}).get('nameWithOwner') or '').lower()}#{c.get('number')}")
+        if not (items.get("pageInfo") or {}).get("hasNextPage"):
+            state["board_prs"] = {"at": now_t.isoformat(), "refs": sorted(refs)}
+            return refs
+        after = items["pageInfo"]["endCursor"]
+    return False
+
+
 def sync_goals(gh, config: dict, state: dict, members: set[str] | None, budget: Budget, now_t) -> list[dict]:
     """Open Goals (planned stacks), read at most once a day per person and kept in local state (refs and branch
     names only)."""
@@ -789,7 +814,7 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
     login = login.lower()
     report = {"login": login, "dry_run": dry_run, "mode": mode, "space": space, "repos": 0, "items_seen": 0, "added": [],
               "spaces_set": [], "contributions_set": [], "unreadable": [], "personal_only": [], "carried": [], "notes": [], "writes": 0,
-              "stacked": [], "goals_credited": []}
+              "stacked": [], "goals_credited": [], "closed_prs_skipped": 0}
     if not number:
         report["notes"].append("[org] project_number is not set: nothing to sync (run the bootstrap plan)")
         return report
@@ -810,6 +835,7 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
     current = {"repo": None, "resume": None}
     cache: dict = {}
     default_since = (now_t - timedelta(days=int(settings["lookback_days"]))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    board_prs = None  # PR refs on the board (a set), False when the board could not be read in full
     goal_mine: dict[str, set[str]] = {}  # planned-stack pieces: the caller's kinds, credited to the Goal's board item
     goals_list: list[dict] | None = None
 
@@ -897,10 +923,12 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
                     last = item.get("updated_at")
                     continue
                 if kind == "pull_request" and item.get("state") != "open" and not (items_state.get(key) or {}).get("project_item"):
-                    report.setdefault("closed_prs_skipped", 0)
-                    report["closed_prs_skipped"] += 1  # a closed PR is history: only open PRs join the board
-                    last = item.get("updated_at")
-                    continue
+                    if board_prs is None:  # which PRs are on the board, whoever added them (read once a day)
+                        board_prs = board_pr_refs(gh, org, number, state, budget, now_t)
+                    if board_prs is not False and f"{ref.lower()}#{item.get('number')}" not in board_prs:
+                        report["closed_prs_skipped"] += 1  # a closed PR is history: only open PRs join the board
+                        last = item.get("updated_at")
+                        continue
                 labels = _labels(item)
                 tier = tier_of(vis, labels, _strictest(declared.get(repo), *label_space_tiers(config, repo, labels)),
                                external, repo in opt_in)

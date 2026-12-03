@@ -284,6 +284,18 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(sorted(adds), ["I_1", "I_6"])  # closed issues still join (history of the lab's work)
         self.assertEqual(report["closed_prs_skipped"], 1)
 
+    def test_a_closed_pr_someone_put_on_the_board_still_gets_contributions(self) -> None:
+        items = [pp.issue(5, pr=True, state="closed")]
+        board = [{"id": "PVTI_5", "content": {"__typename": "PullRequest", "number": 5,
+                                               "repository": {"nameWithOwner": "sensein/proj"}}}]
+        nodes = {"I_5": pp.node(on_board="PVTI_5", contributions="b: review")}
+        gh = BoardGH(issues={"sensein/proj": items}, board=board, nodes=nodes)
+        state: dict = {}
+        report = sync.sync_once(gh, self.cfg(), "Me", state, now_t=NOW, sleep=lambda s: None)
+        self.assertEqual(report["closed_prs_skipped"], 0)
+        self.assertEqual(report["contributions_set"], ["sensein/proj#5"])  # the author's fix, merged in
+        self.assertEqual(state["board_prs"]["refs"], ["sensein/proj#5"])  # refs only, cached a day
+
     def board_item(self, n, base, head, contributions=""):
         return {"id": f"PVTI_{n}", "content": {"__typename": "PullRequest", "number": n, "url": f"u{n}", "state": "OPEN",
                                                "baseRefName": base, "headRefName": head,
