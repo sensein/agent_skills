@@ -21,6 +21,12 @@ The answers choose the process:
 | A named person is blocked | The review its risk requires, done as fast as possible | A review request or assignment, recording who is blocked |
 | Harm is happening (a secret, restricted data, broken shared main) | Stop and tell the person; never act alone | An issue @mentioning the space's leads, in the space's repo, or in the private meta repo if that repo is public and the matter is sensitive |
 
+**Review grows with risk, and with the group.** Approvals can be produced by agents (no check can tell an agent from a person), so what counts is people, and how many look as the stakes rise:
+- **While the group is small** (now), a lead's word plus an independent agent review, CI and the scan satisfy the rows that ask for a person other than the author.
+- **Once members work through lab-colab**, those rows apply as written: a person other than the author, and a code owner where listed.
+- **As risk grows** (trust, tiers, the gate, restricted data, what many people run), add reviewers from different people, and take it to a group discussion (`post agenda`) before it merges.
+Prefer this to building checks that try to prove a human acted; those cannot work.
+
 A remote-control session takes a task on alone only when the check comes out "only its person is affected", or low risk inside its person's standing approvals. Otherwise it asks first.
 
 When a change affects anyone beyond its author, record the check in one line on the PR, issue or comment:
