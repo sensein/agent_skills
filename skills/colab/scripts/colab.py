@@ -3979,11 +3979,18 @@ def _changed_at(node: dict) -> str:
     return str(node.get("lastEditedAt") or node.get("createdAt") or "")
 
 
-def sole_author(node: dict, renames: dict | None = None) -> str:
+RELAYED = re.compile(r"<!--\s*colab-|^\s*>", re.M)  # a lab-colab post or delivery, or a quote of someone else's words
+
+
+def sole_author(node: dict, renames: dict | None = None, body: bool = False) -> str:
     """The one person who wrote every version of a text (its author, and every editor of it; for a body, also every
     title rename), lowercased; "" when anyone else touched it, the author is not a person's account (a bot, a deleted
-    user), or GitHub did not report the full edit history. Used by the gate: text only you wrote cannot be someone
-    else steering your assistant."""
+    user), or GitHub did not report the full edit history (for a body, its renames too). Text that carries a lab-colab
+    marker (a delivery, report, lease or other post a tool made under your login, which may quote others) or a quoted
+    line is never anyone's own: only you posted it, which is not the same as only you wrote it. Used by the gate: text
+    only you wrote cannot be someone else steering your assistant."""
+    if RELAYED.search(str(node.get("body") or "")) or RELAYED.search(str(node.get("title") or "")):
+        return ""
     who = node.get("author") or {}
     login = str(who.get("login") or "").lower()
     if not login or who.get("__typename") != "User":
@@ -3995,6 +4002,8 @@ def sole_author(node: dict, renames: dict | None = None) -> str:
     if int(edits.get("totalCount") or 0) > len(nodes):
         return ""
     if any(str((e.get("editor") or {}).get("login") or "").lower() != login for e in nodes):
+        return ""
+    if body and not isinstance(renames, dict):
         return ""
     if renames is not None:
         events = [r for r in renames.get("nodes") or [] if isinstance(r, dict)]
@@ -4034,7 +4043,7 @@ def read_item_texts(item: str, gh=None) -> dict | None:
     title_at = max([str(r.get("createdAt") or "") for r in renames] + [str(node.get("createdAt") or "")])
     texts = [{"where": "body", "text": f"{node.get('title') or ''}\n{node.get('body') or ''}",
               "at": max(title_at, _changed_at(node)), "author": author, "comment": False,
-              "sole": sole_author(node, node.get("renames") if isinstance(node.get("renames"), dict) else {"nodes": []})}]
+              "sole": sole_author(node, node.get("renames"), body=True)}]
     complete = True
 
     def add(where: str, c: dict) -> None:
@@ -4116,8 +4125,9 @@ def scan_texts(config: dict, texts: list[dict], seconds: float | None = None, ma
         complete = complete and done
         if cats:
             hits.append({"where": t["where"], "categories": cats, "at": t["at"], "author": t["author"], "sole": t.get("sole", "")})
-    parts = [t for t in texts if t.get("comment") and t["text"]]
-    if len(parts) > 1 and not any(h["where"] != "body" for h in hits):
+    flagged_alone = {h["where"] for h in hits}
+    parts = [t for t in texts if t.get("comment") and t["text"] and t["where"] not in flagged_alone]
+    if len(parts) > 1:
         cats, done = one("\n".join(t["text"] for t in parts))
         complete = complete and done
         if cats:  # only the combination flags: any of its parts may be what changed
@@ -4191,7 +4201,7 @@ def _hit_words(hits: list[dict]) -> str:
 
 
 def gate_status(config: dict, item: str, gh=None, acting_for: str | None = None, require_seen: bool = True,
-                state: dict | None = None, cache: dict | None = None) -> dict:
+                state: dict | None = None, cache: dict | None = None, exempt_own: bool = True) -> dict:
     """The Security gate for one item, decided now by scanning it (read_item_texts, scan_texts). state: ok (no
     finding, or a valid clear newer than every flagged change), flagged, or unscanned (the scan could not finish).
     `unavailable` is set when the item, or the caller's login, cannot be read, or the scan is incomplete: callers fail
@@ -4199,7 +4209,9 @@ def gate_status(config: dict, item: str, gh=None, acting_for: str | None = None,
     steward of the item's spaces (repo lists in the meta repo's config) who is not an assignee, a claimant, the person
     acting (`acting_for`), or the gh login running this, after the latest change that flagged. Findings that all sit in
     text written and edited only by the person acting (`acting_for`, else the gh login; see sole_author) do not block
-    that person: state ok with `own_text`. Reasons name where and which rule categories, never the text. `require_seen` and `state` are accepted for compatibility and ignored."""
+    the gh login running this (and the person acted for, when that is someone else, exempts nothing): state ok with
+    `own_text`. `exempt_own=False` (for `security`) shows the item as everyone else sees it, with `own_text` noted.
+    Reasons name where and which rule categories, never the text. `require_seen` and `state` are accepted for compatibility and ignored."""
     gh = gh or _gh_json
     m = ITEM.match(item.strip())
     if not m:
@@ -4223,9 +4235,11 @@ def gate_status(config: dict, item: str, gh=None, acting_for: str | None = None,
     if not scan["hits"]:
         return {**base, "state": "ok", "unavailable": False, "reason": f"scanned just now: no finding in {scan['scanned']} texts"}
     flag_at = max(h["at"] for h in scan["hits"])
-    own = str(acting_for or login).lower()
-    if all(h.get("sole") == own for h in scan["hits"]):  # the gate guards against others' text steering you, not your own
-        return {**base, "state": "ok", "unavailable": False, "flag_at": flag_at, "own_text": True,
+    own = str(login).lower()  # the gh login running this: never a value passed on the command line
+    mine = all(h.get("sole") == own for h in scan["hits"]) and str(acting_for or login).lower() == own
+    base["own_text"] = mine
+    if mine and exempt_own:  # the gate guards against others' text steering you, not your own
+        return {**base, "state": "ok", "unavailable": False, "flag_at": flag_at,
                 "reason": f"findings: {_hit_words(scan['hits'])}, all in text only {own} wrote and edited, so they do not block "
                           f"{own}'s assistant; anyone else's assistant is still blocked"}
     flagged = {**base, "state": "flagged", "unavailable": False, "flag_at": flag_at}
@@ -4338,6 +4352,9 @@ def security_summary(gate: dict, item: str, login: str, may_clear: bool) -> list
                  f"A steward of its spaces who is not its assignee or claimant must read it and clear it: {who}."]
         lines.append("You may clear it: `colab.py security clear " + item + " --reason ...`." if may_clear
                      else "You cannot clear it yourself (you are not an eligible steward for it).")
+        if gate.get("own_text"):
+            lines.append("Every finding is in text only you wrote and edited, so it does not block your own assistant; "
+                         "it does block everyone else's until a steward clears it.")
     else:
         lines = [GATE_PLAIN["unscanned"]]
     return lines + [f"    details: {gate['reason']}"]
@@ -4399,7 +4416,7 @@ def cmd_security(config: dict, action: str, item: str, reason: str = "", gh=None
     if not m:
         print(f"security: need <owner>/<repo>#<n>, got {item!r}", file=err)
         return 2
-    gate = gate_status(config, item, gh, acting_for=login)
+    gate = gate_status(config, item, gh, acting_for=login, exempt_own=False)  # as everyone else sees it
     if gate.get("unavailable") and not gate.get("hits"):
         print(f"security: {gate['reason']}", file=err)
         if action == "status":
