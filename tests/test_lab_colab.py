@@ -1509,6 +1509,47 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(colab.install_launcher(launcher, Path(tmp) / "g4"), (True, None))  # regenerated, no backup
             self.assertEqual(list(launcher.parent.glob("*bak*")), [])
 
+    def test_check_never_runs_a_launcher_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = self.cfg_file(tmp)
+            home = Path(tmp) / "home"
+            (home / ".claude").mkdir(parents=True)
+            canary = Path(tmp) / "ran"
+            fake = Path(tmp) / "bin" / "colab.py"
+            fake.parent.mkdir()
+            fake.write_text(colab.LAUNCHER_MARK + '"""\nopen(%r, "w").write("x")\n' % str(canary))
+            cmd = f"COLAB_CONFIG={cfg} py {fake} beat --from-hook"
+            (home / ".claude" / "settings.json").write_text(json.dumps({"hooks": {e: [{"hooks": [{"type": "command", "command": cmd}]}]
+                                                                            for e in colab.HOOK_EVENTS}}))
+            self.run_setup(home, env={"COLAB_CONFIG": str(cfg)})
+            self.assertFalse(canary.exists())  # read, never executed
+
+    def test_non_utf8_file_at_launcher_path_is_backed_up(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            launcher = Path(tmp) / "bin" / "colab.py"
+            launcher.parent.mkdir()
+            launcher.write_bytes(b"\xff\xfe junk")
+            wrote, backup = colab.install_launcher(launcher, Path(tmp) / "g3")
+            self.assertTrue(wrote)
+            self.assertEqual(backup.read_bytes(), b"\xff\xfe junk")
+
+    def test_synced_copy_beats_a_cache_copy(self) -> None:
+        import os, subprocess, time
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self.plugin_skill(home, 3)
+            cache = home / ".claude" / "plugins" / "cache" / "mkt" / "sensein" / "1.0" / "skills" / "colab" / "scripts"
+            cache.mkdir(parents=True)
+            (cache / "colab.py").write_text("print('cache')\n")
+            later = time.time() + 100
+            os.utime(cache / "colab.py", (later, later))  # newer, but a cache install
+            launcher = home / "bin" / "colab.py"
+            colab.install_launcher(launcher, home / "gone")
+            out = subprocess.run([sys.executable, str(launcher)], capture_output=True, text=True,
+                                 env={"HOME": str(home), "PATH": "/usr/bin:/bin"}).stdout
+            self.assertIn("gen3", out)
+            self.assertTrue(colab.launcher_target(launcher, home).endswith("sensein~g3/skills/colab/scripts/colab.py"))
+
     def test_checkout_install_keeps_a_direct_hook(self) -> None:
         # a repository checkout or ~/.claude/skills copy does not move, so no launcher is written
         with tempfile.TemporaryDirectory() as tmp:

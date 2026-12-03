@@ -2114,7 +2114,7 @@ def install_launcher(path: Path, skill_dir: Path = SKILL_DIR) -> tuple[bool, Pat
     try:
         if path.read_text() == text:
             return False, None
-    except OSError:
+    except (OSError, UnicodeDecodeError):  # missing, or some other file setup backs up and replaces
         pass
     path.parent.mkdir(parents=True, exist_ok=True)
     backup = None
@@ -2140,16 +2140,29 @@ def is_launcher(path: Path | str | None) -> bool:
         return False
 
 
-def launcher_target(path: Path | str, home: Path | str | None = None) -> str | None:
-    """The colab.py a launcher would run now (None when it finds no copy and would exit quietly)."""
+LAUNCHER_SET = re.compile(r"^FALLBACK = (?P<value>.+?)  # the copy that ran setup\n", re.M)
+_UNKNOWN = object()
+
+
+def launcher_target(path: Path | str, home: Path | str | None = None):
+    """The colab.py a launcher would run now: None when it finds no copy and would exit quietly, `_UNKNOWN` when the
+    file is not this version's launcher. The file is never run: only its FALLBACK value is read, and the search is
+    this skill's own colab_launcher code."""
+    import ast
     import importlib.util
     try:
-        spec = importlib.util.spec_from_file_location("colab_launcher", str(path))
+        text = Path(path).read_text()
+        m = LAUNCHER_SET.search(text)
+        if not m or text[:m.start()] + LAUNCHER_FALLBACK + text[m.end():] != LAUNCHER_SOURCE.read_text():
+            return _UNKNOWN  # an older or hand-edited launcher: setup rewrites it, the check takes it at its word
+        fallback = ast.literal_eval(m["value"])
+        spec = importlib.util.spec_from_file_location("colab_launcher_search", str(LAUNCHER_SOURCE))
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
+        mod.FALLBACK = fallback if isinstance(fallback, str) else None
         return mod.newest(str(home) if home else None)
-    except Exception:  # an unreadable or broken launcher runs nothing
-        return None
+    except (OSError, UnicodeDecodeError, ValueError, SyntaxError):
+        return _UNKNOWN
 
 
 def beat_hook_working(command: str, home: Path | str | None = None) -> bool:

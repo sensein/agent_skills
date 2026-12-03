@@ -6,7 +6,8 @@ an update. Setup copies this file outside every plugin folder, to ${XDG_DATA_HOM
 colab.py, sets FALLBACK in the copy to the skill that ran setup, and points the hooks at the copy.
 
 On each beat it finds the newest installed copy of the sensein plugin's colab skill (folders named exactly `sensein`
-or `sensein~gN`: highest generation first, then newest file), else FALLBACK, and runs it with the same arguments.
+or `sensein~gN`; a claude.ai-synced copy before a marketplace cache one, then the highest generation, then the
+newest file), else FALLBACK, and runs it with the same arguments.
 With no copy found it exits 0 quietly, so a hook never fails a session (setup's check shows the hook as not working).
 It reads folder listings only: no network, no credentials, no writes. Standard library only.
 """
@@ -17,9 +18,10 @@ import sys
 
 FALLBACK = None  # setup writes the copy that ran it here
 REL = "skills/colab/scripts/colab.py"
-PATTERNS = [  # globs under the home folder: the `sensein` plugin, named exactly (no forks or lookalikes)
-    ".claude/plugins/synced/*/sensein/" + REL, ".claude/plugins/synced/*/sensein~g*/" + REL,
-    ".claude/plugins/cache/*/sensein/*/" + REL, ".claude/plugins/cache/*/sensein~g*/*/" + REL,
+PATTERNS = [  # (rank, glob under the home folder): the `sensein` plugin, named exactly (no forks or lookalikes);
+    # the claude.ai-synced copy the lab installs first, then a marketplace cache install
+    (1, ".claude/plugins/synced/*/sensein/" + REL), (1, ".claude/plugins/synced/*/sensein~g*/" + REL),
+    (0, ".claude/plugins/cache/*/sensein/*/" + REL), (0, ".claude/plugins/cache/*/sensein~g*/*/" + REL),
 ]
 
 
@@ -33,10 +35,10 @@ def newest(home=None):
     """The colab.py the hooks should run now, or None."""
     home = home or os.path.expanduser("~")
     best, best_key = None, None
-    for pattern in PATTERNS:
+    for rank, pattern in PATTERNS:
         for script in glob.glob(os.path.join(home, pattern)):
             try:
-                key = (generation(script), os.path.getmtime(script))
+                key = (rank, generation(script), os.path.getmtime(script))
             except OSError:
                 continue
             if best_key is None or key > best_key:
