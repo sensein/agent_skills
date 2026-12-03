@@ -296,6 +296,22 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(report["contributions_set"], ["sensein/proj#5"])  # the author's fix, merged in
         self.assertEqual(state["board_prs"]["refs"], ["sensein/proj#5"])  # refs only, cached a day
 
+    def test_an_unreadable_board_is_unknown_never_empty(self) -> None:
+        class NoBoard(BoardGH):
+            def graphql(self, query, variables=None):
+                if "items(first: 100" in query:
+                    return {"organization": {"projectV2": None}}
+                return super().graphql(query, variables)
+        state: dict = {}
+        self.assertIs(sync.board_pr_refs(NoBoard(), "sensein", 5, state, sync.Budget(50), NOW), False)
+        self.assertNotIn("board_prs", state)  # a failed read is never cached
+        self.assertIs(sync.board_pr_refs(BoardGH(), "sensein", 5, state, sync.Budget(2), NOW), False)  # budget kept
+        items = [pp.issue(5, pr=True, state="closed")]
+        gh = NoBoard(issues={"sensein/proj": items}, nodes={"I_5": pp.node(on_board="PVTI_5")})
+        report = sync.sync_once(gh, self.cfg(), "Me", {}, now_t=NOW, sleep=lambda s: None)
+        self.assertEqual(report["closed_prs_skipped"], 0)  # unknown: read the PR, which is on the board
+        self.assertEqual(report["contributions_set"], ["sensein/proj#5"])
+
     def board_item(self, n, base, head, contributions=""):
         return {"id": f"PVTI_{n}", "content": {"__typename": "PullRequest", "number": n, "url": f"u{n}", "state": "OPEN",
                                                "baseRefName": base, "headRefName": head,
