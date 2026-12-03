@@ -2762,7 +2762,9 @@ class SecurityCommandTests(unittest.TestCase):
                         "a deleted account": {**mine(), "author": None}}.items():
             self.assertEqual(g([c])["state"], "flagged", name)
         self.assertEqual(g([mine(), gate_comment(by="zed", cid=102)])["state"], "flagged")  # one finding is someone else's
-        for name, body in {"a quote of someone else": "> " + INJ, "a lab-colab post or delivery": INJ + "\n<!-- colab-delivery x -->"}.items():
+        for name, body in {"a quote of someone else": "> " + INJ, "a lab-colab post or delivery": INJ + "\n<!-- colab-delivery x -->",
+                           "a quote in a list item": "- > " + INJ, "an HTML blockquote": "<blockquote>" + INJ + "</blockquote>",
+                           "a report or post by a verb": INJ + "\n\n<!-- colab-post -->"}.items():
             c = mine()
             c["body"] = body
             self.assertEqual(g([c])["state"], "flagged", name)  # only you posted it, not only you wrote it

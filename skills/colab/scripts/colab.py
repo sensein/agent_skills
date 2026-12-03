@@ -3979,7 +3979,8 @@ def _changed_at(node: dict) -> str:
     return str(node.get("lastEditedAt") or node.get("createdAt") or "")
 
 
-RELAYED = re.compile(r"<!--\s*colab-|^\s*>", re.M)  # a lab-colab post or delivery, or a quote of someone else's words
+RELAYED = re.compile(r"<!--\s*colab-|^\s*(?:(?:[-*+]|\d+[.)])\s+)*>|<blockquote\b", re.M | re.I)  # a lab-colab post or
+# delivery, or a quote of someone else's words (a `>` line, also inside a list item, or an HTML blockquote)
 
 
 def sole_author(node: dict, renames: dict | None = None, body: bool = False) -> str:

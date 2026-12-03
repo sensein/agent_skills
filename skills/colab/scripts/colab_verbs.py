@@ -18,6 +18,7 @@ ITEM_REF = re.compile(r"^(?:https://github\.com/)?(?P<owner>[A-Za-z0-9_.-]+)/(?P
                       r"(?:#|/(?P<kind>issues|pull|discussions)/)(?P<n>\d+)$")
 M_ASSIGN = """mutation($id: ID!, $users: [ID!]!) { addAssigneesToAssignable(input: {assignableId: $id, assigneeIds: $users}) {
   clientMutationId } }"""
+POST_MARK = "<!-- colab-post -->"
 M_COMMENT = """mutation($id: ID!, $body: String!) { addComment(input: {subjectId: $id, body: $body}) { clientMutationId } }"""
 Q_USER = """query($login: String!) { user(login: $login) { id } }"""
 Q_DISCUSSION = """query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) {
@@ -228,7 +229,9 @@ def report(config: dict, item: str | None, text: str, gh, login: str, handoff: b
         raise ValueError("give the outputs to report (a file or text)")
     ref = parse_ref(item, config["org"]["name"])
     lead = "Handoff (not finished)" if handoff else "Done"
-    body = f"**{lead}** ({login}'s agent):\n\n{text.strip()}"
+    # the marker tells the Security gate this is a tool's post under your login (it may carry others' words), never
+    # text only you wrote
+    body = f"**{lead}** ({login}'s agent):\n\n{text.strip()}\n\n{POST_MARK}"
     url = _comment(gh, config, ref, body)
     released = ref["kind"] != "discussions" and _release(ref, login)
     git_dir = _git_dir(here)
@@ -278,6 +281,7 @@ def post(config: dict, kind: str, title: str, text: str, gh, login: str, repo: s
     if vis.get("private") is not True and vis.get("visibility") not in ("private", "internal") and not yes:
         raise ValueError(f"{full} is public (or couldn't be read): confirm with --yes that this may be posted publicly")
     text, title = neutralise_mentions(text), neutralise_mentions(title)
+    text = f"{text.rstrip()}\n\n{POST_MARK}"  # a tool's post: the Security gate never treats it as only your words
     if kind == "task":
         res = gh.graphql("""query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }""",
                          {"owner": full.split("/")[0], "name": full.split("/")[1]}) or {}
