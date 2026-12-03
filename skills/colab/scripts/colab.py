@@ -3946,10 +3946,13 @@ SECURITY_SIG_NAMESPACE = "colab-security"  # the optional relay signs the securi
 
 GATE_COMMENT_PAGES = 10          # pages of 100 issue comments read per item before the scan counts as incomplete
 GATE_SECONDS = 30.0              # [security] read_scan_seconds: the optional model hook's total time per item
-_GATE_TEXT = "databaseId body createdAt lastEditedAt author { login }"
-_GATE_NODE = ("number title body state createdAt lastEditedAt author { login } "
+OWN_EDITS = 20  # edits read per text to decide who wrote it; a text with more is never "only yours"
+_GATE_WHO = f"author {{ login __typename }} userContentEdits(first: {OWN_EDITS}) {{ totalCount nodes {{ editor {{ login }} }} }}"
+_GATE_TEXT = f"databaseId body createdAt lastEditedAt {_GATE_WHO}"
+_GATE_NODE = (f"number title body state createdAt lastEditedAt {_GATE_WHO} "
               "assignees(first: 50) { nodes { login } } labels(first: 100) { nodes { name } } "
-              "renames: timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) { nodes { ... on RenamedTitleEvent { createdAt } } } "
+              f"renames: timelineItems(last: {OWN_EDITS}, itemTypes: [RENAMED_TITLE_EVENT]) {{ totalCount "
+              "nodes { ... on RenamedTitleEvent { createdAt actor { login } } } } "
               f"comments(first: 100) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {_GATE_TEXT} }} }}")
 _GATE_PR = (f"reviews(first: 100) {{ pageInfo {{ hasNextPage }} nodes {{ {_GATE_TEXT} }} }} "
             f"reviewThreads(first: 50) {{ pageInfo {{ hasNextPage }} nodes {{ comments(first: 50) {{ pageInfo {{ hasNextPage }} "
@@ -3974,6 +3977,32 @@ GATE_WINDOWS = 256               # windows per item (about 15 MB of text); past 
 def _changed_at(node: dict) -> str:
     """When a text last changed: its last edit, else its creation (GitHub's own timestamps)."""
     return str(node.get("lastEditedAt") or node.get("createdAt") or "")
+
+
+def sole_author(node: dict, renames: dict | None = None) -> str:
+    """The one person who wrote every version of a text (its author, and every editor of it; for a body, also every
+    title rename), lowercased; "" when anyone else touched it, the author is not a person's account (a bot, a deleted
+    user), or GitHub did not report the full edit history. Used by the gate: text only you wrote cannot be someone
+    else steering your assistant."""
+    who = node.get("author") or {}
+    login = str(who.get("login") or "").lower()
+    if not login or who.get("__typename") != "User":
+        return ""
+    edits = node.get("userContentEdits")
+    if not isinstance(edits, dict):
+        return ""
+    nodes = [e for e in edits.get("nodes") or [] if isinstance(e, dict)]
+    if int(edits.get("totalCount") or 0) > len(nodes):
+        return ""
+    if any(str((e.get("editor") or {}).get("login") or "").lower() != login for e in nodes):
+        return ""
+    if renames is not None:
+        events = [r for r in renames.get("nodes") or [] if isinstance(r, dict)]
+        if int(renames.get("totalCount") or 0) > len(events):
+            return ""
+        if any(str((r.get("actor") or {}).get("login") or "").lower() != login for r in events):
+            return ""
+    return login
 
 
 def _graphql(gh, query: str, **variables):
@@ -4004,13 +4033,15 @@ def read_item_texts(item: str, gh=None) -> dict | None:
     renames = [r for r in (node.get("renames") or {}).get("nodes") or [] if isinstance(r, dict)]
     title_at = max([str(r.get("createdAt") or "") for r in renames] + [str(node.get("createdAt") or "")])
     texts = [{"where": "body", "text": f"{node.get('title') or ''}\n{node.get('body') or ''}",
-              "at": max(title_at, _changed_at(node)), "author": author, "comment": False}]
+              "at": max(title_at, _changed_at(node)), "author": author, "comment": False,
+              "sole": sole_author(node, node.get("renames") if isinstance(node.get("renames"), dict) else {"nodes": []})}]
     complete = True
 
     def add(where: str, c: dict) -> None:
         if isinstance(c, dict):
             texts.append({"where": f"{where}:{c.get('databaseId')}", "text": c.get("body") or "", "at": _changed_at(c),
-                          "author": str((c.get("author") or {}).get("login") or "").lower(), "comment": True})
+                          "author": str((c.get("author") or {}).get("login") or "").lower(), "comment": True,
+                          "sole": sole_author(c)})
     conn = node.get("comments") or {}
     for page in range(GATE_COMMENT_PAGES):
         for c in conn.get("nodes") or []:
@@ -4084,14 +4115,16 @@ def scan_texts(config: dict, texts: list[dict], seconds: float | None = None, ma
         cats, done = one(t["text"])
         complete = complete and done
         if cats:
-            hits.append({"where": t["where"], "categories": cats, "at": t["at"], "author": t["author"]})
+            hits.append({"where": t["where"], "categories": cats, "at": t["at"], "author": t["author"], "sole": t.get("sole", "")})
     parts = [t for t in texts if t.get("comment") and t["text"]]
     if len(parts) > 1 and not any(h["where"] != "body" for h in hits):
         cats, done = one("\n".join(t["text"] for t in parts))
         complete = complete and done
         if cats:  # only the combination flags: any of its parts may be what changed
+            soles = {t.get("sole", "") for t in parts}
             hits.append({"where": "joined", "categories": cats, "at": max(t["at"] for t in parts),
-                         "author": ",".join(sorted({t["author"] for t in parts}))})
+                         "author": ",".join(sorted({t["author"] for t in parts})),
+                         "sole": soles.pop() if len(soles) == 1 else ""})
     return {"hits": hits, "complete": complete, "scanned": sum(1 for t in texts if t["text"])}
 
 
@@ -4164,8 +4197,9 @@ def gate_status(config: dict, item: str, gh=None, acting_for: str | None = None,
     `unavailable` is set when the item, or the caller's login, cannot be read, or the scan is incomplete: callers fail
     closed above the public tier. A clear counts only when it was posted on the meta repo's audit issue, unedited, by a
     steward of the item's spaces (repo lists in the meta repo's config) who is not an assignee, a claimant, the person
-    acting (`acting_for`), or the gh login running this, after the latest change that flagged. Reasons name where and
-    which rule categories, never the text. `require_seen` and `state` are accepted for compatibility and ignored."""
+    acting (`acting_for`), or the gh login running this, after the latest change that flagged. Findings that all sit in
+    text written and edited only by the person acting (`acting_for`, else the gh login; see sole_author) do not block
+    that person: state ok with `own_text`. Reasons name where and which rule categories, never the text. `require_seen` and `state` are accepted for compatibility and ignored."""
     gh = gh or _gh_json
     m = ITEM.match(item.strip())
     if not m:
@@ -4189,6 +4223,11 @@ def gate_status(config: dict, item: str, gh=None, acting_for: str | None = None,
     if not scan["hits"]:
         return {**base, "state": "ok", "unavailable": False, "reason": f"scanned just now: no finding in {scan['scanned']} texts"}
     flag_at = max(h["at"] for h in scan["hits"])
+    own = str(acting_for or login).lower()
+    if all(h.get("sole") == own for h in scan["hits"]):  # the gate guards against others' text steering you, not your own
+        return {**base, "state": "ok", "unavailable": False, "flag_at": flag_at, "own_text": True,
+                "reason": f"findings: {_hit_words(scan['hits'])}, all in text only {own} wrote and edited, so they do not block "
+                          f"{own}'s assistant; anyone else's assistant is still blocked"}
     flagged = {**base, "state": "flagged", "unavailable": False, "flag_at": flag_at}
     meta = meta_config(config, gh, cache)
     if meta is None:

@@ -2735,6 +2735,47 @@ class SecurityCommandTests(unittest.TestCase):
         scan = colab.scan_texts(sec_config(), [{"where": "body", "text": "y" * (64 * 1024 * 3), "at": "t", "author": "a"}], max_windows=2)
         self.assertFalse(scan["complete"])  # past the window budget: incomplete, which blocks
 
+    def test_own_text_does_not_block_its_author(self) -> None:
+        cfg, item = sec_config(), "sensein/proj#3"
+
+        def mine(by="caller", kind="User", editors=("caller",), total=None, cid=101):
+            c = gate_comment(by=by, cid=cid)
+            c["author"]["__typename"] = kind
+            c["userContentEdits"] = {"totalCount": len(editors) if total is None else total,
+                                     "nodes": [{"editor": {"login": e}} for e in editors]}
+            return c
+        g = lambda comments, **kw: colab.gate_status(cfg, item, FakeGhJson(comments=comments, **{k: v for k, v in kw.items() if k == "login"}),
+                                                     **{k: v for k, v in kw.items() if k != "login"})  # noqa: E731
+        ok = g([mine()])
+        self.assertEqual((ok["state"], ok.get("own_text")), ("ok", True))
+        self.assertIn("only caller wrote", ok["reason"])
+        self.assertEqual(g([mine(by="Caller", editors=("CALLER",))])["state"], "ok")  # logins compare without case
+        self.assertEqual(g([mine(by="s2", editors=("s2",))], acting_for="s2")["state"], "ok")  # the person acted for
+        self.assertEqual(g([mine()], login="other")["state"], "flagged")  # anyone else's assistant is still blocked
+        self.assertEqual(g([mine(by="s2", editors=("s2",))], acting_for="caller")["state"], "flagged")
+        for name, c in {"edited by someone else": mine(editors=("caller", "mallory")),
+                        "a bot's account": mine(kind="Bot"),
+                        "no edit history reported": {k: v for k, v in mine().items() if k != "userContentEdits"},
+                        "more edits than read": mine(total=99),
+                        "a deleted account": {**mine(), "author": None}}.items():
+            self.assertEqual(g([c])["state"], "flagged", name)
+        self.assertEqual(g([mine(), gate_comment(by="zed", cid=102)])["state"], "flagged")  # one finding is someone else's
+
+        class Body(FakeGhJson):  # the body: its title renames count as edits too
+            def __init__(self, renamer, **kw):
+                super().__init__(comments=[], body=INJ, **kw)
+                self.renamer = renamer
+
+            def node(self, n):
+                node = super().node(n)
+                node["author"] = {"login": "caller", "__typename": "User"}
+                node["userContentEdits"] = {"totalCount": 0, "nodes": []}
+                node["renames"] = {"totalCount": 1, "nodes": [{"createdAt": "2026-11-02T00:00:00Z", "actor": {"login": self.renamer}}]}
+                return node
+        self.assertEqual(colab.gate_status(cfg, item, Body("caller"))["state"], "ok")
+        self.assertEqual(colab.gate_status(cfg, item, Body("mallory"))["state"], "flagged")
+        self.assertEqual(colab.sole_author({"author": {"login": "a", "__typename": "User"}}), "")  # fail closed on missing fields
+
     def test_gate_scans_now_and_checks_clears_itself(self) -> None:
         cfg, item = sec_config(), "sensein/proj#3"
         g = lambda gh, **kw: colab.gate_status(cfg, item, gh, **kw)  # noqa: E731
