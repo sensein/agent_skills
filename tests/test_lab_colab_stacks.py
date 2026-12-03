@@ -276,6 +276,14 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(texts, ["b: review; me: fix"])  # the piece's author: fix
         self.assertEqual(state["goals"]["list"][0]["branch"], "stack/x")  # Goals cached a day: refs and branches only
 
+    def test_only_open_prs_join_the_board(self) -> None:
+        items = [pp.issue(1, state="closed"), pp.issue(5, pr=True, state="closed"), pp.issue(6, pr=True)]
+        gh = BoardGH(pulls=[rest_pr(6, "main", "q")], issues={"sensein/proj": items})
+        report = sync.sync_once(gh, self.cfg(), "Me", {}, now_t=NOW, sleep=lambda s: None)
+        adds = [v["content"] for k, v in gh.writes if k == "add"]
+        self.assertEqual(sorted(adds), ["I_1", "I_6"])  # closed issues still join (history of the lab's work)
+        self.assertEqual(report["closed_prs_skipped"], 1)
+
     def board_item(self, n, base, head, contributions=""):
         return {"id": f"PVTI_{n}", "content": {"__typename": "PullRequest", "number": n, "url": f"u{n}", "state": "OPEN",
                                                "baseRefName": base, "headRefName": head,
