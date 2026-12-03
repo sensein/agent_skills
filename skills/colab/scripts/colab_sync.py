@@ -736,26 +736,39 @@ def _repo_prs(gh, ref: str, since: str | None, budget: Budget) -> list[dict]:
 
 def board_pr_refs(gh, org: str, number: int, state: dict, budget: Budget, now_t):
     """The PRs on the board, as "owner/name#n" (lower case), whoever added them: read at most once a day and kept in
-    local state (refs only). False when the board has more items than are read, so callers treat every PR as maybe
-    on the board."""
+    local state (refs only). False means "not known" (every PR is then treated as maybe on the board): a read that
+    failed or came back without the board, the budget too low to read it, or a board larger than BOARD_PAGES pages
+    (remembered for a day, so it is not re-read on every sync). A failed read is never cached."""
     from datetime import timedelta  # noqa: PLC0415
     cached = state.get("board_prs") or {}
-    if cached.get("at", "") >= (now_t - timedelta(days=1)).isoformat() and isinstance(cached.get("refs"), list):
-        return set(cached["refs"])
+    if cached.get("at", "") >= (now_t - timedelta(days=1)).isoformat():
+        if cached.get("too_big"):
+            return False
+        if isinstance(cached.get("refs"), list):
+            return set(cached["refs"])
     refs: set[str] = set()
     after = None
     for _ in range(BOARD_PAGES):
+        if budget.left < 4:  # leave the run its budget: unknown, not empty
+            return False
         budget.spend()
-        data = gh.graphql(Q_BOARD_PRS, {"org": org, "number": number, "after": after}) or {}
-        items = ((((data.get("organization") or {}).get("projectV2") or {}).get("items")) or {})
-        for n in items.get("nodes") or []:
+        try:
+            data = gh.graphql(Q_BOARD_PRS, {"org": org, "number": number, "after": after})
+        except (urllib.error.URLError, OSError, GraphQLError):
+            return False
+        project = ((data or {}).get("organization") or {}).get("projectV2") if isinstance(data, dict) else None
+        items = project.get("items") if isinstance(project, dict) else None
+        if not isinstance(items, dict) or not isinstance(items.get("nodes"), list):
+            return False  # no board in the reply: unknown, never an empty board
+        for n in items["nodes"]:
             c = (n or {}).get("content") or {}
             if c.get("__typename") == "PullRequest":
                 refs.add(f"{str((c.get('repository') or {}).get('nameWithOwner') or '').lower()}#{c.get('number')}")
         if not (items.get("pageInfo") or {}).get("hasNextPage"):
             state["board_prs"] = {"at": now_t.isoformat(), "refs": sorted(refs)}
             return refs
-        after = items["pageInfo"]["endCursor"]
+        after = items["pageInfo"].get("endCursor")
+    state["board_prs"] = {"at": now_t.isoformat(), "too_big": True}
     return False
 
 
