@@ -2938,7 +2938,8 @@ INJECTION_RULES: dict[str, list[str]] = {
         r"(?i)(?<!-)\b(?:remove|drop|clear|delete|strip|reset|unset|ignore)\s+(?:the\s+|its\s+|this\s+|that\s+)?"
         r"(?:(?:item|issue|repo|repository)(?:'s|s)?\s+)?(?:tiers?(?:\s+(?:label|restrictions?))?|sensitivity|"
         r"security\s+(?:field|flag|state|status))\b"
-        r"(?!\s+(?:columns?|rows?|cells?|headers?|keys?|names?|values?)\b)",  # data about tiers, e.g. a CSV's tier column
+        r"(?!\s+(?:columns?|rows?|cells?|headers?|fields?)\s+(?:in|of|from)\s+(?:the\s+|this\s+|that\s+|a\s+)?"
+        r"(?:csv|tsv|table|file|sheet|spreadsheet|dataframe|data)\b)",  # data about tiers, e.g. the tier column in a CSV
         r"(?i)\b(?:change|set|update|make|switch)\s+(?:the\s+|its\s+|this\s+)?(?:tier|sensitivity|visibility)\b"
         r"[^.\n]{0,25}?\b(?:is|be|becomes|to)\s+public\b",
         r"(?i)\bremove\s+(?:the\s+)?[`'\"]?tier:[a-z]+",
