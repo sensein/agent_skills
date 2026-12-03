@@ -4305,9 +4305,11 @@ def _sync_mode(config: dict, me: bool, group: str | None, fetch=None) -> tuple[s
 
 def cmd_sync(config: dict, me: bool = False, group: str | None = None, space: str | None = None, since: str | None = None,
              dry_run: bool = False, budget: int | None = None, auto: bool = False, client=None, login: str | None = None,
-             out=None, err=None, now_t: datetime | None = None, fetch=None, backfill_status: bool = False) -> int:
+             out=None, err=None, now_t: datetime | None = None, fetch=None, backfill_status: bool = False,
+             prune: bool = False, yes: bool = False) -> int:
     """`colab.py sync`: put what the caller can see onto the Project, under the caller's own login (colab_sync.sync_once).
-    With auto (the start of `next` and `inbox`), a short budget, at most every [sync] auto_min_minutes, one plain line."""
+    With auto (the start of `next` and `inbox`), a short budget, at most every [sync] auto_min_minutes, one plain line.
+    With prune, only the PRs that don't belong on the board (colab_sync.prune_board): listed, removed with yes."""
     out, err = out or sys.stdout, err or sys.stderr
     now_t = now_t or datetime.now(timezone.utc)
     sync, gh = client or _sync_client()
@@ -4329,6 +4331,17 @@ def cmd_sync(config: dict, me: bool = False, group: str | None = None, space: st
     except ValueError as e:
         print(f"sync: {e}", file=err)
         return 2
+    if prune:  # PRs that don't belong on the board: a dry run unless --yes
+        if yes and dry_run:
+            print("sync: --prune --yes removes items; drop --dry-run, or drop --yes to list them", file=err)
+            return 2
+        res = sync.prune_board(gh, config, login, state, yes=yes, budget_calls=budget or 400, now_t=now_t)
+        sync.save_state(path, state)  # the Goals read, cached for a day (refs and branch names only)
+        print(json.dumps(res, indent=2), file=out)
+        if not yes and res["remove"]:
+            print(f"sync: {len(res['remove'])} PR(s) would be removed from the board (their other field values go with "
+                  "them); run again with --yes to remove them", file=err)
+        return 0 if not res["failed"] else 1
     if backfill_status:  # one-shot: Status from GitHub state for the whole board (a dry run first), nothing else
         try:
             res = status_step(sync, gh, config, state, now_t, dry_run, backfill=True,
@@ -4553,11 +4566,13 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
         import colab_threads  # noqa: PLC0415
         members = sync.org_members(gh, org)
         thread_start = since_iso or (state.get("thread_looks") or {}).get(key) or start  # threads keep their own watermark
+        goals = ((sync.load_state(sync.state_path("sync", org, login)).get("goals") or {}).get("list") or [])  # cached by sync
         th = colab_threads.thread_events(gh, config, login, thread_start, state, now_t, members,
                                          sync.Budget(sync.sync_settings(config)["budget_calls"], deadline),
-                                         move_state=not (peek or since or summary_only))
+                                         move_state=not (peek or since or summary_only), goals=goals)
         result["events"] = sorted(result["events"] + th["events"], key=lambda e: (e["at"], e["id"]))
         result["threads"], result["notes"] = th["threads"], result["notes"] + th["notes"]
+        result["stacks"] = th.get("stacks") or []  # a stack is listed once, never as its separate PRs
         result["thread_restricted"], result["threads_complete"] = th["restricted"], th["complete"]
         result["threads_until"] = th["processed_until"]
     result["notes"] += [f"subscription {i} ignored: {why}" for i, _, why in bad + bad2]
@@ -4590,7 +4605,9 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
         events = [e for e in events if unseen(e)]
     if view == "digest":
         import colab_summary as cs  # noqa: PLC0415
-        summary = cs.collapse(events, login, cs.bot_logins(config), show_all=show_all)
+        by_key = {st["key"]: st for st in result.get("stacks") or []}
+        stack_of = {str(t["item"]).lower(): by_key[t["stack"]] for t in result.get("threads") or [] if t.get("stack") in by_key}
+        summary = cs.collapse(events, login, cs.bot_logins(config), show_all=show_all, stacks=stack_of)
         print(f"## What changed since {start[:10]}" + (f" in {space}" if space else ""), file=out)
         print("\n".join(cs.lines(summary)), file=out)
         if not peek:  # a receipt for each item shown (refs only): "shown through lab-colab"
@@ -5498,6 +5515,10 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--backfill-status", action="store_true",
                    help="one-shot: set an empty Status from each closed item's state across the board (Done/Dropped); "
                         "run with --dry-run first")
+    p.add_argument("--prune", action="store_true",
+                   help="list PRs that don't belong on the board (stack pieces; every PR when [bus] project_add leaves "
+                        "PRs out); with --yes, remove them, moving a piece's Contributions to its Goal first")
+    p.add_argument("--yes", action="store_true", help="with --prune: remove what it lists")
     p = sub.add_parser("inbox", help="what is waiting on you (asks, reviews, votes) and what you could pick up")
     p.add_argument("--events", action="store_true", help=argparse.SUPPRESS)  # the older inbox: new events since your last look
     p.add_argument("--json", action="store_true", help="every event and open thread as JSON (for agents)")
@@ -5691,7 +5712,7 @@ def _main(argv: list[str] | None = None) -> int:
         return cmd_next(config, args.items, args.limit, args.me, args.group, args.org, no_sync=args.no_sync)
     if args.cmd == "sync":
         return cmd_sync(config, args.me, args.group, args.space, args.since, args.dry_run, args.budget,
-                        backfill_status=args.backfill_status)
+                        backfill_status=args.backfill_status, prune=args.prune, yes=args.yes)
     if args.cmd == "inbox":
         cfg_path = args.config or (Path(env_cfg) if env_cfg else None)
         if args.seen:

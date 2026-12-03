@@ -120,27 +120,47 @@ def thread_speakers(gh, ref: str, item: dict, budget: Budget, since: str,
 
 
 def whose_move(item: dict, speakers: list[dict], login: str, now_t: datetime) -> dict:
-    """Who spoke last on an open thread (people only), and so whose move it is: "yours" when someone else spoke last,
-    "waiting" (on the requested reviewers, else the last other speaker) when it was the caller."""
+    """Whose move it is on an open thread. On a PR whose open review requests are known (`requested_reviewers`, from
+    the REST pull or last_speakers_bulk), the review request decides: "yours" when you are asked to review, "waiting"
+    on the requested reviewers (and teams, as `team:<slug>`) when someone else is and the last word is from a
+    requested reviewer, the author or you; a thank-you comment changes nothing, while a question from anyone else
+    goes by who spoke last. A team request is never resolved to you (team membership is not read).
+    A submitted review clears GitHub's request, so the move goes back by who spoke last; re-requesting a review hands
+    it over again. Otherwise (issues, PRs with no open request, requests unknown) who spoke last decides: "yours" when
+    someone else spoke last, "waiting" (on the last other speaker) when it was you. `reason` says which rule
+    decided: "review_requested" or "last_spoke"."""
+    login = login.lower()
     people = [s for s in speakers if not s["bot"] and s["by"]]
-    if not people:
-        return {"move": "unknown", "last_by": "", "last_at": "", "waiting_on": [], "age_days": None}
-    last = people[-1]
+    last = people[-1] if people else {"by": "", "at": ""}
     age = None
     try:
-        age = round((now_t - datetime.fromisoformat(last["at"].replace("Z", "+00:00"))).total_seconds() / 86400, 1)
+        if last["at"]:
+            age = round((now_t - datetime.fromisoformat(last["at"].replace("Z", "+00:00"))).total_seconds() / 86400, 1)
     except ValueError:
         pass
+    base = {"last_by": last["by"], "last_at": last["at"], "age_days": age}
+    if "pull_request" in item and "requested_reviewers" in item:
+        requested = [str(u.get("login") or "").lower() for u in item.get("requested_reviewers") or [] if isinstance(u, dict)]
+        teams = [f"team:{str(t.get('slug') or '').lower()}" for t in item.get("requested_teams") or []
+                 if isinstance(t, dict) and t.get("slug")]
+        if login in requested:
+            return {"move": "yours", "waiting_on": [login], "reason": "review_requested", **base}
+        pending = [r for r in requested if r and r != login] + teams
+        author = str((item.get("user") or {}).get("login") or "").lower()
+        # The request decides while the last word is from a requested reviewer, the PR's author, or you (a thank-you,
+        # a "done, please look"); a question from anyone else is a real turn, decided by who spoke last.
+        if pending and (not last["by"] or last["by"] in set(requested) | {login, author}):
+            return {"move": "waiting", "waiting_on": pending, "reason": "review_requested", **base}
+    if not people:
+        return {"move": "unknown", "waiting_on": [], "reason": "last_spoke", **base}
     if last["by"] != login:
-        return {"move": "yours", "last_by": last["by"], "last_at": last["at"], "waiting_on": [login], "age_days": age}
-    requested = [str(u.get("login") or "").lower() for u in item.get("requested_reviewers") or [] if isinstance(u, dict)]
+        return {"move": "yours", "waiting_on": [login], "reason": "last_spoke", **base}
     others = [s["by"] for s in reversed(people) if s["by"] != login]
-    waiting = [r for r in requested if r != login] or others[:1]
-    return {"move": "waiting", "last_by": login, "last_at": last["at"], "waiting_on": waiting, "age_days": age}
+    return {"move": "waiting", "waiting_on": others[:1], "reason": "last_spoke", **base}
 
 
 def thread_events(gh, config: dict, login: str, start: str, state: dict, now_t: datetime, members: set[str] | None,
-                  budget: Budget, move_state: bool = True) -> dict:
+                  budget: Budget, move_state: bool = True, goals: list[dict] | None = None) -> dict:
     """New `commented` and `reviewed` events on the items the caller is involved in, since `start` and since what was
     already reported per item (state["threads"]), plus whose move it is on each open thread. The caller's own comments
     are not events. With move_state, state["threads"] advances to what was reported and drops closed or old entries.
@@ -232,9 +252,10 @@ def thread_events(gh, config: dict, login: str, start: str, state: dict, now_t: 
                     cursors[tkey] = latest
             if item.get("state") == "open" and not restricted:
                 move = whose_move(item, speakers, login, now_t)
-                moves[tkey] = {k: move[k] for k in ("move", "last_by", "last_at", "waiting_on")}
+                refs = {k: item[k] for k in ("base_ref", "head_ref", "head_repo") if k in item}
+                moves[tkey] = {**{k: move[k] for k in ("move", "last_by", "last_at", "waiting_on", "reason")}, **refs}
                 out["threads"].append({"item": tkey, "kind": kind, "url": item.get("html_url", ""), "tier": tier,
-                                       "summary": title, "untrusted": external, **move})
+                                       "summary": title, "untrusted": external, **move, **refs})
             else:
                 moves.pop(tkey, None)
             if not meta.get("truncated"):
@@ -251,7 +272,40 @@ def thread_events(gh, config: dict, login: str, start: str, state: dict, now_t: 
             cursors.pop(k)
             moves.pop(k, None)
     out["threads"].sort(key=lambda t: (t["move"] != "yours", -(t["age_days"] or 0)))
+    out["stacks"] = tag_stacks(out["threads"], goals, org=org)
     return out
+
+
+def tag_stacks(threads: list[dict], goals: list[dict] | None = None, org: str | None = None) -> list[dict]:
+    """Mark each PR thread that is a piece of a stack with `stack` (the stack's key), and return the stacks, each
+    listed once with whose move it is across its pieces: "yours" when any piece is yours, else "waiting" (on everyone
+    its pieces wait on), in base order. PRs whose base and head are not known are left alone."""
+    from colab import repo_key  # noqa: PLC0415
+    from colab_stack import stack_groups  # noqa: PLC0415
+    key_of = (lambda r: repo_key(r, org).lower()) if org else (lambda r: str(r).lower())  # thread keys drop the org
+    prs = []
+    for t in threads:
+        if t.get("kind") == "pull_request" and t.get("base_ref"):
+            repo, _, n = str(t["item"]).rpartition("#")
+            prs.append({"repo": repo.lower(), "number": int(n), "base": t["base_ref"], "head": t.get("head_ref") or "",
+                        "head_repo": key_of(t["head_repo"]) if t.get("head_repo") else "", "url": t.get("url") or ""})
+    goals = [{**g, "repo": key_of(g.get("repo") or "")} for g in goals or []]
+    groups = stack_groups(prs, goals)
+    by_key = {s["key"]: {**s, "threads": []} for s in groups["stacks"]}
+    for t in threads:
+        key = groups["of"].get(str(t.get("item") or "").lower())
+        if key:
+            t["stack"] = key
+            by_key[key]["threads"].append(t)
+    out = []
+    for st in by_key.values():
+        mine = [t for t in st["threads"] if t.get("move") == "yours"]
+        waiting = sorted({w for t in st["threads"] if t.get("move") == "waiting" for w in t.get("waiting_on") or []})
+        out.append({k: v for k, v in st.items() if k != "threads"} | {
+            "move": "yours" if mine else ("waiting" if waiting else "unknown"), "yours": len(mine),
+            "waiting_on": waiting if not mine else [], "pieces": len(st["threads"]),
+            "age_days": max((t.get("age_days") or 0) for t in st["threads"]) if st["threads"] else None})
+    return sorted(out, key=lambda s: (s["move"] != "yours", -(s["age_days"] or 0)))
 
 
 def order_is_capped(meta: dict) -> bool:
@@ -278,7 +332,10 @@ def waiting_by_person(threads: list[dict]) -> dict[str, list[dict]]:
 Q_LAST_SPEAKERS = """query($ids: [ID!]!) { nodes(ids: $ids) { __typename
   ... on Issue { id createdAt author { login __typename } comments(last: 5) { nodes { databaseId createdAt url author { login __typename } } } }
   ... on PullRequest { id createdAt author { login __typename } comments(last: 5) { nodes { databaseId createdAt url author { login __typename } } }
-       reviews(last: 3) { nodes { submittedAt state url author { login __typename } } } } } }"""
+       reviews(last: 3) { nodes { submittedAt state url author { login __typename } } }
+       baseRefName headRefName headRepository { nameWithOwner }
+       reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login }
+         ... on Team { slug } } } } } } }"""
 BULK = 50
 BULK_COMMENTS = 5  # comments(last: 5) in Q_LAST_SPEAKERS
 BULK_REVIEWS = 3   # reviews(last: 3): as many fresh reviews as that means some may be missing, so read in full
@@ -289,13 +346,18 @@ def last_speakers_bulk(gh, items: list[dict], budget: Budget, bots: set[str] | f
     """For many issues and PRs at once (one GraphQL call per 50), the opening post plus the last few comments and
     reviews, in the same shape as thread_speakers: enough to say whose move it is without one REST call per thread.
     {node_id: speakers}. A chunk that fails is noted and skipped (its threads fall back to per-item reads); earlier
-    chunks are kept. The budget running out still raises."""
+    chunks are kept. The budget running out still raises.
+
+    For PRs it also annotates the items passed in, in place: `requested_reviewers` and `requested_teams` (the open
+    review requests, which decide whose move it is: see whose_move) and `base_ref`, `head_ref`, `head_repo` (so a
+    stack can be listed as one stack: colab_stack.stack_groups)."""
     def person(a: dict | None) -> tuple[str, bool]:
         a = a or {}
         login = str(a.get("login") or "").lower()
         return login, a.get("__typename") == "Bot" or is_bot({"login": login}, bots)
     out: dict[str, list[dict]] = {}
-    ids = [i["node_id"] for i in items if i.get("node_id")]
+    by_id = {i["node_id"]: i for i in items if i.get("node_id")}
+    ids = list(by_id)
     for k in range(0, len(ids), BULK):
         budget.spend()
         try:
@@ -323,4 +385,16 @@ def last_speakers_bulk(gh, items: list[dict], budget: Budget, bots: set[str] | f
                            "state": str(r.get("state") or "").lower(), "api": ""})
             sp.sort(key=lambda s: s["at"])
             out[n["id"]] = sp
+            it = by_id.get(n["id"])
+            if it is not None and n.get("__typename") == "PullRequest":
+                users, teams = [], []
+                for rq in ((n.get("reviewRequests") or {}).get("nodes") or []):
+                    who = (rq or {}).get("requestedReviewer") or {}
+                    if who.get("__typename") == "Team" and who.get("slug"):
+                        teams.append({"slug": str(who["slug"]).lower()})
+                    elif who.get("login"):
+                        users.append({"login": str(who["login"]).lower()})
+                it["requested_reviewers"], it["requested_teams"] = users, teams
+                it["base_ref"], it["head_ref"] = n.get("baseRefName") or "", n.get("headRefName") or ""
+                it["head_repo"] = ((n.get("headRepository") or {}).get("nameWithOwner") or "").lower()
     return out
