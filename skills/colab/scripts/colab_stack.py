@@ -109,6 +109,159 @@ def goal_of(gh, config: dict, ref: str, members: set[str] | None) -> dict:
             "lead_ok": bool(lead) and not stand_in, "stand_in": stand_in, "notes": notes, **plan}
 
 
+# --------------------------------------------------------------------------- stacks as one unit
+# A stack is listed as one stack, never as its separate PRs: on the board (its Goal stands for it), in `inbox` and in
+# `unblock`. Two kinds are recognised, both from GitHub's own base and head branches:
+#   - a planned stack: PRs whose base is an open Goal's integration branch, and the PRs stacked on those;
+#   - a chain: two or more PRs in one repo where one's base is another's head branch (same repo, not a fork).
+
+def pr_refs(item: dict) -> dict | None:
+    """Base, head and head repo of a PR, from a REST pull (base.ref, head.ref, head.repo.full_name) or from an item
+    annotated by colab_threads.last_speakers_bulk (base_ref, head_ref, head_repo). None when they are not known."""
+    if isinstance(item.get("base"), dict) or isinstance(item.get("head"), dict):
+        base = str((item.get("base") or {}).get("ref") or "")
+        head = str((item.get("head") or {}).get("ref") or "")
+        head_repo = str(((item.get("head") or {}).get("repo") or {}).get("full_name") or "")
+    elif "base_ref" in item:
+        base, head, head_repo = str(item.get("base_ref") or ""), str(item.get("head_ref") or ""), str(item.get("head_repo") or "")
+    else:
+        return None
+    return {"base": base, "head": head, "head_repo": head_repo} if base else None
+
+
+LONG_LIVED = re.compile(r"(?i)^(main|master|develop|devel|dev|trunk|gh-pages|release|releases?/.*|integration/.*|stack/.*|hotfix/.*)$")
+CHAIN_FANOUT = 3  # a branch with more open PRs on it than this is a shared base (gitflow), not a stack piece
+
+
+def goal_branch_ok(branch: str) -> bool:
+    """A Goal's integration branch may be `stack/...` or any short-lived name, never a long-lived one such as main or
+    develop: a Goal naming one would hide every PR into it."""
+    return bool(branch) and (branch.lower().startswith("stack/") or not LONG_LIVED.match(branch))
+
+
+def stack_groups(prs: list[dict], goals: list[dict] | None = None) -> dict:
+    """Group PRs into stacks. `prs`: {"repo": owner/name, "number", "base", "head", "head_repo", "url"?, "title"?,
+    "state"?}; `goals`: open Goals as from open_goals ({"ref", "repo", "branch", "url", "title"}).
+    Returns {"stacks": [{"key", "repo", "goal", "goal_url", "base", "numbers" (base order), "urls", "open"}],
+    "of": {"owner/name#n": stack key}}. A PR in no stack is in neither."""
+    goals = [g for g in goals or [] if goal_branch_ok(str(g.get("branch") or ""))]
+    by_repo: dict[str, list[dict]] = {}
+    for p in prs:
+        if p.get("repo") and p.get("number") is not None and p.get("base"):
+            by_repo.setdefault(str(p["repo"]).lower(), []).append(p)
+    stacks: list[dict] = []
+    of: dict[str, str] = {}
+    for repo, rows in by_repo.items():
+        rows = list({int(r["number"]): r for r in rows}.values())
+        def own(r: dict) -> bool:  # head in this repo (not a fork; a deleted fork's head is unknown, so not)
+            return str(r.get("head_repo") or "").lower() == repo
+        def live(r: dict) -> bool:
+            return str(r.get("state") or "open").lower() == "open"
+        fanout: dict[str, int] = {}
+        for r in rows:
+            if live(r):
+                fanout[str(r["base"])] = fanout.get(str(r["base"]), 0) + 1
+        # a chain links open PRs only, both heads in this repo, never through a long-lived or widely shared branch
+        heads = {str(r["head"]): r for r in rows if r.get("head") and own(r) and live(r)
+                 and not LONG_LIVED.match(str(r["head"])) and fanout.get(str(r["head"]), 0) <= CHAIN_FANOUT}
+        parent = {int(r["number"]): int(r["number"]) for r in rows}
+        def find(n: int) -> int:
+            while parent[n] != n:
+                parent[n] = parent[parent[n]]
+                n = parent[n]
+            return n
+        for r in rows:  # child's base is the parent's head
+            up = heads.get(str(r["base"])) if own(r) and live(r) else None
+            if up is not None and int(up["number"]) != int(r["number"]):
+                parent[find(int(r["number"]))] = find(int(up["number"]))
+        goal_of = {g["branch"]: g for g in goals if str(g.get("repo") or "").lower() == repo and g.get("branch")}
+        comps: dict[int, list[dict]] = {}
+        for r in rows:
+            comps.setdefault(find(int(r["number"])), []).append(r)
+        for comp in comps.values():
+            nums = {int(r["number"]) for r in comp}
+            roots = [r for r in comp if not (heads.get(str(r["base"])) and int(heads[str(r["base"])]["number"]) in nums
+                                             and int(heads[str(r["base"])]["number"]) != int(r["number"]))]
+            goal = next((goal_of[str(r["base"])] for r in roots if str(r["base"]) in goal_of), None)
+            if len(comp) < 2 and goal is None:
+                continue
+            order: list[dict] = []
+            level = sorted(roots, key=lambda r: int(r["number"]))
+            placed: set[int] = set()
+            while level:  # base order: each piece after the one it is stacked on
+                nxt = []
+                for r in level:
+                    if int(r["number"]) in placed:
+                        continue
+                    placed.add(int(r["number"]))
+                    order.append(r)
+                    nxt += [c for c in comp if str(c["base"]) == str(r.get("head")) and int(c["number"]) not in placed
+                            and heads.get(str(r.get("head"))) is r]
+                level = sorted(nxt, key=lambda r: int(r["number"]))
+            order += sorted((r for r in comp if int(r["number"]) not in placed), key=lambda r: int(r["number"]))
+            base = str(roots[0]["base"]) if roots else str(order[0]["base"])
+            key = goal["ref"] if goal else f"{repo}@{base}#{order[0]['number']}"
+            if goal and any(s["key"] == key for s in stacks):  # a Goal with several roots: one stack
+                st = next(s for s in stacks if s["key"] == key)
+                st["numbers"] += [int(r["number"]) for r in order]
+                st["urls"] += [r.get("url") or "" for r in order]
+                st["open"] += sum(str(r.get("state") or "open") == "open" for r in order)
+            else:
+                stacks.append({"key": key, "repo": repo, "goal": goal["ref"] if goal else "", "goal_url": (goal or {}).get("url") or "",
+                               "title": (goal or {}).get("title") or "", "base": base,
+                               "numbers": [int(r["number"]) for r in order], "urls": [r.get("url") or "" for r in order],
+                               "open": sum(str(r.get("state") or "open") == "open" for r in order)})
+            for r in order:
+                of[f"{repo}#{int(r['number'])}"] = key
+    return {"stacks": stacks, "of": of}
+
+
+def stack_label(st: dict) -> str:
+    """One line for a stack: its Goal when planned, else the repo and the PR range in base order."""
+    nums = st["numbers"]
+    span = f"#{nums[0]}" if len(nums) == 1 else f"#{nums[0]}..#{nums[-1]}"
+    what = f"stack of {len(nums)} PR{'s' if len(nums) != 1 else ''} ({span}, base order)"
+    return f"{st['goal']} {what}" if st.get("goal") else f"{st['repo']} {what} onto {st['base']}"
+
+
+def open_goals(gh, config: dict, members: set[str] | None, budget=None) -> list[dict]:
+    """Open Goals in the org with a ```stack block (repo and branch), opened by a member: two searches (issue type
+    Goal, label goal). Only members' Goals count, so text from outside never hides PRs from the board. A failed search
+    gives what the other found."""
+    import urllib.parse  # noqa: PLC0415
+    org = config["org"]["name"]
+    seen: dict[str, dict] = {}
+    for qual in ("type:Goal", "label:goal"):
+        if budget is not None:
+            budget.spend()
+        try:
+            res = gh.get(f"/search/issues?q={urllib.parse.quote(f'org:{org} is:issue is:open {qual}')}&per_page=100",
+                         conditional=False) or {}
+        except (urllib.error.URLError, OSError):
+            continue
+        for it in (res.get("items") or []) if isinstance(res, dict) else []:
+            if members is None or _norm((it.get("user") or {}).get("login")) not in members:
+                continue
+            m = BLOCK.search(str(it.get("body") or ""))
+            if not m:
+                continue
+            plan = {}
+            for line in m["body"].splitlines():
+                k, _, v = line.partition(":")
+                if k.strip() in ("repo", "branch") and v.strip():
+                    plan[k.strip()] = v.strip()
+            if not plan.get("repo") or not BRANCH.fullmatch(plan.get("branch", "")) or ".." in plan["branch"] \
+                    or not goal_branch_ok(plan["branch"]):
+                continue
+            if plan["repo"].split("/")[0].lower() != org.lower():
+                continue
+            full = "/".join(str(it.get("repository_url") or "").split("/")[-2:])
+            ref = f"{full}#{it.get('number')}"
+            seen[ref] = {"ref": ref, "repo": plan["repo"].lower(), "branch": plan["branch"], "url": it.get("html_url") or "",
+                         "title": it.get("title") or "", "node_id": it.get("node_id") or ""}
+    return list(seen.values())
+
+
 # --------------------------------------------------------------------------- pieces
 
 def _ci(gh, config: dict, repo: str, sha: str) -> str:

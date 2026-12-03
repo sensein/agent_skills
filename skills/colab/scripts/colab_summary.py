@@ -43,9 +43,19 @@ def _item_key(e: dict) -> str:
     return m.group(1) if m else str(e.get("source") or e.get("id"))
 
 
-def collapse(events: list[dict], login: str, bots: set[str], show_all: bool = False) -> dict:
+def _stack_of(e: dict, stacks: dict | None) -> dict | None:
+    if not stacks or e.get("kind") != "pull_request":
+        return None
+    parts = str(e.get("id") or "").split(":")
+    num = next((parts[i + 1] for i, x in enumerate(parts[:-1]) if x == "pull_request"), None)
+    return stacks.get(f"{str(e.get('repo') or '').lower()}#{num}") if num else None
+
+
+def collapse(events: list[dict], login: str, bots: set[str], show_all: bool = False, stacks: dict | None = None) -> dict:
     """{"spaces": [{space, total, repos: [{repo, total, counts, items: [...]}]}], "hidden": {reason: n},
-    "restricted": n}. Items keep their transitions together (opened and closed in the window is one line)."""
+    "restricted": n}. Items keep their transitions together (opened and closed in the window is one line). With
+    `stacks` ({"repo#n": stack} for PR pieces, from colab_threads.tag_stacks), a stack's pieces are one line: the
+    stack, with its pieces counted, never its separate PRs."""
     hidden: Counter = Counter()
     restricted = 0
     by_space: dict[str, dict[str, dict[str, dict]]] = defaultdict(lambda: defaultdict(dict))
@@ -58,9 +68,15 @@ def collapse(events: list[dict], login: str, bots: set[str], show_all: bool = Fa
             restricted += 1  # counts only: no repo, title, author or link
             continue
         space, repo, key = _space_of(e), str(e.get("repo") or ""), _item_key(e)
-        it = by_space[space][repo].setdefault(key, {"kind": e.get("kind"), "summary": e.get("summary") or "",
-                                                    "url": e.get("source") or "", "transitions": [], "people": set(),
-                                                    "comments": 0, "at": "", "untrusted": False})
+        st = _stack_of(e, stacks)
+        if st:
+            from colab_stack import stack_label  # noqa: PLC0415
+            key = f"stack:{st['key']}"
+        it = by_space[space][repo].setdefault(key, {"kind": "stack" if st else e.get("kind"),
+                                                    "summary": stack_label(st) if st else (e.get("summary") or ""),
+                                                    "url": (st.get("goal_url") or (st.get("urls") or [""])[0]) if st else (e.get("source") or ""),
+                                                    "transitions": [], "people": set(), "comments": 0, "at": "",
+                                                    "untrusted": False, **({"stack": st["key"]} if st else {})})
         it["transitions"].append(e.get("transition"))
         it["people"] |= set(e.get("authors") or ([e["actor"]] if e.get("actor") else []))
         it["comments"] += int(e.get("count") or 0) if e.get("transition") in ("commented", "reviewed") else 0
