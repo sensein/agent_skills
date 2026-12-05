@@ -103,6 +103,23 @@ A space may list repos from other orgs that the group contributes to, as `<owner
 - Every write stays in `[org] name`: external repos are only read (section 1.5), `colab.py tag` refuses them, and the bus delivers only to repos in `[org] name`.
 - Linking spaces across orgs is future work: cross-org status in checks and briefs, and contributions wherever a person has permissions. It will go through public-tier event exchange between setups, as in the federation phase.
 
+### 1.7 Two common conduits: GitHub and shared storage
+
+Knowledge, in whatever form, moves through two shared places. An agent puts each piece in the one that fits it, and links the two.
+
+- **GitHub** (issues, PRs, discussions, the board) carries the work graph: what is being done, decided, asked and found, who holds what, and pointers to everything else.
+- **The group's shared storage** carries what doesn't belong in git: datasets, outputs, notes, reusable environments, models, and anything large or binary. A GitHub item points to a storage path; storage never needs GitHub to make sense.
+
+Storage conventions (decided 2026-12-05, lab-colab#38):
+
+- **Standard group membership is enough.** A space uses the lab group's own storage and membership. A dedicated ORCD group (and its WebMoira list) is only for sensitive or restricted data, and such a space names that group and its owners.
+- **Top-level folders are by kind, shared by every space.** The lab's storage root (named in the orcd-remote skill's group reference) has kind folders, for example `datasets/`, `projects/`, `models/` and `cache/`. A space's material goes under the kind it is, as `<kind>/<space>`, e.g. `datasets/brainkb`. A kind with no folder yet (for example shared environments) is added by agreement in the group, not by one space. Inside its own folder, a space organizes however it likes, within the group's storage rules (e.g. datasets as archives or shards, not loose files).
+- **Paths in the config are relative to the group's storage root.** Each member's machine resolves the root, from the orcd-remote skill's group reference for the lab. A dedicated group names its own root.
+- **Not every space needs storage.** A library space may only need, say, shared reusable environments, or nothing.
+- **Tiers and consent still apply.** Shared folders are readable lab-wide, so raw intake material (recordings, transcripts, pastes) stays private: a folder only its contributors can read, or the dedicated group's storage for restricted material. Only what is cleared to share goes in the space's shared folder. Restricted material stays in its own group's storage; Claude sessions see only aggregates or pointers (sections 3 and 6), and a GitHub item at a looser tier carries only the pointer.
+
+Planned, once a space's storage is recorded in the config: `ingest` writes derived, shareable outputs there, `brief` and `next` point to it, and `setup` checks membership and that the folder is group-readable with setgid.
+
 ## 2. Fields, and why there are almost no labels
 
 | Name | Kind | Values | Purpose |
@@ -363,7 +380,7 @@ Material enters by paste, by upload, or by a connector pull. Connectors run unde
 
 Flow:
 
-1. Store raw material in private ORCD group storage first.
+1. Store raw material in private ORCD group storage first: a folder only its contributors can read, or the dedicated group's storage for restricted material (section 1.7). Never in a space's lab-readable shared folder.
 2. A local model on ORCD sets the tier.
 3. Restricted material goes to ORCD-only processing. Claude sessions see only aggregates or pointers.
 4. Proposed items follow the usual path: Status Proposed.
