@@ -1021,27 +1021,53 @@ def space_filter(name: str) -> str:
     return f'spaces:"{name}"' if re.search(r"\s", name) else f"spaces:{name}"
 
 
+# The "Last activity" DATE field in a view filter (GitHub writes a field name lower case, spaces as hyphens). Views
+# bucket by it, not by `updated:`: that filter follows the board item, which every field write bumps.
+LAST_ACTIVITY_FILTER = "last-activity"
+OLDER_VIEW = "Older"  # items active between [sync] recent_days and board_days ago, all spaces
+
+
+def recent_filter(days: int) -> str:
+    """Items whose own last activity (the Last activity field) is within `days`: the working set."""
+    return f"{LAST_ACTIVITY_FILTER}:>=@today-{int(days)}d"
+
+
+def space_view_filter(name: str, recent_days: int) -> str:
+    """A `Space: <x>` view's filter: the space's items active in the last `recent_days`."""
+    return f"{space_filter(name)} {recent_filter(recent_days)}"
+
+
 STALE_VIEW = re.compile(r"(?i)^space:\s*(?P<x>\S(?:.*\S)?)\Z")
 
 
 def stale_space_views(views, spaces) -> list[dict]:
-    """Views named `Space: <x>` (trimmed, case-insensitive) whose filter is exactly the plan's `spaces:<x>` and
-    whose <x> is not a space any more. A person's own view, or one whose filter was changed, never matches."""
+    """Views named `Space: <x>` (trimmed, case-insensitive) whose filter is exactly one the plan makes, the older
+    `spaces:<x>` or `spaces:<x> last-activity:>=@today-<n>d` (any n), and whose <x> is not a space any more. A
+    person's own view, or one whose filter was changed, never matches."""
     names = {str(n).lower() for n in spaces}
     out = []
     for v in views:
         m = STALE_VIEW.match(str(v.get("name") or "").strip())
         if not m or m["x"].lower() in names:
             continue
-        if " ".join(str(v.get("filter") or "").split()) != space_filter(m["x"]):
+        have = " ".join(str(v.get("filter") or "").split())
+        base = space_filter(m["x"])
+        recent = re.fullmatch(re.escape(base + " " + LAST_ACTIVITY_FILTER + ":>=@today-") + r"(\d+)d", have)
+        if have != base and not recent:
             continue
         out.append({**v, "space": m["x"]})
     return sorted(out, key=lambda v: v["name"])
 
 
 def desired_views(config: dict) -> list[dict]:
-    """The views the Project should have: one per space, plus the standing queues."""
-    views = [{"name": f"{SPACE_VIEW_PREFIX}{n}", "layout": "TABLE_LAYOUT", "filter": space_filter(n)} for n in space_repos(config)]
+    """The views the Project should have: one per space (its items active in the last [sync] recent_days), the
+    "Older" bucket (active between recent_days and board_days ago, all spaces), plus the standing queues."""
+    import colab_sync as _csy  # noqa: PLC0415
+    recent, _board = _csy.window_days(config)
+    views = [{"name": f"{SPACE_VIEW_PREFIX}{n}", "layout": "TABLE_LAYOUT", "filter": space_view_filter(n, recent)}
+             for n in space_repos(config)]
+    views += [{"name": OLDER_VIEW, "layout": "TABLE_LAYOUT",  # a fixed name: the days live in the filter only
+               "filter": f"{LAST_ACTIVITY_FILTER}:<@today-{recent}d"}]
     views += [
         {"name": "Agent queue", "layout": "TABLE_LAYOUT", "filter": "status:Ready agent-ready:yes"},
         {"name": "Proposals inbox", "layout": "TABLE_LAYOUT", "filter": "status:Proposed"},
@@ -1167,6 +1193,7 @@ def build_plan(config: dict, snapshot: dict, today: date | None = None) -> list[
     have_views = {v["name"]: v for v in snapshot.get("project_views", {}).get(number, [])}
     if not views_known:
         actions.append(_action("manual", 0, f"Could not read the views of Project {number}; re-run status before planning views"))
+    window_views: list[str] = []
     for v in desired_views(config) if views_known else []:
         have = have_views.get(v["name"])
         set_filter = ["gh", "api", "graphql", "-f",
@@ -1182,8 +1209,19 @@ def build_plan(config: dict, snapshot: dict, today: date | None = None) -> list[
             actions.append(_action("gh", 0, f"Set the filter of view '{v['name']}' to: {v['filter']}", set_filter))
         elif " ".join(have.get("filter", "").split()) != v["filter"]:
             actions.append(_action("gh", 0, f"Fix the filter of view '{v['name']}': '{have.get('filter', '')}' -> '{v['filter']}'", set_filter))
+        else:
+            continue
+        if LAST_ACTIVITY_FILTER + ":" in v["filter"]:
+            window_views.append(v["name"])
+    if window_views:  # these filters read Last activity, which only sync writes: an item without it shows in no view
+        actions.append(_action("manual", 0,
+                               "After apply has created the Last activity field, run `colab.py sync --prune` (a dry run), then "
+                               "`colab.py sync --prune --yes`, before relying on the views " + ", ".join(f"'{n}'" for n in window_views)
+                               + ": it fills in Last activity for the whole board and archives items past [sync] board_days; "
+                               "until then items without the field show in none of them"))
     # Stale space views: only views the plan itself made, i.e. named `Space: <x>` (trimmed, case-insensitive)
-    # AND filtered exactly `spaces:<x>`, whose <x> is no longer in [spaces]. Every other view is never touched.
+    # AND filtered exactly as the plan filters them (`spaces:<x>`, or that plus the Last activity window), whose <x> is
+    # no longer in [spaces]. Every other view is never touched.
     for view in stale_space_views(have_views.values(), spaces) if views_known and project is not None else []:
         if not view.get("id"):
             actions.append(_action("manual", 0, f"View '{view['name']}' looks stale but its id was not observed; re-run status"))
@@ -4517,7 +4555,9 @@ def cmd_sync(config: dict, me: bool = False, group: str | None = None, space: st
              prune: bool = False, yes: bool = False) -> int:
     """`colab.py sync`: put what the caller can see onto the Project, under the caller's own login (colab_sync.sync_once).
     With auto (the start of `next` and `inbox`), a short budget, at most every [sync] auto_min_minutes, one plain line.
-    With prune, only the PRs that don't belong on the board (colab_sync.prune_board): listed, removed with yes."""
+    With prune, only the board's upkeep: the PRs that don't belong on it (colab_sync.prune_board: listed, removed with
+    yes) and the age window (colab_sync.prune_aged: items past [sync] board_days listed, archived with yes, and
+    Last activity filled in)."""
     out, err = out or sys.stdout, err or sys.stderr
     now_t = now_t or datetime.now(timezone.utc)
     sync, gh = client or _sync_client()
@@ -4539,17 +4579,26 @@ def cmd_sync(config: dict, me: bool = False, group: str | None = None, space: st
     except ValueError as e:
         print(f"sync: {e}", file=err)
         return 2
-    if prune:  # PRs that don't belong on the board: a dry run unless --yes
+    if prune:  # PRs that don't belong on the board, then the age window: a dry run unless --yes
         if yes and dry_run:
-            print("sync: --prune --yes removes items; drop --dry-run, or drop --yes to list them", file=err)
+            print("sync: --prune --yes removes and archives items; drop --dry-run, or drop --yes to list them", file=err)
             return 2
         res = sync.prune_board(gh, config, login, state, yes=yes, budget_calls=budget or 400, now_t=now_t)
         sync.save_state(path, state)  # the Goals read, cached for a day (refs and branch names only)
+        res["age"] = sync.prune_aged(gh, config, login, yes=yes, budget_calls=budget or 400, now_t=now_t)
         print(json.dumps(res, indent=2), file=out)
         if not yes and res["remove"]:
             print(f"sync: {len(res['remove'])} PR(s) would be removed from the board (their other field values go with "
                   "them); run again with --yes to remove them", file=err)
-        return 0 if not res["failed"] else 1
+        counts = res["age"].get("counts") or {}
+        if not yes and (counts.get("archive") or counts.get("set_date")):
+            busy = counts.get("open_with_status_archived", 0)
+            print(f"sync: {counts.get('archive', 0)} item(s) last active more than {res['age']['board_days']} days ago would "
+                  "be archived (they keep Status and Contributions, and come back when active again)"
+                  + (f"; {busy} of them are open with a Status a person set (such as Ready or In progress): check those "
+                     "first" if busy else "")
+                  + f"; {counts.get('set_date', 0)} would get Last activity; run again with --yes to do it", file=err)
+        return 0 if not res["failed"] and not res["age"]["failed"] else 1
     if backfill_status:  # one-shot: Status from GitHub state for the whole board (a dry run first), nothing else
         try:
             res = status_step(sync, gh, config, state, now_t, dry_run, backfill=True,
@@ -5717,7 +5766,8 @@ def _main(argv: list[str] | None = None) -> int:
     g.add_argument("--me", action="store_true", help="only items you are involved in")
     g.add_argument("--group", help="only items a group from [groups] is involved in")
     g.add_argument("--space", help="only this space's repos")
-    p.add_argument("--since", help="ISO date/time or a span like 30d; default: your last sync ([sync] lookback_days the first time)")
+    p.add_argument("--since", help="ISO date/time or a span like 30d; default: your last sync ([sync] lookback_days the first "
+                                   "time); never adds items last updated more than [sync] board_days (90) ago")
     p.add_argument("--budget", type=int, help="API calls for this run (default [sync] budget_calls)")
     p.add_argument("--dry-run", action="store_true", help="say what would change; write nothing")
     p.add_argument("--backfill-status", action="store_true",
@@ -5725,8 +5775,9 @@ def _main(argv: list[str] | None = None) -> int:
                         "run with --dry-run first")
     p.add_argument("--prune", action="store_true",
                    help="list PRs that don't belong on the board (stack pieces; every PR when [bus] project_add leaves "
-                        "PRs out); with --yes, remove them, moving a piece's Contributions to its Goal first")
-    p.add_argument("--yes", action="store_true", help="with --prune: remove what it lists")
+                        "PRs out) and items last active more than [sync] board_days ago; with --yes, remove those PRs "
+                        "(moving a piece's Contributions to its Goal first), archive the aged items, and fill in Last activity")
+    p.add_argument("--yes", action="store_true", help="with --prune: remove, archive and set what it lists")
     p = sub.add_parser("inbox", help="what is waiting on you (asks, reviews, votes) and what you could pick up")
     p.add_argument("--events", action="store_true", help=argparse.SUPPRESS)  # the older inbox: new events since your last look
     p.add_argument("--json", action="store_true", help="every event and open thread as JSON (for agents)")

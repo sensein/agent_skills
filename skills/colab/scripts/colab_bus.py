@@ -82,7 +82,7 @@ from pathlib import Path
 # envelopes, contributions), the GitHub client, and the Project queries are shared with `colab.py sync` and `inbox`,
 # which do the same work under each member's own login: the relay is optional, and nothing depends on it.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from colab_sync import (API, GRAPHQL_URL, RANK, DELIVERY_MARKER, MARKED, M_ADD, M_CLEAR, M_SELECT, M_SET, M_TEXT,  # noqa: E402,F401
+from colab_sync import (API, GRAPHQL_URL, RANK, DELIVERY_MARKER, MARKED, M_ADD, M_CLEAR, M_DATE, M_SELECT, M_SET, M_TEXT,  # noqa: E402,F401
                         Q_AUDIT, Q_ITEMS, Q_PROJECT, Q_PROJECT_FIELDS, TITLE_MAX, UNTRUSTED, BUG, CLOSING, DetailBudget,
                         GitHub, GraphQLError, _number, _pages, _strictest, closes, contributions_from, delivery_text,
                         delivery_title, desired_spaces, dest_tier, envelopes_for, fetch_contributions, involves, is_bug,
@@ -393,6 +393,9 @@ class ProjectSync:
         if not ids:
             return
         item_id = self._write(f"add {env['id']}", M_ADD, {"project": ids["project"], "content": env["node_id"]})
+        if isinstance(item_id, str) and ids.get("last_activity") and env.get("at"):  # just opened: its activity is now
+            self._write(f"set Last activity {item_id}", M_DATE, {"project": ids["project"], "item": item_id,
+                                                                 "field": ids["last_activity"], "date": str(env["at"])[:10]})
         if not isinstance(item_id, str) or not ids["field"]:
             return  # the sweep will set Spaces later
         want = sorted(env.get("spaces") or [])
