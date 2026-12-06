@@ -529,7 +529,7 @@ SYNC_DEFAULTS = {"budget_calls": 200, "auto_budget_calls": 40, "auto_min_minutes
 INBOX_LOOKBACK_DAYS = 7
 SYNC_PAGES = 10  # pages of 100 items per repo per run
 
-Q_SYNC_PARTS = ("comments(first: 100) { nodes { author { login } } } "
+Q_SYNC_PARTS = ("updatedAt comments(first: 100) { nodes { author { login } } } "
                 "projectItems(first: 20) { nodes { id isArchived project { id } "
                 "lastActivity: fieldValueByName(name: \"Last activity\") { ... on ProjectV2ItemFieldDateValue { date } } "
                 "spaces: fieldValueByName(name: \"Spaces\") { ... on ProjectV2ItemFieldMultiSelectValue { options { name } } } "
@@ -891,6 +891,7 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
                                f"items last updated before {cutoff[:10]} are not added")
     board_prs = None  # PR refs on the board (a set), False when the board could not be read in full
     goal_mine: dict[str, set[str]] = {}  # planned-stack pieces: the caller's kinds, credited to the Goal's board item
+    goal_active: dict[str, str] = {}  # planned-stack pieces: the newest updated_at, the Goal's Last activity
     goals_list: list[dict] | None = None
 
     def write(what: str, query: str, variables: dict):
@@ -907,7 +908,7 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
         ids = None
         cached = state.get("project_ids") or {}
         if cached.get("number") == number and cached.get("at", "") >= (now_t - timedelta(days=1)).isoformat() \
-                and "last_activity" in (cached.get("ids") or {}):  # ids cached before the Last activity field: read again
+                and (cached.get("ids") or {}).get("last_activity"):  # no Last activity field yet: look again (plan may add it)
             ids = cached.get("ids")
         if ids is None:
             budget.spend(LOOKUP_CALLS)
@@ -973,6 +974,8 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
                 if skey:
                     report["stacked"].append(f"{ref}#{item.get('number')}")
                     goal = next((st["goal"] for st in stacks["stacks"] if st["key"] == skey and st.get("goal")), "")
+                    if goal and not private_ext:
+                        goal_active[goal] = max(goal_active.get(goal, ""), str(item.get("updated_at") or ""))
                     if goal and not private_ext and budget.left >= 4:  # the caller's kinds on the piece go to its Goal
                         budget.spend()
                         node = (gh.graphql(Q_SYNC_ITEM, {"id": item["node_id"]}) or {}).get("node") or {}
@@ -1002,7 +1005,7 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
                 if seen.get("updated_at") == item.get("updated_at") and seen.get("project_item") and since is None:
                     last = item.get("updated_at")
                     continue  # unchanged since this person last synced it
-                if budget.left < 4:
+                if budget.left < 5:  # an item can cost 5: read, add or unarchive, Spaces, Last activity, Contributions
                     carried = True
                     break
                 budget.spend()
@@ -1034,7 +1037,7 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
                     report["unarchived"].append(f"{ref}#{item.get('number')}")
                 active_on = str(item.get("updated_at") or "")[:10]
                 had = (((pitem or {}).get("lastActivity") or {}).get("date")) or ""
-                if ids.get("last_activity") and active_on and had != active_on:
+                if ids.get("last_activity") and active_on and had < active_on:  # only forward: a Goal may carry its pieces' date
                     write(f"set Last activity {key}", M_DATE, {"project": ids["project"], "item": item_id,
                                                               "field": ids["last_activity"], "date": active_on})
                     report["last_activity_set"].append(f"{ref}#{item.get('number')}")
@@ -1068,9 +1071,10 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
                     current["resume"] = repo
             if last and not dry_run and since is None:
                 cursors[repo] = last
-        for goal_ref, kinds_mine in sorted(goal_mine.items()):
+        for goal_ref in sorted(set(goal_mine) | set(goal_active)):
+            kinds_mine = goal_mine.get(goal_ref) or set()
             g = next((x for x in goals_list or [] if x["ref"] == goal_ref), None)
-            if not g or not g.get("node_id") or budget.left < 4:
+            if not g or not g.get("node_id") or budget.left < 5:
                 continue
             budget.spend()
             node = (gh.graphql(Q_SYNC_ITEM, {"id": g["node_id"]}) or {}).get("node") or {}
@@ -1078,9 +1082,23 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
                           if ((p or {}).get("project") or {}).get("id") == ids["project"]), None)
             item_id = (pitem or {}).get("id")
             if not item_id:
+                if not kinds_mine:
+                    continue  # only the caller's own kinds put a Goal on the board; its pieces' activity alone does not
                 item_id = write(f"add {goal_ref}", M_ADD, {"project": ids["project"], "content": g["node_id"]})
                 report["added"].append(goal_ref)
-            if not isinstance(item_id, str) or not ids.get("contributions"):
+            elif pitem.get("isArchived"):  # its stack is active again: back on the board
+                write(f"unarchive {goal_ref}", M_UNARCHIVE, {"project": ids["project"], "item": item_id})
+                report["unarchived"].append(goal_ref)
+            if not isinstance(item_id, str):
+                continue
+            # the Goal's Last activity: its newest piece's update, never older than the Goal's own
+            active_on = max(goal_active.get(goal_ref, ""), str(node.get("updatedAt") or ""))[:10]
+            had = (((pitem or {}).get("lastActivity") or {}).get("date")) or ""
+            if ids.get("last_activity") and active_on and had < active_on:
+                write(f"set Last activity {goal_ref}", M_DATE, {"project": ids["project"], "item": item_id,
+                                                               "field": ids["last_activity"], "date": active_on})
+                report["last_activity_set"].append(goal_ref)
+            if not kinds_mine or not ids.get("contributions"):
                 continue
             existing = {k: v for k, v in parse_contributions(((pitem or {}).get("contributions") or {}).get("text")).items()
                         if LOGIN_RX.match(k) and v}
@@ -1247,10 +1265,11 @@ def prune_board(gh, config: dict, login: str, state: dict, yes: bool = False, bu
 
 
 Q_BOARD_AGE = ("query($org: String!, $number: Int!, $after: String) { organization(login: $org) { projectV2(number: $number) { "
-               "items(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id "
+               "items(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id isArchived "
                "content { __typename ... on DraftIssue { updatedAt } "
-               "... on Issue { number updatedAt repository { nameWithOwner isPrivate } } "
-               "... on PullRequest { number updatedAt repository { nameWithOwner isPrivate } } } "
+               "... on Issue { number state updatedAt repository { nameWithOwner isPrivate } labels(first: 50) { nodes { name } } } "
+               "... on PullRequest { number state updatedAt repository { nameWithOwner isPrivate } "
+               "labels(first: 50) { nodes { name } } } } "
                "status: fieldValueByName(name: \"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } } "
                "lastActivity: fieldValueByName(name: \"Last activity\") { ... on ProjectV2ItemFieldDateValue { date } } "
                "} } } } }")
@@ -1258,17 +1277,19 @@ AGE_PAGES = 200  # 20,000 items; the read is one call per 100
 
 
 def prune_aged(gh, config: dict, login: str, yes: bool = False, budget_calls: int = 400, sleep=None, now_t=None) -> dict:
-    """The board window, kept with the caller's login: every board item (issues, PRs, drafts) whose content's last
-    update is older than [sync] board_days is archived (never deleted: an archived item keeps its Status and
-    Contributions and can be restored; sync unarchives it when it is active again), and every item within the window
-    whose "Last activity" is missing or differs from its content's last update gets it (the backfill, and drift).
-    A dry run unless `yes`; archives first, then dates, one write per [sync] write_interval_seconds, within the budget
-    ("run again for the rest" when it runs out). Idempotent: the board read leaves out archived items, and a date
-    already right is not written. Returns refs, Status names and counts only; restricted repos (declared restricted,
-    or other orgs' private repos) as counts only."""
+    """The board window, kept with the caller's login. An item's activity is the later of its content's last update
+    and its "Last activity" value (a planned-stack Goal carries its pieces' newest update there). Every board item
+    (issues, PRs, drafts) whose activity is older than [sync] board_days is archived (never deleted: an archived item
+    keeps its Status and Contributions and can be restored; sync unarchives it when it is active again), and every item
+    within the window whose Last activity is missing or older than its content's last update gets that date (the
+    backfill, and drift). A dry run unless `yes`; archives first, then dates, one write per
+    [sync] write_interval_seconds, within the budget ("run again for the rest" when it runs out). Idempotent: items
+    already archived are skipped (counted as `already_archived`), and a date already right is not written. Returns
+    refs, Status names and counts only; restricted items (by repo tier, declared tier, or tier/space labels, as sync
+    decides them) as counts only."""
     import time  # noqa: PLC0415
     from datetime import datetime, timezone  # noqa: PLC0415
-    from colab import declared_tiers, is_external, repo_key  # noqa: PLC0415
+    from colab import declared_tiers, is_external, label_space_tiers, lab_opt_in, repo_key  # noqa: PLC0415
     sleep = sleep or time.sleep
     now_t = now_t or datetime.now(timezone.utc)
     interval = float(sync_settings(config)["write_interval_seconds"])
@@ -1276,10 +1297,10 @@ def prune_aged(gh, config: dict, login: str, yes: bool = False, budget_calls: in
     org = config["org"]["name"]
     number = int(config["org"].get("project_number") or 0)
     cutoff = board_cutoff(config, now_t)
-    declared = declared_tiers(config)
+    declared, opt_in = declared_tiers(config), lab_opt_in(config)
     report = {"login": login, "dry_run": not yes, "board_days": window_days(config)[1], "cutoff": cutoff[:10],
               "board_items": 0, "archive": [], "archive_restricted": 0, "set_date": [], "set_date_restricted": 0,
-              "unknown": 0, "archived": [], "dates_set": [], "restricted_done": 0, "failed": [], "notes": []}
+              "unknown": 0, "already_archived": 0, "archived": [], "dates_set": [], "restricted_done": 0, "failed": [], "notes": []}
     if not number:
         report["notes"].append("[org] project_number is not set: nothing to prune")
         return report
@@ -1297,22 +1318,32 @@ def prune_aged(gh, config: dict, login: str, yes: bool = False, budget_calls: in
             items = ((((data.get("organization") or {}).get("projectV2") or {}).get("items")) or {})
             for n in items.get("nodes") or []:
                 report["board_items"] += 1
+                if (n or {}).get("isArchived"):  # GitHub may or may not leave archived items out: skipped either way
+                    report["already_archived"] += 1
+                    continue
                 c = (n or {}).get("content") or {}
                 updated = str(c.get("updatedAt") or "")
                 if not updated:  # redacted (a repo this login cannot read) or empty: left alone
                     report["unknown"] += 1
                     continue
                 if c.get("__typename") == "DraftIssue":
-                    ref, hidden = f"draft:{n.get('id')}", False
+                    ref, hidden, is_open = f"draft:{n.get('id')}", False, True
                 else:
-                    full = str((c.get("repository") or {}).get("nameWithOwner") or "")
+                    repo = c.get("repository") or {}
+                    full = str(repo.get("nameWithOwner") or "")
                     key = repo_key(full, org) if full else ""
                     ref = f"{full}#{c.get('number')}"
-                    hidden = declared.get(key) == "restricted" or (is_external(key) and (c.get("repository") or {}).get("isPrivate") is not False)
-                if updated < cutoff:
-                    plan.append({"do": "archive", "item": n.get("id"), "ref": ref, "hidden": hidden,
+                    labels = [str((x or {}).get("name") or "") for x in ((c.get("labels") or {}).get("nodes") or [])]
+                    vis = {False: "public", True: "private"}.get(repo.get("isPrivate"))
+                    tier = tier_of(vis, labels, _strictest(declared.get(key), *label_space_tiers(config, key, labels)),
+                                   is_external(key), key in opt_in)
+                    hidden, is_open = tier == "restricted", str(c.get("state") or "").upper() == "OPEN"
+                last = str(((n.get("lastActivity") or {}).get("date")) or "")
+                active = max(updated, f"{last}T23:59:59Z" if last else "")  # a Goal may carry its pieces' later date
+                if active < cutoff:
+                    plan.append({"do": "archive", "item": n.get("id"), "ref": ref, "hidden": hidden, "open": is_open,
                                  "status": str(((n.get("status") or {}).get("name")) or "")})
-                elif ids.get("last_activity") and str(((n.get("lastActivity") or {}).get("date")) or "") != updated[:10]:
+                elif ids.get("last_activity") and last < updated[:10]:
                     plan.append({"do": "date", "item": n.get("id"), "ref": ref, "hidden": hidden, "date": updated[:10]})
             if not (items.get("pageInfo") or {}).get("hasNextPage"):
                 complete = True
@@ -1338,7 +1369,8 @@ def prune_aged(gh, config: dict, login: str, yes: bool = False, budget_calls: in
             report["set_date"].append(p["ref"])
     report["counts"] = {"archive": len(report["archive"]) + report["archive_restricted"],
                         "set_date": len(report["set_date"]) + report["set_date_restricted"],
-                        "status_set_on_archived": sum(1 for p in plan if p["do"] == "archive" and p["status"])}
+                        "status_set_on_archived": sum(1 for p in plan if p["do"] == "archive" and p["status"]),
+                        "open_with_status_archived": sum(1 for p in plan if p["do"] == "archive" and p["status"] and p["open"])}
     if not yes or not plan:
         return report
     try:

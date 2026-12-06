@@ -69,14 +69,14 @@ derived-from: kg:example-node-1
 - Labels are set with `colab.py tag`, which allows only `space:<name>` for a declared space and the `[[labels]]` entries.
 - A space's `repos` are bare names in `[org] name`, or `<owner>/<name>` for external repos the group contributes to (section 1.5).
 - Project view filters cannot OR "repo is X" with "label is Y", so membership is stored in the multi-select **Spaces** field (options = the names in `[spaces]`). Each space gets a view `Space: <name>` filtered on `spaces:<name>` and the working set (below).
-- **The board window.** The board holds items with activity in the last `[sync] board_days` (90): `sync` never adds an item whose own last update is older, even with `--since`, and `sync --prune` archives the ones that age past it (archived, not deleted: Status and Contributions stay, and `sync` unarchives an item when it is active again). Items active in the last `[sync] recent_days` (30) are the working set, shown in the `Space:` views; items active between 30 and 90 days ago are in one "Older" view for all spaces (the Spaces column tells them apart). Views bucket by the **Last activity** date field, which `sync` sets from the issue's or PR's own `updated_at`. They cannot use `updated:`: that filter follows the board item's own update time, and every field write bumps it.
+- **The board window.** The board holds items with activity in the last `[sync] board_days` (90): `sync` never adds an item whose own last update is older, even with `--since`, and `sync --prune` archives the ones that age past it (archived, not deleted: Status and Contributions stay, and `sync` unarchives an item when it is active again). Items active in the last `[sync] recent_days` (30) are the working set, shown in the `Space:` views; items active between 30 and 90 days ago are in one "Older" view for all spaces (the Spaces column tells them apart). Views bucket by the **Last activity** date field, which `sync` sets from the issue's or PR's own `updated_at` (a planned stack's Goal: its newest piece's, if later). They cannot use `updated:`: that filter follows the board item's own update time, and every field write bumps it.
 - `colab.py plan` also creates the standing views, and fixes any existing view whose filter differs from the one below. A view's layout is set at creation and not changed afterwards.
 - A view the plan made for a space that is no longer in `[spaces]` is proposed for deletion (`deleteProjectV2View` with the view's observed id, run by `apply --yes`, throttled). It must match both its name, `Space: <x>` after trimming and ignoring case, and its filter, exactly `spaces:<x>` or `spaces:<x> last-activity:>=@today-<n>d`. A renamed space therefore shows a create and a delete. Every other view (All items, Agent queue, Proposals inbox, My work, a `Space:` view whose filter a person changed, or anything a person made) is never touched.
 
 | View | Filter | Layout |
 |---|---|---|
 | `Space: <name>` | `spaces:<name> last-activity:>=@today-30d` (`[sync] recent_days`) | table |
-| Older (30–90 days) | `last-activity:<@today-30d` | table |
+| Older | `last-activity:<@today-30d` (`[sync] recent_days`) | table |
 | Agent queue | `status:Ready agent-ready:yes` | table |
 | Proposals inbox | `status:Proposed` | table |
 | My work | `assignee:@me` | board |

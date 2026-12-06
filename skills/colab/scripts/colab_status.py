@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timezone
 
 Q_BOARD = ("query($org: String!, $n: Int!, $after: String) { organization(login: $org) { projectV2(number: $n) { id "
-           "items(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id createdAt "
+           "items(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id createdAt isArchived "
            "status: fieldValueByName(name: \"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } } "
            "content { __typename "
            "... on Issue { number state stateReason createdAt closedAt repository { nameWithOwner isPrivate } } "
@@ -45,7 +45,8 @@ def _age(at: str, now_t: datetime) -> float | None:
 
 def read_board(gh, org: str, number: int, budget=None) -> tuple[str | None, list[dict]]:
     """(project id, items), each {item, ref, public, open, outcome, closed_at, on_board_since, status}. `outcome` is
-    "Done" (closed as completed, or merged), "Dropped" (not planned, duplicate) or None. Draft notes are skipped."""
+    "Done" (closed as completed, or merged), "Dropped" (not planned, duplicate) or None. Draft notes and archived items
+    (past the board window) are skipped."""
     project, items, after = None, [], None
     for _ in range(PAGES):
         if budget is not None:
@@ -55,7 +56,7 @@ def read_board(gh, org: str, number: int, budget=None) -> tuple[str | None, list
         block = node.get("items") or {}
         for it in block.get("nodes") or []:
             c = it.get("content") or {}
-            if c.get("__typename") not in ("Issue", "PullRequest"):
+            if c.get("__typename") not in ("Issue", "PullRequest") or it.get("isArchived"):
                 continue
             repo = (c.get("repository") or {})
             state = str(c.get("state") or "").upper()

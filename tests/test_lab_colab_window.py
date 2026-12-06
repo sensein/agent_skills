@@ -12,6 +12,7 @@ import unittest
 from datetime import datetime, timezone
 
 import test_lab_colab_people as pp  # noqa: E402  (loads colab once, with the hermetic setup)
+import test_lab_colab_stacks as stk  # noqa: E402
 
 colab = pp.colab
 sys.path.insert(0, str(pp.ops.SKILL / "scripts"))
@@ -34,7 +35,7 @@ class WindowGH(pp.FakeSyncGH):
 
     def __init__(self, last_activity=True, ignore_since=False, **kw):
         super().__init__(**kw)
-        self.last_activity, self.ignore_since, self.read_ids = last_activity, ignore_since, []
+        self.last_activity, self.ignore_since, self.read_ids, self.field_lookups = last_activity, ignore_since, [], 0
 
     def get(self, path, cache=False, conditional=True):
         if self.ignore_since and "/issues?state=all&sort=updated" in path:
@@ -46,6 +47,7 @@ class WindowGH(pp.FakeSyncGH):
     def graphql(self, query, variables=None):
         variables = variables or {}
         if "lastActivity: field(name" in query:
+            self.field_lookups += 1
             return {"organization": {"projectV2": {"id": "PVT", "lastActivity": {"id": "F_LA"} if self.last_activity else None}}}
         for name in ("unarchiveProjectV2Item", "archiveProjectV2Item"):
             if name in query:
@@ -122,11 +124,12 @@ class SyncWindowTests(unittest.TestCase):
 
 
 def board_node(item_id, kind="Issue", n=1, repo="sensein/proj", updated="2026-11-01T00:00:00Z", status=None, last=None,
-               private=True):
+               private=True, state="OPEN", labels=(), archived=False):
     c = {"__typename": kind, "updatedAt": updated}
     if kind != "DraftIssue":
-        c.update(number=n, repository={"nameWithOwner": repo, "isPrivate": private})
-    return {"id": item_id, "content": c, "status": {"name": status} if status else None,
+        c.update(number=n, state=state, repository={"nameWithOwner": repo, "isPrivate": private},
+                 labels={"nodes": [{"name": x} for x in labels]})
+    return {"id": item_id, "isArchived": archived, "content": c, "status": {"name": status} if status else None,
             "lastActivity": {"date": last} if last else None}
 
 
@@ -155,11 +158,11 @@ def age_cfg():
 
 
 AGE_BOARD = [
-    board_node("PVTI_old", n=1, updated="2026-06-01T00:00:00Z", status="In progress"),
+    board_node("PVTI_old", n=1, updated="2026-06-01T00:00:00Z", status="In progress", state="CLOSED"),
     board_node("PVTI_pr", kind="PullRequest", n=2, updated="2026-11-01T09:00:00Z"),
     board_node("PVTI_ok", n=3, updated="2026-11-02T00:00:00Z", last="2026-11-02"),
     board_node("PVTI_d", kind="DraftIssue", updated="2026-05-01T00:00:00Z"),
-    board_node("PVTI_sec", n=4, repo="sensein/secret", updated="2026-01-01T00:00:00Z", status="Ready"),
+    board_node("PVTI_sec", n=4, repo="sensein/secret", updated="2026-01-01T00:00:00Z", status="Ready", state="CLOSED"),
     board_node("PVTI_drift", n=5, updated="2026-10-20T00:00:00Z", last="2026-09-01"),
     {"id": "PVTI_red", "content": {}},  # redacted: a repo this login cannot read
 ]
@@ -176,7 +179,8 @@ class PruneAgedTests(unittest.TestCase):
         self.assertEqual(res["archive_restricted"], 1)  # a declared restricted repo: counted, never named
         self.assertNotIn("secret", json.dumps(res))
         self.assertEqual(res["set_date"], ["sensein/proj#2", "sensein/proj#5"])
-        self.assertEqual((res["unknown"], res["counts"]), (1, {"archive": 3, "set_date": 2, "status_set_on_archived": 2}))
+        self.assertEqual((res["unknown"], res["counts"]), (1, {"archive": 3, "set_date": 2, "status_set_on_archived": 2,
+                                                          "open_with_status_archived": 0}))
 
     def test_yes_archives_first_then_sets_dates_paced_and_within_budget(self) -> None:
         sleeps: list = []
@@ -218,18 +222,154 @@ class PruneAgedTests(unittest.TestCase):
         self.assertEqual(gh.writes, [])
 
 
+class ReviewFixTests(unittest.TestCase):
+    """Fixes from the PR #126 review."""
+
+    def test_prune_skips_archived_counts_goal_dates_and_label_restricted(self) -> None:
+        board = [board_node("PVTI_arch", n=7, updated="2026-01-01T00:00:00Z", archived=True),
+                 board_node("PVTI_goal", n=47, repo="sensein/lab-colab", updated="2026-07-01T00:00:00Z", last="2026-11-12"),
+                 board_node("PVTI_lab", n=8, updated="2026-05-01T00:00:00Z", labels=["tier:restricted"]),
+                 board_node("PVTI_busy", n=9, updated="2026-05-01T00:00:00Z", status="Ready")]
+        gh = AgeGH(board=board)
+        res = sync.prune_aged(gh, age_cfg(), "me", yes=False, now_t=NOW, sleep=lambda s: None)
+        self.assertEqual(res["already_archived"], 1)  # skipped whether or not GitHub leaves archived items out
+        self.assertNotIn("sensein/lab-colab#47", json.dumps(res))  # a Goal dated by its active pieces stays
+        self.assertEqual(res["archive_restricted"], 1)  # a tier:restricted label: counts only
+        self.assertNotIn("sensein/proj#8", json.dumps(res))
+        self.assertEqual(res["archive"], [{"item": "sensein/proj#9", "status": "Ready"}])
+        self.assertEqual(res["counts"]["open_with_status_archived"], 1)
+        out, err = io.StringIO(), io.StringIO()
+        colab.cmd_sync(age_cfg(), prune=True, client=(sync, AgeGH(board=board)), login="me", out=out, err=err, now_t=NOW)
+        self.assertIn("1 of them are open with a Status a person set", err.getvalue())
+
+    def test_a_space_label_tier_is_restricted_too(self) -> None:
+        cfg = age_cfg()
+        cfg["spaces"]["hush"] = {"stewards": ["a"], "repos": [], "tier": "restricted"}
+        gh = AgeGH(board=[board_node("PVTI_h", n=3, updated="2026-05-01T00:00:00Z", labels=["space:hush"])])
+        res = sync.prune_aged(gh, cfg, "me", yes=False, now_t=NOW, sleep=lambda s: None)
+        self.assertEqual((res["archive"], res["archive_restricted"]), ([], 1))
+
+    def test_the_per_item_guard_needs_five_calls(self) -> None:
+        cfg = pp.pcfg()
+        cfg["spaces"] = {"infra": {"stewards": ["me"], "repos": ["tools"]}}
+        base = sync.LOOKUP_CALLS + 2  # the field lookup, then the repo's visibility and its listing
+        for left, handled in ((4, False), (5, True)):
+            gh = WindowGH(issues={"sensein/tools": [pp.issue(1)]})
+            report = sync.sync_once(gh, cfg, "Me", {}, now_t=NOW, sleep=lambda s: None, budget_calls=base + left)
+            self.assertEqual(("I_1" in gh.read_ids, "tools" in report["carried"]), (handled, not handled))
+
+    def test_cached_ids_without_last_activity_are_read_again(self) -> None:
+        stale = {"number": 5, "at": NOW.isoformat(), "ids": {"project": "PVT", "field": "F_SP", "options": {"proj": "o_proj"},
+                                                            "contributions": "F_C", "last_activity": None}}
+        gh = WindowGH(issues={"sensein/proj": [pp.issue(1)]})
+        state = {"project_ids": stale}
+        report = sync.sync_once(gh, pp.pcfg(), "Me", state, now_t=NOW, sleep=lambda s: None)
+        self.assertEqual(state["project_ids"]["ids"]["last_activity"], "F_LA")
+        self.assertEqual(report["last_activity_set"], ["sensein/proj#1"])
+        gh = WindowGH(issues={"sensein/proj": [pp.issue(2)]})  # cached with the field: not read again
+        sync.sync_once(gh, pp.pcfg(), "Me", state, now_t=NOW, sleep=lambda s: None)
+        self.assertEqual(gh.field_lookups, 0)
+
+    def goal_gh(self, goal_node, items=None):
+        class GoalGH(stk.BoardGH):
+            def graphql(gself, query, variables=None):
+                if "lastActivity: field(name" in query:
+                    return {"organization": {"projectV2": {"id": "PVT", "lastActivity": {"id": "F_LA"}}}}
+                for name in ("unarchiveProjectV2Item", "archiveProjectV2Item"):
+                    if name in query:
+                        gself.writes.append((name.replace("ProjectV2Item", ""), variables))
+                        return {}
+                if "value: {date: $date}" in query:
+                    gself.writes.append(("date", variables))
+                    return {}
+                return super().graphql(query, variables)
+        items = items or [pp.issue(5, pr=True, updated="2026-11-12T05:00:00Z"),
+                          pp.issue(6, pr=True, by="kab", updated="2026-11-10T05:00:00Z")]
+        nodes = {"I_5": {**pp.node(), "reviews": {"nodes": []}}, "I_6": {**pp.node(), "reviews": {"nodes": []}},
+                 "I_goal": goal_node}
+        return GoalGH(pulls=[stk.rest_pr(5, "stack/x", "p1"), stk.rest_pr(6, "p1", "p2")],
+                      issues={"sensein/proj": items}, nodes=nodes)
+
+    def test_an_archived_goal_is_unarchived_and_dated_from_its_newest_piece(self) -> None:
+        goal = on_board("PVTI_goal", archived=True, last="2026-06-01", contributions="b: review")
+        goal["updatedAt"] = "2026-07-01T00:00:00Z"
+        gh = self.goal_gh(goal)
+        report = sync.sync_once(gh, stk.BoardTests.cfg(None), "Me", {}, now_t=NOW, sleep=lambda s: None)
+        self.assertEqual(report["unarchived"], ["sensein/lab-colab#47"])
+        self.assertEqual([(v["item"], v["date"]) for k, v in gh.writes if k == "date"], [("PVTI_goal", "2026-11-12")])
+        # never moved back: a Goal already dated later than its pieces keeps its date
+        goal = on_board("PVTI_goal", last="2026-11-13")
+        goal["updatedAt"] = "2026-07-01T00:00:00Z"
+        gh = self.goal_gh(goal)
+        sync.sync_once(gh, stk.BoardTests.cfg(None), "Me", {}, now_t=NOW, sleep=lambda s: None)
+        self.assertFalse([k for k, _ in gh.writes if k in ("date", "unarchive")])
+
+    def test_a_goal_added_by_sync_gets_last_activity_at_once(self) -> None:
+        goal = pp.node()
+        goal["updatedAt"] = "2026-11-12T09:00:00Z"  # the Goal itself is newer than its pieces
+        gh = self.goal_gh(goal)
+        report = sync.sync_once(gh, stk.BoardTests.cfg(None), "Me", {}, now_t=NOW, sleep=lambda s: None)
+        self.assertEqual(report["added"], ["sensein/lab-colab#47"])  # the caller authored piece #5: fix
+        self.assertEqual([(v["item"], v["date"]) for k, v in gh.writes if k == "date"], [("PVTI_I_goal", "2026-11-12")])
+
+    def test_the_relay_dates_an_item_it_adds_on_open(self) -> None:
+        bus = pp.ops.bus
+
+        class GH:
+            def __init__(self):
+                self.mutations = []
+
+            def graphql(self, query, variables=None):
+                if query.lstrip().startswith("mutation"):
+                    self.mutations.append((query.split("{", 2)[1].split("(")[0].strip(), variables))
+                    return {"addProjectV2ItemById": {"item": {"id": "ITEM-1"}}} if "addProjectV2ItemById" in query else {}
+                if "lastActivity: field(name" in query:
+                    return {"organization": {"projectV2": {"id": "PVT", "lastActivity": {"id": "F_LA"}}}}
+                return {"organization": {"projectV2": {"id": "PVT", "field": {"id": "FLD", "options": [{"id": "o", "name": "proj"}]}}}}
+
+        c = pp.ops.cfg()
+        c["org"]["project_number"] = 7
+        c["bus"].update(project_sync=True, write_interval_seconds=0)
+        gh = GH()
+        import tempfile  # noqa: PLC0415
+        from pathlib import Path  # noqa: PLC0415
+        with tempfile.TemporaryDirectory() as tmp:
+            project = bus.ProjectSync(gh, c, {}, Path(tmp), {"errors": 0}, {"proj": ["proj"]})
+            project.interval = 0
+            project.add({"id": "proj:issue:1:opened", "node_id": "I_1", "kind": "issue", "spaces": ["proj"],
+                         "transition": "opened", "at": "2026-11-12T08:00:00Z"})
+        dates = [v for n, v in gh.mutations if n == "updateProjectV2ItemFieldValue" and "date" in v]
+        self.assertEqual([(v["item"], v["date"], v["field"]) for v in dates], [("ITEM-1", "2026-11-12", "F_LA")])
+
+
+class StatusSkipsArchivedTests(unittest.TestCase):
+    def test_status_and_triage_skip_archived_items(self) -> None:
+        import colab_status as cst  # noqa: PLC0415
+
+        def node(i, archived):
+            return {"id": f"PVTI_{i}", "createdAt": "2026-01-01T00:00:00Z", "isArchived": archived, "status": None,
+                    "content": {"__typename": "Issue", "number": i, "state": "OPEN", "createdAt": "2026-01-01T00:00:00Z",
+                                "repository": {"nameWithOwner": "sensein/proj", "isPrivate": True}}}
+
+        class GH:
+            def graphql(self, query, variables=None):
+                return {"organization": {"projectV2": {"id": "PVT", "items": {
+                    "pageInfo": {"hasNextPage": False}, "nodes": [node(1, False), node(2, True)]}}}}
+        _, items = cst.read_board(GH(), "sensein", 5)
+        self.assertEqual([it["ref"] for it in items], ["sensein/proj#1"])
+
+
 class ViewTests(unittest.TestCase):
     def test_space_views_show_the_working_set_and_older_is_one_bucket(self) -> None:
         views = {v["name"]: v for v in colab.desired_views(pp.pcfg())}
         self.assertEqual(views["Space: proj"]["filter"], "spaces:proj last-activity:>=@today-30d")
-        self.assertEqual(views["Older (30–90 days)"], {"name": "Older (30–90 days)", "layout": "TABLE_LAYOUT",
-                                                           "filter": "last-activity:<@today-30d"})
+        self.assertEqual(views["Older"], {"name": "Older", "layout": "TABLE_LAYOUT", "filter": "last-activity:<@today-30d"})
         self.assertEqual(views["Agent queue"]["filter"], "status:Ready agent-ready:yes")  # the queues are unchanged
         cfg = pp.pcfg()
         cfg["sync"].update(recent_days=14, board_days=60)
         views = {v["name"]: v["filter"] for v in colab.desired_views(cfg)}
         self.assertEqual(views["Space: infra"], "spaces:infra last-activity:>=@today-14d")
-        self.assertEqual(views["Older (14–60 days)"], "last-activity:<@today-14d")
+        self.assertEqual(views["Older"], "last-activity:<@today-14d")  # a fixed name: the window lives in the filter
 
     def test_stale_space_views_accept_both_plan_filters_and_nothing_else(self) -> None:
         views = [{"name": "Space: gone", "filter": "spaces:gone"},

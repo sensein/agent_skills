@@ -1024,6 +1024,7 @@ def space_filter(name: str) -> str:
 # The "Last activity" DATE field in a view filter (GitHub writes a field name lower case, spaces as hyphens). Views
 # bucket by it, not by `updated:`: that filter follows the board item, which every field write bumps.
 LAST_ACTIVITY_FILTER = "last-activity"
+OLDER_VIEW = "Older"  # items active between [sync] recent_days and board_days ago, all spaces
 
 
 def recent_filter(days: int) -> str:
@@ -1062,10 +1063,10 @@ def desired_views(config: dict) -> list[dict]:
     """The views the Project should have: one per space (its items active in the last [sync] recent_days), the
     "Older" bucket (active between recent_days and board_days ago, all spaces), plus the standing queues."""
     import colab_sync as _csy  # noqa: PLC0415
-    recent, board = _csy.window_days(config)
+    recent, _board = _csy.window_days(config)
     views = [{"name": f"{SPACE_VIEW_PREFIX}{n}", "layout": "TABLE_LAYOUT", "filter": space_view_filter(n, recent)}
              for n in space_repos(config)]
-    views += [{"name": f"Older ({recent}\u2013{board} days)", "layout": "TABLE_LAYOUT",
+    views += [{"name": OLDER_VIEW, "layout": "TABLE_LAYOUT",  # a fixed name: the days live in the filter only
                "filter": f"{LAST_ACTIVITY_FILTER}:<@today-{recent}d"}]
     views += [
         {"name": "Agent queue", "layout": "TABLE_LAYOUT", "filter": "status:Ready agent-ready:yes"},
@@ -1192,6 +1193,7 @@ def build_plan(config: dict, snapshot: dict, today: date | None = None) -> list[
     have_views = {v["name"]: v for v in snapshot.get("project_views", {}).get(number, [])}
     if not views_known:
         actions.append(_action("manual", 0, f"Could not read the views of Project {number}; re-run status before planning views"))
+    window_views: list[str] = []
     for v in desired_views(config) if views_known else []:
         have = have_views.get(v["name"])
         set_filter = ["gh", "api", "graphql", "-f",
@@ -1207,6 +1209,16 @@ def build_plan(config: dict, snapshot: dict, today: date | None = None) -> list[
             actions.append(_action("gh", 0, f"Set the filter of view '{v['name']}' to: {v['filter']}", set_filter))
         elif " ".join(have.get("filter", "").split()) != v["filter"]:
             actions.append(_action("gh", 0, f"Fix the filter of view '{v['name']}': '{have.get('filter', '')}' -> '{v['filter']}'", set_filter))
+        else:
+            continue
+        if LAST_ACTIVITY_FILTER + ":" in v["filter"]:
+            window_views.append(v["name"])
+    if window_views:  # these filters read Last activity, which only sync writes: an item without it shows in no view
+        actions.append(_action("manual", 0,
+                               "After apply has created the Last activity field, run `colab.py sync --prune` (a dry run), then "
+                               "`colab.py sync --prune --yes`, before relying on the views " + ", ".join(f"'{n}'" for n in window_views)
+                               + ": it fills in Last activity for the whole board and archives items past [sync] board_days; "
+                               "until then items without the field show in none of them"))
     # Stale space views: only views the plan itself made, i.e. named `Space: <x>` (trimmed, case-insensitive)
     # AND filtered exactly as the plan filters them (`spaces:<x>`, or that plus the Last activity window), whose <x> is
     # no longer in [spaces]. Every other view is never touched.
@@ -4580,9 +4592,12 @@ def cmd_sync(config: dict, me: bool = False, group: str | None = None, space: st
                   "them); run again with --yes to remove them", file=err)
         counts = res["age"].get("counts") or {}
         if not yes and (counts.get("archive") or counts.get("set_date")):
+            busy = counts.get("open_with_status_archived", 0)
             print(f"sync: {counts.get('archive', 0)} item(s) last active more than {res['age']['board_days']} days ago would "
-                  f"be archived (they keep Status and Contributions, and come back when active again), and "
-                  f"{counts.get('set_date', 0)} would get Last activity; run again with --yes to do it", file=err)
+                  "be archived (they keep Status and Contributions, and come back when active again)"
+                  + (f"; {busy} of them are open with a Status a person set (such as Ready or In progress): check those "
+                     "first" if busy else "")
+                  + f"; {counts.get('set_date', 0)} would get Last activity; run again with --yes to do it", file=err)
         return 0 if not res["failed"] and not res["age"]["failed"] else 1
     if backfill_status:  # one-shot: Status from GitHub state for the whole board (a dry run first), nothing else
         try:
