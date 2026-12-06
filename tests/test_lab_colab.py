@@ -132,13 +132,15 @@ class PlanTests(unittest.TestCase):
         created = [a["desc"] for a in actions if a["desc"].startswith("Create Project view")]
         self.assertEqual(created, ["Create Project view 'Space: proj' (TABLE_LAYOUT)",
                                    "Create Project view 'Space: other' (TABLE_LAYOUT)",
+                                   "Create Project view 'Older (30\u201390 days)' (TABLE_LAYOUT)",
                                    "Create Project view 'Agent queue' (TABLE_LAYOUT)",
                                    "Create Project view 'Proposals inbox' (TABLE_LAYOUT)",
                                    "Create Project view 'My work' (BOARD_LAYOUT)",
                                    "Create Project view 'Needs triage' (TABLE_LAYOUT)",
                                    "Create Project view 'Needs triage, 30+ days' (TABLE_LAYOUT)"])
         filters = {a["desc"].split("'")[1]: a["desc"].split("to: ", 1)[1] for a in actions if a["desc"].startswith("Set the filter")}
-        self.assertEqual(filters["Space: proj"], "spaces:proj")
+        self.assertEqual(filters["Space: proj"], "spaces:proj last-activity:>=@today-30d")
+        self.assertEqual(filters["Older (30\u201390 days)"], "last-activity:<@today-30d")
         self.assertEqual(filters["Agent queue"], "status:Ready agent-ready:yes")
         self.assertEqual(filters["Proposals inbox"], "status:Proposed")
         self.assertEqual(filters["My work"], "assignee:@me")

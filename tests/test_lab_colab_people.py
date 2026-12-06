@@ -185,8 +185,8 @@ class SyncTests(unittest.TestCase):
         cfg["spaces"] = {"many": {"stewards": ["a"], "repos": [f"r{i}" for i in range(6)]}}
         repos = {f"sensein/r{i}": "private" for i in range(6)}
         state: dict = {}
-        report, state, _ = self.run_sync(FakeSyncGH(repos=repos), state=state, cfg=cfg, budget_calls=4 + 6)
-        self.assertEqual(state["resume_repo"], "r3")  # ids (4), then two calls per repo: r0..r2 read, r3 not
+        report, state, _ = self.run_sync(FakeSyncGH(repos=repos), state=state, cfg=cfg, budget_calls=sync.LOOKUP_CALLS + 6)
+        self.assertEqual(state["resume_repo"], "r3")  # ids (one call per field), then two calls per repo: r0..r2 read, r3 not
         gh = FakeSyncGH(repos=repos)
         report, state, _ = self.run_sync(gh, state=state, cfg=cfg, budget_calls=20)
         self.assertTrue(gh.gets[0].startswith("/repos/sensein/r3"))  # starts where the last run stopped

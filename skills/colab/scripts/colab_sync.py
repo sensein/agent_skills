@@ -386,7 +386,10 @@ Q_PROJECT_FIELDS = {
     "Contributions": _Q_HEAD + "contributions: field(name: \"Contributions\") { ... on ProjectV2FieldCommon { id } } } } }",
     "Security": _Q_HEAD + ("security: field(name: \"Security\") { ... on ProjectV2SingleSelectField { id options { id name } } } "
                            "} } }"),
+    "Last activity": _Q_HEAD + "lastActivity: field(name: \"Last activity\") { ... on ProjectV2FieldCommon { id } } } } }",
 }
+FIELD_KEYS = {"Spaces": "field", "Contributions": "contributions", "Security": "security", "Last activity": "lastActivity"}
+LOOKUP_CALLS = 1 + len(Q_PROJECT_FIELDS)  # the Project, then each field in its own query
 Q_ITEMS = ("query($project: ID!, $after: String) { node(id: $project) { ... on ProjectV2 { "
            "items(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id "
            "content { __typename "
@@ -410,6 +413,12 @@ M_SELECT = ("mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) 
             "{ projectV2Item { id } } }")
 M_CLEAR = ("mutation($project: ID!, $item: ID!, $field: ID!) { clearProjectV2ItemFieldValue("
            "input: {projectId: $project, itemId: $item, fieldId: $field}) { projectV2Item { id } } }")
+M_DATE = ("mutation($project: ID!, $item: ID!, $field: ID!, $date: Date!) { updateProjectV2ItemFieldValue("
+          "input: {projectId: $project, itemId: $item, fieldId: $field, value: {date: $date}}) { projectV2Item { id } } }")
+M_ARCHIVE = ("mutation($project: ID!, $item: ID!) { archiveProjectV2Item(input: {projectId: $project, itemId: $item}) "
+             "{ item { id } } }")
+M_UNARCHIVE = ("mutation($project: ID!, $item: ID!) { unarchiveProjectV2Item(input: {projectId: $project, itemId: $item}) "
+               "{ item { id } } }")
 
 
 class ProjectLookupError(RuntimeError):
@@ -421,7 +430,8 @@ class ProjectLookupError(RuntimeError):
 
 
 def project_field_ids(gh, org: str, number: int) -> tuple[dict, list[str]]:
-    """({project, field (Spaces), options, contributions, security, security_options}, [missing optional fields]).
+    """({project, field (Spaces), options, contributions, security, security_options, last_activity},
+    [missing optional fields]).
     Each field is asked for in its own query (a missing one fails a whole query on GitHub's side), so a missing
     Contributions or Security field never stops the Spaces bookkeeping. Raises ProjectLookupError on a read failure."""
     variables = {"org": org, "n": number}
@@ -431,7 +441,7 @@ def project_field_ids(gh, org: str, number: int) -> tuple[dict, list[str]]:
         raise ProjectLookupError("project lookup", err) from None
     found: dict[str, dict] = {}
     for name, query in Q_PROJECT_FIELDS.items():
-        key = {"Spaces": "field", "Contributions": "contributions", "Security": "security"}[name]
+        key = FIELD_KEYS[name]
         try:
             node = gh.graphql(query, variables)["organization"]["projectV2"]
             found[name] = node.get(key) or {}
@@ -442,12 +452,13 @@ def project_field_ids(gh, org: str, number: int) -> tuple[dict, list[str]]:
         except (urllib.error.URLError, OSError, KeyError, TypeError) as err:
             raise ProjectLookupError(f"project lookup ({name})", err) from None
     field, security = found["Spaces"], found["Security"]
-    missing = [n for n in ("Contributions", "Security") if not found[n].get("id")]
+    missing = [n for n in ("Contributions", "Security", "Last activity") if not found[n].get("id")]
     return ({"project": project, "field": field.get("id"),
              "options": {o["name"]: o["id"] for o in field.get("options") or []},
              "contributions": found["Contributions"].get("id"),
              "security": security.get("id"),
-             "security_options": {o["name"].lower(): o["id"] for o in security.get("options") or []}}, missing)
+             "security_options": {o["name"].lower(): o["id"] for o in security.get("options") or []},
+             "last_activity": found["Last activity"].get("id")}, missing)
 
 
 # --------------------------------------------------------------------------- subscriptions
@@ -514,12 +525,13 @@ def running_jobs(ids: set[str]) -> set[str]:
 
 SYNC_DEFAULTS = {"budget_calls": 200, "auto_budget_calls": 40, "auto_min_minutes": 10, "lookback_days": 14,
                  "write_interval_seconds": 1.0, "item_cap": 5000, "external_private": "personal", "triage_stale_days": 30,
-                 "stale_space_days": 60, "unseen_days": 7, "seen_reaction": False}
+                 "stale_space_days": 60, "unseen_days": 7, "seen_reaction": False, "board_days": 90, "recent_days": 30}
 INBOX_LOOKBACK_DAYS = 7
 SYNC_PAGES = 10  # pages of 100 items per repo per run
 
 Q_SYNC_PARTS = ("comments(first: 100) { nodes { author { login } } } "
-                "projectItems(first: 20) { nodes { id project { id } "
+                "projectItems(first: 20) { nodes { id isArchived project { id } "
+                "lastActivity: fieldValueByName(name: \"Last activity\") { ... on ProjectV2ItemFieldDateValue { date } } "
                 "spaces: fieldValueByName(name: \"Spaces\") { ... on ProjectV2ItemFieldMultiSelectValue { options { name } } } "
                 "contributions: fieldValueByName(name: \"Contributions\") { ... on ProjectV2ItemFieldTextValue { text } } } }")
 Q_SYNC_ITEM = ("query($id: ID!) { node(id: $id) { __typename "
@@ -590,6 +602,27 @@ def save_state(path: Path, state: dict) -> None:
 
 def sync_settings(config: dict) -> dict:
     return {**SYNC_DEFAULTS, **{k: v for k, v in (config.get("sync") or {}).items() if k in SYNC_DEFAULTS}}
+
+
+def window_days(config: dict) -> tuple[int, int]:
+    """([sync] recent_days, [sync] board_days): the working set's edge and the board's, in days of an item's own last
+    activity (its updated_at). Bad values fall back to the defaults; recent_days never exceeds board_days."""
+    s = sync_settings(config)
+    try:
+        board = max(1, int(s["board_days"]))
+    except (TypeError, ValueError):
+        board = SYNC_DEFAULTS["board_days"]
+    try:
+        recent = max(1, int(s["recent_days"]))
+    except (TypeError, ValueError):
+        recent = SYNC_DEFAULTS["recent_days"]
+    return min(recent, board), board
+
+
+def board_cutoff(config: dict, now_t) -> str:
+    """The oldest last activity (UTC, Z) an item may have to join or stay on the board: now - [sync] board_days."""
+    from datetime import timedelta  # noqa: PLC0415
+    return (now_t - timedelta(days=window_days(config)[1])).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def parse_since(value: str | None, now_t) -> str | None:
@@ -807,7 +840,10 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
     own Contributions. `mode` is "lab" (internal items all; external items involving `members`, default the org's
     members), "me" (only items the caller is involved in), or "group" (only items `members` are involved in).
     Idempotent; writes are throttled; reads and writes spend one budget; cursors are kept per person in `state`.
-    Never comments, delivers, or prints item text. Returns a report (refs and counts only)."""
+    Never comments, delivers, or prints item text. Returns a report (refs and counts only).
+    The board window: an item whose own last update is older than [sync] board_days is never added, with or without
+    `since` (`too_old` counts them); each item handled gets "Last activity" (its updated_at date), and an archived board
+    item that is active again is unarchived."""
     import time  # noqa: PLC0415
     from datetime import datetime, timedelta, timezone  # noqa: PLC0415
     from colab import (LOGIN_RX, declared_tiers, format_contributions, involved_by, is_external, lab_opt_in,  # noqa: PLC0415
@@ -827,7 +863,8 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
     login = login.lower()
     report = {"login": login, "dry_run": dry_run, "mode": mode, "space": space, "repos": 0, "items_seen": 0, "added": [],
               "spaces_set": [], "contributions_set": [], "unreadable": [], "personal_only": [], "carried": [], "notes": [], "writes": 0,
-              "stacked": [], "goals_credited": [], "closed_prs_skipped": 0}
+              "stacked": [], "goals_credited": [], "closed_prs_skipped": 0, "too_old": 0, "last_activity_set": [],
+              "unarchived": []}
     if not number:
         report["notes"].append("[org] project_number is not set: nothing to sync (run the bootstrap plan)")
         return report
@@ -848,6 +885,10 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
     current = {"repo": None, "resume": None}
     cache: dict = {}
     default_since = (now_t - timedelta(days=int(settings["lookback_days"]))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = board_cutoff(config, now_t)  # nothing older joins the board, whatever `since` says
+    if since and since < cutoff:
+        report["notes"].append(f"--since reaches past the board window ([sync] board_days = {window_days(config)[1]}): "
+                               f"items last updated before {cutoff[:10]} are not added")
     board_prs = None  # PR refs on the board (a set), False when the board could not be read in full
     goal_mine: dict[str, set[str]] = {}  # planned-stack pieces: the caller's kinds, credited to the Goal's board item
     goals_list: list[dict] | None = None
@@ -865,13 +906,15 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
     try:
         ids = None
         cached = state.get("project_ids") or {}
-        if cached.get("number") == number and cached.get("at", "") >= (now_t - timedelta(days=1)).isoformat():
+        if cached.get("number") == number and cached.get("at", "") >= (now_t - timedelta(days=1)).isoformat() \
+                and "last_activity" in (cached.get("ids") or {}):  # ids cached before the Last activity field: read again
             ids = cached.get("ids")
         if ids is None:
-            budget.spend(4)
+            budget.spend(LOOKUP_CALLS)
             ids, missing = project_field_ids(gh, org, number)
             state["project_ids"] = {"number": number, "at": now_t.isoformat(), "ids": ids}
-            report["notes"] += [f"the Project has no {m} field (run plan/apply); it is skipped" for m in missing if m == "Contributions"]
+            report["notes"] += [f"the Project has no {m} field (run plan/apply); it is skipped" for m in missing
+                                if m in ("Contributions", "Last activity")]
         for repo in repos:
             current["repo"] = repo
             external = is_external(repo)
@@ -891,7 +934,7 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
                 report["personal_only"].append(repo)  # never on the shared board; read live by `next --me` and `inbox`
                 continue
             report["repos"] += 1
-            start = since or cursors.get(repo) or default_since
+            start = max(since or cursors.get(repo) or default_since, cutoff)  # the listing never reaches past the window
             items, complete = _list_items(gh, ref, start, budget)
             if external and mode == "lab" and not track_all and members is None:
                 if "members" not in cache:
@@ -919,6 +962,10 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
                 kind = "pull_request" if "pull_request" in item else "issue"
                 key = f"{repo}#{item.get('number')}"
                 if kind not in kinds or is_delivery(item) or not item.get("node_id"):
+                    last = item.get("updated_at")
+                    continue
+                if str(item.get("updated_at") or "") < cutoff:  # past the board window: never added, no item read
+                    report["too_old"] += 1
                     last = item.get("updated_at")
                     continue
                 report["items_seen"] += 1
@@ -982,6 +1029,15 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
                     if not isinstance(item_id, str):
                         last = item.get("updated_at")
                         continue
+                elif (pitem or {}).get("isArchived"):  # archived when it aged out; active again, so back on the board
+                    write(f"unarchive {key}", M_UNARCHIVE, {"project": ids["project"], "item": item_id})
+                    report["unarchived"].append(f"{ref}#{item.get('number')}")
+                active_on = str(item.get("updated_at") or "")[:10]
+                had = (((pitem or {}).get("lastActivity") or {}).get("date")) or ""
+                if ids.get("last_activity") and active_on and had != active_on:
+                    write(f"set Last activity {key}", M_DATE, {"project": ids["project"], "item": item_id,
+                                                              "field": ids["last_activity"], "date": active_on})
+                    report["last_activity_set"].append(f"{ref}#{item.get('number')}")
                 want = [n for n in desired_spaces(repo, labels, member_of) if n in ids["options"]]
                 have = sorted(o.get("name") for o in (((pitem or {}).get("spaces") or {}).get("options") or []))
                 if ids.get("field") and want != have and (want or have):
@@ -1091,7 +1147,7 @@ def prune_board(gh, config: dict, login: str, state: dict, yes: bool = False, bu
         report["notes"].append("[org] project_number is not set: nothing to prune")
         return report
     try:
-        budget.spend(4)
+        budget.spend(LOOKUP_CALLS)
         ids, _ = project_field_ids(gh, org, number)
         board: list[dict] = []
         after = None
@@ -1187,6 +1243,125 @@ def prune_board(gh, config: dict, login: str, state: dict, yes: bool = False, bu
         report["notes"].append(f"could not read the Project ({err.what}); nothing was removed")
     except (urllib.error.URLError, OSError, GraphQLError) as err:
         report["notes"].append(f"stopped early: {str(err)[:200]}")
+    return report
+
+
+Q_BOARD_AGE = ("query($org: String!, $number: Int!, $after: String) { organization(login: $org) { projectV2(number: $number) { "
+               "items(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id "
+               "content { __typename ... on DraftIssue { updatedAt } "
+               "... on Issue { number updatedAt repository { nameWithOwner isPrivate } } "
+               "... on PullRequest { number updatedAt repository { nameWithOwner isPrivate } } } "
+               "status: fieldValueByName(name: \"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } } "
+               "lastActivity: fieldValueByName(name: \"Last activity\") { ... on ProjectV2ItemFieldDateValue { date } } "
+               "} } } } }")
+AGE_PAGES = 200  # 20,000 items; the read is one call per 100
+
+
+def prune_aged(gh, config: dict, login: str, yes: bool = False, budget_calls: int = 400, sleep=None, now_t=None) -> dict:
+    """The board window, kept with the caller's login: every board item (issues, PRs, drafts) whose content's last
+    update is older than [sync] board_days is archived (never deleted: an archived item keeps its Status and
+    Contributions and can be restored; sync unarchives it when it is active again), and every item within the window
+    whose "Last activity" is missing or differs from its content's last update gets it (the backfill, and drift).
+    A dry run unless `yes`; archives first, then dates, one write per [sync] write_interval_seconds, within the budget
+    ("run again for the rest" when it runs out). Idempotent: the board read leaves out archived items, and a date
+    already right is not written. Returns refs, Status names and counts only; restricted repos (declared restricted,
+    or other orgs' private repos) as counts only."""
+    import time  # noqa: PLC0415
+    from datetime import datetime, timezone  # noqa: PLC0415
+    from colab import declared_tiers, is_external, repo_key  # noqa: PLC0415
+    sleep = sleep or time.sleep
+    now_t = now_t or datetime.now(timezone.utc)
+    interval = float(sync_settings(config)["write_interval_seconds"])
+    budget = Budget(budget_calls)
+    org = config["org"]["name"]
+    number = int(config["org"].get("project_number") or 0)
+    cutoff = board_cutoff(config, now_t)
+    declared = declared_tiers(config)
+    report = {"login": login, "dry_run": not yes, "board_days": window_days(config)[1], "cutoff": cutoff[:10],
+              "board_items": 0, "archive": [], "archive_restricted": 0, "set_date": [], "set_date_restricted": 0,
+              "unknown": 0, "archived": [], "dates_set": [], "restricted_done": 0, "failed": [], "notes": []}
+    if not number:
+        report["notes"].append("[org] project_number is not set: nothing to prune")
+        return report
+    plan: list[dict] = []  # what to do, with item ids; the report keeps refs only (none for restricted repos)
+    ids: dict = {}
+    try:
+        budget.spend(LOOKUP_CALLS)
+        ids, missing = project_field_ids(gh, org, number)
+        if "Last activity" in missing:
+            report["notes"].append("the Project has no Last activity field (run plan/apply); dates are skipped")
+        after, complete = None, False
+        for _ in range(AGE_PAGES):
+            budget.spend()
+            data = gh.graphql(Q_BOARD_AGE, {"org": org, "number": number, "after": after}) or {}
+            items = ((((data.get("organization") or {}).get("projectV2") or {}).get("items")) or {})
+            for n in items.get("nodes") or []:
+                report["board_items"] += 1
+                c = (n or {}).get("content") or {}
+                updated = str(c.get("updatedAt") or "")
+                if not updated:  # redacted (a repo this login cannot read) or empty: left alone
+                    report["unknown"] += 1
+                    continue
+                if c.get("__typename") == "DraftIssue":
+                    ref, hidden = f"draft:{n.get('id')}", False
+                else:
+                    full = str((c.get("repository") or {}).get("nameWithOwner") or "")
+                    key = repo_key(full, org) if full else ""
+                    ref = f"{full}#{c.get('number')}"
+                    hidden = declared.get(key) == "restricted" or (is_external(key) and (c.get("repository") or {}).get("isPrivate") is not False)
+                if updated < cutoff:
+                    plan.append({"do": "archive", "item": n.get("id"), "ref": ref, "hidden": hidden,
+                                 "status": str(((n.get("status") or {}).get("name")) or "")})
+                elif ids.get("last_activity") and str(((n.get("lastActivity") or {}).get("date")) or "") != updated[:10]:
+                    plan.append({"do": "date", "item": n.get("id"), "ref": ref, "hidden": hidden, "date": updated[:10]})
+            if not (items.get("pageInfo") or {}).get("hasNextPage"):
+                complete = True
+                break
+            after = items["pageInfo"]["endCursor"]
+        if not complete:
+            report["notes"].append(f"the board has more than {AGE_PAGES * 100} items; only the first were checked")
+    except DetailBudget:
+        report["notes"].append("the call budget ran out while reading the board; only the items read were checked; "
+                               "run again with a larger --budget")
+    except ProjectLookupError as err:
+        report["notes"].append(f"could not read the Project ({err.what}); nothing was changed")
+        return report
+    except (urllib.error.URLError, OSError, GraphQLError) as err:
+        report["notes"].append(f"stopped early while reading the board: {str(err)[:200]}")
+    plan.sort(key=lambda p: p["do"] != "archive")  # archives first: they take items off the board
+    for p in plan:
+        if p["hidden"]:
+            report["archive_restricted" if p["do"] == "archive" else "set_date_restricted"] += 1
+        elif p["do"] == "archive":
+            report["archive"].append({"item": p["ref"], **({"status": p["status"]} if p["status"] else {})})
+        else:
+            report["set_date"].append(p["ref"])
+    report["counts"] = {"archive": len(report["archive"]) + report["archive_restricted"],
+                        "set_date": len(report["set_date"]) + report["set_date_restricted"],
+                        "status_set_on_archived": sum(1 for p in plan if p["do"] == "archive" and p["status"])}
+    if not yes or not plan:
+        return report
+    try:
+        for p in plan:
+            budget.spend()
+            try:
+                if p["do"] == "archive":
+                    gh.graphql(M_ARCHIVE, {"project": ids["project"], "item": p["item"]})
+                else:
+                    gh.graphql(M_DATE, {"project": ids["project"], "item": p["item"], "field": ids["last_activity"],
+                                        "date": p["date"]})
+            except (urllib.error.URLError, OSError, GraphQLError) as err:
+                report["failed"].append("(restricted)" if p["hidden"] else f"{p['ref']}: {str(err)[:120]}")
+                sleep(interval)
+                continue
+            sleep(interval)
+            if p["hidden"]:
+                report["restricted_done"] += 1
+            else:
+                report["archived" if p["do"] == "archive" else "dates_set"].append(p["ref"])
+    except DetailBudget:
+        done = len(report["archived"]) + len(report["dates_set"]) + report["restricted_done"] + len(report["failed"])
+        report["notes"].append(f"the call budget ran out after {done} of {len(plan)} changes; run again for the rest")
     return report
 
 

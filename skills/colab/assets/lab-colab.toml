@@ -191,6 +191,11 @@ name = "Last seen"               # seen receipts (lab-colab#55): the date someon
 type = "DATE"
 
 [[fields]]
+name = "Last activity"           # set by sync from the issue/PR's own last update (sync --prune fills it in for the whole board).
+type = "DATE"                    # Views bucket by it, not by `updated:`: the Project's updated: filter follows the board item,
+                                 # which every field write bumps, so it cannot tell real activity apart
+
+[[fields]]
 name = "Seen by"                 # logins only, the last few; written by each member's sync. Shown != read.
 type = "TEXT"
 
@@ -308,6 +313,10 @@ auto_budget_calls = 40           # the short budget of the sync at the start of 
 auto_min_minutes = 10            # ... which runs at most this often per person
 lookback_days = 14               # how far back a person's first sync looks (later runs start from their own cursor)
 write_interval_seconds = 1.0     # pause after each Project write
+board_days = 90                  # the board holds items with activity (the issue/PR's own updated_at) in the last N days:
+                                 # sync never adds older ones, even with --since; `sync --prune` archives those past it
+recent_days = 30                 # the working set: the Space views show items active in the last N days; items active
+                                 # between recent_days and board_days ago are in the "Older" view (via Last activity)
 external_private = "personal"    # items of non-public external space repos: "personal" = never on the shared Project; each
                                  # member sees theirs live in `next --me` and `inbox` (refs and links only). "board" = add them
                                  # with Spaces only (no Contributions), relying on GitHub hiding a redacted item's field values
