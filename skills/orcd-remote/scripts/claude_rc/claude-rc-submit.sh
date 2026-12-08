@@ -58,7 +58,11 @@ status() {
   job=$(squeue -h -u "$USER" -n claude-rc -t R -o '%S %i' | sort | head -1 | cut -d' ' -f2)
   log=$RC_DIR/claude-rc-$job.out
   [ -n "$job" ] && [ -f "$log" ] || { echo "no running server"; return 0; }
-  echo "--- $log (last write $(( $(date +%s) - $(stat -c %Y "$log") ))s ago)"
+  local alive=$RC_DIR/.alive-$job
+  if [ -f "$alive" ]; then
+    echo "server last seen connected $(( $(date +%s) - $(stat -c %Y "$alive") ))s ago"
+  fi
+  echo "--- $log (last write $(( $(date +%s) - $(stat -c %Y "$log") ))s ago; an idle server writes nothing)"
   tail -n 8 "$log" | sed -E "s/\x1b\[[0-9;?]*[A-Za-z]//g"
   return 0
 }

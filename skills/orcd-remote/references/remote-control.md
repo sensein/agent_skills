@@ -61,8 +61,8 @@ To change the deadline, partition or size: `stop`, then `start` again. One chain
 - `--signal=B:USR1@600`: 10 minutes before the time limit the run stops its server, submits a successor after itself if none was pre-submitted, and exits.
 - At the end the job reaps its leftover processes (`reap_job`): only PIDs that `scontrol listpids` lists for this job, numeric and greater than 1.
 - Alerts are e-mails from Slurm: a 1-second job on the alert partition with `--mail-type=BEGIN` and the message in its job name (`claude-rc ALERT: ...`). Slurm sends them to the address it has for your account.
-- **In-run watchdog**: the job alerts after 15 minutes with no new log output, and after 30 minutes kills the server and starts a new one in the same job.
-- **Watch job** (`claude-rc-watch`): a 5-minute job on the alert partition every 30 minutes until the deadline, each resubmitting the next (scrontab is disabled on ORCD). It alerts "no live server" when no running `claude-rc` job wrote to its own log in the last 15 minutes (outside maintenance windows, at most every 3 hours), and "recovered" when one does again.
+- **In-run watchdog**: once a minute the job checks that the server is alive: its log grew, or one of its processes holds an established HTTPS connection (`ss -tnp`). Newer Claude Code versions print nothing while idle, so log growth alone is not a health signal. After 15 minutes with neither, it alerts; after 30 minutes it kills the server and starts a new one in the same job. Its own alert line does not count as output. Each healthy check touches `RC_DIR/.alive-<jobid>`.
+- **Watch job** (`claude-rc-watch`): a 5-minute job on the alert partition every 30 minutes until the deadline, each resubmitting the next (scrontab is disabled on ORCD). It alerts "no live server" when no running `claude-rc` job touched its `.alive-<jobid>` heartbeat or wrote to its own log in the last 15 minutes (outside maintenance windows, at most every 3 hours), and "recovered" when one does again.
 
 ## Sessions across restarts
 
@@ -74,7 +74,7 @@ To change the deadline, partition or size: `stop`, then `start` again. One chain
 
 ## Health check
 
-Read the **running server's own log**: the oldest running `claude-rc` job's `RC_DIR/claude-rc-<jobid>.out`, as `status` does. Not the newest-modified file: during a hand-over the waiting successor's log is newer and idle by design. A healthy log grows continuously (about 500 bytes per second); a hung server stops writing.
+Read the **running server's own log**: the oldest running `claude-rc` job's `RC_DIR/claude-rc-<jobid>.out`, as `status` does. Not the newest-modified file: during a hand-over the waiting successor's log is newer and idle by design. An idle server may write nothing for hours (Claude Code 2.1.339 and later), so a quiet log is normal. The health signal is the `.alive-<jobid>` heartbeat, which the job touches each minute while the server is connected.
 
 ## Failure modes
 
@@ -90,6 +90,7 @@ Read the **running server's own log**: the oldest running `claude-rc` job's `RC_
 | All your processes on a node died at a hand-over, the waiting successor too | an older `reap_job` passed the `-1` row of `scontrol listpids` to `kill` | `stop`, then `start`, to install the current script |
 | "Environment missing" in Claude Desktop | usually a stale list, or the wrong account or organization selected | Refresh; check the account and organization; `status` shows whether the server is live |
 | Every command in the session fails with `ENOSPC` on `/tmp/claude-<uid>` | other users' jobs filled the node's `/tmp`; a chain started from an older copy of the script keeps Claude Code's temp files there | `stop`, then `start`, to install the current script (it uses `RC_DIR/tmp`). Slurm runs each job with the script it was submitted with, so a queued successor keeps the old behavior until the chain is restarted |
+| An alert e-mail "server silent 900s" every 16 minutes while the server works | a chain started from an older script judged health by log growth, and Claude Code 2.1.339 no longer writes while idle | Install the current script (`stop`, then `start`); a running job keeps its old watchdog until its successor takes over |
 | Alert "server silent" or "no live server" | hung server, or no job running | `status`; the watchdog restarts a hung server after 30 minutes |
 
 ## Notes
