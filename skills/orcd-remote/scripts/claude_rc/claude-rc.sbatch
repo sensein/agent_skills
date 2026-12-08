@@ -135,6 +135,27 @@ case "${1:-}" in
   watch) watch_chain; exit 0 ;;
 esac
 
+# Claude Code's temp files (command output, task logs, the scratchpad) go on scratch, not the node's
+# /tmp: another user's jobs can fill a shared node's /tmp, and then every command in the session
+# fails with ENOSPC. One owner-only folder per job, removed when the job exits; folders of jobs that
+# are gone (killed with SIGKILL, so no trap ran) are swept at start.
+# The sweep runs only when squeue answered and lists this job, so a failed squeue never removes a live
+# predecessor's folder. If the folder can't be made (quota), the session keeps the node's /tmp.
+mkdir -p "$RC_DIR/tmp" && chmod 700 "$RC_DIR/tmp"
+if live=$(squeue -h -u "$USER" -o %i 2>/dev/null) && live=" $(echo $live) " && [[ "$live" == *" $SLURM_JOB_ID "* ]]; then
+  for d in "$RC_DIR"/tmp/*/; do
+    j=$(basename "$d")
+    [[ "$j" =~ ^[0-9]+$ ]] && [[ "$live" != *" $j "* ]] && rm -rf -- "$RC_DIR/tmp/$j"
+  done
+fi
+RC_TMP=$RC_DIR/tmp/$SLURM_JOB_ID
+if mkdir -p "$RC_TMP" && chmod 700 "$RC_TMP"; then
+  export CLAUDE_CODE_TMPDIR=$RC_TMP TMPDIR=$RC_TMP
+  trap 'rm -rf -- "$RC_TMP"' EXIT
+else
+  echo "$(date -Is) could not create $RC_TMP; Claude Code's temp files stay in the node's /tmp"
+fi
+
 LOG=$RC_DIR/claude-rc-$SLURM_JOB_ID.out
 [ -n "$RC_WORKDIR" ] && [ "$RC_WORKDIR" != "$(readlink -f "$HOME")" ] && cd "$RC_WORKDIR" || { echo "$(date -Is) refusing to start: cannot serve RC_WORKDIR='$RC_WORKDIR'"; exit 1; }
 echo "$(date -Is) start job=$SLURM_JOB_ID restart=${SLURM_RESTART_COUNT:-0} node=$(hostname) deadline=$(date -Is -d @"$deadline") pred=${RC_PRED:-none}"
