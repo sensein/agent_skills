@@ -55,6 +55,7 @@ To change the deadline, partition or size: `stop`, then `start` again. One chain
 - `start` copies the job script into `RC_DIR` (by default `claude-rc/` in your resolved `~/orcd/scratch`, mode 700) and submits that copy with an absolute `-o RC_DIR/claude-rc-<jobid>.out`. Successors use the copy, so updating the skill never changes a running chain.
 - Each run lasts up to the partition's MaxTime (read from `scontrol show partition`), capped at 2 days, the deadline, and 5 minutes before the next maintenance window. The window is the next `MAINT` reservation on all nodes, or else the third Tuesday of the month from 00:00 for 24 hours.
 - `claude update` runs at each start.
+- Claude Code's temp files (command output, task logs, the scratchpad) go to `RC_DIR/tmp/<jobid>` (mode 700), through `CLAUDE_CODE_TMPDIR` and `TMPDIR`, not the node's `/tmp`. A shared node's `/tmp` can be filled by other users' jobs. The folder is removed when the job exits, and folders left by jobs that are gone are swept at the next start.
 - About 90 seconds after `claude remote-control` starts, the run submits its successor with `--begin` 2 hours before the run ends. The successor starts, waits for its predecessor to leave the queue (a job in `COMPLETING` counts as gone), then starts its server: the hand-over is a short reconnect.
 - A server that exits within 90 seconds with "already served" (the predecessor's server has not released the folder yet) is retried every 30 seconds, up to 20 times.
 - `--signal=B:USR1@600`: 10 minutes before the time limit the run stops its server, submits a successor after itself if none was pre-submitted, and exits.
@@ -88,6 +89,7 @@ Read the **running server's own log**: the oldest running `claude-rc` job's `RC_
 | `JOB NOT ENDING WITH SIGNALS`, node drained | leftover session processes outlived the job | `reap_job` prevents it; a chain started from an older copy of the script: `stop`, then `start` |
 | All your processes on a node died at a hand-over, the waiting successor too | an older `reap_job` passed the `-1` row of `scontrol listpids` to `kill` | `stop`, then `start`, to install the current script |
 | "Environment missing" in Claude Desktop | usually a stale list, or the wrong account or organization selected | Refresh; check the account and organization; `status` shows whether the server is live |
+| Every command in the session fails with `ENOSPC` on `/tmp/claude-<uid>` | other users' jobs filled the node's `/tmp`; a chain started from an older copy of the script keeps Claude Code's temp files there | `stop`, then `start`, to install the current script (it uses `RC_DIR/tmp`). Slurm runs each job with the script it was submitted with, so a queued successor keeps the old behavior until the chain is restarted |
 | Alert "server silent" or "no live server" | hung server, or no job running | `status`; the watchdog restarts a hung server after 30 minutes |
 
 ## Notes

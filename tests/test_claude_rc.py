@@ -163,6 +163,25 @@ class ClaudeRcPlanTest(unittest.TestCase):
         kills = [l for l in out.splitlines() if l.startswith("KILL")]
         self.assertEqual(kills, ["KILL -TERM 4321 4322", "KILL -KILL 4321 4322"])
 
+    def test_server_temp_files_on_scratch_swept_and_removed(self):
+        tmp = Path(self.tmp.name) / "tmp"
+        (tmp / "111").mkdir(parents=True)   # a job that is gone: swept
+        (tmp / "222").mkdir()               # a job still in the queue: kept
+        self._stub("squeue", 'printf "222\\n999\\n"')
+        e = {**self.env, "USER": "user", "SLURM_JOB_ID": "999", "RC_DEADLINE": "1",
+             "RC_WORKDIR": str(Path(self.tmp.name) / "missing")}  # refuses to start right after the temp setup
+        out = subprocess.run(["bash", "-c", f'trap "" USR1; source "{SBATCH}"; echo "TMP=$TMPDIR CC=$CLAUDE_CODE_TMPDIR"'],
+                             env=e, capture_output=True, text=True)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertFalse((tmp / "111").exists())
+        self.assertTrue((tmp / "222").exists())
+        self.assertFalse((tmp / "999").exists())   # removed at exit
+        self.assertEqual(stat.S_IMODE(tmp.stat().st_mode), 0o700)
+        text = SBATCH.read_text()
+        self.assertIn('export CLAUDE_CODE_TMPDIR=$RC_TMP TMPDIR=$RC_TMP', text)
+        self.assertLess(text.index("RC_TMP=$RC_DIR/tmp"), text.index('claude remote-control" /dev/null'))
+        self.assertGreater(text.index("RC_TMP=$RC_DIR/tmp"), text.index("watch) watch_chain"))
+
     def _watch(self, now, deadline, running="", **env):
         self._stub("squeue", f'case "$*" in *"-t R"*) printf "{running}" ;; esac')
         sb = self._record("sbatch")
