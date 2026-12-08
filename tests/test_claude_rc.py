@@ -230,15 +230,46 @@ class ClaudeRcPlanTest(unittest.TestCase):
         sb = self._record("sbatch")
         log = Path(self.tmp.name) / "silent.out"
         log.write_text("x")
+        self._stub("ss", "exit 0")          # no connection
+        self._stub("pgrep", "exit 1")
         prog = ('kill() { [ "$1" = -0 ] && return 0; echo "KILL $*"; }; child=1; SLURM_JOB_ID=7; '
                 f'LOG={log}; RC_DIR={self.tmp.name}\n' + self._vars("WARN_IDLE", "STALL_IDLE")
-                + self._func("alert", "watchdog") + "watchdog\n")
+                + self._func("alert", "descendants", "server_connected", "watchdog") + "watchdog\n")
         out = subprocess.run(["bash", "-c", prog], env=self.env, capture_output=True, text=True, check=True).stdout
         alerts = self._calls(sb)
         self.assertEqual(len(alerts), 1)
-        self.assertIn("server silent 900s", alerts[0])
+        self.assertIn("server silent and disconnected 900s", alerts[0])
         self.assertIn("restarting server", out)
         self.assertTrue((Path(self.tmp.name) / ".stalled-7").exists())
+
+    def test_watchdog_keeps_a_quiet_but_connected_server(self):
+        self._stub("sleep", "exit 0")
+        sb = self._record("sbatch")
+        self._stub("pgrep", 'case "$*" in "-P 1") echo 55 ;; *) exit 1 ;; esac')
+        self._stub("ss", "echo '0 0 10.0.0.1:5000 1.2.3.4:443 users:((\"2.1.339\",pid=55,fd=21))'")
+        log = Path(self.tmp.name) / "quiet.out"
+        log.write_text("x")                  # never grows
+        n = Path(self.tmp.name) / "n"
+        n.write_text("0")
+        # the server is up for 45 minutes of checks, then exits
+        prog = (f'kill() {{ [ "$1" = -0 ] || {{ echo "KILL $*"; return; }}; c=$(cat {n}); echo $((c+1)) > {n}; [ "$c" -lt 45 ]; }}; '
+                f'child=1; SLURM_JOB_ID=8; LOG={log}; RC_DIR={self.tmp.name}\n' + self._vars("WARN_IDLE", "STALL_IDLE")
+                + self._func("alert", "descendants", "server_connected", "watchdog") + "watchdog\n")
+        out = subprocess.run(["bash", "-c", prog], env=self.env, capture_output=True, text=True, check=True).stdout
+        self.assertFalse(self._calls(sb))
+        self.assertNotIn("restarting server", out)
+        self.assertTrue((Path(self.tmp.name) / ".alive-8").exists())
+
+    def test_watch_counts_the_alive_heartbeat(self):
+        now = epoch("2026-12-01 00:00")
+        log = Path(self.tmp.name) / "claude-rc-43.out"
+        log.write_text("x")
+        os.utime(log, (now - 7200, now - 7200))   # quiet log
+        alive = Path(self.tmp.name) / ".alive-43"
+        alive.write_text("")
+        os.utime(alive, (now - 60, now - 60))
+        calls = self._watch(now, now + 86400, running="43\\n", RC_ALERT_PARTITION="alerts")
+        self.assertFalse([c for c in calls if "--mail-type=BEGIN" in c])
 
     def test_start_submits_the_watch_job(self):
         env, _ = self._start_env()
