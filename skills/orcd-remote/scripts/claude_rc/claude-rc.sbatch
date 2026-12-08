@@ -111,8 +111,9 @@ watch_chain() {
   local now ok=0 j f ms me last state=$RC_DIR/.alert-state
   now=${RC_NOW:-$(date +%s)}
   for j in $(squeue -h -u "$USER" -n claude-rc -t R -o %i); do
-    f=$RC_DIR/claude-rc-$j.out
-    [ -f "$f" ] && [ $(( now - $(stat -c %Y "$f") )) -lt "$WARN_IDLE" ] && ok=1
+    for f in "$RC_DIR/.alive-$j" "$RC_DIR/claude-rc-$j.out"; do
+      [ -f "$f" ] && [ $(( now - $(stat -c %Y "$f") )) -lt "$WARN_IDLE" ] && ok=1
+    done
   done
   if [ "$ok" = 1 ]; then
     [ -e "$state" ] && { alert "recovered"; rm -f "$state"; }
@@ -151,7 +152,7 @@ fi
 RC_TMP=$RC_DIR/tmp/$SLURM_JOB_ID
 if mkdir -p "$RC_TMP" && chmod 700 "$RC_TMP"; then
   export CLAUDE_CODE_TMPDIR=$RC_TMP TMPDIR=$RC_TMP
-  trap 'rm -rf -- "$RC_TMP"' EXIT
+  trap 'rm -rf -- "$RC_TMP" "$RC_DIR/.alive-$SLURM_JOB_ID"' EXIT
 else
   echo "$(date -Is) could not create $RC_TMP; Claude Code's temp files stay in the node's /tmp"
 fi
@@ -183,17 +184,37 @@ reap_job() {
   done
 }
 
+descendants() {
+  local c
+  echo "$1"
+  for c in $(pgrep -P "$1" 2>/dev/null); do descendants "$c"; done
+}
+
+# The server is connected when one of its processes holds an established HTTPS connection. Log growth
+# alone is not a health signal: newer Claude Code versions print nothing while idle.
+server_connected() {
+  local pat
+  pat=$(descendants "$child" | sed 's/.*/pid=&,/' | paste -sd'|')
+  [ -n "$pat" ] && ss -tnpH state established '( dport = :443 )' 2>/dev/null | grep -Eq "$pat"
+}
+
 watchdog() {
   local last=-1 size idle=0 warned=0
   while kill -0 "$child" 2>/dev/null; do
     sleep 60
     size=$(stat -c %s "$LOG" 2>/dev/null || echo 0)
-    if [ "$size" = "$last" ]; then idle=$(( idle + 60 )); else idle=0; warned=0; last=$size; fi
+    if [ "$size" != "$last" ] || server_connected; then
+      idle=0; warned=0; last=$size
+      touch "$RC_DIR/.alive-$SLURM_JOB_ID"   # the watch job reads this, from another node
+    else
+      idle=$(( idle + 60 ))
+    fi
     if [ "$idle" -ge "$WARN_IDLE" ] && [ "$warned" = 0 ]; then
-      alert "server silent ${idle}s on $(hostname)"; warned=1
+      alert "server silent and disconnected ${idle}s on $(hostname)"; warned=1
+      last=$(stat -c %s "$LOG" 2>/dev/null || echo 0)   # the alert's own log line is not server output
     fi
     if [ "$idle" -ge "$STALL_IDLE" ]; then
-      echo "$(date -Is) watchdog: no output for ${idle}s, restarting server"
+      echo "$(date -Is) watchdog: no output and no connection for ${idle}s, restarting server"
       touch "$RC_DIR/.stalled-$SLURM_JOB_ID"
       kill "$child" 2>/dev/null; sleep 15; kill -KILL "$child" 2>/dev/null
       return
