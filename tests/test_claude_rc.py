@@ -182,6 +182,16 @@ class ClaudeRcPlanTest(unittest.TestCase):
         self.assertLess(text.index("RC_TMP=$RC_DIR/tmp"), text.index('claude remote-control" /dev/null'))
         self.assertGreater(text.index("RC_TMP=$RC_DIR/tmp"), text.index("watch) watch_chain"))
 
+    def test_sweep_skipped_when_squeue_fails(self):
+        tmp = Path(self.tmp.name) / "tmp"
+        (tmp / "111").mkdir(parents=True)
+        self._stub("squeue", "exit 1")
+        e = {**self.env, "USER": "user", "SLURM_JOB_ID": "999", "RC_DEADLINE": "1",
+             "RC_WORKDIR": str(Path(self.tmp.name) / "missing")}
+        subprocess.run(["bash", "-c", f'trap "" USR1; source "{SBATCH}"'], env=e, capture_output=True, text=True)
+        self.assertTrue((tmp / "111").exists())
+        self.assertFalse((tmp / "999").exists())
+
     def _watch(self, now, deadline, running="", **env):
         self._stub("squeue", f'case "$*" in *"-t R"*) printf "{running}" ;; esac')
         sb = self._record("sbatch")
