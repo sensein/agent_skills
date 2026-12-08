@@ -36,6 +36,7 @@ RC_SCRIPT=$RC_DIR/claude-rc.sbatch
 RC_SUB=(-p "$RC_PARTITION" -c "$RC_CPUS" --mem="$RC_MEM" -o "$RC_DIR/%x-%j.out")
 RC_ENV="ALL,RC_DEADLINE=$deadline,RC_PARTITION=$RC_PARTITION,RC_MAX_RUN=$MAX_RUN,RC_CPUS=$RC_CPUS,RC_MEM=$RC_MEM,RC_DIR=$RC_DIR,RC_WORKDIR=$RC_WORKDIR,RC_ALERT_PARTITION=$RC_ALERT_PARTITION"
 export PATH=$HOME/.local/bin:$PATH
+command -v ss >/dev/null || PATH=$PATH:/usr/sbin   # the health check needs ss
 
 third_tuesday() {
   local dow
