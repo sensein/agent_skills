@@ -73,6 +73,14 @@ the exact inputs, options, examples, and known problems.
    printed. For `ait2jsonld`, also list the markers its report says were not
    linked.
 
+## Related Skills
+
+- **`brainkb`**: ingests this skill's JSON-LD or Turtle output into a BrainKB
+  space. Use it when the user wants the objects in a knowledge graph.
+- **`structsense`**: maps the cell types named in a paper to Allen Institute
+  (AIT) taxonomies, the same taxonomies `ait2jsonld` turns into
+  `CellTypeTaxon` objects. Use it to link a paper's cell types to those objects.
+
 ## Output Formats
 
 - `-o turtle` works for `specimen2jsonld` and `gff2jsonld`.
