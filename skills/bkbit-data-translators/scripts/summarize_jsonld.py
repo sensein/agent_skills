@@ -63,7 +63,8 @@ def summarize(path: Path) -> dict:
     context = data.get("@context")
     if not context:
         report["problems"].append("missing @context")
-    report["context"] = context if isinstance(context, str) else "<inline>"
+    else:
+        report["context"] = context if isinstance(context, str) else "<inline>"
 
     graph = data.get("@graph")
     if not isinstance(graph, list):

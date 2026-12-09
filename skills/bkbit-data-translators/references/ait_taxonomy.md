@@ -22,22 +22,17 @@ an `ait_location` annotation, and the translator reads from that location.
 When it can't, it does something else and records that in the report (below),
 never silently.
 
-## Install: not on bkbit `main` yet
+## Install
 
-`ait2jsonld` is in [brain-bican/bkbit#105](https://github.com/brain-bican/bkbit/pull/105).
-The `curated_markers` fix and `--gene_annotation` are in
-[djarecka/BrainKit#1](https://github.com/djarecka/BrainKit/pull/1), on top of
-it. Until they merge, `pip install git+https://github.com/brain-bican/bkbit`
-gives a `bkbit` **without** `ait2jsonld`. Install the branch instead:
+`ait2jsonld` is on bkbit `main` (brain-bican/bkbit#105, with the
+`curated_markers` linking and `--gene_annotation` from djarecka/BrainKit#1).
+Install bkbit from GitHub as for the other translators; `h5py`, `anndata`,
+`fsspec` and `aiohttp` come with it:
 
 ```bash
-pip install "git+https://github.com/puja-trivedi/bkbit@fix-curated-markers-iri"
+pip install --upgrade git+https://github.com/brain-bican/bkbit
 bkbit ait2jsonld --help   # must list --gene_annotation
 ```
-
-`h5py`, `anndata`, `fsspec` and `aiohttp` are regular dependencies of that
-branch. Once both PRs are merged, install from `brain-bican/bkbit` as for the
-other translators.
 
 ## Command
 
