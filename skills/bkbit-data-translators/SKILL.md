@@ -1,6 +1,6 @@
 ---
 name: bkbit-data-translators
-description: Turn BICAN source data into JSON-LD or Turtle with the bkbit data translators. Use when the user wants BICAN / Brain Knowledge Base objects from Specimen Portal (NIMP) NHash IDs (specimen2jsonld), a Brain Knowledge Platform file manifest or specimen metadata CSV (filemanifest2jsonld, list-library-aliquot), an NCBI or Ensembl GFF3 genome annotation (gff2jsonld), an HMBA cell-type taxonomy CSV set (taxonomy2jsonld), an Allen Institute Taxonomy (AIT) .h5ad file, local or remote, linking its marker genes to a genome annotation (ait2jsonld), or anatomical-structure / parcellation CSVs. Also use when a bkbit translator command fails, or the user asks which bkbit command fits their data, what inputs it needs, or how to check the output.
+description: Turn BICAN and related reference data into JSON-LD or Turtle with the bkbit data translators. Use when the user wants BICAN / Brain Knowledge Base objects from Specimen Portal (NIMP) NHash IDs (specimen2jsonld), a Brain Knowledge Platform file manifest or specimen metadata CSV (filemanifest2jsonld, list-library-aliquot), an NCBI or Ensembl GFF3 genome annotation (gff2jsonld), an HMBA cell-type taxonomy CSV set (taxonomy2jsonld), an Allen Institute Taxonomy (AIT) .h5ad file, local or remote, linking its marker genes to a genome annotation (ait2jsonld), or anatomical-structure / parcellation CSVs. Also use when a bkbit translator command fails, or the user asks which bkbit command fits their data, what inputs it needs, or how to check the output.
 ---
 
 # bkbit Data Translators
@@ -42,10 +42,8 @@ the exact inputs, options, examples, and known problems.
    # Temporary fix the bkbit README asks for:
    pip install git+https://github.com/linkml/schemasheets
    ```
-   **`ait2jsonld` is not on `main` yet.** Until brain-bican/bkbit#105 and
-   djarecka/BrainKit#1 merge, install the branch given in
-   [references/ait_taxonomy.md](references/ait_taxonomy.md#install-not-on-bkbit-main-yet)
-   instead.
+   This one install covers every translator, `ait2jsonld` included (its
+   `h5py`, `anndata`, `fsspec` and `aiohttp` dependencies come with it).
    Use a virtual environment or the project's own environment. Don't install
    into the system Python. To check which version is installed, run
    `pip show bkbit`.
@@ -56,7 +54,7 @@ the exact inputs, options, examples, and known problems.
    of the taxonomy's species). Check these first. A missing input
    usually fails late or fails without an error message.
 4. **Run it and redirect stdout.** Most translators print the whole document to
-   stdout, so always redirect it (`> output.jsonld`). Two exceptions:
+   stdout, so always redirect it (`> output.jsonld`). Three exceptions:
    `specimen2jsonld` given a *file* of IDs writes one `<NHASH_ID>.jsonld` per
    line into the current directory, `taxonomy2jsonld` writes to `-o`
    (default `HMBA_BG_taxonomy.jsonld`), and `ait2jsonld` writes only to
