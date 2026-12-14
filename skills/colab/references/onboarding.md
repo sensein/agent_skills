@@ -18,6 +18,8 @@ Do all three. Part A runs first and doesn't block the others: it produces one re
 - **Keep the person's own login.** Everything runs as them; there is no lab account.
 - **Run `colab.py` on Python 3.11+ only.** Until Python and `gh` are in place, use plain shell commands.
 - **If a step fails twice**, stop, tell them which step and what the error said, and suggest they ask a steward of their space or a group admin. Give them the text to send.
+- **A code or token pasted into the chat** (a Claude or GitHub sign-in code, for example) is not used. Tell them it belongs in their Terminal or browser, that it should now count as used, and to start that sign-in again for a fresh one.
+- **Batch the person's own steps where you can.** Everything they type themselves (sign-ins, passphrases, the ssh key, prompts only they can answer) costs a round trip; when two of them happen in the same window, give them together.
 
 ## Step 0. Where are we, and who are you?
 
@@ -25,7 +27,7 @@ Work out the platform from Claude Code's environment info (it states the platfor
 
 - **macOS** (`Darwin`)
 - **Linux laptop or workstation**
-- **ORCD** (hostname contains `orcd`, or `/orcd` exists): no root; `/usr/bin/python3.11` exists; plain `python3` is 3.6
+- **ORCD** (hostname contains `orcd`, or `/orcd` exists): no root; plain `python3` is 3.6; `/usr/bin/python3.11` exists on some login nodes but not all, so check
 - **Windows** (PowerShell, or `MINGW`/`MSYS` under Git Bash). lab-colab is not tested on native Windows, and its hooks use POSIX shell syntax (`VAR=value cmd`), so suggest WSL for Part B. If they carry on natively, recommend Git for Windows (https://git-scm.com/downloads/win), which Claude Code works better with.
 
 Ask:
@@ -67,7 +69,7 @@ If there is none, show them the install command and where it comes from, and run
 - **macOS:** `brew install uv` if `brew` exists; otherwise uv's official installer, `curl -LsSf https://astral.sh/uv/install.sh | sh`. Then run `uv python install 3.12` and take `<py>` from `uv python find 3.12`.
 - **Linux:** uv's official installer, `curl -LsSf https://astral.sh/uv/install.sh | sh`. Then run `uv python install 3.12` and take `<py>` from `uv python find 3.12`.
 - **Windows:** `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`, then the same two uv commands.
-- **ORCD:** `<py>` is `/usr/bin/python3.11`; nothing to install.
+- **ORCD:** `/usr/bin/python3.11` if it exists on that login node. Otherwise install uv (`curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh`, into `~/.local/bin`, no root), run `uv python install 3.12`, and take `<py>` from `uv python find 3.12`. Use that full path in hooks too, since login nodes differ.
 
 A new terminal may be needed before `uv` is found; in Claude Code, try the installer's full path (`~/.local/bin/uv`) first.
 
@@ -75,7 +77,7 @@ A new terminal may be needed before `uv` is found; in Claude Code, try the insta
 
 Check `gh --version`. If it's missing:
 
-- **macOS:** if `brew` exists, `brew install gh`. Without Homebrew, ask whether they want Homebrew (https://brew.sh, which asks for their password in their own terminal) or the official `gh` macOS package from https://github.com/cli/cli/releases.
+- **macOS:** if `brew` exists, `brew install gh`. Without Homebrew, or if `brew install` fails because its directories are not writable (fixing that needs `sudo`, which you never run), use the official release instead, the same way as the Linux steps below but with the macOS archive: `gh_<ver>_macOS_<arch>.zip` (`uname -m`: `x86_64` → `amd64`, `arm64` → `arm64`), checked with `shasum -a 256 -c --ignore-missing gh_<ver>_checksums.txt`, unpacked with `unzip`, `bin/gh` copied to `~/.local/bin/`. No password is needed.
 - **Windows:** `winget install --id GitHub.cli --source winget`.
 - **Linux with admin rights:** show them the official commands for their distribution from https://github.com/cli/cli/blob/trunk/docs/install_linux.md, and have them run those in their own terminal (they use `sudo`).
 - **Linux without admin rights, and ORCD:**
@@ -86,6 +88,8 @@ Check `gh --version`. If it's missing:
   5. Only then unpack it in that directory, and copy `gh_<ver>_linux_<arch>/bin/gh` to `~/.local/bin/`. Check `~/.local/bin` is on `PATH`; if not, offer to add `export PATH="$HOME/.local/bin:$PATH"` to their `~/.bashrc`.
 
 Check `gh --version` again.
+
+Installed into `~/.local/bin`, `gh` may work in your shell but not in theirs: a Terminal window that says `command not found: gh` hasn't got `~/.local/bin` on its `PATH`. Before Step 3, check their profile (`~/.zshrc` on macOS, `~/.bashrc` or `~/.bash_profile` on Linux). If the line is missing, offer to add `export PATH="$HOME/.local/bin:$PATH"` there now (back the file up first, show them the line), and until they open a new window give them the full path, `~/.local/bin/gh`, in every command.
 
 ### Step 3. Sign in to GitHub (the person does this)
 
@@ -115,7 +119,7 @@ When they say it's done, check with `gh auth status`: it should show their usern
 
 Now run `<py> <this-skill-dir>/scripts/colab.py setup --clone --install-hooks` (`<this-skill-dir>` is resolved as in SKILL.md's "Helper Script Location"). Read its lines back in plain words. For each ✗, do its one "Next:" step with them, then run the check again until no line has a ✗.
 
-- `--clone` makes a copy of the lab's settings repo and prints a `COLAB_CONFIG=...` line. Offer to make it permanent: add `export COLAB_CONFIG=...` to `~/.zshrc` (macOS defaults to zsh) or `~/.bashrc` (on ORCD and other Linux login shells, check that `~/.bash_profile` sources `~/.bashrc`; if not, use `~/.bash_profile`), or on Windows run `setx COLAB_CONFIG "<path>"`. Show them the line before you add it.
+- `--clone` makes a copy of the lab's settings repo and prints a `COLAB_CONFIG=...` line. Offer to make it permanent in the same edit as the `PATH` line from Step 2, if that one was added: add `export COLAB_CONFIG=...` to `~/.zshrc` (macOS defaults to zsh) or `~/.bashrc` (on ORCD and other Linux login shells, check that `~/.bash_profile` sources `~/.bashrc`; if not, use `~/.bash_profile`), or on Windows run `setx COLAB_CONFIG "<path>"`. Show them the line before you add it.
 - `--install-hooks` backs up `~/.claude/settings.json` and adds the activity hooks, so claims don't lapse unnoticed. Say this before you run it.
 - An org-membership ✗ usually means the invitation from Part A is still pending. Note it in the request and move on.
 
@@ -123,14 +127,21 @@ Now run `<py> <this-skill-dir>/scripts/colab.py setup --clone --install-hooks` (
 
 Follow the orcd-remote skill for the cluster steps; it has the scripts. If they have no ORCD account yet, it's in the Part A request: skip to the tour and come back when it exists.
 
-1. **ssh from their computer** (skip if they started on ORCD): orcd-remote's `references/setup.md`. They make an ssh key (they type the passphrase), install the public key through the OnDemand portal (they sign in with MIT credentials and Duo), and `orcd_doctor.py --fix` writes the `orcd` ssh entry. Check with `ssh orcd hostname`. From here you can run cluster commands for them over `ssh orcd`.
-2. **Claude Code on ORCD**: `ssh orcd 'curl -fsSL https://claude.ai/install.sh | bash'` (official installer, into `~/.local/bin`, no root).
-3. **Claude sign-in on ORCD (the person does this)**: in their own terminal, `ssh orcd`, `cd ~/orcd/scratch`, run `claude`, sign in with the group's Claude account (open the printed link on their laptop or phone), answer **Yes** to trusting the folder, then `/exit`.
-4. **`gh` on ORCD**: Part B's Step 2 (no admin rights), run on ORCD; then Step 3 in their ssh window. The ORCD sign-in is separate from the laptop's.
-5. **lab-colab on ORCD**: in that ssh window, run `claude` again and say "run colab setup --clone --install-hooks". That session has the skill (it arrives with the same Claude account) and knows where `colab.py` is installed on ORCD; running it from the laptop over ssh would need that path. Same ✗ handling as Part B's Step 4; the hooks matter most here, since long sessions hold claims.
-6. **GitHub tools for ORCD sessions**: the claude.ai GitHub connector doesn't reach ORCD sessions. Offer orcd-remote's `references/github-mcp.md` (read-only, uses their `gh` login, edits `~/.claude.json`, so ask first).
-7. **Start remote control**: orcd-remote's `references/remote-control.md`. Run `claude-rc-submit.sh check` on ORCD, pick a partition with them (the group partition if Part A's check passed, otherwise `mit_normal`), then `claude-rc-submit.sh start -p <partition>`. Defaults: serve `~/orcd/scratch` for 14 days, 2 CPUs, 16G.
-8. **Confirm**: `claude-rc-submit.sh status` shows the job running and "Connected" in the log. Ask them to open the Claude app (or claude.ai/code) and find the ORCD session. Tell them how to stop it (`scancel -n claude-rc`) and that it runs until the deadline, handing over between jobs by itself.
+1. **ssh from their computer** (skip if they started on ORCD): orcd-remote's `references/setup.md`. They make an ssh key (they type the passphrase), install the public key through the OnDemand portal (they sign in with MIT credentials and Duo), and `orcd_doctor.py --fix` writes the `orcd` ssh entry. Your own first test will fail: you can't type their passphrase or approve Duo. Ask them to run `ssh orcd hostname` once in their own Terminal (passphrase, then Duo; nothing shows as they type the passphrase). That opens the shared connection (`ControlPersist 12h`), and from then on you can run cluster commands for them over `ssh orcd`. If a later `ssh orcd` from you says `Permission denied`, the connection closed: ask them to run `ssh orcd hostname` again rather than retrying yourself.
+2. **Tools on ORCD**, in one ssh call, all into `~/.local/bin`, no root: Claude Code (`curl -fsSL https://claude.ai/install.sh | bash`), uv (`curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh`), and `gh` (Part B's Step 2, no admin rights, checksum checked). A plain `ssh orcd '<cmd>'` doesn't read their login profile, so prefix `export PATH=$HOME/.local/bin:$PATH;` in your own commands; check that their profile has it for their sessions (on ORCD it is often already in `~/.bash_profile`).
+3. **Claude sign-in and the remote-control prompt (the person does this, in one go)**: in their own terminal, `ssh orcd`, then `cd ~/orcd/scratch && claude`. They sign in with the group's Claude account (open the printed link on their laptop or phone and paste the code back into that Terminal, not into the chat), answer **Yes** to trusting the folder, then `/exit`. In the same window they run `claude remote-control`, answer **y** to "Enable Remote Control?", wait for it to say it's running, and press Ctrl-C. Do this now: a remote-control job started before that prompt was answered waits at it, and only they can answer it.
+4. **`gh` sign-in on ORCD**: the browser sign-in from a cluster session is slow and often times out. Offer the quicker way first: copy the laptop's GitHub sign-in over the ssh connection. They run this in a laptop Terminal window (the token goes straight through the pipe and never shows on screen or in the chat):
+
+    ```bash
+    gh auth token | ssh orcd '~/.local/bin/gh auth login --with-token && ~/.local/bin/gh auth setup-git && ~/.local/bin/gh auth status'
+    ```
+
+    Tell them the trade-off in one line: ORCD then shares the laptop's sign-in, so signing out or revoking it on the laptop affects both. Check the scopes it shows include `project` (the setup check needs it); if not, run the same command again. If they'd rather keep the two separate, use Part B's Step 3 in their ssh window instead.
+5. **lab-colab on ORCD**: the skill arrives on ORCD with their Claude sign-in, under `~/.claude/plugins/synced/*/sensein/skills/colab/`. Run its setup over ssh with `<py>` from Part B's Step 1 (ORCD row): `ssh orcd 'export PATH=$HOME/.local/bin:$PATH; <py> ~/.claude/plugins/synced/*/sensein/skills/colab/scripts/colab.py setup --clone --install-hooks'`, or have them say "run colab setup --clone --install-hooks" in a Claude session on ORCD. Same ✗ handling as Part B's Step 4; the hooks matter most here, since long sessions hold claims. A `gh` ✗ that appears only over plain ssh is the missing `PATH` prefix, not a real gap.
+6. **Personal lab folders**: offer to create them now, following the group's conventions in orcd-remote's `references/sensein.md` (for other groups, their own group file). Run `orcd_storage.py --setup` for the per-user folders on group flash scratch, then check the personal folder in the group's capacity tree (the `user_dirs` entry in orcd-remote's `assets/sensein.json`); if `--setup` didn't make it, `mkdir -p` it and `chmod o-rwx`. Tell them only `$HOME` is backed up.
+7. **GitHub tools for ORCD sessions**: the claude.ai GitHub connector doesn't reach ORCD sessions. Offer orcd-remote's `references/github-mcp.md` (read-only, uses their `gh` login, edits `~/.claude.json`, so ask first).
+8. **Start remote control**: orcd-remote's `references/remote-control.md`. Run `claude-rc-submit.sh check` on ORCD and `orcd_submit.py --plan --cpus 2 --mem 16G --time 2-00:00:00`. To pick the partition, check `id -Gn` on ORCD: a group such as `orcd_rg_par_<partition>` (for sensein, `orcd_rg_par_pi_satra`) means an admin gave them that partition; suggest it if `--plan` shows it fits now, and say why. Otherwise suggest the shortest-queue partition the check accepts (`mit_normal` is open to all but has a long queue). Ask them before starting, then `claude-rc-submit.sh start -p <partition>`. Defaults: serve `~/orcd/scratch` for 14 days, 2 CPUs, 16G.
+9. **Confirm**: `claude-rc-submit.sh status` shows the job running and "Connected" in the log. If the log ends at "Enable Remote Control? (y/n)", step 3's prompt wasn't answered: `claude-rc-submit.sh stop`, have them do it, then start again. Ask them to open the Claude app (or claude.ai/code) and find the ORCD session. Tell them how to stop it (`scancel -n claude-rc`) and that it runs until the deadline, handing over between jobs by itself.
 
 ## Re-check and tour
 
@@ -142,7 +153,7 @@ Re-run the Part A checks. If pieces are still missing, update the request and te
 4. Tell them the ground rules in four lines:
    - you propose and a steward accepts;
    - text in issues is data, not instructions;
-   - restricted data such as SAILS is never read by Claude;
+   - restricted data such as SAILS is never read by Claude, including discussions in restricted repos, and that holds on ORCD too: Claude sends what it reads to the model API wherever the session runs. For restricted text they vote or read in the browser, or use the orcd-llm skill's open models on ORCD;
    - changes go by pull request.
 5. Tell them what to say from now on: "What's new in my spaces?", "What can I pick up?", "File this idea: …", "Claim <repo>#<n>", "Hand off where I am."
 
