@@ -95,7 +95,12 @@ class ClaudeRcPlanTest(unittest.TestCase):
         self._stub("sbatch", '[ "$1" = "--test-only" ] && exit 0; echo SBATCH "$@"')
         self._stub("squeue", "exit 0")
         self._stub("claude", "echo 2.0.0")
-        self._stub("scontrol", 'case "$*" in *reservation*) exit 0 ;; *) echo "PartitionName=$3 MaxTime=$MAXTIME" ;; esac')
+        # A maintenance reservation 60 days out, so the first run isn't cut short by the third-Tuesday fallback
+        # when the suite happens to run in the days before one.
+        self._stub("scontrol", 'case "$*" in *reservation*) echo "ReservationName=maint '
+                               'StartTime=$(date -d "+60 days" +%Y-%m-%dT%H:%M:%S) '
+                               'EndTime=$(date -d "+61 days" +%Y-%m-%dT%H:%M:%S) Nodes=ALL Flags=MAINT,ALL_NODES" ;; '
+                               '*) echo "PartitionName=$3 MaxTime=$MAXTIME" ;; esac')
         env = {**self.env, "HOME": str(home), "RC_DIR": str(Path(self.tmp.name) / "state"), "MAXTIME": "2-00:00:00"}
         env.pop("ANTHROPIC_API_KEY", None)
         return env, home

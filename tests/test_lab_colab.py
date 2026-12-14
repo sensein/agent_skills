@@ -2991,7 +2991,8 @@ class SecurityAnchorBusTests(unittest.TestCase):
     def cfg(self, **sec):
         cfg = project_config()
         cfg["spaces"]["proj"]["stewards"] = ["s2"]
-        cfg["security"] = {"audit_issue": 12, **sec}
+        # The fixtures carry fixed dates (T0); keep their clears and closed flags whatever day the suite runs.
+        cfg["security"] = {"audit_issue": 12, "state_keep_days": 36500, "closed_flag_days": 36500, **sec}
         return cfg
 
     def flagged_state(self):
@@ -3054,7 +3055,7 @@ class SecurityAnchorBusTests(unittest.TestCase):
         for i in range(10):
             state["security_verified"]["clears"][f"sensein/proj#{i}"] = {"by": "s2", "id": i, "at": f"2026-11-12T00:00:{i:02d}Z"}
         state["security_verified"]["clears"]["sensein/proj#20"] = {"by": "s2", "id": 20, "at": "2026-01-01T00:00:00Z"}
-        cfg = self.cfg()
+        cfg = self.cfg(state_keep_days=30, closed_flag_days=30)  # the defaults; this test fixes its own clock
         value, dropped, _ = bus.security_state_value(cfg, state, now_t=datetime(2026, 11, 13, tzinfo=timezone.utc))
         pub = json.loads(value)
         self.assertEqual(len(pub["clears"]), 10)  # #20's clear predates its flag: not a clear
