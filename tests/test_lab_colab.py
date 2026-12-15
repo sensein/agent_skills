@@ -3000,8 +3000,11 @@ class SecurityAnchorBusTests(unittest.TestCase):
 
     def poll(self, gh, cfg=None, state=None):
         state = state if state is not None else self.flagged_state()
+        # The poll prunes cleared pairs older than `state_keep_days`, counted from the real clock, and the fixtures
+        # are dated November 2026: keep them for good here (test_state_value_prunes_and_fits covers the pruning).
+        cfg = cfg or self.cfg(state_keep_days=36500)
         with tempfile.TemporaryDirectory() as tmp:
-            stats = bus.poll_once(gh, cfg or self.cfg(), {"spaces": {}}, [], state, Path(tmp), "me")
+            stats = bus.poll_once(gh, cfg, {"spaces": {}}, [], state, Path(tmp), "me")
             audit = [json.loads(x) for x in (Path(tmp) / "audit.jsonl").read_text().splitlines()] \
                 if (Path(tmp) / "audit.jsonl").exists() else []
         published = json.loads(gh.variables["COLAB_SECURITY_STATE"]) if "COLAB_SECURITY_STATE" in gh.variables else None
