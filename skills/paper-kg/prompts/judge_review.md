@@ -38,7 +38,12 @@ Write `checks/_review.json` (underscore: it is an instruction file, not a fragme
    not) matches the results.
 5. **Figure readings.** Spot-check two digitized values per figure against the image; widen or
    correct `value_low`/`value_high` if needed.
-6. **Coverage.** Name sections of Methods/Results with no records (a missing analysis, sample or
+6. **SystemOne disagreements**, if `checks/_s1_checks.json` exists (written by
+   `local_llm.py s1check`): a decision model disagreed with a claim's strength or hedging, a link's
+   relation, or a claim's support, or found a cue sentence no claim covers. Each is a candidate,
+   with the model's probability. Check it against the text. A confirmed disagreement becomes a
+   `correct` (or `add_finding` for overclaiming), and a confirmed missed claim becomes a coverage gap.
+7. **Coverage.** Name sections of Methods/Results with no records (a missing analysis, sample or
    parameter), as `add_finding` of type `reporting_omission` with `finding_status: candidate`
    only if the omission is the paper's; if it is the extraction's, note it in `coverage_gaps`.
 
