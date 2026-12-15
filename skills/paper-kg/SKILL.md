@@ -31,6 +31,14 @@ done and what comes next.
 | 6 audit | script | `python scripts/run.py audit WORK`: selects checklists, runs deterministic checks and the table comparison, probes artifacts, scores the rubric, verifies the quotes in audit files, builds and validates the graph, runs CQs, writes the report | `checks/*.json`, `graph/`, `report/` |
 | 7 review | model (separate agent) | [`prompts/judge_review.md`](prompts/judge_review.md), then `run.py audit WORK` again | `checks/_review.json` → overlay `checks/zz_review.json` |
 
+**Local models instead of the host agent.** Steps 2, 3, 5 and 7 can run on a local open-model
+server (MIT ORCD through orcd-llm, or any OpenAI-compatible vLLM/SGLang endpoint) with
+`scripts/local_llm.py`: same prompts, same files, same checks. Use it when the paper must not
+leave the institution or for batches. SystemOne decision models (Clef) cross-check claims and
+links (`s1check`). Read [`references/local_models.md`](references/local_models.md) first. With a
+confidential paper, run the commands and report counts; do not Read `parsed/`, `WORK/llm/` or
+the fragments yourself.
+
 When the user later supplies files you could not retrieve (supplements, a version-of-record
 PDF), put them in `WORK/inbox/` and run `python scripts/reprocess_inbox.py WORK`.
 
@@ -67,6 +75,7 @@ person's check.
 | reproducibility rubric | [`references/rubric.md`](references/rubric.md) |
 | retrieval policy and proxy setup | [`references/access.md`](references/access.md) |
 | profiles and reporting guidelines | `references/profiles/`, `references/guidelines/` (see its README) |
+| local models (orcd-llm, vLLM) | [`references/local_models.md`](references/local_models.md), `scripts/local_llm.py` |
 | deterministic checks | `scripts/checks/stats_core.py` (each returns formula, expected, observed, tolerance) |
 | competency questions | `cqs/*.rq`, run by `scripts/run_cqs.py` |
 
@@ -78,5 +87,5 @@ person's check.
 
 ## Tests
 
-`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts`
+`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm`
 (includes a lint that fails if paper-specific words enter the core).

@@ -1,0 +1,236 @@
+"""Tests for scripts/local_llm.py with a fake backend (no server, no network, no GPU).
+
+Run: python -m unittest tests.test_local_llm   (from the skill directory)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SKILL = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SKILL / "scripts"))
+import local_llm as L  # noqa: E402
+
+EV = [{"quote": "all 40 pots were analyzed", "page": 2}]
+
+
+class FakeBackend(L.Backend):
+    name = "fake"
+
+    def __init__(self, replies):
+        self.replies, self.calls = list(replies), []
+
+    def chat_json(self, model, prompt, files, schema, schema_name, out, max_tokens, temperature, think):
+        self.calls.append({"prompt": prompt, "schema": schema, "temperature": temperature})
+        r = self.replies.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        out.write_text(json.dumps(r))
+        return r
+
+    def provenance(self, model, out):
+        return {"models": {model: {"hf_repo": "org/model", "sha": "a" * 40, "image": "img.sqsh", "engine": "vllm"}}}
+
+
+def args(**kw):
+    base = dict(max_tokens=1000, attempts=3, repair=2, think=False)
+    base.update(kw)
+    return argparse.Namespace(**base)
+
+
+def workdir() -> Path:
+    w = Path(tempfile.mkdtemp()) / "P1"
+    for d in ("extractions", "checks", "llm", "parsed"):
+        (w / d).mkdir(parents=True)
+    (w / "extractions" / "01_sources.json").write_text(json.dumps({"document_versions": [{"id": "dv:jats"}]}))
+    (w / "parsed" / "fulltext.md").write_text("all 40 pots were analyzed")
+    return w
+
+
+class SchemaTest(unittest.TestCase):
+    def test_sub_schema_is_closed_and_self_contained(self):
+        s = L.sub_schema(["claims"])
+        self.assertEqual(list(s["properties"]), ["claims"])
+        self.assertFalse(s["additionalProperties"])
+        used: set[str] = set()
+        L._refs({"p": s["properties"]}, used)
+        self.assertTrue(used <= set(s["$defs"]))
+        self.assertNotIn("format", json.dumps(s))
+        self.assertIn("Claim", s["$defs"])
+
+    def test_every_pass_key_exists_in_the_schema(self):
+        for _, keys, _ in L.PASSES.values():
+            for k in keys:
+                self.assertIn(k, L.SCHEMA["properties"])
+
+    def test_retains_guard(self):
+        before = {"groups": [{"id": f"g{i}"} for i in range(10)]}
+        self.assertTrue(L.retains(before, {"groups": [{"id": f"g{i}"} for i in range(9)]}))
+        self.assertFalse(L.retains(before, {"groups": [{"id": "g1"}]}))
+
+
+class GuardTest(unittest.TestCase):
+    def test_labels_capped_in_grammar_and_after(self):
+        s = L.sub_schema(["claims"])
+        self.assertEqual(s["$defs"]["Claim"]["properties"]["label"]["maxLength"], 60)
+        rec = {"claims": [{"label": "word " * 20}]}
+        L.short_labels(rec)
+        self.assertLessEqual(len(rec["claims"][0]["label"]), 60)
+
+    def test_model_evidence_ids_removed(self):
+        frag = {"groups": [{"id": "g", "evidence": [{"id": ":e4", "quote": "q"}]}]}
+        L.drop_evidence_ids(frag)
+        self.assertNotIn("id", frag["groups"][0]["evidence"][0])
+        self.assertNotIn("id", L.sub_schema(["groups"])["$defs"]["Evidence"]["properties"])
+
+    def test_evidence_pointers_grounded_to_this_paper(self):
+        w = workdir()
+        (w / "extractions" / "02_components.json").write_text(json.dumps({"tables": [{"id": "table1"}], "figures": []}))
+        ev = L.ground(L.sub_schema(["claims"]), w)["$defs"]["Evidence"]["properties"]
+        self.assertEqual(ev["source_version"]["anyOf"][1]["enum"], ["dv:jats"])
+        self.assertEqual(ev["table"]["anyOf"][1]["enum"], ["table1"])
+        self.assertEqual(ev["figure"], {"type": "null"})
+
+    def test_quote_required_outside_figure_reads(self):
+        s = L.quoted(L.sub_schema(["claims"]))
+        self.assertIn("quote", s["$defs"]["Evidence"]["required"])
+
+    def test_required_keys_and_nonempty(self):
+        s = L.sub_schema(["claims", "limitations"], nonempty=["claims"])
+        self.assertEqual(s["required"], ["claims", "limitations"])
+        self.assertEqual(s["properties"]["claims"]["minItems"], 1)
+        self.assertNotIn("minItems", s["properties"]["limitations"])
+        self.assertIn("evidence", s["$defs"]["Claim"]["required"])
+
+    def test_result_without_analysis_or_rationale_is_a_problem(self):
+        probs = L.contract_problems({"results": [{"id": "R1"}, {"id": "R2", "produced_by": ["an:x"]},
+                                                 {"id": "R3", "rationale": "no analysis described"}]})
+        self.assertEqual(len(probs), 1)
+        self.assertIn("R1", probs[0])
+
+
+class AgentTest(unittest.TestCase):
+    def test_agent_names_model_and_pinned_revision(self):
+        rec = L.agent_record(FakeBackend([]), "qwen4", FakeBackend([]).provenance("qwen4", None))
+        self.assertEqual(rec["id"], "agent:llm-qwen4")
+        self.assertEqual(rec["name"], "org/model")
+        self.assertEqual(rec["version"], "a" * 40)
+        self.assertEqual(rec["agent_kind"], "language_model")
+
+    def test_nothing_guessed_without_provenance(self):
+        rec = L.agent_record(FakeBackend([]), "m", {})
+        self.assertNotIn("name", rec)
+        self.assertNotIn("version", rec)
+
+
+class FragmentTest(unittest.TestCase):
+    good = {"groups": [{"id": "grp:a", "label": "a", "extraction_method": "text_stated", "evidence": EV}]}
+    bad = {"groups": [{"id": "grp:a", "label": "a", "extraction_method": "made_up", "evidence": EV}]}
+
+    def test_valid_reply_written_with_provenance(self):
+        w = workdir()
+        be = FakeBackend([self.good])
+        res = L.Runner(args(), be).fragment(w, "qwen4", "P", [], {}, "pass_A", w / "extractions" / "10_design.json",
+                                            "run:x", "x", "extract")
+        frag = json.loads((w / "extractions" / "10_design.json").read_text())
+        self.assertEqual(res["problems"], 0)
+        self.assertEqual(frag["extraction_runs"][0]["associated_agent"], ["agent:llm-qwen4"])
+        self.assertEqual(frag["agents"][0]["version"], "a" * 40)
+        self.assertEqual(len(be.calls), 1)
+
+    def test_invalid_reply_is_repaired_with_validator_errors(self):
+        w = workdir()
+        be = FakeBackend([self.bad, self.good])
+        res = L.Runner(args(), be).fragment(w, "qwen4", "P", [], {}, "pass_A", w / "extractions" / "10_design.json",
+                                            "run:x", "x", "extract")
+        self.assertEqual(res["problems"], 0)
+        self.assertEqual(len(be.calls), 2)
+        self.assertIn("made_up", be.calls[1]["prompt"])  # the error list went back to the model
+
+    def test_retry_raises_temperature(self):
+        w = workdir()
+        be = FakeBackend([L.LLMError("cut off"), self.good])
+        L.Runner(args(), be).ask("qwen4", "P", [], {}, "x", w / "llm" / "x.json")
+        self.assertEqual([c["temperature"] for c in be.calls], L.TEMPERATURES[:2])
+
+    def test_gives_up_after_attempts(self):
+        w = workdir()
+        be = FakeBackend([L.LLMError("a")] * 3)
+        with self.assertRaises(L.LLMError):
+            L.Runner(args(), be).ask("qwen4", "P", [], {}, "x", w / "llm" / "x.json")
+
+    def test_values_inherit_the_parent_quote_holding_their_number(self):
+        frag = {"results": [{"id": "R1", "evidence": [{"quote": "mean age 41.2 years"}, {"quote": "89 participants"}],
+                             "values": [{"value": 89, "raw_text": "89 participants"}, {"value": 41.2},
+                                        {"value": 7, "raw_text": "seven"}]}]}
+        self.assertEqual(L.inherit_value_evidence(frag), 2)
+        vals = frag["results"][0]["values"]
+        self.assertEqual(vals[0]["evidence"][0]["quote"], "89 participants")
+        self.assertEqual(vals[1]["evidence"][0]["quote"], "mean age 41.2 years")
+        self.assertNotIn("evidence", vals[2])  # not located: left for the verifier to drop
+
+    def test_pending_links_split_off_pass_e(self):
+        d = {"claims": [], "pending_links": [{"claim": "C1"}]}
+        self.assertEqual(L.pending_split(d), [{"claim": "C1"}])
+        self.assertNotIn("pending_links", d)
+
+
+class ChecklistTest(unittest.TestCase):
+    def test_one_record_per_item_with_computed_absences(self):
+        w = workdir()
+        (w / "extractions" / "02_components.json").write_text(json.dumps({"sections": [{"id": "sec:1"}]}))
+        items = [{"checklist": "core", "id": "core:a", "text": "t"}, {"checklist": "core", "id": "core:b", "text": "u"}]
+        reply = {"assessments": [
+            {"item": "core:a", "verdict": "reported", "rationale": "r", "searched_sections": ["sec:1"],
+             "evidence": [{"quote": "all 40 pots were analyzed"}], "confidence": 0.9},
+            {"item": "core:b", "verdict": "not_reported", "rationale": "r", "searched_sections": ["sec:1"],
+             "evidence": [], "confidence": 0.8}]}
+        be = FakeBackend([reply])
+        L.assess_checklists(args(chunk=40, chat="qwen4"), L.Runner(args(chunk=40), be), w, "B", [], {"items": items})
+        recs = json.loads((w / "checks" / "checklists.json").read_text())["checklist_assessments"]
+        self.assertEqual([r["id"] for r in recs], ["ca:core:a", "ca:core:b"])
+        self.assertEqual([r["extraction_method"] for r in recs], ["text_stated", "computed"])
+        sch = be.calls[0]["schema"]["properties"]["assessments"]
+        self.assertEqual((sch["minItems"], sch["maxItems"]), (2, 2))
+
+
+class S1Test(unittest.TestCase):
+    def test_records_and_missed_claim_candidates(self):
+        w = workdir()
+        (w / "extractions" / "verified.json").write_text(json.dumps({
+            "claims": [{"id": "C1", "statement_text": "X improves Y", "claim_strength": "causal", "hedged": False,
+                        "claim_location": "abstract", "evidence": [{"quote": "We show that X improves Y."}]}],
+            "results": [{"id": "R1", "label": "r", "values": [{"raw_text": "p < .01"}], "evidence": [{"quote": "q"}]}],
+            "evidence_links": [{"id": "link:1", "link_subject": "R1", "link_object": "C1",
+                                "link_relation": "supports"}]}))
+        (w / "parsed" / "document.json").write_text(json.dumps({"blocks": [
+            {"block_id": "b1", "version": "dv:jats", "kind": "paragraph", "section_path": "Discussion",
+             "text": "We show that X improves Y. Our results suggest that Z may predict W in older adults."}]}))
+        recs, meta = L.s1_records(w)
+        ids = [r["id"] for r in recs]
+        self.assertIn("claim:C1", ids)
+        self.assertIn("link:link:1", ids)
+        cands = [m for k, m in meta.items() if k.startswith("cand:")]
+        self.assertEqual(len(cands), 1)  # the covered sentence is not a candidate
+        self.assertIn("may", cands[0]["hedge_words"])
+        claim = next(r for r in recs if r["id"] == "claim:C1")
+        self.assertEqual(set(claim["questions"]), {"strength", "hedged", "support"})
+        self.assertEqual(set(claim["questions"]["strength"]["criteria"]), set(L.enum_values("ClaimStrength")))
+
+    def test_answer_shapes_from_systemone(self):
+        ans = {"strength": {"type": "choice", "choice": "b", "probabilities": {"a": 0.3, "b": 0.7}},
+               "hedged": {"type": "noul", "noul": 0.81}}
+        self.assertEqual(L.top(L.p_of(ans, "strength")), ("b", 0.7))
+        self.assertEqual(L.p_of(ans, "hedged"), 0.81)
+
+    def test_top_option(self):
+        self.assertEqual(L.top({"a": 0.2, "b": 0.8}), ("b", 0.8))
+        self.assertEqual(L.top(None), (None, None))
+
+
+if __name__ == "__main__":
+    unittest.main()

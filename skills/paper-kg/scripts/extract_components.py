@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import csv
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -95,13 +96,30 @@ def render_region(pdf: Path, page: int, bbox: list[float], out: Path, dpi: int) 
     out.parent.mkdir(parents=True, exist_ok=True)
     cmd = ["pdftoppm", "-png", "-r", str(dpi), "-f", str(page), "-l", str(page), "-x", str(int(x0 * s)), "-y", str(int(y0 * s)),
            "-W", str(max(1, int((x1 - x0) * s))), "-H", str(max(1, int((y1 - y0) * s))), "-singlefile", str(pdf), str(out.with_suffix(""))]
+    if not shutil.which("pdftoppm"):
+        _warn_no_poppler()
+        return False
     return subprocess.run(cmd, capture_output=True).returncode == 0 and out.exists()
+
+
+_WARNED: list[bool] = []
+
+
+def _warn_no_poppler() -> None:
+    """Without poppler-utils, crops and page renders are skipped (recorded as missing), not fatal."""
+    if not _WARNED:
+        _WARNED.append(True)
+        print("warning: pdftoppm not found; figure/table crops and page renders skipped (install poppler-utils)",
+              file=sys.stderr)
 
 
 def render_page(pdf: Path, page: int, out: Path, dpi: int = 110) -> None:
     if out.exists():
         return
     out.parent.mkdir(parents=True, exist_ok=True)
+    if not shutil.which("pdftoppm"):
+        _warn_no_poppler()
+        return
     subprocess.run(["pdftoppm", "-png", "-r", str(dpi), "-f", str(page), "-l", str(page), "-singlefile", str(pdf), str(out.with_suffix(""))],
                    capture_output=True)
 
