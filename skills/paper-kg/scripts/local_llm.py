@@ -466,6 +466,10 @@ def contract_problems(frag: dict) -> list[str]:
     it or says why none is described (I7)."""
     out = []
     for r in frag.get("results") or []:
+        for v in (r.get("values") or []) if isinstance(r, dict) else []:
+            if isinstance(v, dict) and not v.get("evidence"):
+                out.append(f"contract: results:{r.get('id')}/values/{v.get('id')}: a value needs its own evidence "
+                           "(a table value: its cell and the cell's exact text)")
         if isinstance(r, dict) and not r.get("produced_by") and not r.get("rationale"):
             out.append(f"contract: results:{r.get('id')}: set produced_by (the analysis id from the id plan) or, if "
                        "the paper describes no analysis for it, a rationale saying so")
@@ -615,6 +619,50 @@ def idplan(a, runner: Runner, w: Path) -> dict:
 
 
 PASS_INPUTS: dict[str, tuple[str, list[Path], dict]] = {}
+RDFMAP = read_json(GEN_DIR / "rdf_map.json")
+
+
+def range_problems(kg: dict) -> list[str]:
+    """References that exist but point at the wrong kind of record (a sample set in `groups`, a variable where a
+    group belongs). The JSON Schema only types ids as strings; SHACL rejects these later."""
+    cc = {k: v["range"] for k, v in RDFMAP["slots"]["PaperKG"].items() if v["kind"] == "inlined"}
+    anc = {c: set(m["ancestors"]) for c, m in RDFMAP["classes"].items()}
+    cls_of: dict[str, str] = {}
+
+    def index(rec, cls):
+        if isinstance(rec, dict):
+            if rec.get("id"):
+                cls_of.setdefault(rec["id"], cls)
+            for sname, meta in RDFMAP["slots"].get(cls, {}).items():
+                if meta["kind"] == "inlined":
+                    for v in (rec.get(sname) if isinstance(rec.get(sname), list) else [rec.get(sname)]):
+                        index(v, meta["range"])
+    for key, cls in cc.items():
+        for r in kg.get(key) or []:
+            index(r, cls)
+    out = []
+
+    def check(rec, cls, path):
+        if not isinstance(rec, dict):
+            return
+        for sname, meta in RDFMAP["slots"].get(cls, {}).items():
+            val = rec.get(sname)
+            if val is None:
+                continue
+            vals = val if isinstance(val, list) else [val]
+            if meta["kind"] == "ref" and meta["range"] in anc:
+                for v in vals:
+                    got = cls_of.get(v) if isinstance(v, str) else None
+                    if got and meta["range"] not in anc.get(got, set()):
+                        out.append(f"range: {path}{rec.get('id')}.{sname}: '{v}' is a {got}, but {sname} takes "
+                                   f"{meta['range']} ids")
+            elif meta["kind"] == "inlined":
+                for v in vals:
+                    check(v, meta["range"], f"{path}{rec.get('id')}/{sname}/")
+    for key, cls in cc.items():
+        for r in kg.get(key) or []:
+            check(r, cls, f"{key}:")
+    return out
 
 
 def cross_check(a, runner: Runner, w: Path) -> dict:
@@ -622,13 +670,15 @@ def cross_check(a, runner: Runner, w: Path) -> dict:
     dangling reference now). Each referring fragment gets one repair round with its own list."""
     subprocess.run([PY, str(HERE / "merge.py"), str(w)], capture_output=True, text=True)
     dangling = (read_json(w / "extractions" / "merge_report.json", {}) or {}).get("dangling_refs") or []
+    wrong = range_problems(read_json(w / "extractions" / "merged.json", {}) or {})
     by_frag: dict[str, list[str]] = {}
-    for d in dangling:
-        rid = d.split(":", 1)[1].split(".", 1)[0] if ":" in d else ""
-        for p, (stem, _, _) in PASSES.items():
-            frag = read_json(w / "extractions" / f"{stem}.json", {}) or {}
-            if rid in record_ids(frag):
-                by_frag.setdefault(p, []).append(f"dangling: {d} (no fragment defines it)")
+    frags = {p: record_ids(read_json(w / "extractions" / f"{stem}.json", {}) or {}) for p, (stem, _, _) in PASSES.items()}
+    for d in dangling + wrong:
+        body = d.split(": ", 1)[1] if d.startswith("range: ") else d
+        rid = body.split(":", 1)[1].split("/", 1)[0].split(".", 1)[0] if ":" in body else ""
+        for p, ids in frags.items():
+            if rid in ids:
+                by_frag.setdefault(p, []).append(d if d.startswith("range: ") else f"dangling: {d} (no fragment defines it)")
     fixed = {}
     for p, errs in by_frag.items():
         if p not in PASS_INPUTS:
@@ -639,9 +689,11 @@ def cross_check(a, runner: Runner, w: Path) -> dict:
         dest = w / "extractions" / f"{stem}.json"
         frag = read_json(dest)
         body = {k: v for k, v in frag.items() if k not in ("extraction_runs", "agents")}
-        fix = (prompt + "\n\n## Repair (whole-paper check)\n\nYour fragment is below. These references resolve in no "
-               "fragment of the paper. Add the record if the id has one of YOUR prefixes and the paper states it (with "
-               "a verbatim quote); otherwise remove the reference. Return the COMPLETE corrected object.\n\n```json\n"
+        fix = (prompt + "\n\n## Repair (whole-paper check)\n\nYour fragment is below, then problems found across all "
+               "fragments. 'dangling': the id is defined nowhere; add the record if the id has one of YOUR prefixes and "
+               "the paper states it (with a verbatim quote), otherwise remove the reference. 'range': the slot takes a "
+               "different kind of record; use an id of the right kind (e.g. a grp: group, not an ss: sample set or a "
+               "var: variable) or remove it. Return the COMPLETE corrected object.\n\n```json\n"
                + json.dumps(body, ensure_ascii=False) + "\n```\n\n" + "\n".join(f"- {e}" for e in errs))
         try:
             data, _ = runner.ask(a.chat, fix, files, schema, f"pass_{p}", w / "llm" / f"{stem}.cross.json")
@@ -657,7 +709,9 @@ def cross_check(a, runner: Runner, w: Path) -> dict:
     if by_frag:
         subprocess.run([PY, str(HERE / "merge.py"), str(w)], capture_output=True, text=True)
         left = (read_json(w / "extractions" / "merge_report.json", {}) or {}).get("dangling_refs") or []
-        print(f"cross-check: {len(dangling)} dangling reference(s) in passes {sorted(by_frag)}; {len(left)} left")
+        left_range = range_problems(read_json(w / "extractions" / "merged.json", {}) or {})
+        print(f"cross-check: {len(dangling)} dangling and {len(wrong)} wrong-kind reference(s) in passes "
+              f"{sorted(by_frag)}; {len(left)} dangling and {len(left_range)} wrong-kind left")
     return fixed
 
 
@@ -682,10 +736,20 @@ def run_pass(a, runner: Runner, w: Path, p: str, plan: dict) -> dict:
     schema = sub_schema(keys, extra_props, nonempty)
     if p != "D":
         quoted(schema)
+    else:
+        # every number carries its own evidence: a table value cites its cell (row,col) with the cell's text
+        sv = schema["$defs"].get("StatisticValue")
+        if sv and "evidence" in sv.get("properties", {}):
+            sv["properties"]["evidence"]["type"] = "array"
+            sv["properties"]["evidence"]["minItems"] = 1
+            sv["required"] = sorted(set(sv.get("required", [])) | {"evidence", "raw_text"})
     prompt = (prompt_text("extraction_contract.md", "extract_flow.md", *extra) + "\n\n" + LOCAL_RULES +
               f"\n## Your task: pass {p} only -> fragment extractions/{stem}.json\n\nWrite only these top-level keys: "
               f"{', '.join(keys)}{' and pending_links' if p == 'E' else ''}. Your id prefixes: {OWNERS[p]}. "
               f"Other passes own {others}: refer to their records only by planned ids.\n"
+              + ("Every StatisticValue carries its own evidence. A value read from a table is ONE cell: "
+                 "extraction_method table_cell, evidence {table, cell: \"row,col\" from the grid, quote: that "
+                 "cell's exact text}; a mean and its CI in two cells are two values.\n" if p == "D" else "")
               + ("Result ids do not exist yet: write every result->claim link as a pending_links entry; write "
                  "claim->hypothesis, analysis->hypothesis and limitation->claim links as evidence_links.\n" if p == "E" else "")
               + "\n## Id plan (extractions/_idplan.json)\n```json\n" + json.dumps(plan, ensure_ascii=False) + "\n```\n"
@@ -866,6 +930,28 @@ def requote_checks(a, runner: Runner, w: Path) -> None:
                     else:
                         ev["_remove"] = True
                         removed += 1
+    prune_quotes(w, files)
+    res = subprocess.run([PY, str(HERE / "verify_check_quotes.py"), str(w)], capture_output=True, text=True)
+    late = 0
+    if res.returncode:
+        # one round only: a re-quote that still is not located is removed, not retried until it passes
+        again = {n: read_json(w / "checks" / n) for n in ("checklists.json", "judgment.json") if (w / "checks" / n).exists()}
+        for d in again.values():
+            for v in d.values():
+                for r in (v if isinstance(v, list) else []):
+                    for e in (r.get("evidence") or []) if isinstance(r, dict) else []:
+                        if e.get("verification") == "unverified":
+                            e["_remove"] = True
+                            late += 1
+        prune_quotes(w, again)
+        res = subprocess.run([PY, str(HERE / "verify_check_quotes.py"), str(w)], capture_output=True, text=True)
+    print(f"requote checks: {len(todo)} unverified; {fixed} re-quoted; {removed + late} removed (not stated, or "
+          f"re-quote not located); verify_check_quotes exit {res.returncode}")
+
+
+def prune_quotes(w: Path, files: dict[str, dict]) -> None:
+    """Remove evidence marked _remove. A checklist answer left without a quote cannot stay `reported`: it becomes
+    `unclear`, computed, with a note saying why."""
     for name, d in files.items():
         for v in d.values():
             for r in (v if isinstance(v, list) else []):
@@ -880,9 +966,6 @@ def requote_checks(a, runner: Runner, w: Path) -> None:
                         r["rationale"] = ((r.get("rationale") or "") + " [quote not located in the paper; verdict "
                                           "set to unclear by the driver]").strip()
         write_json(w / "checks" / name, d)
-    res = subprocess.run([PY, str(HERE / "verify_check_quotes.py"), str(w)], capture_output=True, text=True)
-    print(f"requote checks: {len(todo)} unverified; {fixed} re-quoted; {removed} removed; verify_check_quotes exit "
-          f"{res.returncode}")
 
 
 def cmd_requote(a) -> int:
@@ -1382,11 +1465,18 @@ def cmd_review(a) -> int:
     kg = json.dumps(compact(read_json(w / "extractions" / "verified.json", {}) or {}), ensure_ascii=False)
     checks = review_checks(w)
     s1 = read_json(w / "checks" / "_s1_checks.json")
-    op = {"type": "object", "additionalProperties": True, "required": ["op", "target"],
+    fs = quoted(sub_schema(["findings"]))
+    op = {"type": "object", "additionalProperties": False, "required": ["op", "target", "note"],
           "properties": {"op": {"type": "string", "enum": ["confirm", "set_status", "set_severity", "note", "correct",
                                                           "drop", "add_finding"]},
-                         "target": {"type": "string"}, "note": {"type": "string"}}}
-    schema = {"type": "object", "additionalProperties": False, "required": ["operations"], "properties": {
+                         "target": {"type": "string"}, "note": {"type": "string"},
+                         "finding_status": {"type": "string", "enum": enum_values("FindingStatus")},
+                         "severity": {"type": "string", "enum": enum_values("Severity")},
+                         "slot": {"type": "string"}, "value": {"type": ["string", "number", "boolean"]},
+                         "evidence": {"type": "array", "items": {"$ref": "#/$defs/Evidence"}},
+                         "record": {"$ref": "#/$defs/Finding"}}}
+    schema = {"type": "object", "additionalProperties": False, "required": ["operations"], "$defs": fs["$defs"],
+              "properties": {
         "operations": {"type": "array", "items": op},
         "coverage_gaps": {"type": "array", "items": {"type": "object", "additionalProperties": False,
                                                      "properties": {"section": {"type": "string"},

@@ -66,8 +66,9 @@ Each item was a failure seen on a real paper before it was a rule.
 - **Repair with the validator's own words.** A fragment with schema errors or dangling references
   goes back once or twice with `merge.py --validate-only`'s messages. A repair that drops more than
   10 % of the records is refused (the guard in allenai/asta-theorizer's JSON repair). After all
-  passes, a whole-paper reference check sends each dangling reference to the fragment that made
-  it. Rejected check requests go back with `run_checks.py`'s reasons and the checks' Python
+  passes, a whole-paper check sends each dangling reference, and each reference to the wrong kind
+  of record (a sample set or variable in a slot that takes groups), to the fragment that made it.
+  The JSON Schema types ids only as strings; without this check SHACL rejects them at the end. Rejected check requests go back with `run_checks.py`'s reasons and the checks' Python
   signatures.
 - **Bookkeeping by the driver.** The driver, not the model, writes `extraction_runs` and `agents`,
   removes model-chosen evidence ids (merge derives them), caps labels at 60 characters, and gives a
@@ -99,15 +100,36 @@ merged). They change nothing in the graph. `assess` and `review` read them as ca
 reviewer decides. `--decider clef-flash,clef --threshold T` cascades to the larger model. Fit T on
 hand-labelled items, do not guess it.
 
-## Known limits (measured on one open-access paper, 2026-12-15)
+## Measured on one open-access paper (2026-12-15)
 
-- **Judgment varies between runs.** Three runs of the judgment step on the same inputs gave 1, 24
-  and 17 records. Treat a single run as a sample; rerun or review before relying on absences.
+PLOS ONE 2026, a speech-based classifier study (JATS + PDF, 2 tables, 52 references); qwen4
+(Qwen4-35B-A3B FP8, one H100) for extraction and assessment, gemma4 (one A100) for review,
+clef-flash for s1check. The final full run:
+
+| step | result | time |
+|---|---|---|
+| classify | 2 profiles, 2 design types, 264 checklist items selected | 6 s |
+| flow (id plan, A–E, cross-check, links) | 9 analyses, 21 results, 17 claims, 67 evidence links; 0 validation problems; 1 of 10 pending links unresolved | 2–3 min |
+| verify | 527 of 529 evidence items located (427 exact text, 100 table cells, 2 region-only); 10 statistic values dropped | 1 s |
+| s1check | 64 records scored; 4 possible missed claims, 17 link relations and 8 claim strengths disputed | 10–30 s |
+| assess | 264/264 checklist answers, 50 check requests (rejected ones repaired), judgment varies (below) | 4–8 min |
+| review (gemma4) | 2 confirms, 1 correction | 2–8 min |
+| audit | 23,093 triples, SHACL conforms (0 violations), report written | 2 min |
+
+## Known limits
+
+- **Judgment varies between runs.** Seven runs of the judgment step on similar inputs gave 0, 1,
+  17, 23, 24, 26 and 28 records. Treat a single run as a sample; rerun or review before relying on
+  absences, and do not read "no findings" as "no problems".
+- **The review is thin.** gemma4 returned 3 to 13 operations per run. A host-agent or human review
+  remains the stronger check.
 - **clef-flash on claim strength is weak.** It disagreed with every extracted strength, mostly at
   probabilities of 0.35–0.5. Use the strength flags as prompts for the reviewer, or cascade to
   `clef`.
 - **Figures are only read when images exist.** Without poppler-utils no crops are made, and pass D
   then reads tables and text only.
+- **Server time limits.** A job that ends mid-step fails that step; give servers enough `--time`
+  for the whole run (about 30 minutes per paper here, plus model loading).
 - **One paper is not a benchmark.** Compare against a host-agent run or hand-checked records before
   using local extraction for anything that matters.
 

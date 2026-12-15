@@ -179,6 +179,15 @@ class FragmentTest(unittest.TestCase):
         self.assertNotIn("pending_links", d)
 
 
+class RangeTest(unittest.TestCase):
+    def test_wrong_kind_reference_is_found(self):
+        kg = {"groups": [{"id": "grp:a"}], "sample_sets": [{"id": "ss:all"}],
+              "results": [{"id": "R1", "values": [{"id": "sv:1", "groups": ["grp:a", "ss:all"]}]}]}
+        probs = L.range_problems(kg)
+        self.assertEqual(len(probs), 1)
+        self.assertIn("'ss:all' is a SampleSet", probs[0])
+
+
 class ChecklistTest(unittest.TestCase):
     def test_one_record_per_item_with_computed_absences(self):
         w = workdir()
