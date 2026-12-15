@@ -23,11 +23,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import GEN_DIR, mint_iri, read_json, write_json, now_iso  # noqa: E402
+from pkglib import GEN_DIR, SKILL_VERSION, mint_iri, read_json, shape_modules, write_json, now_iso  # noqa: E402
 from merge import load_kg_inputs  # noqa: E402
 
 try:
-    from rdflib import RDF, XSD, Graph, Literal, Namespace, URIRef
+    from rdflib import RDF, XSD, Dataset, Graph, Literal, Namespace, URIRef
 except ImportError:  # pragma: no cover
     sys.exit("rdflib is required: pip install 'rdflib>=7,<8'")
 
@@ -205,9 +205,63 @@ def build(kg: dict, out_stem: Path, allow_dangling: bool = False) -> dict:
     write_json(out_stem.with_suffix(".idmap.json"), b.ids)
     if fatal:
         raise BuildError("\n".join(fatal[:50]) + (f"\n... {len(fatal)} problems" if len(fatal) > 50 else ""))
+    graph_iri = describe_graph(g, kg, paper_key, b.ids)
+    report["graph_iri"] = graph_iri
+    report["conforms_to"] = [m["version_iri"] for m in shape_modules()]
+    write_json(out_stem.with_suffix(".build.json"), report)
     g.serialize(out_stem.with_suffix(".ttl"), format="turtle")
     g.serialize(out_stem.with_suffix(".jsonld"), format="json-ld", indent=1)
+    write_shapes(g, graph_iri, out_stem)
     return report
+
+
+DCT = Namespace("http://purl.org/dc/terms/")
+PROV = Namespace("http://www.w3.org/ns/prov#")
+DCMITYPE = Namespace("http://purl.org/dc/dcmitype/")
+
+
+def graph_node_iri(paper_key: str) -> str:
+    return mint_iri("Graph", paper_key, "graph")
+
+
+def describe_graph(g: Graph, kg: dict, paper_key: str, ids: dict) -> str:
+    """Add the node that describes the graph: what it is about and which shapes it conforms to."""
+    node = URIRef(graph_node_iri(paper_key))
+    g.bind("dcterms", DCT)
+    g.add((node, RDF.type, PROV.Entity))
+    g.add((node, RDF.type, DCMITYPE.Dataset))
+    g.add((node, DCT.hasVersion, Literal(f"paper-kg {SKILL_VERSION}")))
+    pub = (kg.get("publication") or {}).get("id")
+    if pub and pub in ids:
+        g.add((node, DCT.subject, URIRef(ids[pub])))
+    for m in shape_modules():
+        g.add((node, DCT.conformsTo, URIRef(m["version_iri"])))
+    return str(node)
+
+
+def write_shapes(data: Graph, graph_iri: str, out_stem: Path) -> None:
+    """<stem>.shapes.ttl: every shape module plus the class hierarchy; <stem>.trig: data + modules as named graphs."""
+    union = Graph()
+    ds = Dataset()
+    for p, ns in data.namespaces():
+        union.bind(p, ns)
+        ds.bind(p, ns)
+    dg = ds.graph(URIRef(graph_iri))
+    for t in data:
+        dg.add(t)
+    for m in shape_modules():
+        mg = Graph().parse(m["path"], format="turtle")
+        named = ds.graph(URIRef(m["version_iri"]))
+        for t in mg:
+            union.add(t)
+            named.add(t)
+    hier = Graph().parse(GEN_DIR / "class_hierarchy.ttl", format="turtle")
+    hg = ds.graph(URIRef("https://brainkb.org/paper-kg/shapes/paper_kg/class_hierarchy"))
+    for t in hier:
+        union.add(t)
+        hg.add(t)
+    union.serialize(out_stem.with_name(out_stem.name + ".shapes.ttl"), format="turtle")
+    ds.serialize(out_stem.with_suffix(".trig"), format="trig")
 
 
 def main() -> int:

@@ -196,5 +196,99 @@ class TestNegativeShapes(unittest.TestCase):
         self.assertViolation(kg, "expected integer")
 
 
+REUSE_TTL = """
+@prefix ex:   <https://example.org/other-skill/> .
+@prefix pkg:  <https://brainkb.org/paper-kg/> .
+@prefix pkgv: <https://brainkb.org/paper-kg/vocab/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix oa:   <http://www.w3.org/ns/oa#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+ex:good a ex:Assertion ; rdfs:label "good" ; prov:wasGeneratedBy ex:run ;
+    pkg:extractionMethod pkgv:ExtractionMethod_text_stated ; pkg:hasEvidence ex:e1 .
+ex:e1 a ex:Quote ; oa:exact "the quote" ; pkg:verification pkgv:VerificationStatus_verified_exact .
+ex:bad a ex:Assertion ; pkg:extractionMethod pkgv:ExtractionMethod_text_stated ; pkg:hasEvidence ex:e2 .
+ex:e2 a ex:Quote ; pkg:page 3 .
+"""
+
+
+@unittest.skipUnless(HAVE, "rdflib/pyshacl not installed")
+class TestShapeModules(unittest.TestCase):
+    """The core modules are reusable: they validate a graph that uses none of paper-kg's classes."""
+
+    def core_results(self, ttl: str) -> dict[str, set[str]]:
+        from pkglib import shape_modules
+        from rdflib import Graph
+
+        shapes = Graph()
+        for m in shape_modules(reusable_only=True):
+            shapes.parse(m["path"], format="turtle")
+        conforms, rg, _ = pyshacl.validate(Graph().parse(data=ttl, format="turtle"), shacl_graph=shapes,
+                                           advanced=True)
+        SH = rdflib.Namespace("http://www.w3.org/ns/shacl#")
+        out: dict[str, set[str]] = {}
+        for r in rg.subjects(rdflib.RDF.type, SH.ValidationResult):
+            out.setdefault(str(rg.value(r, SH.focusNode)).rsplit("/", 1)[-1], set()).add(str(rg.value(r, SH.resultMessage)))
+        return out
+
+    def test_core_modules_validate_another_skills_graph(self):
+        got = self.core_results(REUSE_TTL)
+        self.assertNotIn("good", got)
+        self.assertNotIn("e1", got)
+        self.assertTrue(any(m.startswith("I1: every evidenced record names") for m in got["bad"]), got)
+        self.assertTrue(any(m.startswith("I2:") for m in got["bad"]), got)
+        self.assertTrue(any(m.startswith("I14") for m in got["e2"]), got)
+
+    def test_reusable_modules_need_no_paper_kg_classes(self):
+        from pkglib import shape_modules
+        from rdflib import Graph
+
+        SH = rdflib.Namespace("http://www.w3.org/ns/shacl#")
+        for m in shape_modules(reusable_only=True):
+            g = Graph().parse(m["path"], format="turtle")
+            self.assertEqual(list(g.objects(None, SH.targetClass)), [], m["file"])
+
+    def test_modules_are_versioned_ontologies(self):
+        from pkglib import shape_modules
+        from rdflib import OWL, Graph, URIRef
+
+        for m in shape_modules():
+            if m.get("generated"):
+                continue
+            g = Graph().parse(m["path"], format="turtle")
+            self.assertIn((URIRef(m["iri"]), rdflib.RDF.type, OWL.Ontology), g, m["file"])
+            self.assertEqual(str(g.value(URIRef(m["iri"]), OWL.versionIRI)), m["version_iri"], m["file"])
+
+    def test_graph_states_conformance_and_ships_shapes(self):
+        import build_graph
+        import validate_graph
+        from pkglib import shape_modules
+        from rdflib import Dataset, Graph, Namespace, URIRef
+
+        DCT = Namespace("http://purl.org/dc/terms/")
+        with tempfile.TemporaryDirectory() as d:
+            stem = Path(d) / "x"
+            rep = build_graph.build(_prep(EXAMPLE), stem)
+            g = Graph().parse(stem.with_suffix(".ttl"))
+            node = URIRef(rep["graph_iri"])
+            self.assertEqual({str(o) for o in g.objects(node, DCT.conformsTo)},
+                             {m["version_iri"] for m in shape_modules()})
+            self.assertIsNotNone(g.value(node, DCT.subject))
+            shipped = stem.with_name("x.shapes.ttl")
+            self.assertTrue(shipped.exists())
+            self.assertTrue(validate_graph.validate(stem.with_suffix(".ttl"), shapes=shipped)["conforms"])
+            # the shipped shapes are not vacuous: a known-bad graph fails with them alone
+            bad = _prep(EXAMPLE)
+            del find(bad, "hypotheses", "H1")["generated_by"]
+            bstem = Path(d) / "bad"
+            build_graph.build(bad, bstem)
+            brep = validate_graph.validate(bstem.with_suffix(".ttl"), shapes=bstem.with_name("bad.shapes.ttl"))
+            self.assertFalse(brep["conforms"])
+            self.assertTrue(any("I1: every evidenced record names" in m for m in brep["violation_summary"]))
+            ds = Dataset().parse(stem.with_suffix(".trig"), format="trig")
+            names = {str(c.identifier) for c in ds.graphs()}
+            self.assertIn(rep["graph_iri"], names)
+            self.assertTrue({m["version_iri"] for m in shape_modules()} <= names)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -13,7 +13,7 @@ tables), checked (gaps, inconsistencies, reproducibility), or turned into RDF. I
 standalone: Python scripts do retrieval, parsing, verification, checks, graph building and
 validation; you (the model) do the reading, following the prompts in `prompts/`.
 
-Setup once: `pip install -r requirements.txt` (plus poppler-utils), then
+Setup once (Python 3.15 recommended; 3.11+ works): `uv venv --python 3.15 && uv pip install -r requirements.txt`, then
 `python scripts/check_deps.py`. Run every command from this skill's directory.
 
 ## Workflow
@@ -70,7 +70,7 @@ person's check.
 | need | file |
 |---|---|
 | data model (single source of truth) | `schema/paper_kg.yaml` → `schema/generated/` via `scripts/gen_artifacts.py` (never edit generated files) |
-| invariant shapes | `schema/pkg_extra_shapes.ttl` |
+| invariant shapes (reusable SHACL modules) | `schema/shapes/` (`manifest.json` lists them; each graph states `dcterms:conformsTo` and ships `<id>.shapes.ttl`) |
 | graph model, IRIs, namespaces, provenance | [`references/graph_model.md`](references/graph_model.md) |
 | reproducibility rubric | [`references/rubric.md`](references/rubric.md) |
 | retrieval policy and proxy setup | [`references/access.md`](references/access.md) |

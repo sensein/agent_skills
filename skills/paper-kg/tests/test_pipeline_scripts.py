@@ -317,7 +317,7 @@ class DomainLeakTest(unittest.TestCase):
     def test_no_paper_specific_words(self):
         hits = []
         files = [*SCRIPTS.rglob("*.py"), *(SKILL / "prompts").glob("*.md"), SKILL / "schema" / "paper_kg.yaml",
-                 SKILL / "schema" / "pkg_extra_shapes.ttl", SKILL / "SKILL.md"]
+                 *(SKILL / "schema" / "shapes").rglob("*.ttl"), SKILL / "SKILL.md"]
         for f in files:
             if not f.exists() or "__pycache__" in f.parts:
                 continue

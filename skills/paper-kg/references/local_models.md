@@ -126,12 +126,15 @@ clef-flash for s1check. The final full run:
 - **clef-flash on claim strength is weak.** It disagreed with every extracted strength, mostly at
   probabilities of 0.35–0.5. Use the strength flags as prompts for the reviewer, or cascade to
   `clef`.
-- **Figures are only read when images exist.** Without poppler-utils no crops are made, and pass D
-  then reads tables and text only.
+- **No figure was read in the 2026-12-15 runs.** pdftoppm was missing, so no crop or page render
+  existed and pass D read text and tables only. Crops and page renders now use pypdfium2 (a pip
+  package), so images exist without system tools; figure reading on local models is still
+  untested.
 - **Server time limits.** A job that ends mid-step fails that step; give servers enough `--time`
   for the whole run (about 30 minutes per paper here, plus model loading).
-- **One paper is not a benchmark.** Compare against a host-agent run or hand-checked records before
-  using local extraction for anything that matters.
+- **One paper is not a benchmark.** Score it on synthetic papers with known truth (see
+  `references/plan.md` §3.7) before using local extraction for anything that matters; agreement
+  with a host-agent run is consistency, not validation.
 
 ## Sources reused (Apache-2.0 code and prompts, allenai)
 
