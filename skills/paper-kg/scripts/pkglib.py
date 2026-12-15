@@ -19,6 +19,8 @@ GEN_DIR = SCHEMA_DIR / "generated"
 SKILL_VERSION = "0.1.0"
 NORMALIZATION = "pkg-norm-v1"
 
+SHAPES_DIR = SCHEMA_DIR / "shapes"
+
 KB_BASE = "https://brainkb.org/kb/"
 _KB_NS = uuid.uuid5(uuid.NAMESPACE_URL, KB_BASE)
 
@@ -158,3 +160,17 @@ def http_session():
     s = requests.Session()
     s.headers["User-Agent"] = f"paper-kg/{SKILL_VERSION} (scholarly metadata client)"
     return s
+
+
+# ---------------------------------------------------------------- SHACL shape modules
+def shape_modules(reusable_only: bool = False) -> list[dict]:
+    """The shape modules from schema/shapes/manifest.json, in load order, each with its
+    absolute `path` and `version_iri` (module IRI + '/' + manifest version)."""
+    man = json.loads((SHAPES_DIR / "manifest.json").read_text(encoding="utf-8"))
+    out = []
+    for m in man["modules"]:
+        if reusable_only and not m.get("reusable"):
+            continue
+        out.append({**m, "path": (SHAPES_DIR / m["file"]).resolve(),
+                    "version_iri": f"{m['iri']}/{man['version']}"})
+    return out
