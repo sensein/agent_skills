@@ -131,6 +131,9 @@ class ClaudeRcPlanTest(unittest.TestCase):
 
     def test_start_passes_absolute_paths_to_the_chain(self):
         env, _ = self._start_env()
+        # Pin the plan's clock two weeks before a maintenance day, so the first run is the full MaxTime
+        # whatever today's date (the real deadline, 3 days from now, is always later than this).
+        env["RC_NOW"] = str(epoch("2026-12-01 00:00"))
         work = Path(self.tmp.name) / "work"
         work.mkdir()
         out = self.submit(env, "start", "-p", "long", "-w", "work", "-d", "+3 days", cwd=self.tmp.name)
