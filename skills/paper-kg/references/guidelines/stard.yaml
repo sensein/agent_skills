@@ -1,0 +1,177 @@
+id: STARD-2015
+title: Standards for Reporting of Diagnostic Accuracy Studies (STARD 2015)
+url: https://www.equator-network.org/reporting-guidelines/stard/
+citation: "Bossuyt PM, Reitsma JB, Bruns DE, et al. STARD 2015: an updated list of essential items for reporting diagnostic accuracy studies. BMJ. 2015;351:h5527."
+applies_to_design_types: [diagnostic_accuracy]
+license_note: Items are paraphrased for audit use; consult the official checklist.
+items:
+  - id: STARD-2015:1
+    topic: title_abstract
+    text: "Identify the report as a diagnostic accuracy study using at least one accuracy measure (such as sensitivity, specificity, predictive values, or AUC)."
+    look_in: [title, abstract]
+    default_severity_if_missing: minor
+  - id: STARD-2015:2
+    topic: title_abstract
+    text: "Provide a structured summary of design, methods, results, and conclusions."
+    look_in: [abstract]
+    default_severity_if_missing: minor
+  - id: STARD-2015:3
+    topic: background
+    text: "Describe the scientific and clinical background, including the intended use and clinical role of the index test."
+    look_in: [introduction, background]
+    default_severity_if_missing: minor
+  - id: STARD-2015:4
+    topic: objectives
+    text: "State the study objectives and hypotheses."
+    look_in: [introduction]
+    default_severity_if_missing: major
+  - id: STARD-2015:5
+    topic: design
+    text: "State whether data collection was planned before the index test and reference standard were performed (prospective) or afterward (retrospective)."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STARD-2015:6
+    topic: participants
+    text: "Give the eligibility criteria for participants."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STARD-2015:7
+    topic: participants
+    text: "Explain on what basis potentially eligible participants were identified, such as symptoms, results of earlier tests, or registry inclusion."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STARD-2015:8
+    topic: participants
+    text: "Describe where and when potentially eligible participants were identified (setting, location, dates)."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: STARD-2015:9
+    topic: participants
+    text: "State whether participants formed a consecutive, random, or convenience series."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STARD-2015:10a
+    topic: test_methods
+    text: "Describe the index test in enough detail to allow replication."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STARD-2015:10b
+    topic: test_methods
+    text: "Describe the reference standard in enough detail to allow replication."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STARD-2015:11
+    topic: test_methods
+    text: "Give the rationale for the choice of reference standard, particularly if alternatives exist."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: STARD-2015:12a
+    topic: test_methods
+    text: "Define and justify positivity cutoffs or result categories of the index test, separating prespecified from exploratory ones."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STARD-2015:12b
+    topic: test_methods
+    text: "Define and justify positivity cutoffs or result categories of the reference standard, separating prespecified from exploratory ones."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: STARD-2015:13a
+    topic: blinding
+    text: "State whether clinical information and reference standard results were available to those performing or reading the index test."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STARD-2015:13b
+    topic: blinding
+    text: "State whether clinical information and index test results were available to those assessing the reference standard."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STARD-2015:14
+    topic: analysis
+    text: "Describe the methods used to estimate or compare measures of diagnostic accuracy."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STARD-2015:15
+    topic: analysis
+    text: "Explain how indeterminate results of the index test or reference standard were handled."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: STARD-2015:16
+    topic: missing_data
+    text: "Explain how missing data on the index test and reference standard were handled."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STARD-2015:17
+    topic: analysis
+    text: "Report any analyses of variability in diagnostic accuracy, separating prespecified from exploratory ones."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+  - id: STARD-2015:18
+    topic: sample_size
+    text: "Give the intended sample size and how it was determined."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: STARD-2015:19
+    topic: participant_flow
+    text: "Show the flow of participants through the study, preferably with a diagram."
+    look_in: [results, caption]
+    default_severity_if_missing: major
+  - id: STARD-2015:20
+    topic: descriptive_data
+    text: "Report baseline demographic and clinical characteristics of participants."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: STARD-2015:21a
+    topic: spectrum
+    text: "Report the distribution of severity of the target condition among those who have it."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: STARD-2015:21b
+    topic: spectrum
+    text: "Report the distribution of alternative diagnoses among those without the target condition."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: STARD-2015:22
+    topic: timing
+    text: "Report the time interval and any clinical interventions between the index test and the reference standard."
+    look_in: [results, methods]
+    default_severity_if_missing: minor
+  - id: STARD-2015:23
+    topic: results
+    text: "Cross-tabulate index test results (or their distribution) against reference standard results."
+    look_in: [results]
+    default_severity_if_missing: major
+  - id: STARD-2015:24
+    topic: results
+    text: "Report estimates of diagnostic accuracy with their precision, such as 95% confidence intervals."
+    look_in: [results, abstract]
+    default_severity_if_missing: major
+  - id: STARD-2015:25
+    topic: harms
+    text: "Report any adverse events from performing the index test or the reference standard."
+    look_in: [results]
+    default_severity_if_missing: info
+  - id: STARD-2015:26
+    topic: limitations
+    text: "Discuss limitations, including sources of potential bias, statistical uncertainty, and generalizability."
+    look_in: [discussion, limitations]
+    default_severity_if_missing: minor
+  - id: STARD-2015:27
+    topic: interpretation
+    text: "Discuss implications for practice, including the intended use and clinical role of the index test."
+    look_in: [discussion, conclusion]
+    default_severity_if_missing: info
+  - id: STARD-2015:28
+    topic: registration
+    text: "Give the registration number and name of the registry."
+    look_in: [methods, declarations, abstract]
+    default_severity_if_missing: minor
+  - id: STARD-2015:29
+    topic: protocol
+    text: "State where the full study protocol can be accessed."
+    look_in: [methods, declarations]
+    default_severity_if_missing: minor
+  - id: STARD-2015:30
+    topic: funding
+    text: "Give sources of funding and other support, and the role of funders."
+    look_in: [declarations, acknowledgements]
+    default_severity_if_missing: minor

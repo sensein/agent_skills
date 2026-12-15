@@ -1,0 +1,14 @@
+# paper-kg runtime (Python >= 3.10)
+rdflib>=7.0
+pyshacl>=0.26
+jsonschema>=4.0
+pyyaml>=6.0
+requests>=2.31
+lxml>=5.0
+pdfplumber>=0.11
+pypdf>=4.0
+numpy>=1.26
+scipy>=1.11
+# only to regenerate schema/generated/ from schema/paper_kg.yaml
+# linkml>=1.8
+# system tools: poppler-utils (pdftoppm) for figure and table crops

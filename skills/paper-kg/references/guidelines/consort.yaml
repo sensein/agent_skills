@@ -1,0 +1,197 @@
+id: CONSORT-2010
+title: CONsolidated Standards Of Reporting Trials (CONSORT 2010, parallel-group randomized trials)
+url: https://www.equator-network.org/reporting-guidelines/consort/
+citation: "Schulz KF, Altman DG, Moher D; CONSORT Group. CONSORT 2010 Statement: updated guidelines for reporting parallel group randomised trials. BMJ. 2010;340:c332."
+applies_to_design_types: [randomized_controlled_trial]
+license_note: >-
+  Items are paraphrased for audit use; consult the official checklist and the
+  relevant extensions (cluster, non-inferiority, crossover, and others).
+  CONSORT 2025, an update with a renumbered checklist that adds an open-science
+  section, was published in 2025; this file follows CONSORT 2010 numbering and
+  audits of recent trials should also consult CONSORT 2025.
+items:
+  - id: CONSORT-2010:1a
+    topic: title_abstract
+    text: "Identify the study as a randomized trial in the title."
+    look_in: [title]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:1b
+    topic: title_abstract
+    text: "Provide a structured summary of trial design, methods, results, and conclusions."
+    look_in: [abstract]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:2a
+    topic: background
+    text: "Explain the scientific background and rationale for the trial."
+    look_in: [introduction, background]
+    default_severity_if_missing: info
+  - id: CONSORT-2010:2b
+    topic: objectives
+    text: "State the specific objectives or hypotheses."
+    look_in: [introduction]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:3a
+    topic: design
+    text: "Describe the trial design (such as parallel or factorial) and the allocation ratio."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:3b
+    topic: design
+    text: "Report important changes to methods after the trial began, such as eligibility changes, with reasons."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:4a
+    topic: participants
+    text: "Give the eligibility criteria for participants."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:4b
+    topic: setting
+    text: "Describe the settings and locations where data were collected."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:5
+    topic: interventions
+    text: "Describe each group's intervention in enough detail to replicate it, including how and when it was given."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:6a
+    topic: outcomes
+    text: "Fully define prespecified primary and secondary outcomes, including how and when they were assessed."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:6b
+    topic: outcomes
+    text: "Report any changes to trial outcomes after the trial began, with reasons."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:7a
+    topic: sample_size
+    text: "Explain how the sample size was determined."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:7b
+    topic: sample_size
+    text: "Where applicable, explain interim analyses and stopping guidelines."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:8a
+    topic: randomization
+    text: "Describe the method used to generate the random allocation sequence."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:8b
+    topic: randomization
+    text: "Describe the type of randomization and any restriction such as blocking and block size."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:9
+    topic: allocation_concealment
+    text: "Describe the mechanism used to conceal the allocation sequence until interventions were assigned."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:10
+    topic: randomization
+    text: "State who generated the sequence, who enrolled participants, and who assigned them to interventions."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:11a
+    topic: blinding
+    text: "If done, state who was blinded after assignment (participants, care providers, outcome assessors) and how."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:11b
+    topic: blinding
+    text: "If relevant, describe how similar the interventions were."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:12a
+    topic: statistics
+    text: "Describe the statistical methods used to compare groups on primary and secondary outcomes."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:12b
+    topic: statistics
+    text: "Describe methods for additional analyses, such as subgroup and adjusted analyses."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:13a
+    topic: participant_flow
+    text: "For each group, report numbers randomly assigned, receiving the intended treatment, and analyzed for the primary outcome, ideally in a flow diagram."
+    look_in: [results, caption]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:13b
+    topic: participant_flow
+    text: "For each group, report losses and exclusions after randomization, with reasons."
+    look_in: [results]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:14a
+    topic: recruitment
+    text: "Give dates defining the periods of recruitment and follow-up."
+    look_in: [results, methods]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:14b
+    topic: recruitment
+    text: "Explain why the trial ended or was stopped."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:15
+    topic: baseline_data
+    text: "Present a table of baseline demographic and clinical characteristics for each group."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:16
+    topic: numbers_analyzed
+    text: "For each group, report the number of participants in each analysis and whether analysis was by original assigned groups."
+    look_in: [results]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:17a
+    topic: outcomes_estimation
+    text: "For each primary and secondary outcome, report results per group with the estimated effect size and its precision."
+    look_in: [results]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:17b
+    topic: outcomes_estimation
+    text: "For binary outcomes, present both absolute and relative effect sizes."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:18
+    topic: ancillary_analyses
+    text: "Report results of other analyses, distinguishing prespecified from exploratory."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:19
+    topic: harms
+    text: "Report all important harms or unintended effects in each group."
+    look_in: [results]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:20
+    topic: limitations
+    text: "Discuss limitations, addressing sources of potential bias, imprecision, and multiplicity of analyses where relevant."
+    look_in: [discussion, limitations]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:21
+    topic: generalizability
+    text: "Discuss the external validity and applicability of the trial findings."
+    look_in: [discussion]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:22
+    topic: interpretation
+    text: "Give an interpretation consistent with the results, balancing benefits and harms and considering other evidence."
+    look_in: [discussion, conclusion]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:23
+    topic: registration
+    text: "Give the trial registration number and registry name."
+    look_in: [abstract, methods, declarations]
+    default_severity_if_missing: major
+  - id: CONSORT-2010:24
+    topic: protocol
+    text: "State where the full trial protocol can be accessed, if available."
+    look_in: [methods, declarations]
+    default_severity_if_missing: minor
+  - id: CONSORT-2010:25
+    topic: funding
+    text: "Give sources of funding and other support, and the role of funders."
+    look_in: [declarations, acknowledgements]
+    default_severity_if_missing: minor

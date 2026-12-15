@@ -1,0 +1,5912 @@
+{
+    "$defs": {
+        "AccessClass": {
+            "description": "",
+            "enum": [
+                "open",
+                "registration_required",
+                "controlled_access",
+                "on_request",
+                "commercial_license",
+                "paywalled",
+                "dead",
+                "not_stated",
+                "unknown"
+            ],
+            "title": "AccessClass",
+            "type": "string"
+        },
+        "Agent": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "agent_kind": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/AgentKind"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "name": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "version": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "Agent",
+            "type": "object"
+        },
+        "AgentKind": {
+            "description": "",
+            "enum": [
+                "software",
+                "language_model",
+                "person"
+            ],
+            "title": "AgentKind",
+            "type": "string"
+        },
+        "Analysis": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "analysis_type": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/AnalysisType"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "applied_to": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "covariates": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "has_parameters": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "multiplicity_correction": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "ontology_term": {
+                    "description": "Only a tool-resolved CURIE; never guessed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "order": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "sidedness": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "software_function": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "test_name": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "uses_software": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "validation_scheme": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "variables": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Analysis",
+            "type": "object"
+        },
+        "AnalysisType": {
+            "description": "",
+            "enum": [
+                "descriptive",
+                "hypothesis_test",
+                "correlation",
+                "regression",
+                "classification",
+                "clustering",
+                "dimensionality_reduction",
+                "survival",
+                "meta_analysis",
+                "simulation",
+                "qualitative_coding",
+                "other"
+            ],
+            "title": "AnalysisType",
+            "type": "string"
+        },
+        "ArtifactKind": {
+            "description": "",
+            "enum": [
+                "supplement",
+                "code_repository",
+                "dataset",
+                "protocol",
+                "materials",
+                "preprint",
+                "registration",
+                "software_package",
+                "model_weights",
+                "webpage"
+            ],
+            "title": "ArtifactKind",
+            "type": "string"
+        },
+        "ArtifactProbe": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "about": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "access_class": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/AccessClass"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "artifact_kind": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/ArtifactKind"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "checked_at": {
+                    "format": "date-time",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "failure_reason": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/DeferralCategory"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "http_status": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "last_activity": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "license": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "repo_features": {
+                    "description": "feature=value, e.g. license=MIT, has_tests=true",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "target_url": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "version": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "ArtifactProbe",
+            "type": "object"
+        },
+        "ChecklistAssessment": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "checklist": {
+                    "description": "Guideline or checklist id, e.g. STROBE-2007, core",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "concerns": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "item_id": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "item_text": {
+                    "description": "Paraphrase of the item.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "searched_sections": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "verdict": {
+                    "$ref": "#/$defs/ChecklistVerdict"
+                }
+            },
+            "required": [
+                "verdict",
+                "extraction_method",
+                "id"
+            ],
+            "title": "ChecklistAssessment",
+            "type": "object"
+        },
+        "ChecklistVerdict": {
+            "description": "",
+            "enum": [
+                "reported",
+                "partially_reported",
+                "not_reported",
+                "not_applicable",
+                "unclear"
+            ],
+            "title": "ChecklistVerdict",
+            "type": "string"
+        },
+        "CitationIntent": {
+            "description": "Subset of CiTO.",
+            "enum": [
+                "uses_method_in",
+                "obtains_background_from",
+                "confirms",
+                "extends",
+                "disagrees_with",
+                "uses_data_from",
+                "cites_as_authority",
+                "cites_as_data_source",
+                "cites_for_information",
+                "cites_as_recommended_reading",
+                "uses_conclusions_from",
+                "cites"
+            ],
+            "title": "CitationIntent",
+            "type": "string"
+        },
+        "Claim": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "claim_location": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SectionRole"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "claim_strength": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/ClaimStrength"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "hedged": {
+                    "type": [
+                        "boolean",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "scope": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "statement_text": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Claim",
+            "type": "object"
+        },
+        "ClaimStrength": {
+            "description": "",
+            "enum": [
+                "descriptive",
+                "associational",
+                "comparative",
+                "causal",
+                "predictive",
+                "mechanistic",
+                "generalizing",
+                "methodological",
+                "interpretive"
+            ],
+            "title": "ClaimStrength",
+            "type": "string"
+        },
+        "Comparator": {
+            "description": "",
+            "enum": [
+                "eq",
+                "lt",
+                "le",
+                "gt",
+                "ge",
+                "approx"
+            ],
+            "title": "Comparator",
+            "type": "string"
+        },
+        "Computation": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "expected": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "formula": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "inputs_json": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "observed": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "script": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "tolerance": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "Computation",
+            "type": "object"
+        },
+        "CriterionKind": {
+            "description": "",
+            "enum": [
+                "inclusion",
+                "exclusion"
+            ],
+            "title": "CriterionKind",
+            "type": "string"
+        },
+        "Dataset": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "access_class": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/AccessClass"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "dataset_role": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "identifiers": {
+                    "description": "Typed ids: RRID:..., IRB:..., NCT..., grant:...",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "license": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "name": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "source_url": {
+                    "format": "uri",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Dataset",
+            "type": "object"
+        },
+        "DeferralCategory": {
+            "description": "",
+            "enum": [
+                "paywalled",
+                "no_oa_location",
+                "fetch_failed",
+                "network_artifact",
+                "not_machine_readable",
+                "licence_restricted",
+                "controlled_access",
+                "not_found",
+                "out_of_scope"
+            ],
+            "title": "DeferralCategory",
+            "type": "string"
+        },
+        "DeferredItem": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "about": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "deferral_category": {
+                    "$ref": "#/$defs/DeferralCategory"
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "reason": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "reprocess_path": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "target_url": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "deferral_category",
+                "id"
+            ],
+            "title": "DeferredItem",
+            "type": "object"
+        },
+        "DesignType": {
+            "description": "",
+            "enum": [
+                "randomized_controlled_trial",
+                "non_randomized_trial",
+                "cohort",
+                "case_control",
+                "cross_sectional",
+                "diagnostic_accuracy",
+                "prediction_model",
+                "laboratory_experiment",
+                "animal_study",
+                "computational_benchmark",
+                "simulation",
+                "observational_measurement",
+                "qualitative",
+                "systematic_review",
+                "meta_analysis",
+                "case_report",
+                "method_development",
+                "other"
+            ],
+            "title": "DesignType",
+            "type": "string"
+        },
+        "DocumentVersion": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "derived_from": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "local_path": {
+                    "description": "Path relative to the paper work directory.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "media_type": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "retrieval_route": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/RetrievalRoute"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "retrieved_at": {
+                    "format": "date-time",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "sha256": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "source_url": {
+                    "format": "uri",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "version_of": {
+                    "description": "The publication this file is a version of.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "version_type": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/VersionType"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "DocumentVersion",
+            "type": "object"
+        },
+        "EligibilityCriterion": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "criterion_kind": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/CriterionKind"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "text": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "EligibilityCriterion",
+            "type": "object"
+        },
+        "Equation": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "defines": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "equation_label": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "latex": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "page": {
+                    "minimum": 1,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "symbols": {
+                    "description": "symbol: meaning",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Equation",
+            "type": "object"
+        },
+        "Evidence": {
+            "additionalProperties": false,
+            "description": "Where in the source a record is stated. Either a verbatim quote (a literal substring of the source text after the declared normalization) or a region of a figure or table, or both.",
+            "properties": {
+                "bbox": {
+                    "description": "x0,y0,x1,y1 in PDF points, page-relative",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "block_id": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "cell": {
+                    "description": "row,col of a table cell, e.g. 3,2",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "char_end": {
+                    "minimum": 0,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "char_start": {
+                    "minimum": 0,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "figure": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "normalization": {
+                    "description": "Name and version of the text normalization used for matching.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "page": {
+                    "minimum": 1,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "quote": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "section_path": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "source_version": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "table": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "verification": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/VerificationStatus"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "Evidence",
+            "type": "object"
+        },
+        "EvidenceLink": {
+            "additionalProperties": false,
+            "description": "A reified argument edge (result supports claim, claim addresses hypothesis, limitation qualifies claim) with its own rationale and confidence.",
+            "properties": {
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "link_object": {
+                    "type": "string"
+                },
+                "link_relation": {
+                    "$ref": "#/$defs/LinkRelation"
+                },
+                "link_subject": {
+                    "type": "string"
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "link_subject",
+                "link_relation",
+                "link_object",
+                "extraction_method",
+                "id"
+            ],
+            "title": "EvidenceLink",
+            "type": "object"
+        },
+        "EvidencedNode": {
+            "additionalProperties": false,
+            "description": "A record read from the paper (or computed from what it states). Must carry evidence, the method by which it was obtained, a confidence and the run that generated it.",
+            "properties": {
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "EvidencedNode",
+            "type": "object"
+        },
+        "ExtractionMethod": {
+            "description": "How a record was obtained from the source.",
+            "enum": [
+                "text_stated",
+                "table_cell",
+                "caption_stated",
+                "figure_read",
+                "equation",
+                "computed",
+                "inferred",
+                "external_metadata"
+            ],
+            "title": "ExtractionMethod",
+            "type": "string"
+        },
+        "ExtractionRun": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "associated_agent": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "ended_at": {
+                    "format": "date-time",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "run_parameters": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "stage": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "started_at": {
+                    "format": "date-time",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "used": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "ExtractionRun",
+            "type": "object"
+        },
+        "Figure": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "caption": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "figure_label": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "image_path": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "in_supplement": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "page": {
+                    "minimum": 1,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "panels": {
+                    "items": {
+                        "$ref": "#/$defs/FigurePanel"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Figure",
+            "type": "object"
+        },
+        "FigurePanel": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "bbox": {
+                    "description": "x0,y0,x1,y1 in PDF points, page-relative",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "panel_label": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "plot_type": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/PlotType"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "reading_tiers": {
+                    "description": "Reading tiers used for a figure panel.",
+                    "items": {
+                        "$ref": "#/$defs/ReadingTier"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "series": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "x_axis": {
+                    "description": "label [unit] (range)",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "y_axis": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "FigurePanel",
+            "type": "object"
+        },
+        "Finding": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "check_id": {
+                    "type": "string"
+                },
+                "computation": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/Computation"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "concerns": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "constructive_suggestion": {
+                    "description": "Author-facing, constructive wording of what would resolve the finding.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "finding_status": {
+                    "$ref": "#/$defs/FindingStatus"
+                },
+                "finding_type": {
+                    "$ref": "#/$defs/FindingType"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "generated_by_kind": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/FindingSource"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "guideline_items": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "severity": {
+                    "$ref": "#/$defs/Severity"
+                },
+                "suggested_verification": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "title": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "finding_type",
+                "check_id",
+                "severity",
+                "finding_status",
+                "extraction_method",
+                "id"
+            ],
+            "title": "Finding",
+            "type": "object"
+        },
+        "FindingSource": {
+            "description": "",
+            "enum": [
+                "deterministic_check",
+                "judgment",
+                "reviewer"
+            ],
+            "title": "FindingSource",
+            "type": "string"
+        },
+        "FindingStatus": {
+            "description": "",
+            "enum": [
+                "confirmed",
+                "candidate",
+                "not_checkable",
+                "refuted"
+            ],
+            "title": "FindingStatus",
+            "type": "string"
+        },
+        "FindingType": {
+            "description": "",
+            "enum": [
+                "methodological_gap",
+                "internal_inconsistency",
+                "reporting_omission",
+                "overclaim",
+                "arithmetic_error",
+                "statistical_concern",
+                "reproducibility_barrier",
+                "transcription_discrepancy",
+                "check_passed"
+            ],
+            "title": "FindingType",
+            "type": "string"
+        },
+        "Group": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "defined_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "from_population": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "group_role": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/GroupRole"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "n": {
+                    "minimum": 0,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Group",
+            "type": "object"
+        },
+        "GroupCount": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "group": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "n": {
+                    "minimum": 0,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "GroupCount",
+            "type": "object"
+        },
+        "GroupRole": {
+            "description": "",
+            "enum": [
+                "case",
+                "control",
+                "intervention",
+                "comparator",
+                "whole_sample",
+                "subgroup",
+                "training_set",
+                "test_set",
+                "other"
+            ],
+            "title": "GroupRole",
+            "type": "string"
+        },
+        "Hypothesis": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "about_groups": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "about_variables": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "addresses_question": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "hypothesis_kind": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/HypothesisKind"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "hypothesis_status": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/HypothesisStatus"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "local_label": {
+                    "description": "The paper's own label (H1, RQ2, (a))",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "predicted_direction": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "statement_text": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Hypothesis",
+            "type": "object"
+        },
+        "HypothesisKind": {
+            "description": "",
+            "enum": [
+                "confirmatory",
+                "exploratory",
+                "unclear"
+            ],
+            "title": "HypothesisKind",
+            "type": "string"
+        },
+        "HypothesisStatus": {
+            "description": "",
+            "enum": [
+                "stated",
+                "implied"
+            ],
+            "title": "HypothesisStatus",
+            "type": "string"
+        },
+        "Limitation": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "author_stated": {
+                    "type": [
+                        "boolean",
+                        "null"
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "qualifies": {
+                    "description": "Shortcut kept for compatibility; state qualification once, as an EvidenceLink with relation qualifies and a rationale.",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "statement_text": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Limitation",
+            "type": "object"
+        },
+        "LinkRelation": {
+            "description": "",
+            "enum": [
+                "supports",
+                "partially_supports",
+                "contradicts",
+                "does_not_address",
+                "addresses",
+                "qualifies",
+                "tests"
+            ],
+            "title": "LinkRelation",
+            "type": "string"
+        },
+        "Material": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "access_class": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/AccessClass"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "identifiers": {
+                    "description": "Typed ids: RRID:..., IRB:..., NCT..., grant:...",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "material_type": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/MaterialType"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "name": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "source_url": {
+                    "format": "uri",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "version": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Material",
+            "type": "object"
+        },
+        "MaterialType": {
+            "description": "",
+            "enum": [
+                "stimulus",
+                "instrument_device",
+                "questionnaire_scale",
+                "reagent",
+                "antibody",
+                "cell_line",
+                "organism_strain",
+                "sample_specimen",
+                "dataset_input",
+                "protocol",
+                "model_pretrained",
+                "other"
+            ],
+            "title": "MaterialType",
+            "type": "string"
+        },
+        "NegativeFact": {
+            "additionalProperties": false,
+            "description": "Something the paper does not state, with where it was looked for.",
+            "properties": {
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "searched_sections": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "searched_sources": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "statement_text": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "NegativeFact",
+            "type": "object"
+        },
+        "Node": {
+            "additionalProperties": false,
+            "description": "Anything with a stable identifier and a short label.",
+            "properties": {
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "Node",
+            "type": "object"
+        },
+        "PaperKG": {
+            "additionalProperties": false,
+            "description": "Container for one paper's graph. It is a JSON envelope only; build_graph.py does not emit a node for it.",
+            "properties": {
+                "agents": {
+                    "items": {
+                        "$ref": "#/$defs/Agent"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "analyses": {
+                    "items": {
+                        "$ref": "#/$defs/Analysis"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "artifact_probes": {
+                    "items": {
+                        "$ref": "#/$defs/ArtifactProbe"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "checklist_assessments": {
+                    "items": {
+                        "$ref": "#/$defs/ChecklistAssessment"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "claims": {
+                    "items": {
+                        "$ref": "#/$defs/Claim"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "datasets": {
+                    "items": {
+                        "$ref": "#/$defs/Dataset"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "deferred_items": {
+                    "items": {
+                        "$ref": "#/$defs/DeferredItem"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "document_versions": {
+                    "items": {
+                        "$ref": "#/$defs/DocumentVersion"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "eligibility_criteria": {
+                    "items": {
+                        "$ref": "#/$defs/EligibilityCriterion"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "equations": {
+                    "items": {
+                        "$ref": "#/$defs/Equation"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "evidence_links": {
+                    "items": {
+                        "$ref": "#/$defs/EvidenceLink"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_runs": {
+                    "items": {
+                        "$ref": "#/$defs/ExtractionRun"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "figures": {
+                    "items": {
+                        "$ref": "#/$defs/Figure"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "findings": {
+                    "items": {
+                        "$ref": "#/$defs/Finding"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "groups": {
+                    "items": {
+                        "$ref": "#/$defs/Group"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "hypotheses": {
+                    "items": {
+                        "$ref": "#/$defs/Hypothesis"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "limitations": {
+                    "items": {
+                        "$ref": "#/$defs/Limitation"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "materials": {
+                    "items": {
+                        "$ref": "#/$defs/Material"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "negative_facts": {
+                    "items": {
+                        "$ref": "#/$defs/NegativeFact"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "paper_id": {
+                    "description": "PMID<digits>, PMC<digits>, DOI_<sanitized doi>, arXiv_<id> or a slug.",
+                    "type": "string"
+                },
+                "parameters": {
+                    "items": {
+                        "$ref": "#/$defs/Parameter"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "populations": {
+                    "items": {
+                        "$ref": "#/$defs/Population"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "process_steps": {
+                    "items": {
+                        "$ref": "#/$defs/ProcessStep"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "publication": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/Publication"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "references": {
+                    "items": {
+                        "$ref": "#/$defs/Reference"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "reproducibility": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/ReproducibilityAssessment"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "research_questions": {
+                    "items": {
+                        "$ref": "#/$defs/ResearchQuestion"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "results": {
+                    "items": {
+                        "$ref": "#/$defs/Result"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "rubric_scores": {
+                    "items": {
+                        "$ref": "#/$defs/RubricScore"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "sample_sets": {
+                    "items": {
+                        "$ref": "#/$defs/SampleSet"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "schema_version": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "sections": {
+                    "items": {
+                        "$ref": "#/$defs/Section"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "software": {
+                    "items": {
+                        "$ref": "#/$defs/Software"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "statements": {
+                    "items": {
+                        "$ref": "#/$defs/Statement"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "study_designs": {
+                    "items": {
+                        "$ref": "#/$defs/StudyDesign"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "supplements": {
+                    "items": {
+                        "$ref": "#/$defs/SupplementItem"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "tables": {
+                    "items": {
+                        "$ref": "#/$defs/Table"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "variables": {
+                    "items": {
+                        "$ref": "#/$defs/Variable"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "paper_id"
+            ],
+            "title": "PaperKG",
+            "type": "object"
+        },
+        "Parameter": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "justification": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "name": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "numeric_value": {
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "parameter_status": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/ParameterStatus"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "unit": {
+                    "description": "Unit symbol or 'dimensionless'.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "value_text": {
+                    "description": "The value as printed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Parameter",
+            "type": "object"
+        },
+        "ParameterStatus": {
+            "description": "",
+            "enum": [
+                "stated",
+                "stated_without_value",
+                "default_implied",
+                "in_supplement",
+                "in_code",
+                "not_reported"
+            ],
+            "title": "ParameterStatus",
+            "type": "string"
+        },
+        "PlotType": {
+            "description": "",
+            "enum": [
+                "line",
+                "scatter",
+                "bar",
+                "box",
+                "violin",
+                "histogram",
+                "heatmap",
+                "roc",
+                "schematic",
+                "photograph",
+                "micrograph",
+                "gel_blot",
+                "map",
+                "network",
+                "table_image",
+                "other"
+            ],
+            "title": "PlotType",
+            "type": "string"
+        },
+        "Population": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "age_range": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "criteria": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "n_analyzed": {
+                    "minimum": 0,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "n_enrolled": {
+                    "minimum": 0,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "n_screened": {
+                    "minimum": 0,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "organism": {
+                    "description": "Name and, when resolved by a tool, a CURIE (NCBITaxon:9606)",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "population_description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "recruitment": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Population",
+            "type": "object"
+        },
+        "ProcessStep": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "has_parameters": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "implements_equations": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "inputs": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "order": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "outputs": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "precedes": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "step_type": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/StepType"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "uses_materials": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "uses_software": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "ProcessStep",
+            "type": "object"
+        },
+        "Publication": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "arxiv_id": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "authors": {
+                    "description": "Names in printed order.",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "crossref_relations": {
+                    "description": "type|identifier, e.g. has-part|10.x/y.mm1",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "doi": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "issue": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "journal": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "license": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "oa_status": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "pages": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "pmcid": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "pmid": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "publisher": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "title": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "update_notices": {
+                    "description": "Errata, corrections, retractions, expressions of concern.",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "volume": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "year": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "Publication",
+            "type": "object"
+        },
+        "ReadingTier": {
+            "description": "",
+            "enum": [
+                "printed_annotation",
+                "qualitative_trend",
+                "digitized_value",
+                "descriptive"
+            ],
+            "title": "ReadingTier",
+            "type": "string"
+        },
+        "Reference": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "citation_intents": {
+                    "items": {
+                        "$ref": "#/$defs/CitationIntent"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "citing_evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "doi": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "load_bearing": {
+                    "description": "The paper relies on this reference for a method, instrument, parameter or validation.",
+                    "type": [
+                        "boolean",
+                        "null"
+                    ]
+                },
+                "match_score": {
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "pmid": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "raw_text": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "ref_number": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "resolution_source": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "resolution_status": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/ResolutionStatus"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "retraction_status": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "title": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "year": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "Reference",
+            "type": "object"
+        },
+        "ReproducibilityAssessment": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "checked_at": {
+                    "format": "date-time",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "max_total": {
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "minimum_information_needed": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "robustness_flags": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "weighted_total": {
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "weights_json": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "ReproducibilityAssessment",
+            "type": "object"
+        },
+        "ResearchQuestion": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "local_label": {
+                    "description": "The paper's own label (H1, RQ2, (a))",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "statement_text": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "ResearchQuestion",
+            "type": "object"
+        },
+        "ResolutionStatus": {
+            "description": "",
+            "enum": [
+                "resolved",
+                "unresolved",
+                "ambiguous",
+                "not_attempted"
+            ],
+            "title": "ResolutionStatus",
+            "type": "string"
+        },
+        "Result": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "direction": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "groups": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "produced_by": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "reported_in": {
+                    "description": "Figure, Table or Section ids.",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "sample_set": {
+                    "description": "One or more sample sets the result was computed on (e.g. one per task or condition).",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "statement_text": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "values": {
+                    "items": {
+                        "$ref": "#/$defs/StatisticValue"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "variables": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Result",
+            "type": "object"
+        },
+        "RetrievalRoute": {
+            "description": "",
+            "enum": [
+                "user_supplied",
+                "pmc_jats",
+                "europepmc_jats",
+                "publisher_oa",
+                "unpaywall",
+                "openalex",
+                "arxiv",
+                "biorxiv",
+                "institutional_proxy",
+                "repository",
+                "not_retrieved"
+            ],
+            "title": "RetrievalRoute",
+            "type": "string"
+        },
+        "RubricDimension": {
+            "description": "",
+            "enum": [
+                "D1_data_availability",
+                "D2_code_availability",
+                "D3_computational_environment",
+                "D4_method_parameter_completeness",
+                "D5_materials_availability",
+                "D6_analysis_transparency",
+                "D7_result_verifiability",
+                "D8_generalizability"
+            ],
+            "title": "RubricDimension",
+            "type": "string"
+        },
+        "RubricScore": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "based_on": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "dimension": {
+                    "$ref": "#/$defs/RubricDimension"
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "not_applicable": {
+                    "type": [
+                        "boolean",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "score": {
+                    "maximum": 3,
+                    "minimum": 0,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "dimension",
+                "extraction_method",
+                "id"
+            ],
+            "title": "RubricScore",
+            "type": "object"
+        },
+        "SampleSet": {
+            "additionalProperties": false,
+            "description": "The units entering one analysis (after exclusions), with counts per group.",
+            "properties": {
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "exclusion_rule": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "group_counts": {
+                    "items": {
+                        "$ref": "#/$defs/GroupCount"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "total_n": {
+                    "minimum": 0,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "used_by": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "SampleSet",
+            "type": "object"
+        },
+        "Section": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "heading": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "order": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "page_start": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "parent_section": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "section_role": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SectionRole"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "source_version": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "Section",
+            "type": "object"
+        },
+        "SectionRole": {
+            "description": "",
+            "enum": [
+                "title",
+                "abstract",
+                "introduction",
+                "background",
+                "methods",
+                "results",
+                "discussion",
+                "conclusion",
+                "limitations",
+                "acknowledgements",
+                "declarations",
+                "references",
+                "appendix",
+                "supplement",
+                "caption",
+                "footnote",
+                "other"
+            ],
+            "title": "SectionRole",
+            "type": "string"
+        },
+        "Severity": {
+            "description": "",
+            "enum": [
+                "critical",
+                "major",
+                "minor",
+                "info"
+            ],
+            "title": "Severity",
+            "type": "string"
+        },
+        "Software": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "identifiers": {
+                    "description": "Typed ids: RRID:..., IRB:..., NCT..., grant:...",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "license": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "name": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "source_url": {
+                    "format": "uri",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "version": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Software",
+            "type": "object"
+        },
+        "Statement": {
+            "additionalProperties": false,
+            "description": "A declaration section of the paper: funding, ethics approval, consent, competing interests, data/code availability, preregistration, author contributions.",
+            "properties": {
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "identifiers": {
+                    "description": "Typed ids: RRID:..., IRB:..., NCT..., grant:...",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "statement_type": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/StatementType"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "text": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Statement",
+            "type": "object"
+        },
+        "StatementType": {
+            "description": "",
+            "enum": [
+                "funding",
+                "ethics_approval",
+                "consent",
+                "competing_interests",
+                "data_availability",
+                "code_availability",
+                "materials_availability",
+                "preregistration",
+                "author_contributions",
+                "acknowledgements",
+                "other"
+            ],
+            "title": "StatementType",
+            "type": "string"
+        },
+        "StatisticKind": {
+            "description": "",
+            "enum": [
+                "n",
+                "count",
+                "percent",
+                "proportion",
+                "mean",
+                "median",
+                "sd",
+                "se",
+                "iqr",
+                "min",
+                "max",
+                "range",
+                "p_value",
+                "test_statistic",
+                "effect_size",
+                "correlation",
+                "r_squared",
+                "odds_ratio",
+                "risk_ratio",
+                "hazard_ratio",
+                "regression_coefficient",
+                "auc",
+                "accuracy",
+                "precision",
+                "recall",
+                "sensitivity",
+                "specificity",
+                "f1",
+                "error_rate",
+                "rmse",
+                "other"
+            ],
+            "title": "StatisticKind",
+            "type": "string"
+        },
+        "StatisticValue": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "ci_high": {
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "ci_level": {
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "ci_low": {
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "comparator": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/Comparator"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "df": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "groups": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "measured_quantity": {
+                    "description": "What the number is about, in words.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "raw_text": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "reading_tier": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/ReadingTier"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "How this value was read from its figure."
+                },
+                "reported_in": {
+                    "description": "Figure, Table or Section ids.",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "same_quantity_as": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "statistic_kind": {
+                    "$ref": "#/$defs/StatisticKind"
+                },
+                "unit": {
+                    "description": "Unit symbol or 'dimensionless'.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "value": {
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "value_high": {
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "value_low": {
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "statistic_kind",
+                "extraction_method",
+                "id"
+            ],
+            "title": "StatisticValue",
+            "type": "object"
+        },
+        "StepType": {
+            "description": "",
+            "enum": [
+                "recruitment",
+                "screening",
+                "assignment",
+                "intervention_exposure",
+                "data_acquisition",
+                "quality_control",
+                "data_exclusion",
+                "preprocessing",
+                "feature_extraction",
+                "statistical_analysis",
+                "model_training",
+                "model_evaluation",
+                "simulation",
+                "sample_preparation",
+                "measurement",
+                "other"
+            ],
+            "title": "StepType",
+            "type": "string"
+        },
+        "StudyDesign": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "blinded": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/TriState"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "design_types": {
+                    "items": {
+                        "$ref": "#/$defs/DesignType"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "n_sites": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "preregistration": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/TriState"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "prospective": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/TriState"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "randomized": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/TriState"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "setting": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "tests_hypotheses": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "StudyDesign",
+            "type": "object"
+        },
+        "SupplementItem": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "access_class": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/AccessClass"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "child_paper_id": {
+                    "description": "Work directory id of the parsed supplement.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "doi": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "local_path": {
+                    "description": "Path relative to the paper work directory.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "media_type": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "referenced_in": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "retrieved": {
+                    "type": [
+                        "boolean",
+                        "null"
+                    ]
+                },
+                "source_url": {
+                    "format": "uri",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "supplement_label": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "SupplementItem",
+            "type": "object"
+        },
+        "Table": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "caption": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "cells": {
+                    "items": {
+                        "$ref": "#/$defs/TableCell"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "csv_path": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "extraction_routes": {
+                    "description": "jats | pdf_text | vision; disagreements are findings",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "in_supplement": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "n_cols": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "n_rows": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "page": {
+                    "minimum": 1,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "table_label": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "table_notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Table",
+            "type": "object"
+        },
+        "TableCell": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "bbox": {
+                    "description": "x0,y0,x1,y1 in PDF points, page-relative",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "col": {
+                    "minimum": 0,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "header_path": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "is_header": {
+                    "type": [
+                        "boolean",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "parsed_values": {
+                    "description": "kind=value pairs parsed from the cell, e.g. mean=3.0, sd=0.0",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "raw_text": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "row": {
+                    "minimum": 0,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "TableCell",
+            "type": "object"
+        },
+        "TriState": {
+            "description": "",
+            "enum": [
+                "yes",
+                "no",
+                "not_reported",
+                "not_applicable"
+            ],
+            "title": "TriState",
+            "type": "string"
+        },
+        "Variable": {
+            "additionalProperties": false,
+            "description": "",
+            "properties": {
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "measured_with": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "name": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "operationalization": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "unit": {
+                    "description": "Unit symbol or 'dimensionless'.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "variable_role": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/VariableRole"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Variable",
+            "type": "object"
+        },
+        "VariableRole": {
+            "description": "",
+            "enum": [
+                "outcome",
+                "predictor",
+                "exposure",
+                "covariate",
+                "confounder",
+                "grouping",
+                "mediator",
+                "moderator",
+                "feature",
+                "label_target",
+                "other"
+            ],
+            "title": "VariableRole",
+            "type": "string"
+        },
+        "VerificationStatus": {
+            "description": "",
+            "enum": [
+                "verified_exact",
+                "verified_normalized",
+                "visual_region",
+                "judge_confirmed",
+                "unverified"
+            ],
+            "title": "VerificationStatus",
+            "type": "string"
+        },
+        "VersionType": {
+            "description": "",
+            "enum": [
+                "version_of_record",
+                "accepted_manuscript",
+                "preprint",
+                "supplement",
+                "user_supplied",
+                "extracted_text"
+            ],
+            "title": "VersionType",
+            "type": "string"
+        }
+    },
+    "$id": "https://brainkb.org/paper-kg/schema",
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "additionalProperties": false,
+    "description": "Container for one paper's graph. It is a JSON envelope only; build_graph.py does not emit a node for it.",
+    "metamodel_version": "1.12.0",
+    "properties": {
+        "agents": {
+            "items": {
+                "$ref": "#/$defs/Agent"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "analyses": {
+            "items": {
+                "$ref": "#/$defs/Analysis"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "artifact_probes": {
+            "items": {
+                "$ref": "#/$defs/ArtifactProbe"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "checklist_assessments": {
+            "items": {
+                "$ref": "#/$defs/ChecklistAssessment"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "claims": {
+            "items": {
+                "$ref": "#/$defs/Claim"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "datasets": {
+            "items": {
+                "$ref": "#/$defs/Dataset"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "deferred_items": {
+            "items": {
+                "$ref": "#/$defs/DeferredItem"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "document_versions": {
+            "items": {
+                "$ref": "#/$defs/DocumentVersion"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "eligibility_criteria": {
+            "items": {
+                "$ref": "#/$defs/EligibilityCriterion"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "equations": {
+            "items": {
+                "$ref": "#/$defs/Equation"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "evidence_links": {
+            "items": {
+                "$ref": "#/$defs/EvidenceLink"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "extraction_runs": {
+            "items": {
+                "$ref": "#/$defs/ExtractionRun"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "figures": {
+            "items": {
+                "$ref": "#/$defs/Figure"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "findings": {
+            "items": {
+                "$ref": "#/$defs/Finding"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "groups": {
+            "items": {
+                "$ref": "#/$defs/Group"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "hypotheses": {
+            "items": {
+                "$ref": "#/$defs/Hypothesis"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "limitations": {
+            "items": {
+                "$ref": "#/$defs/Limitation"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "materials": {
+            "items": {
+                "$ref": "#/$defs/Material"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "negative_facts": {
+            "items": {
+                "$ref": "#/$defs/NegativeFact"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "paper_id": {
+            "description": "PMID<digits>, PMC<digits>, DOI_<sanitized doi>, arXiv_<id> or a slug.",
+            "type": "string"
+        },
+        "parameters": {
+            "items": {
+                "$ref": "#/$defs/Parameter"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "populations": {
+            "items": {
+                "$ref": "#/$defs/Population"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "process_steps": {
+            "items": {
+                "$ref": "#/$defs/ProcessStep"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "publication": {
+            "anyOf": [
+                {
+                    "$ref": "#/$defs/Publication"
+                },
+                {
+                    "type": "null"
+                }
+            ]
+        },
+        "references": {
+            "items": {
+                "$ref": "#/$defs/Reference"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "reproducibility": {
+            "anyOf": [
+                {
+                    "$ref": "#/$defs/ReproducibilityAssessment"
+                },
+                {
+                    "type": "null"
+                }
+            ]
+        },
+        "research_questions": {
+            "items": {
+                "$ref": "#/$defs/ResearchQuestion"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "results": {
+            "items": {
+                "$ref": "#/$defs/Result"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "rubric_scores": {
+            "items": {
+                "$ref": "#/$defs/RubricScore"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "sample_sets": {
+            "items": {
+                "$ref": "#/$defs/SampleSet"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "schema_version": {
+            "type": [
+                "string",
+                "null"
+            ]
+        },
+        "sections": {
+            "items": {
+                "$ref": "#/$defs/Section"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "software": {
+            "items": {
+                "$ref": "#/$defs/Software"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "statements": {
+            "items": {
+                "$ref": "#/$defs/Statement"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "study_designs": {
+            "items": {
+                "$ref": "#/$defs/StudyDesign"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "supplements": {
+            "items": {
+                "$ref": "#/$defs/SupplementItem"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "tables": {
+            "items": {
+                "$ref": "#/$defs/Table"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "variables": {
+            "items": {
+                "$ref": "#/$defs/Variable"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        }
+    },
+    "required": [
+        "paper_id"
+    ],
+    "title": "paper_kg",
+    "type": "object",
+    "version": "0.1.0"
+}
+

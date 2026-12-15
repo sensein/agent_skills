@@ -1,0 +1,220 @@
+id: CLAIM-2020
+title: Checklist for Artificial Intelligence in Medical Imaging (CLAIM)
+url: https://doi.org/10.1148/ryai.2020200029
+citation: "Mongan J, Moy L, Kahn CE Jr. Checklist for Artificial Intelligence in Medical Imaging (CLAIM): a guide for authors and reviewers. Radiol Artif Intell. 2020;2(2):e200029."
+applies_to_design_types: [prediction_model, diagnostic_accuracy, computational_benchmark, method_development]
+license_note: >-
+  Items are paraphrased for audit use; consult the official checklist. This file
+  follows the 2020 numbering (42 items). A 2024 update of CLAIM exists with
+  revised and renumbered items; consult it for recent papers.
+items:
+  - id: CLAIM-2020:1
+    topic: title_abstract
+    text: "Identify the work as using AI methods, naming the category of technique (for example deep learning)."
+    look_in: [title, abstract]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:2
+    topic: abstract
+    text: "Provide a structured summary of design, methods, results, and conclusions."
+    look_in: [abstract]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:3
+    topic: background
+    text: "Describe the scientific and clinical background, including the intended use and clinical role of the AI approach."
+    look_in: [introduction]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:4
+    topic: objectives
+    text: "State the study objectives and hypotheses."
+    look_in: [introduction]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:5
+    topic: design
+    text: "State whether the study is prospective or retrospective."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:6
+    topic: design
+    text: "State the study goal, such as model creation, exploratory analysis, feasibility, or noninferiority."
+    look_in: [methods, introduction]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:7
+    topic: data
+    text: "Describe the data sources."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:8
+    topic: data
+    text: "Give eligibility criteria and how, where, and when potentially eligible participants or studies were identified."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:9
+    topic: data
+    text: "Describe data preprocessing steps."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:10
+    topic: data
+    text: "Describe how any subsets of the data were selected, if applicable."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:11
+    topic: data
+    text: "Define data elements, referencing common data elements where available."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:12
+    topic: data
+    text: "Describe de-identification methods."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:13
+    topic: missing_data
+    text: "Describe how missing data were handled."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:14
+    topic: ground_truth
+    text: "Define the ground-truth reference standard in enough detail to replicate it."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:15
+    topic: ground_truth
+    text: "Give the rationale for the choice of reference standard and its potential errors."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:16
+    topic: ground_truth
+    text: "Describe the source of ground-truth annotations and the qualifications and preparation of annotators."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:17
+    topic: ground_truth
+    text: "Identify the annotation tools used."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:18
+    topic: ground_truth
+    text: "Report inter- and intra-rater variability and the methods used to reduce variability or resolve disagreements."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:19
+    topic: data_partitions
+    text: "Give the intended sample size and how it was determined."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:20
+    topic: data_partitions
+    text: "Describe how data were assigned to partitions, with the proportion in each."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:21
+    topic: data_partitions
+    text: "State the level at which partitions are disjoint (for example image, study, patient, or institution)."
+    look_in: [methods]
+    default_severity_if_missing: critical
+  - id: CLAIM-2020:22
+    topic: model
+    text: "Describe the model in detail, including inputs, outputs, and all intermediate layers and connections."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:23
+    topic: software
+    text: "Name the software libraries, frameworks, and packages used."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:24
+    topic: model
+    text: "Describe how model parameters were initialized (random or transfer learning)."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:25
+    topic: training
+    text: "Detail the training approach, including data augmentation, hyperparameters, and the number of models trained."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:26
+    topic: training
+    text: "Describe the method used to select the final model."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:27
+    topic: training
+    text: "Describe any ensembling techniques used."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:28
+    topic: evaluation
+    text: "Specify the performance metrics used."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:29
+    topic: evaluation
+    text: "Report statistical measures of significance and uncertainty, such as confidence intervals."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:30
+    topic: evaluation
+    text: "Describe robustness or sensitivity analyses."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:31
+    topic: evaluation
+    text: "Describe explainability or interpretability methods (such as saliency maps) and how they were validated."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:32
+    topic: evaluation
+    text: "Report validation or testing on external data."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:33
+    topic: participant_flow
+    text: "Show the flow of participants or cases, ideally with a diagram."
+    look_in: [results, caption]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:34
+    topic: descriptive_data
+    text: "Report demographic and clinical characteristics of cases in each partition."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:35
+    topic: model_performance
+    text: "Report performance metrics of the selected model or models on all data partitions."
+    look_in: [results]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:36
+    topic: model_performance
+    text: "Report estimates of diagnostic accuracy and their precision, such as 95% confidence intervals."
+    look_in: [results]
+    default_severity_if_missing: major
+  - id: CLAIM-2020:37
+    topic: model_performance
+    text: "Provide a failure analysis of incorrectly classified cases."
+    look_in: [results, discussion]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:38
+    topic: limitations
+    text: "Discuss limitations, including potential bias, statistical uncertainty, and generalizability."
+    look_in: [discussion, limitations]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:39
+    topic: interpretation
+    text: "Discuss implications for practice, including intended use and clinical role."
+    look_in: [discussion, conclusion]
+    default_severity_if_missing: info
+  - id: CLAIM-2020:40
+    topic: registration
+    text: "Give the registration number and registry name."
+    look_in: [methods, declarations]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:41
+    topic: protocol
+    text: "State where the full study protocol can be accessed."
+    look_in: [methods, declarations]
+    default_severity_if_missing: minor
+  - id: CLAIM-2020:42
+    topic: funding
+    text: "Give sources of funding and other support and the role of funders."
+    look_in: [declarations, acknowledgements]
+    default_severity_if_missing: minor

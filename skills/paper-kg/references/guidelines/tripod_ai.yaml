@@ -1,0 +1,267 @@
+id: TRIPOD-AI-2024
+title: Transparent Reporting of a multivariable prediction model for Individual Prognosis Or Diagnosis, updated for regression and machine learning methods (TRIPOD+AI)
+url: https://www.tripod-statement.org/
+citation: "Collins GS, Moons KGM, Dhiman P, et al. TRIPOD+AI statement: updated guidance for reporting clinical prediction models that use regression or machine learning methods. BMJ. 2024;385:e078378."
+applies_to_design_types: [prediction_model, diagnostic_accuracy, cohort]
+license_note: Items are paraphrased for audit use; consult the official checklist and the separate TRIPOD+AI for Abstracts checklist.
+items:
+  - id: TRIPOD-AI-2024:1
+    topic: title
+    text: "Identify the study as developing or evaluating a multivariable prediction model, naming the target population and the outcome predicted."
+    look_in: [title]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:2
+    topic: abstract
+    text: "Provide an abstract that follows the TRIPOD+AI for Abstracts items."
+    look_in: [abstract]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:3a
+    topic: background
+    text: "Explain the healthcare context and rationale for developing or evaluating the model, with reference to existing models."
+    look_in: [introduction, background]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:3b
+    topic: background
+    text: "Describe the target population, the intended purpose of the model in the care pathway, and its intended users."
+    look_in: [introduction]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:3c
+    topic: fairness
+    text: "Describe any known health inequalities between sociodemographic groups relevant to the prediction task."
+    look_in: [introduction, background]
+    default_severity_if_missing: info
+  - id: TRIPOD-AI-2024:4
+    topic: objectives
+    text: "State the objectives, including whether the study develops a model, evaluates one, or both."
+    look_in: [introduction]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:5a
+    topic: data
+    text: "Describe the data sources separately for development and evaluation, why these data were used, and how representative they are."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:5b
+    topic: data
+    text: "Give the dates of data collection, including start and end of accrual and, if relevant, end of follow-up."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:6a
+    topic: participants
+    text: "Describe key elements of the study setting, including the type of care and the number and location of centers."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:6b
+    topic: participants
+    text: "Describe participant eligibility criteria."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:6c
+    topic: participants
+    text: "Describe any treatments received and how they were handled during model development or evaluation."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:7
+    topic: data_preparation
+    text: "Describe data preprocessing and quality checks, including whether they were applied similarly across sociodemographic groups."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:8a
+    topic: outcome
+    text: "Define the predicted outcome and time horizon, how and when it was assessed, why it was chosen, and whether assessment was consistent across groups."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:8b
+    topic: outcome
+    text: "If outcome assessment needs subjective judgment, describe the assessors' qualifications and demographic characteristics."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:8c
+    topic: blinding
+    text: "Report any measures taken to blind outcome assessment."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:9a
+    topic: predictors
+    text: "Explain how the initial candidate predictors were chosen and any preselection done before model building."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:9b
+    topic: predictors
+    text: "Define all predictors, including how and when they were measured and any blinding of their assessment."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:9c
+    topic: predictors
+    text: "If predictor measurement needs subjective judgment, describe the assessors' qualifications and demographic characteristics."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:10
+    topic: sample_size
+    text: "Explain how the sample size was arrived at, separately for development and evaluation, and justify that it was sufficient, with any calculation details."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:11
+    topic: missing_data
+    text: "Describe how missing data were handled and give reasons for omitting any data."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:12a
+    topic: analysis
+    text: "Describe how the data were used across development and performance evaluation, including whether and how they were partitioned, considering sample size requirements."
+    look_in: [methods]
+    default_severity_if_missing: critical
+  - id: TRIPOD-AI-2024:12b
+    topic: analysis
+    text: "Describe how predictors were handled in the analysis (functional form, rescaling, transformation, standardization)."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:12c
+    topic: analysis
+    text: "Specify the model type and rationale, all model-building steps including hyperparameter tuning, and the internal validation method."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:12d
+    topic: analysis
+    text: "Describe whether and how heterogeneity in model parameters and performance across clusters (such as sites or countries) was handled and quantified."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:12e
+    topic: performance_measures
+    text: "Specify all measures and plots used to evaluate performance (discrimination, calibration, clinical utility) with rationale, and those used to compare models."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:12f
+    topic: model_updating
+    text: "Describe any model updating, such as recalibration, done overall or for particular groups or settings."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:12g
+    topic: model_evaluation
+    text: "For evaluation of an existing model, describe how predictions were computed (formula, code, model object, or API)."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:13
+    topic: class_imbalance
+    text: "If class imbalance methods were used, state why and how, and any recalibration of the model or its predictions."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:14
+    topic: fairness
+    text: "Describe any approaches to assess or address model fairness and their rationale."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:15
+    topic: model_output
+    text: "Specify the model output (probability, score, class) and how and why any classification thresholds were set."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:16
+    topic: development_vs_evaluation
+    text: "Identify differences between development and evaluation data in setting, eligibility, outcome, and predictors."
+    look_in: [methods, discussion]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:17
+    topic: ethics
+    text: "Name the ethics committee that approved the study and describe consent or the waiver of consent."
+    look_in: [methods, declarations]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:18a
+    topic: funding
+    text: "Give funding sources and the funders' role."
+    look_in: [declarations, acknowledgements]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:18b
+    topic: conflicts_of_interest
+    text: "Declare conflicts of interest and financial disclosures of all authors."
+    look_in: [declarations]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:18c
+    topic: protocol
+    text: "State where the study protocol can be accessed, or that none was prepared."
+    look_in: [methods, declarations]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:18d
+    topic: registration
+    text: "Give registration details, or state that the study was not registered."
+    look_in: [methods, declarations]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:18e
+    topic: data_availability
+    text: "Describe the availability of the study data."
+    look_in: [declarations]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:18f
+    topic: code_availability
+    text: "Describe the availability of the analysis code."
+    look_in: [declarations]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:19
+    topic: patient_public_involvement
+    text: "Describe any patient and public involvement in design, conduct, reporting, interpretation, or dissemination, or state that there was none."
+    look_in: [methods, declarations]
+    default_severity_if_missing: info
+  - id: TRIPOD-AI-2024:20a
+    topic: participant_flow
+    text: "Describe participant flow, including numbers with and without the outcome and, if relevant, a summary of follow-up time, ideally with a diagram."
+    look_in: [results, caption]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:20b
+    topic: descriptive_data
+    text: "Report participant characteristics overall and per data source or setting, including dates, key predictors, treatments, sample size, outcome events, follow-up, missing data, and differences across demographic groups."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:20c
+    topic: descriptive_data
+    text: "For evaluation, compare the distribution of important variables (demographics, predictors, outcome) with the development data."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:21
+    topic: model_development
+    text: "Give the number of participants and outcome events in each analysis (development, tuning, evaluation)."
+    look_in: [results]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:22
+    topic: model_specification
+    text: "Provide the full model (formula, code, object, or API) so predictions can be made for new individuals and third parties can evaluate it, noting any access restrictions."
+    look_in: [results, supplement, declarations]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:23a
+    topic: model_performance
+    text: "Report performance estimates with confidence intervals, including for key subgroups such as sociodemographic groups."
+    look_in: [results]
+    default_severity_if_missing: major
+  - id: TRIPOD-AI-2024:23b
+    topic: model_performance
+    text: "If examined, report heterogeneity in performance across clusters."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:24
+    topic: model_updating
+    text: "Report the results of any model updating, including the updated model and its performance."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:25
+    topic: interpretation
+    text: "Give an overall interpretation of the main results, including fairness, in the context of the objectives and prior studies."
+    look_in: [discussion]
+    default_severity_if_missing: info
+  - id: TRIPOD-AI-2024:26
+    topic: limitations
+    text: "Discuss limitations (such as nonrepresentative sample, sample size, overfitting, missing data) and their effects on bias, uncertainty, and generalizability."
+    look_in: [discussion, limitations]
+    default_severity_if_missing: minor
+  - id: TRIPOD-AI-2024:27a
+    topic: usability
+    text: "Describe how poor-quality or unavailable input data should be assessed and handled when the model is implemented."
+    look_in: [discussion]
+    default_severity_if_missing: info
+  - id: TRIPOD-AI-2024:27b
+    topic: usability
+    text: "State whether users must interact with input data handling or model use, and the expertise required."
+    look_in: [discussion]
+    default_severity_if_missing: info
+  - id: TRIPOD-AI-2024:27c
+    topic: future_research
+    text: "Discuss next steps for research, with a view to the model's applicability and generalizability."
+    look_in: [discussion, conclusion]
+    default_severity_if_missing: info

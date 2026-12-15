@@ -1,0 +1,82 @@
+---
+name: paper-kg
+metadata:
+  version: "0.1.0"
+description: Turn one scientific paper (PDF, DOI, PMID or PMCID) into an audited knowledge graph. Extracts every component (text, figures with plot reading, tables, equations, references, supplements) and the experimental flow (questions, hypotheses, design, samples, methods, parameters, analyses, results, claims, limitations) with verbatim, machine-verified evidence. Audits the paper as an internal constructive review - methodological gaps, reporting omissions against selected guidelines (STROBE, TRIPOD+AI, REFORMS, CONSORT, ARRIVE, PRISMA, more), internal inconsistencies found by deterministic recomputation (statistics, percentages, confusion matrices, Nyquist, cross-references, table transcription), overclaims - and scores reproducibility (data, code, environment, parameters, materials, generalizability, probed artifact availability). Outputs LinkML-validated JSON, PROV-O/SKOS Turtle and JSON-LD that pass SHACL, plus a Markdown report. Works across domains via profiles; open access first, institutional proxy optional.
+license: Apache-2.0
+---
+
+# paper-kg — audited knowledge graph from a paper
+
+Use this skill when someone wants a paper's content structured (flow, numbers, figures,
+tables), checked (gaps, inconsistencies, reproducibility), or turned into RDF. It is
+standalone: Python scripts do retrieval, parsing, verification, checks, graph building and
+validation; you (the model) do the reading, following the prompts in `prompts/`.
+
+Setup once: `pip install -r requirements.txt` (plus poppler-utils), then
+`python scripts/check_deps.py`. Run every command from this skill's directory.
+
+## Workflow
+
+`WORK` is the paper's work directory that `run.py ingest` creates. `python scripts/status.py WORK` always says what is
+done and what comes next.
+
+| step | who | do | output |
+|---|---|---|---|
+| 1 ingest | script | `python scripts/run.py ingest --pdf PAPER.pdf --out ROOT` (or `--doi/--pmid/--pmcid`; add `--proxy` for the institutional route, see [`references/access.md`](references/access.md)) | `WORK/`: metadata, JATS/PDF, parsed blocks, figure and table crops, references, links, `extractions/0*.json`, draft profile |
+| 2 classify | model | [`prompts/classify_study.md`](prompts/classify_study.md): confirm profiles and design types in `extractions/profile.json` | confirmed profile |
+| 3 flow | model (5 parallel subagents) | Read [`prompts/extraction_contract.md`](prompts/extraction_contract.md), then [`prompts/extract_flow.md`](prompts/extract_flow.md) (step 0: id plan, then passes A–E), with [`prompts/read_figure.md`](prompts/read_figure.md) and [`prompts/transcribe_table.md`](prompts/transcribe_table.md) | `extractions/10…50_*.json`, `checks/table_transcriptions.json` |
+| 4 verify | script | `python scripts/run.py verify WORK`: merges fragments, then drops any record whose quote or number is not in the source | `extractions/verified.json` + report |
+| 5 audit inputs | model | [`prompts/assess_gaps.md`](prompts/assess_gaps.md): check requests, checklist assessments, judgment findings, negative facts | `checks/check_requests.json`, `checklists.json`, `judgment.json` |
+| 6 audit | script | `python scripts/run.py audit WORK`: selects checklists, runs deterministic checks and the table comparison, probes artifacts, scores the rubric, verifies the quotes in audit files, builds and validates the graph, runs CQs, writes the report | `checks/*.json`, `graph/`, `report/` |
+| 7 review | model (separate agent) | [`prompts/judge_review.md`](prompts/judge_review.md), then `run.py audit WORK` again | `checks/_review.json` → overlay `checks/zz_review.json` |
+
+When the user later supplies files you could not retrieve (supplements, a version-of-record
+PDF), put them in `WORK/inbox/` and run `python scripts/reprocess_inbox.py WORK`.
+
+## Invariants (do not trade these for coverage)
+
+1. **No assertion without a locatable quote.** Every record read from the paper carries a
+   verbatim quote; `verify_quotes.py` drops it if the quote or its numbers are not in the
+   source. Re-extract from the source; never paraphrase a quote into a shape that passes.
+2. **Never invent** a CURIE, DOI, URL, version or number. Unknown stays absent; an absence
+   that matters becomes a negative fact listing the sections searched.
+3. **Arithmetic is done by code.** You write check requests whose inputs must be located in
+   the paper; `run_checks.py` executes them. Never compute a check result yourself.
+4. **Never "fix" the paper.** If two places disagree, extract both; the checks report it.
+5. **Deferred is a legitimate outcome.** Unretrieved supplements, paywalls and blocked hosts
+   are recorded with a reason and a reprocess path. Never bypass a paywall.
+6. **Fix the data, never loosen the shapes.** The graph must pass SHACL; a violation means a
+   record is wrong or unsupported.
+7. **Report real counts.** The report is generated from the graph and check reports.
+8. **Domain-neutral core.** Domain knowledge lives in `references/profiles/*.yaml` and
+   `references/guidelines/*.yaml`; nothing paper- or field-specific goes into `scripts/`,
+   `schema/` or `prompts/`.
+
+Report tone: an internal audit written as a constructive review. Each item states what was
+observed, why it matters, and what would resolve it; candidate items are marked as needing a
+person's check.
+
+## Where things are
+
+| need | file |
+|---|---|
+| data model (single source of truth) | `schema/paper_kg.yaml` → `schema/generated/` via `scripts/gen_artifacts.py` (never edit generated files) |
+| invariant shapes | `schema/pkg_extra_shapes.ttl` |
+| graph model, IRIs, namespaces, provenance | [`references/graph_model.md`](references/graph_model.md) |
+| reproducibility rubric | [`references/rubric.md`](references/rubric.md) |
+| retrieval policy and proxy setup | [`references/access.md`](references/access.md) |
+| profiles and reporting guidelines | `references/profiles/`, `references/guidelines/` (see its README) |
+| deterministic checks | `scripts/checks/stats_core.py` (each returns formula, expected, observed, tolerance) |
+| competency questions | `cqs/*.rq`, run by `scripts/run_cqs.py` |
+
+## Optional hand-offs
+
+- **BrainKB (opt-in).** Only when the user asks: ingest `WORK/graph/<paper_id>.ttl` with the
+  `brainkb` skill. Instance IRIs are deterministic, so a re-run updates the same nodes.
+- Nanopublication export is not implemented in this version.
+
+## Tests
+
+`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts`
+(includes a lint that fails if paper-specific words enter the core).

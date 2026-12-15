@@ -1,0 +1,217 @@
+id: PRISMA-2020
+title: Preferred Reporting Items for Systematic reviews and Meta-Analyses (PRISMA 2020)
+url: https://www.prisma-statement.org/
+citation: "Page MJ, McKenzie JE, Bossuyt PM, et al. The PRISMA 2020 statement: an updated guideline for reporting systematic reviews. BMJ. 2021;372:n71."
+applies_to_design_types: [systematic_review, meta_analysis]
+license_note: Items are paraphrased for audit use; consult the official checklist, the abstract checklist, and relevant extensions.
+items:
+  - id: PRISMA-2020:1
+    topic: title
+    text: "Identify the report as a systematic review."
+    look_in: [title]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:2
+    topic: abstract
+    text: "Provide an abstract that follows the PRISMA 2020 for Abstracts checklist."
+    look_in: [abstract]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:3
+    topic: rationale
+    text: "Describe the rationale for the review in the context of existing knowledge."
+    look_in: [introduction]
+    default_severity_if_missing: info
+  - id: PRISMA-2020:4
+    topic: objectives
+    text: "State the objectives or questions the review addresses explicitly."
+    look_in: [introduction]
+    default_severity_if_missing: major
+  - id: PRISMA-2020:5
+    topic: eligibility
+    text: "Specify inclusion and exclusion criteria and how studies were grouped for synthesis."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: PRISMA-2020:6
+    topic: information_sources
+    text: "Name all databases, registers, websites, organizations, reference lists, and other sources searched or consulted, with the date each was last searched."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: PRISMA-2020:7
+    topic: search_strategy
+    text: "Present the full search strategies for all databases, registers, and websites, including filters and limits."
+    look_in: [methods, supplement, appendix]
+    default_severity_if_missing: major
+  - id: PRISMA-2020:8
+    topic: selection_process
+    text: "Describe how studies were selected, including how many reviewers screened each record, whether independently, and any automation tools."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: PRISMA-2020:9
+    topic: data_collection
+    text: "Describe how data were collected from reports, including reviewer numbers and independence, processes for obtaining or confirming data, and any automation."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: PRISMA-2020:10a
+    topic: data_items
+    text: "List and define all outcomes for which data were sought, and the methods used to decide which results to collect."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: PRISMA-2020:10b
+    topic: data_items
+    text: "List and define other variables sought (participant and intervention characteristics, funding) and assumptions about missing or unclear information."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:11
+    topic: risk_of_bias
+    text: "Specify the methods and tools used to assess risk of bias in included studies, including reviewer numbers and independence."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: PRISMA-2020:12
+    topic: effect_measures
+    text: "Specify the effect measures used for each outcome in synthesis or presentation."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: PRISMA-2020:13a
+    topic: synthesis
+    text: "Describe how it was decided which studies were eligible for each synthesis."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:13b
+    topic: synthesis
+    text: "Describe methods used to prepare data for synthesis, such as handling missing summary statistics or data conversions."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:13c
+    topic: synthesis
+    text: "Describe methods used to tabulate or visually display results of individual studies and syntheses."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:13d
+    topic: synthesis
+    text: "Describe the synthesis methods with rationale; for meta-analysis, the model, methods to quantify heterogeneity, and software."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: PRISMA-2020:13e
+    topic: synthesis
+    text: "Describe methods used to explore causes of heterogeneity, such as subgroup analysis or meta-regression."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:13f
+    topic: synthesis
+    text: "Describe sensitivity analyses used to assess the robustness of synthesized results."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:14
+    topic: reporting_bias
+    text: "Describe methods used to assess risk of bias from missing results (reporting biases)."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:15
+    topic: certainty
+    text: "Describe methods used to assess certainty or confidence in the body of evidence for each outcome."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:16a
+    topic: study_selection
+    text: "Report the results of search and selection from records identified to studies included, ideally with a flow diagram."
+    look_in: [results, caption]
+    default_severity_if_missing: major
+  - id: PRISMA-2020:16b
+    topic: study_selection
+    text: "Cite studies that seemed to meet inclusion criteria but were excluded, and explain why."
+    look_in: [results, supplement]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:17
+    topic: study_characteristics
+    text: "Cite each included study and present its characteristics."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:18
+    topic: risk_of_bias
+    text: "Present risk-of-bias assessments for each included study."
+    look_in: [results, supplement]
+    default_severity_if_missing: major
+  - id: PRISMA-2020:19
+    topic: individual_results
+    text: "For each outcome, present per-study summary statistics for each group where appropriate and an effect estimate with precision, ideally in tables or plots."
+    look_in: [results, supplement]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:20a
+    topic: synthesis_results
+    text: "For each synthesis, summarize the characteristics and risk of bias of contributing studies."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:20b
+    topic: synthesis_results
+    text: "Present results of all statistical syntheses, with summary estimates, precision, and heterogeneity measures; for comparisons, state the direction of effect."
+    look_in: [results]
+    default_severity_if_missing: major
+  - id: PRISMA-2020:20c
+    topic: synthesis_results
+    text: "Present results of investigations of possible causes of heterogeneity."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:20d
+    topic: synthesis_results
+    text: "Present results of sensitivity analyses."
+    look_in: [results, supplement]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:21
+    topic: reporting_bias
+    text: "Present assessments of risk of bias due to missing results for each synthesis assessed."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:22
+    topic: certainty
+    text: "Present assessments of certainty or confidence in the evidence for each outcome assessed."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:23a
+    topic: discussion
+    text: "Give a general interpretation of the results in the context of other evidence."
+    look_in: [discussion]
+    default_severity_if_missing: info
+  - id: PRISMA-2020:23b
+    topic: limitations
+    text: "Discuss limitations of the evidence included in the review."
+    look_in: [discussion, limitations]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:23c
+    topic: limitations
+    text: "Discuss limitations of the review processes used."
+    look_in: [discussion, limitations]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:23d
+    topic: discussion
+    text: "Discuss implications for practice, policy, and future research."
+    look_in: [discussion, conclusion]
+    default_severity_if_missing: info
+  - id: PRISMA-2020:24a
+    topic: registration
+    text: "Give registration information, including register name and number, or state that the review was not registered."
+    look_in: [methods, declarations, abstract]
+    default_severity_if_missing: major
+  - id: PRISMA-2020:24b
+    topic: protocol
+    text: "Indicate where the review protocol can be accessed, or state that none was prepared."
+    look_in: [methods, declarations]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:24c
+    topic: protocol
+    text: "Describe and explain any amendments to information given at registration or in the protocol."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:25
+    topic: funding
+    text: "Describe sources of financial or nonfinancial support and the role of funders or sponsors."
+    look_in: [declarations, acknowledgements]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:26
+    topic: conflicts_of_interest
+    text: "Declare competing interests of the review authors."
+    look_in: [declarations]
+    default_severity_if_missing: minor
+  - id: PRISMA-2020:27
+    topic: data_availability
+    text: "Report which of the following are publicly available and where: data collection forms, extracted data, data used for analyses, analytic code, and other materials."
+    look_in: [declarations, supplement]
+    default_severity_if_missing: major
