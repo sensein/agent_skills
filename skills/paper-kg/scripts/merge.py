@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Merge per-stage PaperKG JSON fragments into one document and validate it.
+
+Every file under extractions/ (except merged.json / verified.json) and checks/
+is a *partial* PaperKG: the same top-level keys, local ids. Each fragment
+declares the extraction run that produced it in `extraction_runs` (exactly one
+run per fragment); records without `generated_by` inherit it. Fragments
+written by the model that omit a run get one named after the file.
+
+    python scripts/merge.py WORK/PAPER                 # -> extractions/merged.json + merge_report.json
+    python scripts/merge.py --validate-only WORK/PAPER/extractions/20_methods.json   # one fragment
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pkglib import GEN_DIR, now_iso, read_json, write_json  # noqa: E402
+
+SKIP = {"merged.json", "verified.json", "verification_report.json", "merge_report.json",
+        "profile.json", "profile.detected.json", "quantity_index.json"}
+RDFMAP = read_json(GEN_DIR / "rdf_map.json")
+EVIDENCED = {c for c, m in RDFMAP["classes"].items() if "EvidencedNode" in m["ancestors"]}
+
+
+def container_classes() -> dict[str, str]:
+    return {k: v["range"] for k, v in RDFMAP["slots"]["PaperKG"].items() if v["kind"] == "inlined"}
+
+
+def json_validator():
+    import jsonschema
+
+    schema = read_json(GEN_DIR / "paper_kg.schema.json")
+    cls = jsonschema.validators.validator_for(schema)
+    return cls(schema)
+
+
+def schema_errors(doc: dict, limit: int = 200) -> list[str]:
+    v = json_validator()
+    errs = []
+    for e in sorted(v.iter_errors(doc), key=lambda e: list(e.absolute_path)):
+        path = "/".join(str(p) for p in e.absolute_path)
+        errs.append(f"{path}: {e.message[:300]}")
+        if len(errs) >= limit:
+            break
+    return errs
+
+
+def default_run(name: str, stage: str) -> dict:
+    return {"id": f"run:{name}", "label": f"run {name}"[:60], "stage": stage,
+            "started_at": now_iso(), "associated_agent": ["agent:host-model"]}
+
+
+def fill_inlined(rec: dict, cls: str, run_id: str | None) -> None:
+    """Give inlined objects a deterministic local id (<parent>/<slot>/<i>) and let
+    inlined evidenced records inherit the parent's generating run."""
+    for sname, val in list(rec.items()):
+        meta = RDFMAP["slots"].get(cls, {}).get(sname)
+        if not meta or meta["kind"] != "inlined":
+            continue
+        vals = val if isinstance(val, list) else [val]
+        for i, v in enumerate(vals):
+            if not isinstance(v, dict):
+                continue
+            if not v.get("id") and rec.get("id"):
+                v["id"] = f"{rec['id']}/{sname}/{i}"
+            child = meta["range"]
+            if child in EVIDENCED and run_id and not v.get("generated_by"):
+                v["generated_by"] = run_id
+            fill_inlined(v, child, v.get("generated_by") or run_id)
+
+
+def merge_fragments(frags: list[tuple[str, dict]], paper_id: str) -> tuple[dict, list[str]]:
+    cc = container_classes()
+    out: dict = {"schema_version": "0.1.0", "paper_id": paper_id}
+    seen: dict[str, tuple[str, dict]] = {}
+    problems: list[str] = []
+    agents = {"agent:host-model": {"id": "agent:host-model", "label": "host language model",
+                                   "agent_kind": "language_model", "name": "host model"}}
+    drops: dict[str, str] = {}
+    for fname, frag in frags:
+        for rid in frag.get("_drop") or []:
+            drops[rid] = fname
+        overlay = bool(frag.get("_overlay"))
+        runs = frag.get("extraction_runs") or []
+        if not runs:
+            runs = [default_run(Path(fname).stem, Path(fname).stem)]
+            frag["extraction_runs"] = runs
+        run_id = runs[0]["id"]
+        for a in frag.get("agents") or []:
+            agents[a["id"]] = a
+        for key, val in frag.items():
+            if key in ("schema_version", "paper_id", "agents", "$schema", "_comment", "_drop", "_overlay"):
+                continue
+            if key not in cc:
+                problems.append(f"{fname}: unknown top-level key {key!r}")
+                continue
+            recs = val if isinstance(val, list) else [val]
+            for rec in recs:
+                if not isinstance(rec, dict):
+                    problems.append(f"{fname}:{key}: non-object record")
+                    continue
+                cls = cc[key]
+                if cls in EVIDENCED and not rec.get("generated_by"):
+                    rec["generated_by"] = run_id
+                fill_inlined(rec, cls, rec.get("generated_by") or run_id)
+                rid = rec.get("id")
+                if rid in seen:
+                    pf, prev = seen[rid]
+                    if prev != rec and not overlay:
+                        problems.append(f"duplicate id {rid!r} in {pf} and {fname} with different content (later kept)")
+                    if key in ("publication", "reproducibility"):
+                        out[key] = rec
+                    else:
+                        out[key] = [r for r in out.get(key, []) if r.get("id") != rid] + [rec]
+                    seen[rid] = (fname, rec)
+                    continue
+                if rid:
+                    seen[rid] = (fname, rec)
+                if key in ("publication", "reproducibility"):
+                    out[key] = rec
+                else:
+                    out.setdefault(key, []).append(rec)
+    if drops:
+        scrub(out, set(drops))
+    used = {a for r in out.get("extraction_runs", []) for a in (r.get("associated_agent") or [])}
+    out["agents"] = [a for a in agents.values() if a["id"] in used]
+    return out, problems
+
+
+def scrub(kg: dict, dropped: set[str]) -> None:
+    """Remove records whose id is in `dropped` and every reference to them (review drops)."""
+    def clean(rec):
+        for k in list(rec):
+            v = rec[k]
+            if isinstance(v, str) and v in dropped and k != "id":
+                del rec[k]
+            elif isinstance(v, list):
+                rec[k] = [x for x in v if not (isinstance(x, str) and x in dropped)]
+                for x in rec[k]:
+                    if isinstance(x, dict):
+                        clean(x)
+                if not rec[k]:
+                    del rec[k]
+            elif isinstance(v, dict):
+                clean(v)
+    for key, val in list(kg.items()):
+        if isinstance(val, list):
+            kg[key] = [r for r in val if not (isinstance(r, dict) and r.get("id") in dropped)]
+            for r in kg[key]:
+                if isinstance(r, dict):
+                    clean(r)
+    kg["evidence_links"] = [l for l in kg.get("evidence_links", []) if l.get("link_subject") and l.get("link_object")]
+    kg["findings"] = [f for f in kg.get("findings", []) if f.get("concerns")]
+    for k in ("evidence_links", "findings"):
+        if not kg[k]:
+            del kg[k]
+
+
+def dangling_refs(kg: dict, known: set[str] | None = None) -> list[str]:
+    ids = set(known or ())
+
+    def collect(rec, cls):
+        if isinstance(rec, dict):
+            if rec.get("id"):
+                ids.add(rec["id"])
+            for s, v in rec.items():
+                m = RDFMAP["slots"].get(cls, {}).get(s)
+                if m and m["kind"] == "inlined":
+                    for x in (v if isinstance(v, list) else [v]):
+                        collect(x, m["range"])
+
+    cc = container_classes()
+    for key, val in kg.items():
+        if key in cc:
+            for r in (val if isinstance(val, list) else [val]):
+                collect(r, cc[key])
+    out = []
+
+    def check(rec, cls, path):
+        if not isinstance(rec, dict):
+            return
+        for s, v in rec.items():
+            m = RDFMAP["slots"].get(cls, {}).get(s)
+            if not m:
+                continue
+            for i, x in enumerate(v if isinstance(v, list) else [v]):
+                if m["kind"] == "ref" and isinstance(x, str) and x not in ids and not x.startswith("http"):
+                    out.append(f"{path}.{s}: {x!r}")
+                elif m["kind"] == "inlined":
+                    check(x, m["range"], f"{path}.{s}[{i}]")
+
+    for key, val in kg.items():
+        if key in cc:
+            for r in (val if isinstance(val, list) else [val]):
+                check(r, cc[key], f"{key}:{r.get('id') if isinstance(r, dict) else '?'}")
+    return out
+
+
+def load_fragments(w: Path) -> list[tuple[str, dict]]:
+    frags = []
+    for f in sorted((w / "extractions").glob("*.json")):
+        if f.name in SKIP or f.name.startswith("_"):
+            continue
+        frags.append((str(f.relative_to(w)), read_json(f)))
+    return frags
+
+
+def load_kg_inputs(w: Path, inputs: list[Path] | None = None) -> dict:
+    """Base document (verified > merged) plus checks/ and rubric fragments."""
+    state = read_json(w / "source" / "metadata.json", {})
+    paper_id = state.get("paper_id")
+    if inputs:
+        frags = [(str(p), read_json(p)) for p in inputs]
+        paper_id = paper_id or next((f.get("paper_id") for _, f in frags if f.get("paper_id")), None)
+    else:
+        base = w / "extractions" / "verified.json"
+        if not base.exists():
+            base = w / "extractions" / "merged.json"
+        frags = [(str(base.relative_to(w)), read_json(base))]
+        for f in sorted((w / "checks").glob("*.json")):
+            if f.name.endswith("_report.json") or f.name.startswith("_"):
+                continue
+            d = read_json(f)
+            if isinstance(d, dict) and any(k in container_classes() for k in d):
+                frags.append((str(f.relative_to(w)), d))
+    kg, problems = merge_fragments(frags, paper_id or w.name)
+    if problems:
+        for p in problems:
+            print("merge:", p, file=sys.stderr)
+    return kg
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("work", type=Path, nargs="?")
+    ap.add_argument("--validate-only", type=Path, help="validate one fragment against the JSON Schema and exit")
+    a = ap.parse_args()
+    if a.validate_only:
+        frag = read_json(a.validate_only)
+        kg, _ = merge_fragments([(str(a.validate_only), json.loads(json.dumps(frag)))], frag.get("paper_id") or "fragment")
+        errs = schema_errors(kg)
+        # references resolve against every other fragment of the paper; ids reserved in
+        # extractions/_idplan.json for passes still running are reported as pending, not errors
+        work = a.work or next((p for p in a.validate_only.resolve().parents if (p / "extractions").is_dir()), None)
+        known, planned = set(), set()
+        if work:
+            for f in list((work / "extractions").glob("*.json")) + list((work / "checks").glob("*.json")):
+                if f.resolve() == a.validate_only.resolve() or f.name.startswith("_") or f.name in SKIP - {"verified.json"}:
+                    continue
+                d = read_json(f, {}) or {}
+                if isinstance(d, dict):
+                    for k, v in d.items():
+                        for r in (v if isinstance(v, list) else [v]):
+                            if isinstance(r, dict) and r.get("id"):
+                                known.add(r["id"])
+                                for c in r.get("cells", []) or []:
+                                    if isinstance(c, dict) and c.get("id"):
+                                        known.add(c["id"])
+            plan = read_json(work / "extractions" / "_idplan.json", {}) or {}
+            planned = {i for k, v in plan.items() if isinstance(v, dict) and k != "owners" for i in v}
+        dang = dangling_refs(kg, known)
+        pending = [d for d in dang if d.split(": ")[-1].strip("'") in planned]
+        missing = [d for d in dang if d not in pending]
+        for e in errs:
+            print("schema:", e)
+        for d in missing:
+            print("dangling:", d)
+        print(f"{len(errs)} schema error(s); {len(missing)} unresolved reference(s); "
+              f"{len(pending)} reference(s) to planned ids not yet written (pending)")
+        return 1 if (errs or missing) else 0
+    meta = read_json(a.work / "source" / "metadata.json", {})
+    frags = load_fragments(a.work)
+    kg, problems = merge_fragments(frags, meta.get("paper_id") or a.work.name)
+    errs = schema_errors(kg)
+    dangling = dangling_refs(kg)
+    write_json(a.work / "extractions" / "merged.json", kg)
+    counts = {k: len(v) for k, v in kg.items() if isinstance(v, list)}
+    rep = {"fragments": [f for f, _ in frags], "counts": counts, "merge_problems": problems,
+           "schema_errors": errs, "dangling_refs": dangling, "at": now_iso()}
+    write_json(a.work / "extractions" / "merge_report.json", rep)
+    print(json.dumps({"counts": counts, "merge_problems": len(problems), "schema_errors": len(errs),
+                      "dangling_refs": len(dangling)}, indent=1))
+    for e in (problems + errs + dangling)[:40]:
+        print("  -", e)
+    return 1 if (errs or dangling) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

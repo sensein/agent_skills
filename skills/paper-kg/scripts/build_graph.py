@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Assemble a PaperKG JSON (local ids) into RDF: Turtle + JSON-LD, deterministic IRIs.
+
+Input is the merged, verified JSON (extractions/verified.json, plus checks/*.json
+and the rubric). Every record with a local `id` gets a kb:<uuid5> IRI minted from
+'<class>|<paper>|paper-kg|<local id>'; inlined objects without an id get one
+derived from their parent. Reference slots are resolved by local id. Enum values
+become SKOS concept IRIs (schema/generated/paper_kg_skos.ttl). The PaperKG
+envelope is not emitted.
+
+The model never writes Turtle: this script is the only writer, so every node is
+structurally right. Problems (dangling references, unknown enum values, unknown
+slots, duplicate ids) are fatal unless --allow-dangling.
+
+    python scripts/build_graph.py WORK/PAPER [--in extra.json ...] [--out-stem graph/PAPER]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pkglib import GEN_DIR, mint_iri, read_json, write_json, now_iso  # noqa: E402
+from merge import load_kg_inputs  # noqa: E402
+
+try:
+    from rdflib import RDF, XSD, Graph, Literal, Namespace, URIRef
+except ImportError:  # pragma: no cover
+    sys.exit("rdflib is required: pip install 'rdflib>=7,<8'")
+
+RDFMAP = read_json(GEN_DIR / "rdf_map.json")
+
+
+class BuildError(Exception):
+    pass
+
+
+class Builder:
+    def __init__(self, paper_key: str, rdf_map: dict = RDFMAP):
+        self.paper = paper_key
+        self.m = rdf_map
+        self.g = Graph()
+        for p, ns in self.m["prefixes"].items():
+            if p not in ("linkml",):
+                self.g.bind(p, Namespace(ns))
+        self.ids: dict[str, str] = {}
+        self.problems: list[str] = []
+        self.warnings: list[str] = []
+
+    # ---------------- pass 1: mint
+    def _mint(self, rec: dict, cls: str, parent_local: str | None, slot: str | None, idx: int) -> None:
+        local = rec.get("id")
+        if local and parent_local is not None and "/" in local and not local.startswith("http") \
+                and not local.startswith(f"{parent_local}/"):
+            # a path id minted under another record (an evidence item copied from a record into
+            # a finding or link): re-mint it under its new owner
+            local = None
+        if not local:
+            if parent_local is None:
+                self.problems.append(f"{cls} record without id: {json.dumps(rec)[:120]}")
+                return
+            local = f"{parent_local}/{slot}/{idx}"
+            rec["id"] = local
+        if local.startswith("http"):
+            iri = local
+        else:
+            if local in self.ids:
+                self.problems.append(f"duplicate local id {local!r}")
+            iri = mint_iri(cls.lower(), self.paper, local)
+        self.ids[local] = iri
+        for sname, val in rec.items():
+            meta = self.m["slots"].get(cls, {}).get(sname)
+            if not meta or meta["kind"] != "inlined":
+                continue
+            vals = val if isinstance(val, list) else [val]
+            for i, v in enumerate(vals):
+                if isinstance(v, dict):
+                    self._mint(v, meta["range"], local, sname, i)
+
+    # ---------------- pass 2: emit
+    def _ref(self, v: str, ctx: str) -> URIRef | None:
+        if not isinstance(v, str):
+            self.problems.append(f"{ctx}: reference must be a string id, got {v!r}")
+            return None
+        if v in self.ids:
+            return URIRef(self.ids[v])
+        if v.startswith("http://") or v.startswith("https://"):
+            return URIRef(v)
+        self.problems.append(f"{ctx}: dangling reference {v!r}")
+        return None
+
+    def _emit(self, rec: dict, cls: str) -> URIRef:
+        subj = URIRef(self.ids[rec["id"]])
+        cmeta = self.m["classes"][cls]
+        self.g.add((subj, RDF.type, URIRef(cmeta["uri"])))
+        smeta = self.m["slots"].get(cls, {})
+        for sname, val in rec.items():
+            if sname == "id" or val is None or val == [] or val == "":
+                continue
+            meta = smeta.get(sname)
+            if meta is None:
+                self.problems.append(f"{cls}.{sname}: not a slot of {cls}")
+                continue
+            pred = URIRef(meta["uri"])
+            vals = val if isinstance(val, list) else [val]
+            if len(vals) > 1 and not meta["multivalued"]:
+                self.problems.append(f"{cls}.{sname}: single-valued slot got a list")
+            for v in vals:
+                ctx = f"{rec['id']}.{sname}"
+                if meta["kind"] == "inlined":
+                    if not isinstance(v, dict):
+                        self.problems.append(f"{ctx}: expected an object")
+                        continue
+                    self.g.add((subj, pred, self._emit(v, meta["range"])))
+                elif meta["kind"] == "ref":
+                    o = self._ref(v, ctx)
+                    if o is not None:
+                        self.g.add((subj, pred, o))
+                elif meta["kind"] == "enum":
+                    iri = self.m["enums"][meta["range"]].get(str(v))
+                    if iri is None:
+                        self.problems.append(f"{ctx}: {v!r} is not in enum {meta['range']}")
+                        continue
+                    self.g.add((subj, pred, URIRef(iri)))
+                else:
+                    self.g.add((subj, pred, self._literal(v, meta, ctx)))
+        return subj
+
+    def _literal(self, v, meta: dict, ctx: str) -> Literal:
+        xsd = meta.get("xsd")
+        rng = meta["range"]
+        if rng in ("uri", "uriorcurie"):
+            iri = self._expand(str(v))
+            if iri is None:
+                self.problems.append(f"{ctx}: I12: {v!r} is neither an IRI nor a CURIE with a known prefix")
+                return Literal(str(v))
+            return URIRef(iri)
+        if rng == "boolean":
+            if not isinstance(v, bool):
+                self.problems.append(f"{ctx}: expected boolean, got {v!r}")
+            return Literal(bool(v), datatype=XSD.boolean)
+        if rng == "integer":
+            if isinstance(v, bool) or not isinstance(v, int):
+                self.problems.append(f"{ctx}: expected integer, got {v!r}")
+                return Literal(str(v))
+            return Literal(int(v), datatype=XSD.integer)
+        if rng in ("float", "double", "decimal"):
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                self.problems.append(f"{ctx}: expected number, got {v!r}")
+                return Literal(str(v))
+            return Literal(float(v), datatype=XSD.double if rng == "double" else XSD.float)
+        if rng == "datetime":
+            return Literal(str(v), datatype=XSD.dateTime)
+        if xsd and xsd != str(XSD.string):
+            return Literal(v, datatype=URIRef(xsd))
+        return Literal(str(v))
+
+    def _expand(self, v: str) -> str | None:
+        if re.match(r"^https?://\S+$", v):
+            return v
+        m = re.match(r"^([A-Za-z][A-Za-z0-9_.-]*):([A-Za-z0-9_.-]+)$", v)
+        if not m:
+            return None
+        pfx, local = m.groups()
+        if pfx in self.m["prefixes"]:
+            return self.m["prefixes"][pfx] + local
+        if re.match(r"^[A-Z][A-Za-z]+$", pfx) and re.match(r"^\d+$", local):
+            return f"http://purl.obolibrary.org/obo/{pfx}_{local}"   # OBO Foundry convention
+        return None
+
+    def build(self, kg: dict) -> Graph:
+        top = self.m["slots"]["PaperKG"]
+        items = []
+        for key, val in kg.items():
+            meta = top.get(key)
+            if meta is None:
+                if key not in ("schema_version", "paper_id", "$schema"):
+                    self.problems.append(f"PaperKG.{key}: unknown container key")
+                continue
+            if meta["kind"] != "inlined":
+                continue
+            for v in (val if isinstance(val, list) else [val]):
+                if isinstance(v, dict):
+                    items.append((v, meta["range"]))
+        for rec, cls in items:
+            self._mint(rec, cls, None, None, 0)
+        for rec, cls in items:
+            if rec.get("id") in self.ids:
+                self._emit(rec, cls)
+        return self.g
+
+
+def build(kg: dict, out_stem: Path, allow_dangling: bool = False) -> dict:
+    paper_key = (kg.get("publication") or {}).get("doi") or kg["paper_id"]
+    b = Builder(paper_key)
+    g = b.build(kg)
+    fatal = [p for p in b.problems if not (allow_dangling and "dangling" in p)]
+    report = {"paper_key": paper_key, "triples": len(g), "nodes": len(b.ids),
+              "problems": b.problems, "built_at": now_iso()}
+    out_stem.parent.mkdir(parents=True, exist_ok=True)
+    write_json(out_stem.with_suffix(".build.json"), report)
+    write_json(out_stem.with_suffix(".idmap.json"), b.ids)
+    if fatal:
+        raise BuildError("\n".join(fatal[:50]) + (f"\n... {len(fatal)} problems" if len(fatal) > 50 else ""))
+    g.serialize(out_stem.with_suffix(".ttl"), format="turtle")
+    g.serialize(out_stem.with_suffix(".jsonld"), format="json-ld", indent=1)
+    return report
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("work", type=Path, help="paper work directory")
+    ap.add_argument("--in", dest="inputs", type=Path, nargs="*", help="explicit PaperKG JSON inputs (default: verified + checks + rubric)")
+    ap.add_argument("--out-stem", type=Path)
+    ap.add_argument("--allow-dangling", action="store_true")
+    a = ap.parse_args()
+    kg = load_kg_inputs(a.work, a.inputs)
+    stem = a.out_stem or (a.work / "graph" / kg["paper_id"])
+    write_json(a.work / "graph" / f"{kg['paper_id']}.paperkg.json", kg)
+    try:
+        rep = build(kg, stem, a.allow_dangling)
+    except BuildError as e:
+        print(f"BUILD FAILED\n{e}", file=sys.stderr)
+        return 1
+    print(f"built {stem}.ttl: {rep['triples']} triples, {rep['nodes']} nodes")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

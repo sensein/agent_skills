@@ -1,0 +1,175 @@
+id: REFORMS-2024
+title: Reporting standards for Machine Learning based Science (REFORMS)
+url: https://reforms.cs.princeton.edu/
+citation: "Kapoor S, Cantrell EM, Peng K, et al. REFORMS: Consensus-based recommendations for machine-learning-based science. Sci Adv. 2024;10(18):eadk3452."
+applies_to_design_types: [prediction_model, computational_benchmark, method_development, observational_measurement, cross_sectional, case_control, cohort, diagnostic_accuracy]
+license_note: Items are paraphrased for audit use; consult the official checklist (32 items in 8 modules).
+items:
+  # Module 1: study design
+  - id: REFORMS-2024:1a
+    topic: study_design
+    text: "State the population or distribution about which the scientific claim is made."
+    look_in: [introduction, methods]
+    default_severity_if_missing: major
+  - id: REFORMS-2024:1b
+    topic: study_design
+    text: "Explain why this population or distribution was chosen."
+    look_in: [introduction]
+    default_severity_if_missing: minor
+  - id: REFORMS-2024:1c
+    topic: study_design
+    text: "Explain why ML methods are used for the study."
+    look_in: [introduction, methods]
+    default_severity_if_missing: info
+  # Module 2: computational reproducibility
+  - id: REFORMS-2024:2a
+    topic: data_availability
+    text: "Describe the training and evaluation datasets and give a link or persistent identifier for each."
+    look_in: [methods, declarations]
+    default_severity_if_missing: major
+  - id: REFORMS-2024:2b
+    topic: code_availability
+    text: "Describe the code used to train and evaluate models and produce results, with a link or identifier for the exact version."
+    look_in: [declarations, methods]
+    default_severity_if_missing: major
+  - id: REFORMS-2024:2c
+    topic: computing
+    text: "Describe the computing infrastructure used (hardware, operating system, software environment)."
+    look_in: [methods, supplement]
+    default_severity_if_missing: minor
+  - id: REFORMS-2024:2d
+    topic: code_availability
+    text: "Provide a README explaining how to regenerate the results from the shared data and code."
+    look_in: [declarations, supplement]
+    default_severity_if_missing: minor
+  - id: REFORMS-2024:2e
+    topic: code_availability
+    text: "Provide a reproduction script that produces all reported results."
+    look_in: [declarations, supplement]
+    default_severity_if_missing: minor
+  # Module 3: data quality
+  - id: REFORMS-2024:3a
+    topic: data_quality
+    text: "Describe data sources separately for training and evaluation, including collection dates, ground-truth annotation process, and other documentation."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: REFORMS-2024:3b
+    topic: data_quality
+    text: "State the sampling frame from which the dataset was drawn."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: REFORMS-2024:3c
+    topic: data_quality
+    text: "Justify why the dataset is suitable for the modeling task."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: REFORMS-2024:3d
+    topic: data_quality
+    text: "Define the outcome variable and give its descriptive statistics, split by class for categorical outcomes."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+  - id: REFORMS-2024:3e
+    topic: data_quality
+    text: "State the sample size and outcome frequencies."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+  - id: REFORMS-2024:3f
+    topic: missing_data
+    text: "State the percentage of missing data, split by class for categorical outcomes."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+  - id: REFORMS-2024:3g
+    topic: generalizability
+    text: "Justify that the data distribution is representative of the population the claim is about."
+    look_in: [methods, discussion]
+    default_severity_if_missing: major
+  # Module 4: data preprocessing
+  - id: REFORMS-2024:4a
+    topic: preprocessing
+    text: "Describe any excluded samples and the rationale for each exclusion."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: REFORMS-2024:4b
+    topic: preprocessing
+    text: "Describe how impossible or corrupt samples were handled."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: REFORMS-2024:4c
+    topic: preprocessing
+    text: "Describe every transformation from raw data to model input (such as missing-data treatment and normalization), preferably with a flow chart."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+  # Module 5: modeling
+  - id: REFORMS-2024:5a
+    topic: modeling
+    text: "Describe in detail every model trained."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+  - id: REFORMS-2024:5b
+    topic: modeling
+    text: "Justify the choice of model types."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: REFORMS-2024:5c
+    topic: modeling
+    text: "Describe how models were evaluated, including train-test splits or cross-validation folds."
+    look_in: [methods]
+    default_severity_if_missing: critical
+  - id: REFORMS-2024:5d
+    topic: modeling
+    text: "Describe how the reported models were selected."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: REFORMS-2024:5e
+    topic: modeling
+    text: "Specify hyperparameter tuning details for the reported models."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+  - id: REFORMS-2024:5f
+    topic: modeling
+    text: "Justify that model comparisons are made against appropriate baselines."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+  # Module 6: data leakage
+  - id: REFORMS-2024:6a
+    topic: leakage
+    text: "Justify that preprocessing and modeling steps use only training data, never test data."
+    look_in: [methods]
+    default_severity_if_missing: critical
+  - id: REFORMS-2024:6b
+    topic: leakage
+    text: "Describe how dependencies or duplicates between training and test data were handled (for example keeping all samples from one individual in one partition)."
+    look_in: [methods]
+    default_severity_if_missing: critical
+  - id: REFORMS-2024:6c
+    topic: leakage
+    text: "Justify that each input feature is legitimate for the task and does not leak outcome information."
+    look_in: [methods]
+    default_severity_if_missing: major
+  # Module 7: metrics and uncertainty
+  - id: REFORMS-2024:7a
+    topic: metrics
+    text: "State all performance metrics and justify that the metric used to select the final model suits the task."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: REFORMS-2024:7b
+    topic: metrics
+    text: "Report uncertainty estimates for metrics (such as confidence intervals or standard deviations) and how they were computed."
+    look_in: [results, methods]
+    default_severity_if_missing: major
+  - id: REFORMS-2024:7c
+    topic: metrics
+    text: "Justify any statistical tests used and check their assumptions."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  # Module 8: generalizability and limitations
+  - id: REFORMS-2024:8a
+    topic: generalizability
+    text: "Describe evidence of external validity."
+    look_in: [results, discussion]
+    default_severity_if_missing: major
+  - id: REFORMS-2024:8b
+    topic: limitations
+    text: "Describe contexts in which the findings are not expected to hold."
+    look_in: [discussion, limitations]
+    default_severity_if_missing: minor

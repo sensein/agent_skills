@@ -1,0 +1,174 @@
+# Hand-written SHACL constraints that LinkML cannot express.
+# They encode the paper-kg invariants. Fix the data or the builder; never loosen these.
+@prefix sh:     <http://www.w3.org/ns/shacl#> .
+@prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix prov:   <http://www.w3.org/ns/prov#> .
+@prefix schema: <http://schema.org/> .
+@prefix pkg:    <https://brainkb.org/paper-kg/> .
+@prefix pkgv:   <https://brainkb.org/paper-kg/vocab/> .
+@prefix pkgs:   <https://brainkb.org/paper-kg/shapes/> .
+
+pkgs: sh:declare [ sh:prefix "pkg" ; sh:namespace "https://brainkb.org/paper-kg/"^^xsd:anyURI ] ,
+                  [ sh:prefix "pkgv" ; sh:namespace "https://brainkb.org/paper-kg/vocab/"^^xsd:anyURI ] ,
+                  [ sh:prefix "schema" ; sh:namespace "http://schema.org/"^^xsd:anyURI ] ,
+                  [ sh:prefix "rdfs" ; sh:namespace "http://www.w3.org/2000/01/rdf-schema#"^^xsd:anyURI ] .
+
+# I1. Every evidenced record has provenance: a generating run and evidence,
+#     except records computed by a script or taken from external metadata.
+pkgs:EvidencedProvenance a sh:NodeShape ;
+    sh:targetClass pkg:EvidencedNode ;
+    sh:property [ sh:path prov:wasGeneratedBy ; sh:minCount 1 ;
+                  sh:message "I1: every evidenced record names the extraction run that generated it." ] ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I1: a record read from the paper must carry at least one evidence item." ;
+        sh:prefixes pkgs: ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:extractionMethod ?m .
+            FILTER (?m NOT IN (pkgv:ExtractionMethod_computed, pkgv:ExtractionMethod_external_metadata))
+            FILTER NOT EXISTS { $this pkg:hasEvidence ?e }
+        }""" ] .
+
+# I2. Text-, table- and caption-stated records need at least one VERIFIED evidence item.
+pkgs:VerifiedEvidence a sh:NodeShape ;
+    sh:targetClass pkg:EvidencedNode ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I2: a text/table/caption-stated record has no verified evidence (verified_exact, verified_normalized or judge_confirmed)." ;
+        sh:prefixes pkgs: ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:extractionMethod ?m .
+            FILTER (?m IN (pkgv:ExtractionMethod_text_stated, pkgv:ExtractionMethod_table_cell, pkgv:ExtractionMethod_caption_stated))
+            FILTER NOT EXISTS {
+                $this pkg:hasEvidence ?e . ?e pkg:verification ?v .
+                FILTER (?v IN (pkgv:VerificationStatus_verified_exact, pkgv:VerificationStatus_verified_normalized, pkgv:VerificationStatus_judge_confirmed))
+            }
+        }""" ] .
+
+# I3. Figure reads point at a figure, and are visual or reviewer-confirmed.
+pkgs:FigureReadEvidence a sh:NodeShape ;
+    sh:targetClass pkg:EvidencedNode ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I3: a figure_read record needs evidence that points at a figure (pkg:inFigure)." ;
+        sh:prefixes pkgs: ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:extractionMethod pkgv:ExtractionMethod_figure_read .
+            FILTER NOT EXISTS { $this pkg:hasEvidence ?e . ?e pkg:inFigure ?f }
+        }""" ] .
+
+# I4. Inferred, computed and implied records explain themselves.
+pkgs:InferredRationale a sh:NodeShape ;
+    sh:targetClass pkg:EvidencedNode ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I4: inferred or computed records require a rationale." ;
+        sh:prefixes pkgs: ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:extractionMethod ?m .
+            FILTER (?m IN (pkgv:ExtractionMethod_inferred, pkgv:ExtractionMethod_computed))
+            FILTER NOT EXISTS { $this pkg:rationale ?r }
+        }""" ] .
+
+pkgs:ImpliedHypothesis a sh:NodeShape ;
+    sh:targetClass pkg:Hypothesis ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I4: an implied hypothesis requires a rationale." ;
+        sh:prefixes pkgs: ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:hypothesisStatus pkgv:HypothesisStatus_implied .
+            FILTER NOT EXISTS { $this pkg:rationale ?r }
+        }""" ] .
+
+# I5. Digitized figure values carry an uncertainty band.
+pkgs:FigureValueBand a sh:NodeShape ;
+    sh:targetClass pkg:StatisticValue ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I5: a figure_read value without a printed quote must carry value_low and value_high (digitized values are bands, never exact)." ;
+        sh:prefixes pkgs: ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:extractionMethod pkgv:ExtractionMethod_figure_read .
+            FILTER NOT EXISTS { $this pkg:hasEvidence ?e . ?e <http://www.w3.org/ns/oa#exact> ?q }
+            FILTER NOT EXISTS { $this schema:minValue ?lo . $this schema:maxValue ?hi }
+        }""" ] .
+
+# I6. Intervals contain their estimate.
+pkgs:IntervalContainsValue a sh:NodeShape ;
+    sh:targetClass pkg:StatisticValue ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I6: a value lies outside its own interval (ci_low/ci_high or value_low/value_high)." ;
+        sh:prefixes pkgs: ;
+        sh:select """SELECT $this WHERE {
+            $this schema:value ?v .
+            OPTIONAL { $this pkg:ciLow ?lo } OPTIONAL { $this pkg:ciHigh ?hi }
+            OPTIONAL { $this schema:minValue ?a } OPTIONAL { $this schema:maxValue ?b }
+            FILTER ((BOUND(?lo) && ?v < ?lo) || (BOUND(?hi) && ?v > ?hi) || (BOUND(?a) && ?v < ?a) || (BOUND(?b) && ?v > ?b))
+        }""" ] .
+
+# I7. Results are linked to the analysis that produced them, or say why not.
+pkgs:ResultLinked a sh:NodeShape ;
+    sh:targetClass pkg:Result ;
+    sh:or ( [ sh:path pkg:producedBy ; sh:minCount 1 ] [ sh:path pkg:rationale ; sh:minCount 1 ] ) ;
+    sh:message "I7: a Result needs producedBy (its analysis) or a rationale explaining why no analysis is described." .
+
+# I8. Findings: deterministic checks show their computation; every finding names what it concerns.
+pkgs:FindingComputation a sh:NodeShape ;
+    sh:targetClass pkg:Finding ;
+    sh:property [ sh:path pkg:concerns ; sh:minCount 1 ; sh:message "I8: a finding must name the node(s) it concerns." ] ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I8: a finding from a deterministic check must carry its computation." ;
+        sh:prefixes pkgs: ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:generatedByKind pkgv:FindingSource_deterministic_check .
+            FILTER NOT EXISTS { $this pkg:computation ?c }
+        }""" ] .
+
+# I9. Rubric scores are evidence-backed or explicitly not applicable.
+pkgs:RubricBacked a sh:NodeShape ;
+    sh:targetClass pkg:RubricScore ;
+    sh:or ( [ sh:path pkg:notApplicable ; sh:hasValue true ]
+            [ sh:and ( [ sh:path pkg:score ; sh:minCount 1 ] [ sh:path pkg:basedOn ; sh:minCount 1 ] ) ] ) ;
+    sh:message "I9: a rubric score needs a score and basedOn evidence (a statement, probe, finding or negative fact), or notApplicable true." .
+
+# I10. "Not reported" is a search, not an assumption.
+pkgs:NegativeFactSearched a sh:NodeShape ;
+    sh:targetClass pkg:NegativeFact ;
+    sh:property [ sh:path pkg:searchedSection ; sh:minCount 1 ;
+                  sh:message "I10: a negative fact lists the sections or sources that were searched." ] .
+
+pkgs:NotReportedSearched a sh:NodeShape ;
+    sh:targetClass pkg:ChecklistAssessment ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I10: a not_reported checklist verdict lists the sections that were searched." ;
+        sh:prefixes pkgs: ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:verdict pkgv:ChecklistVerdict_not_reported .
+            FILTER NOT EXISTS { $this pkg:searchedSection ?s }
+        }""" ] .
+
+# I11. Labels are names, not prose.
+pkgs:ShortLabels a sh:NodeShape ;
+    sh:targetSubjectsOf rdfs:label ;
+    sh:property [ sh:path rdfs:label ; sh:maxLength 60 ; sh:maxCount 1 ;
+                  sh:message "I11: rdfs:label is a short name (<= 60 characters); put prose in rdfs:comment or statementText." ] .
+
+# I12. Ontology terms are only written when resolved by a tool. The builder expands
+#      CURIEs through the prefix registry (and refuses anything else); here we require
+#      an http(s) IRI. Existence is checked by scripts/validate_graph.py --check-ols.
+pkgs:OntologyTermSyntax a sh:NodeShape ;
+    sh:targetSubjectsOf pkg:ontologyTerm ;
+    sh:property [ sh:path pkg:ontologyTerm ; sh:nodeKind sh:IRI ; sh:pattern "^https?://" ;
+                  sh:message "I12: ontologyTerm must be an IRI expanded from a known CURIE prefix." ] .
+
+# I13. Deferred items and probe failures are categorized.
+pkgs:DeferredCategorized a sh:NodeShape ;
+    sh:targetClass pkg:DeferredItem ;
+    sh:property [ sh:path pkg:deferralCategory ; sh:minCount 1 ] ;
+    sh:property [ sh:path pkg:reason ; sh:minCount 1 ; sh:message "I13: a deferred item states its reason." ] .
+
+# I14. Evidence locates something: a quote, or a figure/table region.
+pkgs:EvidenceLocates a sh:NodeShape ;
+    sh:targetClass pkg:Evidence ;
+    sh:or ( [ sh:path <http://www.w3.org/ns/oa#exact> ; sh:minCount 1 ]
+            [ sh:path pkg:inFigure ; sh:minCount 1 ]
+            [ sh:path pkg:inTable ; sh:minCount 1 ] ) ;
+    sh:property [ sh:path pkg:verification ; sh:minCount 1 ; sh:message "I14: evidence carries a verification status." ] ;
+    sh:message "I14: evidence needs a quote or a figure/table locator." .

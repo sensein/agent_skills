@@ -1,0 +1,150 @@
+id: COBIDAS-MRI-2017
+title: OHBM Committee on Best Practices in Data Analysis and Sharing (COBIDAS) report for MRI
+url: https://doi.org/10.1038/nn.4500
+citation: "Nichols TE, Das S, Eickhoff SB, et al. Best practices in data analysis and sharing in neuroimaging using MRI. Nat Neurosci. 2017;20(3):299-303."
+applies_to_design_types: [cross_sectional, case_control, cohort, laboratory_experiment, observational_measurement, randomized_controlled_trial, method_development]
+license_note: >-
+  Items are a paraphrased, audit-oriented subset of the COBIDAS MRI
+  recommendations; the full report is far more detailed and is organized by
+  section rather than numbered items, so item ids are topic-based and every
+  item carries numbering approximate. A companion COBIDAS MEEG report covers
+  EEG/MEG.
+items:
+  # Experimental design
+  - id: COBIDAS-MRI-2017:design-subjects
+    numbering: approximate
+    topic: design
+    text: "Report the number of subjects scanned and analyzed, recruitment, inclusion and exclusion criteria, and demographics per group."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+  - id: COBIDAS-MRI-2017:design-task
+    numbering: approximate
+    topic: design
+    text: "Describe the task or paradigm: conditions, stimuli, trial and block timing, number of runs and their order, and instructions."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: COBIDAS-MRI-2017:design-behavior
+    numbering: approximate
+    topic: design
+    text: "Report in-scanner behavioral performance and how it entered the analysis."
+    look_in: [results, methods]
+    default_severity_if_missing: minor
+  # Acquisition
+  - id: COBIDAS-MRI-2017:acq-scanner
+    numbering: approximate
+    topic: acquisition
+    text: "Report scanner manufacturer, model, field strength, software version, and head coil."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: COBIDAS-MRI-2017:acq-sequence
+    numbering: approximate
+    topic: acquisition
+    text: "Report pulse sequence type and imaging parameters (TR, TE, flip angle, voxel size, matrix, field of view, slice order, acceleration, number of volumes)."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+  - id: COBIDAS-MRI-2017:acq-diffusion-or-other
+    numbering: approximate
+    topic: acquisition
+    text: "For diffusion, perfusion, or other modalities, report the modality-specific parameters (for example b-values and directions)."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  # Preprocessing
+  - id: COBIDAS-MRI-2017:prep-software
+    numbering: approximate
+    topic: preprocessing
+    text: "Name the preprocessing software and versions and the order of all preprocessing steps."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: COBIDAS-MRI-2017:prep-motion
+    numbering: approximate
+    topic: preprocessing
+    text: "Describe motion correction, the motion metric used, the exclusion threshold, and how many runs or subjects were excluded for motion."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+  - id: COBIDAS-MRI-2017:prep-registration
+    numbering: approximate
+    topic: preprocessing
+    text: "Describe slice-timing correction, distortion correction, registration and normalization methods, and the template or atlas space."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: COBIDAS-MRI-2017:prep-smoothing
+    numbering: approximate
+    topic: preprocessing
+    text: "Report spatial smoothing kernel size and temporal filtering parameters."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: COBIDAS-MRI-2017:prep-nuisance
+    numbering: approximate
+    topic: preprocessing
+    text: "Describe nuisance regression or denoising (physiological, motion, global signal, scrubbing) and its parameters."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: COBIDAS-MRI-2017:prep-qc
+    numbering: approximate
+    topic: quality_control
+    text: "Describe quality-control procedures and criteria for excluding data."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  # Statistical modeling
+  - id: COBIDAS-MRI-2017:stats-first-level
+    numbering: approximate
+    topic: statistical_modeling
+    text: "Specify the subject-level model: regressors, hemodynamic response model, temporal derivatives, autocorrelation handling, and contrasts."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: COBIDAS-MRI-2017:stats-group-level
+    numbering: approximate
+    topic: statistical_modeling
+    text: "Specify the group-level model, including covariates, fixed or random effects, and the design matrix."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: COBIDAS-MRI-2017:stats-inference
+    numbering: approximate
+    topic: multiplicity
+    text: "State the inference type (voxel, cluster, peak), the cluster-forming threshold, and the multiple-comparison correction method and search region."
+    look_in: [methods]
+    default_severity_if_missing: critical
+  - id: COBIDAS-MRI-2017:stats-roi
+    numbering: approximate
+    topic: statistical_modeling
+    text: "Define regions of interest and how they were derived, ensuring they were defined independently of the data used to test effects within them."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: COBIDAS-MRI-2017:stats-connectivity-mvpa
+    numbering: approximate
+    topic: statistical_modeling
+    text: "For connectivity or multivariate pattern analyses, describe node or feature definitions, the estimation method, cross-validation scheme, and permutation testing."
+    look_in: [methods]
+    default_severity_if_missing: major
+  # Results
+  - id: COBIDAS-MRI-2017:results-effects
+    numbering: approximate
+    topic: results
+    text: "Report effect estimates (not only statistic maps) with units, and coordinates with their template space."
+    look_in: [results, caption]
+    default_severity_if_missing: minor
+  - id: COBIDAS-MRI-2017:results-tables
+    numbering: approximate
+    topic: results
+    text: "Provide tables of significant results with location, extent, and statistic values, and display maps with thresholds stated."
+    look_in: [results, caption, supplement]
+    default_severity_if_missing: minor
+  # Data sharing and reproducibility
+  - id: COBIDAS-MRI-2017:sharing-data
+    numbering: approximate
+    topic: data_availability
+    text: "Share raw or derived data in a community repository and format (such as BIDS), or explain restrictions."
+    look_in: [declarations]
+    default_severity_if_missing: major
+  - id: COBIDAS-MRI-2017:sharing-maps
+    numbering: approximate
+    topic: data_availability
+    text: "Share unthresholded statistical maps in a public repository."
+    look_in: [declarations, supplement]
+    default_severity_if_missing: minor
+  - id: COBIDAS-MRI-2017:sharing-code
+    numbering: approximate
+    topic: code_availability
+    text: "Share analysis code, scripts, and pipeline configurations with versions."
+    look_in: [declarations]
+    default_severity_if_missing: major

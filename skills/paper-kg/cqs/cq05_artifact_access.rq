@@ -1,0 +1,15 @@
+# CQ5: Artifacts a reader would need, and whether they were reachable on the check date.
+PREFIX pkg: <https://brainkb.org/paper-kg/>
+PREFIX pkgv: <https://brainkb.org/paper-kg/vocab/>
+PREFIX prov: <http://www.w3.org/ns/prov#>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX dcterms: <http://purl.org/dc/terms/>
+PREFIX mp: <http://purl.org/mp/>
+PREFIX oa: <http://www.w3.org/ns/oa#>
+SELECT ?probe ?label ?kind ?access ?reason ?checked WHERE {
+  ?probe a pkg:ArtifactProbe ; rdfs:label ?label ; pkg:artifactKind ?k ; pkg:accessClass ?a ; pkg:checkedAt ?checked .
+  OPTIONAL { ?probe pkg:failureReason ?r . BIND(STRAFTER(STR(?r), "DeferralCategory_") AS ?reason) }
+  BIND(STRAFTER(STR(?k), "ArtifactKind_") AS ?kind)
+  BIND(STRAFTER(STR(?a), "AccessClass_") AS ?access)
+}

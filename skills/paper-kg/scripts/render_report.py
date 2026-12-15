@@ -1,0 +1,331 @@
+#!/usr/bin/env python3
+"""S14: render the audit report (report/report.md) and findings table (report/findings.csv).
+
+Tone: an internal audit with constructive review. Every count in the report is computed
+from the knowledge graph and the check reports; nothing is typed by hand. Sections:
+
+  1 summary           2 coverage and sources        3 experimental flow (Mermaid + table)
+  4 findings          5 deterministic checks        6 reporting checklists
+  7 reproducibility   8 deferred and not checked    9 graph and validation
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import re
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from merge import load_kg_inputs  # noqa: E402
+from pkglib import SKILL_VERSION, mark_stage, now_iso, read_json  # noqa: E402
+
+SEV_ORDER = {"critical": 0, "major": 1, "minor": 2, "info": 3}
+STATUS_ORDER = {"confirmed": 0, "candidate": 1, "not_checkable": 2, "refuted": 3}
+
+
+def esc(s, n: int | None = None) -> str:
+    s = re.sub(r"\s+", " ", str(s or "")).strip()
+    if n and len(s) > n:
+        s = s[: n - 1] + "…"
+    return s.replace("|", "\\|")
+
+
+def mm(s: str) -> str:
+    return re.sub(r'["\[\](){}<>|]', " ", esc(s, 48))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("work", type=Path)
+    ap.add_argument("--include-passes", action="store_true", help="list passed checks individually")
+    a = ap.parse_args()
+    w = a.work
+    kg = load_kg_inputs(w)
+    meta = read_json(w / "source" / "metadata.json", {}) or {}
+    pid = kg.get("paper_id") or w.name
+    by_id = {r["id"]: r for k, v in kg.items() if isinstance(v, list) for r in v if isinstance(r, dict) and r.get("id")}
+    pub = kg.get("publication") if isinstance(kg.get("publication"), dict) else (kg.get("publication") or [{}])[0]
+    chk = read_json(w / "checks" / "checks_report.json", {}) or {}
+    troutes = read_json(w / "checks" / "table_routes_report.json", {}) or {}
+    vrep = read_json(w / "extractions" / "verification_report.json", {}) or {}
+    todo = read_json(w / "checks" / "_checklist_todo.json", {}) or {}
+    rub = read_json(w / "checks" / "rubric_report.json", {}) or {}
+    rlog = read_json(w / "checks" / "review_log.json", {}) or {}
+    arts = read_json(w / "checks" / "artifacts_report.json", {}) or {}
+    val = read_json(w / "graph" / f"{pid}.validation.json", {}) or {}
+    build = read_json(w / "graph" / f"{pid}.build.json", {}) or {}
+    profile = read_json(w / "extractions" / "profile.json", {}) or {}
+
+    def lab(i):
+        r = by_id.get(i)
+        return esc(r.get("label") or i, 60) if r else esc(i)
+
+    findings = [f for f in kg.get("findings", []) if f.get("finding_type") != "check_passed"]
+    passes = [f for f in kg.get("findings", []) if f.get("finding_type") == "check_passed"]
+    active = [f for f in findings if f.get("finding_status") in ("confirmed", "candidate")]
+    findings.sort(key=lambda f: (STATUS_ORDER.get(f.get("finding_status"), 9) > 1, SEV_ORDER.get(f.get("severity"), 9),
+                                 STATUS_ORDER.get(f.get("finding_status"), 9), f["id"]))
+    L: list[str] = []
+    title = pub.get("title") or meta.get("title") or pid
+    L += [f"# Audit report: {esc(title)}", ""]
+    ids = [f"DOI [{pub.get('doi')}](https://doi.org/{pub.get('doi')})" if pub.get("doi") else None,
+           f"PMID {meta.get('pmid')}" if meta.get("pmid") else None, f"PMCID {meta.get('pmcid')}" if meta.get("pmcid") else None]
+    L += [" · ".join(x for x in ids if x), "",
+          f"Generated {now_iso()[:10]} by paper-kg {SKILL_VERSION}. Profiles: {', '.join(profile.get('profiles', [])) or 'n/a'}; "
+          f"design types: {', '.join(profile.get('design_types', [])) or 'n/a'}.", "",
+          "> This is an internal audit written as a constructive review. Each item states what was observed, why it "
+          "matters for interpreting or reproducing the work, and what would resolve it. *Candidate* items depend on "
+          "a reading of the paper and should be checked by a person; *confirmed* items are established by the quoted "
+          "text or by a recomputation shown in full. Artifact availability was observed on the check date and is not "
+          "a statement by the paper.", ""]
+
+    # 1 summary
+    sev = Counter(f.get("severity") for f in active)
+    rs = kg.get("reproducibility")
+    rs = rs if isinstance(rs, dict) else (rs or [{}])[0]
+    # check outcomes come from the check run itself; review status is reported separately
+    ccounts = chk.get("counts") or {}
+    n_run = sum(sum(v.values()) for v in ccounts.values())
+    n_fail = sum(v.get("fail", 0) for v in ccounts.values())
+    det = [f for f in findings if f.get("generated_by_kind") == "deterministic_check"
+           and f.get("finding_type") != "check_passed" and f.get("finding_status") != "not_checkable"]
+    n_fail_rev = sum(1 for f in det if f.get("finding_status") in ("candidate", "refuted"))
+    L += ["## 1. Summary", "",
+          f"- Experimental flow: {len(kg.get('research_questions', []))} research questions, {len(kg.get('hypotheses', []))} hypotheses, "
+          f"{len(kg.get('analyses', []))} analyses, {len(kg.get('results', []))} results, {len(kg.get('claims', []))} claims, "
+          f"{len(kg.get('limitations', []))} author-stated limitations.",
+          f"- Open findings: {len(active)} ({', '.join(f'{sev[k]} {k}' for k in SEV_ORDER if sev[k]) or 'none'}); "
+          f"{sum(1 for f in findings if f.get('finding_status') == 'refuted')} refuted on review; "
+          f"{sum(1 for f in findings if f.get('finding_status') == 'not_checkable')} not checkable.",
+          f"- Deterministic checks: {n_run} run, {n_fail} failed arithmetically"
+          f"{f' ({n_fail_rev} of those moved to candidate or refuted on review)' if n_fail_rev else ''}.",
+          f"- Reproducibility rubric: {rs.get('weighted_total', 'n/a')} / {rs.get('max_total', 'n/a')} (weighted; details in section 7).", ""]
+    top = [f for f in findings if f.get("finding_status") in ("confirmed", "candidate") and f.get("severity") in ("critical", "major")]
+    # one line per issue: findings of the same deterministic check are one item with a count
+    groups: dict[str, list[dict]] = {}
+    for f in top:
+        key = f"check:{f['check_id']}" if f.get("generated_by_kind") == "deterministic_check" and f.get("check_id") else f["id"]
+        groups.setdefault(key, []).append(f)
+    rank = lambda fs: (SEV_ORDER.get(fs[0].get("severity"), 9),
+                       0 if any(f.get("finding_status") == "confirmed" for f in fs) else 1)
+    if groups:
+        L += ["Most consequential items:", ""]
+        for fs in sorted(groups.values(), key=rank)[:12]:
+            f = fs[0]
+            title = f.get("check_id") if len(fs) > 1 else (f.get("title") or f.get("label"))
+            more = f" ×{len(fs)} instances" if len(fs) > 1 else ""
+            sts = "/".join(sorted({x.get("finding_status") for x in fs}))
+            L.append(f"- **{esc(title)}**{more} ({f.get('severity')}, {sts}) — see [{f['id']}](#{f['id'].replace(':', '').replace('/', '')})")
+        L.append("")
+
+    # 2 coverage
+    L += ["## 2. Coverage and sources", ""]
+    L += ["| version | type | route |", "|---|---|---|"]
+    for dv in kg.get("document_versions", []):
+        L.append(f"| {dv['id']} | {dv.get('version_type', '')} | {dv.get('retrieval_route', '')} |")
+    L += ["", "| component | count |", "|---|---|"]
+    for k in ("sections", "figures", "tables", "equations", "references", "supplements", "statements"):
+        L.append(f"| {k} | {len(kg.get(k, []))} |")
+    if vrep:
+        L += ["", f"Quote verification: {json.dumps(vrep.get('evidence', vrep.get('stats', {})))}; "
+                  f"records dropped for unverifiable quotes or numbers: {vrep.get('dropped_total', len(vrep.get('dropped', [])) if isinstance(vrep.get('dropped'), list) else vrep.get('dropped', 0))}."]
+    sup = kg.get("supplements", [])
+    if sup:
+        got = [s for s in sup if s.get("retrieved") or s.get("local_path")]
+        L += ["", f"Supplements: {len(got)}/{len(sup)} retrieved. Unretrieved supplements are listed in section 8; "
+                  "statements about what they contain are not made."]
+    L.append("")
+
+    # 3 flow
+    L += ["## 3. Experimental flow", ""]
+    links = kg.get("evidence_links", [])
+    out_links = defaultdict(list)
+    for l in links:
+        out_links[l.get("link_subject")].append(l)
+    nodes, edges = [], []
+
+    def node(i, shape="[]"):
+        nm = re.sub(r"[^A-Za-z0-9_]", "_", i)
+        nodes.append(f'  {nm}{shape[0]}"{mm(by_id.get(i, {}).get("label") or i)}"{shape[1]}')
+        return nm
+
+    for h in kg.get("hypotheses", [])[:12]:
+        node(h["id"], "()")
+    for sd in kg.get("study_designs", [])[:2]:
+        n = node(sd["id"], "[]")
+        for h in sd.get("tests_hypotheses", []) or []:
+            edges.append(f"  {re.sub(r'[^A-Za-z0-9_]', '_', h)} --> {n}")
+    for an in kg.get("analyses", [])[:20]:
+        node(an["id"], "[]")
+    for r in kg.get("results", [])[:30]:
+        n = node(r["id"], "[]")
+        pb = r.get("produced_by") or []
+        for aid in ([pb] if isinstance(pb, str) else pb):
+            edges.append(f"  {re.sub(r'[^A-Za-z0-9_]', '_', aid)} --> {n}")
+    for c in kg.get("claims", [])[:20]:
+        node(c["id"], "{}")
+    for l in links:
+        s, o, rel = l.get("link_subject"), l.get("link_object"), l.get("link_relation")
+        if s in by_id and o in by_id and rel in ("supports", "partially_supports", "contradicts", "tests", "addresses"):
+            arrow = "-.->" if rel in ("partially_supports",) else ("--x" if rel == "contradicts" else "-->")
+            edges.append(f"  {re.sub(r'[^A-Za-z0-9_]', '_', s)} {arrow}|{rel}| {re.sub(r'[^A-Za-z0-9_]', '_', o)}")
+    if nodes:
+        L += ["```mermaid", "flowchart LR"] + list(dict.fromkeys(nodes)) + list(dict.fromkeys(edges)) + ["```", ""]
+    if kg.get("hypotheses"):
+        L += ["| hypothesis | kind | tested by | results | status in paper's results |", "|---|---|---|---|---|"]
+        for h in kg["hypotheses"]:
+            tests = [l["link_subject"] for l in links if l.get("link_object") == h["id"] and l.get("link_relation") == "tests"]
+            res = [l for l in links if l.get("link_object") == h["id"] and l.get("link_relation") in ("supports", "partially_supports", "contradicts", "does_not_address")]
+            res_txt = ", ".join(f"{lab(r['link_subject'])} ({r['link_relation']})" for r in res) or "—"
+            verdict = Counter(r["link_relation"] for r in res).most_common(1)[0][0] if res else "not linked"
+            L.append(f"| {esc(h.get('statement_text') or h.get('label'), 140)} ({h.get('hypothesis_status', '')}) | "
+                     f"{h.get('hypothesis_kind', '')} | {', '.join(lab(t) for t in tests) or '—'} | {res_txt} | {verdict} |")
+        L.append("")
+    if kg.get("claims"):
+        L += ["| claim | location | strength | supported by |", "|---|---|---|---|"]
+        for c in kg["claims"]:
+            sup_ = [l for l in links if l.get("link_object") == c["id"] and l.get("link_relation") in ("supports", "partially_supports", "contradicts")]
+            L.append(f"| {esc(c.get('statement_text'), 160)} | {c.get('claim_location', '')} | {c.get('claim_strength', '')}{' (hedged)' if c.get('hedged') else ''} | "
+                     f"{', '.join(lab(l['link_subject']) + ' (' + l['link_relation'] + ')' for l in sup_) or '**none linked**'} |")
+        L.append("")
+
+    # 4 findings
+    L += ["## 4. Findings", "", "Ordered by status (open items first) and severity. Each item lists the records it concerns, "
+          "the evidence, any recomputation, and a suggestion.", ""]
+    for f in findings:
+        anchor = f["id"].replace(":", "").replace("/", "")
+        L += [f'<a id="{anchor}"></a>', f"### [{f.get('severity', '?')}] {esc(f.get('title') or f.get('label'))}", "",
+              f"`{f['id']}` · {f.get('finding_type')} · **{f.get('finding_status')}** · source: {f.get('generated_by_kind')}"
+              + (f" · guideline items: {', '.join(f['guideline_items'])}" if f.get("guideline_items") else ""), "",
+              f"- Concerns: {', '.join(lab(c) for c in f.get('concerns', []))}"]
+        if f.get("rationale"):
+            L.append(f"- Observation: {esc(f['rationale'])}")
+        for e in (f.get("evidence") or [])[:3]:
+            if e.get("quote"):
+                loc = ", ".join(x for x in (f"p. {e['page']}" if e.get("page") else "", e.get("section_path", ""), e.get("table", ""), e.get("figure", "")) if x)
+                L.append(f"- Evidence: “{esc(e['quote'], 300)}”" + (f" ({loc})" if loc else ""))
+        c = f.get("computation")
+        if c:
+            L.append(f"- Recomputation: `{esc(c.get('formula'))}`; expected {esc(c.get('expected'), 200)}; observed {esc(c.get('observed'), 200)}; tolerance {esc(c.get('tolerance'))}.")
+        if f.get("suggested_verification"):
+            L.append(f"- How to verify: {esc(f['suggested_verification'])}")
+        if f.get("constructive_suggestion"):
+            L.append(f"- Suggestion: {esc(f['constructive_suggestion'])}")
+        if f.get("notes") and "review" in f["notes"]:
+            L.append(f"- Review: {esc(f['notes'], 300)}")
+        L.append("")
+    if not findings:
+        L += ["No findings were recorded.", ""]
+
+    # 5 deterministic checks
+    L += ["## 5. Deterministic checks", "", "| check | passed | failed | not checkable / other |", "|---|---|---|---|"]
+    for k, v in sorted((chk.get("counts") or {}).items()):
+        other = {kk: vv for kk, vv in v.items() if kk not in ("pass", "fail")}
+        L.append(f"| {k} | {v.get('pass', 0)} | {v.get('fail', 0)} | {', '.join(f'{kk} {vv}' for kk, vv in other.items()) or '0'} |")
+    for tid, t in (troutes.get("tables") or {}).items():
+        L.append(f"| table routes {tid} ({'+'.join(t.get('routes', []))}) | {'yes' if not t.get('differences') else ''} | {len(t.get('differences', []))} | {t.get('note', '')} |")
+    if chk.get("requests_rejected"):
+        L += ["", "Check requests not executed (inputs could not be located in the paper):", ""]
+        for r in chk["requests_rejected"]:
+            L.append(f"- `{r['id']}`: {esc(r['reason'], 300)}")
+    if a.include_passes and passes:
+        L += ["", "Passed checks:", ""] + [f"- {esc(p.get('title'))}: {esc(p['computation']['observed'], 80)}" for p in passes]
+    L.append("")
+
+    # 6 checklists
+    cas = kg.get("checklist_assessments", [])
+    L += ["## 6. Reporting checklists", ""]
+    if todo:
+        L.append(f"Guidelines applied: {', '.join(todo.get('guidelines', []))} ({todo.get('n_items', 0)} items). "
+                 + "; ".join(f"{g}: {r}" for g, r in (todo.get("selection_reasons") or {}).items() if r.startswith("excluded")))
+    if cas:
+        tab = defaultdict(Counter)
+        for c in cas:
+            tab[c.get("checklist")][c.get("verdict")] += 1
+        verdicts = ["reported", "partially_reported", "not_reported", "unclear", "not_applicable"]
+        L += ["", "| checklist | " + " | ".join(verdicts) + " |", "|---|" + "---|" * len(verdicts)]
+        for g, cnt in sorted(tab.items()):
+            L.append(f"| {g} | " + " | ".join(str(cnt[v]) for v in verdicts) + " |")
+        assessed = {(c.get("checklist"), str(c.get("item_id"))) for c in cas}
+        missing = [it for it in todo.get("items", []) if (it["checklist"], str(it["id"]).split(":")[-1]) not in assessed and (it["checklist"], str(it["id"])) not in assessed]
+        if missing:
+            L.append(f"\n{len(missing)} worklist item(s) were not assessed.")
+        nr = [c for c in cas if c.get("verdict") == "not_reported"]
+        if nr:
+            L += ["", "<details><summary>Items not reported</summary>", ""]
+            for c in nr:
+                L.append(f"- {c.get('checklist')} {c.get('item_id')}: {esc(c.get('item_text'), 160)}")
+            L += ["", "</details>"]
+    else:
+        L.append("\nNo checklist assessments were recorded.")
+    L.append("")
+
+    # 7 reproducibility
+    L += ["## 7. Reproducibility", "", "| dimension | score | basis |", "|---|---|---|"]
+    for r in kg.get("rubric_scores", []):
+        sc_ = "n/a" if r.get("not_applicable") else f"{r.get('score')}/3"
+        L.append(f"| {r['dimension']} | {sc_} | {esc(r.get('rationale'), 220)} (based on: {', '.join(lab(b) for b in (r.get('based_on') or [])[:6])}) |")
+    L += ["", f"Weighted total: {rs.get('weighted_total', 'n/a')} / {rs.get('max_total', 'n/a')}; weights {rs.get('weights_json', '')}.", ""]
+    if rs.get("robustness_flags"):
+        L += ["Robustness flags: " + ", ".join(rs["robustness_flags"]), ""]
+    if rs.get("minimum_information_needed"):
+        L += ["Minimum additional information needed to reproduce:", ""] + [f"- {esc(x)}" for x in rs["minimum_information_needed"]] + [""]
+    probes = kg.get("artifact_probes", [])
+    if probes:
+        L += [f"Artifacts (probed {probes[0].get('checked_at', '')[:10]}):", "", "| artifact | kind | access | note |", "|---|---|---|---|"]
+        for p in probes:
+            L.append(f"| {esc(p.get('label'))} | {p.get('artifact_kind')} | {p.get('access_class')} | {esc(p.get('failure_reason') or p.get('license') or '', 140)} |")
+        L.append("")
+    if kg.get("negative_facts"):
+        L += ["Established absences (searched all sections):", ""] + [f"- {esc(n.get('statement_text'))}" for n in kg["negative_facts"]] + [""]
+    if arts.get("unextracted_statements"):
+        L += [f"{len(arts['unextracted_statements'])} availability-like phrase(s) were found but not extracted as statements; see checks/artifacts_report.json.", ""]
+
+    # 8 deferred
+    L += ["## 8. Deferred and not checked", ""]
+    dfi = kg.get("deferred_items", [])
+    if dfi:
+        L += ["| item | category | reason | to reprocess |", "|---|---|---|---|"]
+        for d in dfi:
+            L.append(f"| {lab(d.get('about') or d['id'])} | {d.get('deferral_category')} | {esc(d.get('reason'), 160)} | `{d.get('reprocess_path', '')}` |")
+        L.append("")
+    nc = [f for f in findings if f.get("finding_status") == "not_checkable"]
+    if nc:
+        L += [f"{len(nc)} check(s) could not be evaluated (missing inputs); listed in section 4 as not checkable.", ""]
+    if rlog.get("coverage_gaps"):
+        L += ["Extraction coverage gaps noted by the reviewer:", ""] + [f"- {g.get('section')}: {esc(g.get('missing'))}" for g in rlog["coverage_gaps"]] + [""]
+    L += ["Not attempted by design: re-running the authors' analysis, contacting authors, and judging scientific novelty.", ""]
+
+    # 9 graph
+    L += ["## 9. Knowledge graph and validation", ""]
+    if build:
+        L.append(f"- Graph: {build.get('triples', '?')} triples, {build.get('nodes', '?')} nodes (`graph/{pid}.ttl`, `.jsonld`).")
+    if val:
+        L.append(f"- SHACL: conforms={val.get('conforms')} ({val.get('violations', len(val.get('results', [])) if isinstance(val.get('results'), list) else '?')} violations); "
+                 f"graph errors={len(val.get('graph_errors', [])) if isinstance(val.get('graph_errors'), list) else val.get('graph_errors', '?')}.")
+    if rlog:
+        L.append(f"- Review: {json.dumps(rlog.get('counts', {}))}.")
+    L.append("")
+
+    out = w / "report"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "report.md").write_text("\n".join(L))
+    with (out / "findings.csv").open("w", newline="") as fh:
+        wr = csv.writer(fh)
+        wr.writerow(["id", "severity", "status", "type", "source", "title", "concerns", "evidence", "expected", "observed", "suggestion"])
+        for f in findings + passes:
+            ev = next((e.get("quote") for e in f.get("evidence") or [] if e.get("quote")), "")
+            c = f.get("computation") or {}
+            wr.writerow([f["id"], f.get("severity"), f.get("finding_status"), f.get("finding_type"), f.get("generated_by_kind"),
+                         f.get("title") or f.get("label"), ";".join(f.get("concerns", [])), ev, c.get("expected", ""),
+                         c.get("observed", ""), f.get("constructive_suggestion", "")])
+    mark_stage(w, "report", "done", findings=len(findings), open=len(active))
+    print(f"wrote {out / 'report.md'} ({len(L)} lines) and findings.csv ({len(findings) + len(passes)} rows)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

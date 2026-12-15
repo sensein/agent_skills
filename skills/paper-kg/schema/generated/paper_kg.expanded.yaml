@@ -1,0 +1,2194 @@
+# GENERATED from ../paper_kg.yaml by scripts/gen_artifacts.py; do not edit.
+id: https://brainkb.org/paper-kg/schema
+name: paper_kg
+title: Paper Knowledge Graph (paper-kg)
+version: 0.1.0
+license: Apache-2.0
+description: 'Source of truth for the paper-kg skill. A publication becomes one PaperKG
+  container: the document and its components (sections, figures, tables, equations,
+  references, supplements), the experimental flow (questions, hypotheses, design,
+  populations, groups, materials, variables, process steps, parameters, analyses),
+  results with typed statistic values, claims and the argument links between them,
+  and an audit layer (checklist assessments, findings, artifact probes, a reproducibility
+  rubric, negative facts, deferred items). Every evidenced record carries evidence
+  (a verbatim quote or a figure/table region), an extraction method and the extraction
+  run that produced it (PROV-O). Controlled values are enums; each permissible value
+  is published as a SKOS concept (generated/paper_kg_skos.ttl), and the RDF uses the
+  concept IRIs. JSON Schema, SHACL and OWL are generated from this file by scripts/gen_artifacts.py;
+  never edit generated/ by hand. Nothing in this schema is specific to a domain, a
+  study or a paper.'
+prefixes:
+  linkml: https://w3id.org/linkml/
+  pkg: https://brainkb.org/paper-kg/
+  pkgv: https://brainkb.org/paper-kg/vocab/
+  kb: https://brainkb.org/kb/
+  prov: http://www.w3.org/ns/prov#
+  dcterms: http://purl.org/dc/terms/
+  rdfs: http://www.w3.org/2000/01/rdf-schema#
+  rdf: http://www.w3.org/1999/02/22-rdf-syntax-ns#
+  skos: http://www.w3.org/2004/02/skos/core#
+  schema: http://schema.org/
+  xsd: http://www.w3.org/2001/XMLSchema#
+  fabio: http://purl.org/spar/fabio/
+  doco: http://purl.org/spar/doco/
+  deo: http://purl.org/spar/deo/
+  biro: http://purl.org/spar/biro/
+  cito: http://purl.org/spar/cito/
+  mp: http://purl.org/mp/
+  oa: http://www.w3.org/ns/oa#
+  bibo: http://purl.org/ontology/bibo/
+  dcat: http://www.w3.org/ns/dcat#
+  OBI: http://purl.obolibrary.org/obo/OBI_
+  IAO: http://purl.obolibrary.org/obo/IAO_
+  STATO: http://purl.obolibrary.org/obo/STATO_
+default_prefix: pkg
+default_range: string
+imports:
+- linkml:types
+classes:
+  PaperKG:
+    tree_root: true
+    description: Container for one paper's graph. It is a JSON envelope only; build_graph.py
+      does not emit a node for it.
+    attributes:
+      schema_version:
+        range: string
+      paper_id:
+        range: string
+        required: true
+        description: PMID<digits>, PMC<digits>, DOI_<sanitized doi>, arXiv_<id> or
+          a slug.
+      publication:
+        range: Publication
+        inlined: true
+      document_versions:
+        range: DocumentVersion
+        multivalued: true
+        inlined_as_list: true
+      sections:
+        range: Section
+        multivalued: true
+        inlined_as_list: true
+      figures:
+        range: Figure
+        multivalued: true
+        inlined_as_list: true
+      tables:
+        range: Table
+        multivalued: true
+        inlined_as_list: true
+      equations:
+        range: Equation
+        multivalued: true
+        inlined_as_list: true
+      references:
+        range: Reference
+        multivalued: true
+        inlined_as_list: true
+      supplements:
+        range: SupplementItem
+        multivalued: true
+        inlined_as_list: true
+      statements:
+        range: Statement
+        multivalued: true
+        inlined_as_list: true
+      research_questions:
+        range: ResearchQuestion
+        multivalued: true
+        inlined_as_list: true
+      hypotheses:
+        range: Hypothesis
+        multivalued: true
+        inlined_as_list: true
+      study_designs:
+        range: StudyDesign
+        multivalued: true
+        inlined_as_list: true
+      populations:
+        range: Population
+        multivalued: true
+        inlined_as_list: true
+      eligibility_criteria:
+        range: EligibilityCriterion
+        multivalued: true
+        inlined_as_list: true
+      groups:
+        range: Group
+        multivalued: true
+        inlined_as_list: true
+      sample_sets:
+        range: SampleSet
+        multivalued: true
+        inlined_as_list: true
+      materials:
+        range: Material
+        multivalued: true
+        inlined_as_list: true
+      variables:
+        range: Variable
+        multivalued: true
+        inlined_as_list: true
+      process_steps:
+        range: ProcessStep
+        multivalued: true
+        inlined_as_list: true
+      parameters:
+        range: Parameter
+        multivalued: true
+        inlined_as_list: true
+      analyses:
+        range: Analysis
+        multivalued: true
+        inlined_as_list: true
+      software:
+        range: Software
+        multivalued: true
+        inlined_as_list: true
+      datasets:
+        range: Dataset
+        multivalued: true
+        inlined_as_list: true
+      results:
+        range: Result
+        multivalued: true
+        inlined_as_list: true
+      claims:
+        range: Claim
+        multivalued: true
+        inlined_as_list: true
+      limitations:
+        range: Limitation
+        multivalued: true
+        inlined_as_list: true
+      evidence_links:
+        range: EvidenceLink
+        multivalued: true
+        inlined_as_list: true
+      checklist_assessments:
+        range: ChecklistAssessment
+        multivalued: true
+        inlined_as_list: true
+      findings:
+        range: Finding
+        multivalued: true
+        inlined_as_list: true
+      artifact_probes:
+        range: ArtifactProbe
+        multivalued: true
+        inlined_as_list: true
+      rubric_scores:
+        range: RubricScore
+        multivalued: true
+        inlined_as_list: true
+      reproducibility:
+        range: ReproducibilityAssessment
+        inlined: true
+      negative_facts:
+        range: NegativeFact
+        multivalued: true
+        inlined_as_list: true
+      deferred_items:
+        range: DeferredItem
+        multivalued: true
+        inlined_as_list: true
+      extraction_runs:
+        range: ExtractionRun
+        multivalued: true
+        inlined_as_list: true
+      agents:
+        range: Agent
+        multivalued: true
+        inlined_as_list: true
+  Node:
+    abstract: true
+    description: Anything with a stable identifier and a short label.
+    slots:
+    - id
+    - label
+    - description
+    - notes
+  EvidencedNode:
+    abstract: true
+    is_a: Node
+    class_uri: pkg:EvidencedNode
+    description: A record read from the paper (or computed from what it states). Must
+      carry evidence, the method by which it was obtained, a confidence and the run
+      that generated it.
+    slots:
+    - evidence
+    - extraction_method
+    - confidence
+    - generated_by
+    - rationale
+  Evidence:
+    is_a: Node
+    class_uri: pkg:Evidence
+    close_mappings:
+    - oa:SpecificResource
+    description: Where in the source a record is stated. Either a verbatim quote (a
+      literal substring of the source text after the declared normalization) or a
+      region of a figure or table, or both.
+    slots:
+    - quote
+    - source_version
+    - page
+    - section_path
+    - block_id
+    - char_start
+    - char_end
+    - figure
+    - table
+    - cell
+    - bbox
+    - verification
+    - normalization
+  Publication:
+    is_a: Node
+    class_uri: fabio:ResearchPaper
+    slots:
+    - title
+    - doi
+    - pmid
+    - pmcid
+    - arxiv_id
+    - journal
+    - year
+    - volume
+    - issue
+    - pages
+    - authors
+    - license
+    - oa_status
+    - publisher
+    - crossref_relations
+    - update_notices
+    - generated_by
+  DocumentVersion:
+    is_a: Node
+    class_uri: pkg:DocumentVersion
+    broad_mappings:
+    - prov:Entity
+    - fabio:Manifestation
+    slots:
+    - version_of
+    - version_type
+    - media_type
+    - source_url
+    - retrieval_route
+    - sha256
+    - retrieved_at
+    - local_path
+    - derived_from
+    - generated_by
+  Section:
+    is_a: Node
+    class_uri: doco:Section
+    slots:
+    - heading
+    - section_role
+    - order
+    - page_start
+    - parent_section
+    - source_version
+    - generated_by
+  Figure:
+    is_a: EvidencedNode
+    class_uri: doco:Figure
+    slots:
+    - figure_label
+    - caption
+    - page
+    - image_path
+    - panels
+    - in_supplement
+  FigurePanel:
+    is_a: EvidencedNode
+    class_uri: pkg:FigurePanel
+    slots:
+    - panel_label
+    - plot_type
+    - x_axis
+    - y_axis
+    - series
+    - reading_tiers
+    - bbox
+  Table:
+    is_a: EvidencedNode
+    class_uri: doco:Table
+    slots:
+    - table_label
+    - caption
+    - page
+    - csv_path
+    - n_rows
+    - n_cols
+    - table_notes
+    - cells
+    - extraction_routes
+    - in_supplement
+  TableCell:
+    is_a: Node
+    class_uri: pkg:TableCell
+    slots:
+    - row
+    - col
+    - header_path
+    - raw_text
+    - parsed_values
+    - is_header
+    - bbox
+  Equation:
+    is_a: EvidencedNode
+    class_uri: doco:Formula
+    slots:
+    - equation_label
+    - latex
+    - symbols
+    - defines
+    - page
+  Reference:
+    is_a: Node
+    class_uri: biro:BibliographicReference
+    slots:
+    - ref_number
+    - raw_text
+    - doi
+    - pmid
+    - title
+    - year
+    - resolution_status
+    - resolution_source
+    - match_score
+    - citation_intents
+    - load_bearing
+    - retraction_status
+    - citing_evidence
+    - generated_by
+  SupplementItem:
+    is_a: Node
+    class_uri: fabio:SupplementaryInformationFile
+    slots:
+    - supplement_label
+    - doi
+    - source_url
+    - media_type
+    - access_class
+    - retrieved
+    - local_path
+    - child_paper_id
+    - referenced_in
+    - evidence
+    - generated_by
+  Statement:
+    is_a: EvidencedNode
+    class_uri: pkg:Statement
+    description: 'A declaration section of the paper: funding, ethics approval, consent,
+      competing interests, data/code availability, preregistration, author contributions.'
+    slots:
+    - statement_type
+    - text
+    - identifiers
+  ResearchQuestion:
+    is_a: EvidencedNode
+    class_uri: pkg:ResearchQuestion
+    slots:
+    - statement_text
+    - local_label
+  Hypothesis:
+    is_a: EvidencedNode
+    class_uri: pkg:Hypothesis
+    slots:
+    - statement_text
+    - local_label
+    - hypothesis_status
+    - hypothesis_kind
+    - predicted_direction
+    - about_variables
+    - about_groups
+    - addresses_question
+  StudyDesign:
+    is_a: EvidencedNode
+    class_uri: pkg:StudyDesign
+    slots:
+    - design_types
+    - setting
+    - n_sites
+    - randomized
+    - blinded
+    - preregistration
+    - prospective
+    - tests_hypotheses
+  Population:
+    is_a: EvidencedNode
+    class_uri: pkg:Population
+    slots:
+    - organism
+    - population_description
+    - recruitment
+    - age_range
+    - n_screened
+    - n_enrolled
+    - n_analyzed
+    - criteria
+  EligibilityCriterion:
+    is_a: EvidencedNode
+    class_uri: pkg:EligibilityCriterion
+    slots:
+    - criterion_kind
+    - text
+  Group:
+    is_a: EvidencedNode
+    class_uri: pkg:Group
+    slots:
+    - group_role
+    - defined_by
+    - n
+    - from_population
+  SampleSet:
+    is_a: EvidencedNode
+    class_uri: pkg:SampleSet
+    description: The units entering one analysis (after exclusions), with counts per
+      group.
+    slots:
+    - group_counts
+    - total_n
+    - exclusion_rule
+    - used_by
+  GroupCount:
+    is_a: Node
+    class_uri: pkg:GroupCount
+    slots:
+    - group
+    - n
+  Material:
+    is_a: EvidencedNode
+    class_uri: pkg:Material
+    slots:
+    - material_type
+    - name
+    - version
+    - identifiers
+    - access_class
+    - source_url
+  Variable:
+    is_a: EvidencedNode
+    class_uri: pkg:Variable
+    slots:
+    - name
+    - variable_role
+    - unit
+    - operationalization
+    - measured_with
+  ProcessStep:
+    is_a: EvidencedNode
+    class_uri: pkg:ProcessStep
+    close_mappings:
+    - prov:Activity
+    slots:
+    - step_type
+    - order
+    - inputs
+    - outputs
+    - uses_software
+    - uses_materials
+    - has_parameters
+    - precedes
+    - implements_equations
+  Parameter:
+    is_a: EvidencedNode
+    class_uri: pkg:Parameter
+    slots:
+    - name
+    - value_text
+    - numeric_value
+    - unit
+    - justification
+    - parameter_status
+  Analysis:
+    is_a: EvidencedNode
+    class_uri: pkg:Analysis
+    slots:
+    - analysis_type
+    - test_name
+    - ontology_term
+    - software_function
+    - uses_software
+    - applied_to
+    - variables
+    - covariates
+    - multiplicity_correction
+    - sidedness
+    - validation_scheme
+    - has_parameters
+    - order
+  Software:
+    is_a: EvidencedNode
+    class_uri: schema:SoftwareSourceCode
+    slots:
+    - name
+    - version
+    - source_url
+    - license
+    - identifiers
+  Dataset:
+    is_a: EvidencedNode
+    class_uri: schema:Dataset
+    slots:
+    - name
+    - identifiers
+    - source_url
+    - access_class
+    - license
+    - dataset_role
+  Result:
+    is_a: EvidencedNode
+    class_uri: pkg:Result
+    close_mappings:
+    - mp:Data
+    slots:
+    - statement_text
+    - produced_by
+    - sample_set
+    - groups
+    - variables
+    - direction
+    - reported_in
+    - values
+  StatisticValue:
+    is_a: EvidencedNode
+    class_uri: pkg:StatisticValue
+    slots:
+    - statistic_kind
+    - reading_tier
+    - value
+    - comparator
+    - value_low
+    - value_high
+    - ci_low
+    - ci_high
+    - ci_level
+    - df
+    - unit
+    - measured_quantity
+    - groups
+    - raw_text
+    - reported_in
+    - same_quantity_as
+  Claim:
+    is_a: EvidencedNode
+    class_uri: mp:Claim
+    slots:
+    - statement_text
+    - claim_strength
+    - claim_location
+    - hedged
+    - scope
+  Limitation:
+    is_a: EvidencedNode
+    class_uri: pkg:Limitation
+    slots:
+    - statement_text
+    - author_stated
+    - qualifies
+  EvidenceLink:
+    is_a: EvidencedNode
+    class_uri: pkg:EvidenceLink
+    description: A reified argument edge (result supports claim, claim addresses hypothesis,
+      limitation qualifies claim) with its own rationale and confidence.
+    slots:
+    - link_subject
+    - link_relation
+    - link_object
+  ChecklistAssessment:
+    is_a: EvidencedNode
+    class_uri: pkg:ChecklistAssessment
+    slots:
+    - checklist
+    - item_id
+    - item_text
+    - verdict
+    - searched_sections
+    - concerns
+  Finding:
+    is_a: EvidencedNode
+    class_uri: pkg:Finding
+    slots:
+    - finding_type
+    - check_id
+    - title
+    - severity
+    - finding_status
+    - concerns
+    - computation
+    - guideline_items
+    - suggested_verification
+    - constructive_suggestion
+    - generated_by_kind
+  Computation:
+    is_a: Node
+    class_uri: pkg:Computation
+    slots:
+    - formula
+    - inputs_json
+    - expected
+    - observed
+    - tolerance
+    - script
+  ArtifactProbe:
+    is_a: EvidencedNode
+    class_uri: pkg:ArtifactProbe
+    close_mappings:
+    - prov:Activity
+    slots:
+    - target_url
+    - artifact_kind
+    - http_status
+    - access_class
+    - license
+    - version
+    - last_activity
+    - checked_at
+    - about
+    - failure_reason
+    - repo_features
+  RubricScore:
+    is_a: EvidencedNode
+    class_uri: pkg:RubricScore
+    slots:
+    - dimension
+    - score
+    - not_applicable
+    - based_on
+  ReproducibilityAssessment:
+    is_a: Node
+    class_uri: pkg:ReproducibilityAssessment
+    slots:
+    - weighted_total
+    - max_total
+    - weights_json
+    - robustness_flags
+    - minimum_information_needed
+    - checked_at
+    - generated_by
+  NegativeFact:
+    is_a: EvidencedNode
+    class_uri: pkg:NegativeFact
+    description: Something the paper does not state, with where it was looked for.
+    slots:
+    - statement_text
+    - searched_sections
+    - searched_sources
+  DeferredItem:
+    is_a: Node
+    class_uri: pkg:DeferredItem
+    slots:
+    - target_url
+    - deferral_category
+    - reason
+    - reprocess_path
+    - about
+    - generated_by
+  ExtractionRun:
+    is_a: Node
+    class_uri: prov:Activity
+    slots:
+    - stage
+    - started_at
+    - ended_at
+    - associated_agent
+    - used
+    - run_parameters
+  Agent:
+    is_a: Node
+    class_uri: prov:Agent
+    slots:
+    - agent_kind
+    - name
+    - version
+slots:
+  id:
+    identifier: true
+    range: uriorcurie
+    description: Local id in extraction JSON; kb:<uuid5> after assembly.
+  label:
+    slot_uri: rdfs:label
+    description: Short name (<= 60 chars), never prose.
+  description:
+    slot_uri: rdfs:comment
+  notes:
+    slot_uri: skos:note
+  rationale:
+    slot_uri: pkg:rationale
+    description: Required when extraction_method is inferred or computed.
+  evidence:
+    slot_uri: pkg:hasEvidence
+    range: Evidence
+    multivalued: true
+    inlined_as_list: true
+  extraction_method:
+    slot_uri: pkg:extractionMethod
+    range: ExtractionMethod
+    required: true
+  confidence:
+    slot_uri: pkg:confidence
+    range: float
+    minimum_value: 0
+    maximum_value: 1
+  generated_by:
+    slot_uri: prov:wasGeneratedBy
+    range: ExtractionRun
+  quote:
+    slot_uri: oa:exact
+  source_version:
+    slot_uri: pkg:sourceVersion
+    range: DocumentVersion
+  page:
+    slot_uri: pkg:page
+    range: integer
+    minimum_value: 1
+  section_path:
+    slot_uri: pkg:sectionPath
+  block_id:
+    slot_uri: pkg:blockId
+  char_start:
+    slot_uri: oa:start
+    range: integer
+    minimum_value: 0
+  char_end:
+    slot_uri: oa:end
+    range: integer
+    minimum_value: 0
+  figure:
+    slot_uri: pkg:inFigure
+    range: Figure
+  table:
+    slot_uri: pkg:inTable
+    range: Table
+  cell:
+    slot_uri: pkg:inCell
+    description: row,col of a table cell, e.g. 3,2
+  bbox:
+    slot_uri: pkg:bbox
+    description: x0,y0,x1,y1 in PDF points, page-relative
+  verification:
+    slot_uri: pkg:verification
+    range: VerificationStatus
+  normalization:
+    slot_uri: pkg:normalization
+    description: Name and version of the text normalization used for matching.
+  title:
+    slot_uri: dcterms:title
+  doi:
+    slot_uri: bibo:doi
+  pmid:
+    slot_uri: bibo:pmid
+  pmcid:
+    slot_uri: pkg:pmcid
+  arxiv_id:
+    slot_uri: pkg:arxivId
+  journal:
+    slot_uri: dcterms:bibliographicCitation
+  year:
+    slot_uri: pkg:year
+    range: integer
+  volume:
+    slot_uri: bibo:volume
+  issue:
+    slot_uri: bibo:issue
+  pages:
+    slot_uri: bibo:pages
+  authors:
+    slot_uri: dcterms:creator
+    multivalued: true
+    description: Names in printed order.
+  license:
+    slot_uri: dcterms:license
+  oa_status:
+    slot_uri: pkg:oaStatus
+  publisher:
+    slot_uri: dcterms:publisher
+  crossref_relations:
+    slot_uri: pkg:crossrefRelation
+    multivalued: true
+    description: type|identifier, e.g. has-part|10.x/y.mm1
+  update_notices:
+    slot_uri: pkg:updateNotice
+    multivalued: true
+    description: Errata, corrections, retractions, expressions of concern.
+  version_type:
+    slot_uri: pkg:versionType
+    range: VersionType
+  media_type:
+    slot_uri: dcterms:format
+  source_url:
+    slot_uri: schema:url
+    range: uri
+  retrieval_route:
+    slot_uri: pkg:retrievalRoute
+    range: RetrievalRoute
+  sha256:
+    slot_uri: pkg:sha256
+  retrieved_at:
+    slot_uri: pkg:retrievedAt
+    range: datetime
+  local_path:
+    slot_uri: pkg:localPath
+    description: Path relative to the paper work directory.
+  derived_from:
+    slot_uri: prov:wasDerivedFrom
+    range: DocumentVersion
+  version_of:
+    slot_uri: pkg:versionOf
+    range: Publication
+    description: The publication this file is a version of.
+  heading:
+    slot_uri: pkg:heading
+  section_role:
+    slot_uri: pkg:sectionRole
+    range: SectionRole
+  order:
+    slot_uri: pkg:order
+    range: integer
+  page_start:
+    slot_uri: pkg:pageStart
+    range: integer
+  parent_section:
+    slot_uri: pkg:parentSection
+    range: Section
+  figure_label:
+    slot_uri: pkg:figureLabel
+  caption:
+    slot_uri: pkg:caption
+  image_path:
+    slot_uri: pkg:imagePath
+  panels:
+    slot_uri: pkg:hasPanel
+    range: FigurePanel
+    multivalued: true
+    inlined_as_list: true
+  in_supplement:
+    slot_uri: pkg:inSupplement
+    range: SupplementItem
+  panel_label:
+    slot_uri: pkg:panelLabel
+  plot_type:
+    slot_uri: pkg:plotType
+    range: PlotType
+  x_axis:
+    slot_uri: pkg:xAxis
+    description: label [unit] (range)
+  y_axis:
+    slot_uri: pkg:yAxis
+  series:
+    slot_uri: pkg:series
+    multivalued: true
+  reading_tier:
+    slot_uri: pkg:readingTier
+    range: ReadingTier
+    description: How this value was read from its figure.
+  reading_tiers:
+    slot_uri: pkg:readingTier
+    range: ReadingTier
+    multivalued: true
+    description: Reading tiers used for a figure panel.
+  table_label:
+    slot_uri: pkg:tableLabel
+  csv_path:
+    slot_uri: pkg:csvPath
+  n_rows:
+    slot_uri: pkg:nRows
+    range: integer
+  n_cols:
+    slot_uri: pkg:nCols
+    range: integer
+  table_notes:
+    slot_uri: pkg:tableNotes
+  cells:
+    slot_uri: pkg:hasCell
+    range: TableCell
+    multivalued: true
+    inlined_as_list: true
+  extraction_routes:
+    slot_uri: pkg:extractionRoute
+    multivalued: true
+    description: jats | pdf_text | vision; disagreements are findings
+  row:
+    slot_uri: pkg:row
+    range: integer
+    minimum_value: 0
+  col:
+    slot_uri: pkg:col
+    range: integer
+    minimum_value: 0
+  header_path:
+    slot_uri: pkg:headerPath
+    multivalued: true
+  raw_text:
+    slot_uri: pkg:rawText
+  parsed_values:
+    slot_uri: pkg:parsedValue
+    multivalued: true
+    description: kind=value pairs parsed from the cell, e.g. mean=3.0, sd=0.0
+  is_header:
+    slot_uri: pkg:isHeader
+    range: boolean
+  equation_label:
+    slot_uri: pkg:equationLabel
+  latex:
+    slot_uri: pkg:latex
+  symbols:
+    slot_uri: pkg:symbol
+    multivalued: true
+    description: 'symbol: meaning'
+  defines:
+    slot_uri: pkg:defines
+    range: Node
+    multivalued: true
+  ref_number:
+    slot_uri: pkg:refNumber
+  resolution_status:
+    slot_uri: pkg:resolutionStatus
+    range: ResolutionStatus
+  resolution_source:
+    slot_uri: pkg:resolutionSource
+  match_score:
+    slot_uri: pkg:matchScore
+    range: float
+  citation_intents:
+    slot_uri: pkg:citationIntent
+    range: CitationIntent
+    multivalued: true
+  load_bearing:
+    slot_uri: pkg:loadBearing
+    range: boolean
+    description: The paper relies on this reference for a method, instrument, parameter
+      or validation.
+  retraction_status:
+    slot_uri: pkg:retractionStatus
+  citing_evidence:
+    slot_uri: pkg:citingEvidence
+    range: Evidence
+    multivalued: true
+    inlined_as_list: true
+  supplement_label:
+    slot_uri: pkg:supplementLabel
+  retrieved:
+    slot_uri: pkg:retrieved
+    range: boolean
+  child_paper_id:
+    slot_uri: pkg:childPaperId
+    description: Work directory id of the parsed supplement.
+  referenced_in:
+    slot_uri: pkg:referencedIn
+    range: Evidence
+    multivalued: true
+    inlined_as_list: true
+  statement_type:
+    slot_uri: pkg:statementType
+    range: StatementType
+  text:
+    slot_uri: pkg:text
+  identifiers:
+    slot_uri: dcterms:identifier
+    multivalued: true
+    description: 'Typed ids: RRID:..., IRB:..., NCT..., grant:...'
+  statement_text:
+    slot_uri: pkg:statementText
+  local_label:
+    slot_uri: pkg:localLabel
+    description: The paper's own label (H1, RQ2, (a))
+  hypothesis_status:
+    slot_uri: pkg:hypothesisStatus
+    range: HypothesisStatus
+  hypothesis_kind:
+    slot_uri: pkg:hypothesisKind
+    range: HypothesisKind
+  predicted_direction:
+    slot_uri: pkg:predictedDirection
+  about_variables:
+    slot_uri: pkg:aboutVariable
+    range: Variable
+    multivalued: true
+  about_groups:
+    slot_uri: pkg:aboutGroup
+    range: Group
+    multivalued: true
+  addresses_question:
+    slot_uri: pkg:addressesQuestion
+    range: ResearchQuestion
+    multivalued: true
+  design_types:
+    slot_uri: pkg:designType
+    range: DesignType
+    multivalued: true
+  setting:
+    slot_uri: pkg:setting
+  n_sites:
+    slot_uri: pkg:nSites
+    range: integer
+  randomized:
+    slot_uri: pkg:randomized
+    range: TriState
+  blinded:
+    slot_uri: pkg:blinded
+    range: TriState
+  preregistration:
+    slot_uri: pkg:preregistration
+    range: TriState
+  prospective:
+    slot_uri: pkg:prospective
+    range: TriState
+  tests_hypotheses:
+    slot_uri: pkg:testsHypothesis
+    range: Hypothesis
+    multivalued: true
+  organism:
+    slot_uri: pkg:organism
+    description: Name and, when resolved by a tool, a CURIE (NCBITaxon:9606)
+  population_description:
+    slot_uri: pkg:populationDescription
+  recruitment:
+    slot_uri: pkg:recruitment
+  age_range:
+    slot_uri: pkg:ageRange
+  n_screened:
+    slot_uri: pkg:nScreened
+    range: integer
+    minimum_value: 0
+  n_enrolled:
+    slot_uri: pkg:nEnrolled
+    range: integer
+    minimum_value: 0
+  n_analyzed:
+    slot_uri: pkg:nAnalyzed
+    range: integer
+    minimum_value: 0
+  criteria:
+    slot_uri: pkg:hasCriterion
+    range: EligibilityCriterion
+    multivalued: true
+  criterion_kind:
+    slot_uri: pkg:criterionKind
+    range: CriterionKind
+  group_role:
+    slot_uri: pkg:groupRole
+    range: GroupRole
+  defined_by:
+    slot_uri: pkg:definedBy
+  n:
+    slot_uri: pkg:n
+    range: integer
+    minimum_value: 0
+  from_population:
+    slot_uri: pkg:fromPopulation
+    range: Population
+  group_counts:
+    slot_uri: pkg:groupCount
+    range: GroupCount
+    multivalued: true
+    inlined_as_list: true
+  group:
+    slot_uri: pkg:group
+    range: Group
+  total_n:
+    slot_uri: pkg:totalN
+    range: integer
+    minimum_value: 0
+  exclusion_rule:
+    slot_uri: pkg:exclusionRule
+  used_by:
+    slot_uri: pkg:usedBy
+    range: Analysis
+    multivalued: true
+  material_type:
+    slot_uri: pkg:materialType
+    range: MaterialType
+  name:
+    slot_uri: schema:name
+  version:
+    slot_uri: schema:version
+  access_class:
+    slot_uri: pkg:accessClass
+    range: AccessClass
+  variable_role:
+    slot_uri: pkg:variableRole
+    range: VariableRole
+  unit:
+    slot_uri: pkg:unit
+    description: Unit symbol or 'dimensionless'.
+  operationalization:
+    slot_uri: pkg:operationalization
+  measured_with:
+    slot_uri: pkg:measuredWith
+    range: Material
+    multivalued: true
+  step_type:
+    slot_uri: pkg:stepType
+    range: StepType
+  inputs:
+    slot_uri: pkg:hasInput
+    range: Node
+    multivalued: true
+  outputs:
+    slot_uri: pkg:hasOutput
+    range: Node
+    multivalued: true
+  uses_software:
+    slot_uri: pkg:usesSoftware
+    range: Software
+    multivalued: true
+  uses_materials:
+    slot_uri: pkg:usesMaterial
+    range: Material
+    multivalued: true
+  has_parameters:
+    slot_uri: pkg:hasParameter
+    range: Parameter
+    multivalued: true
+  precedes:
+    slot_uri: pkg:precedes
+    range: Node
+    multivalued: true
+  implements_equations:
+    slot_uri: pkg:implementsEquation
+    range: Equation
+    multivalued: true
+  value_text:
+    slot_uri: pkg:valueText
+    description: The value as printed.
+  numeric_value:
+    slot_uri: pkg:numericValue
+    range: float
+  justification:
+    slot_uri: pkg:justification
+  parameter_status:
+    slot_uri: pkg:parameterStatus
+    range: ParameterStatus
+  analysis_type:
+    slot_uri: pkg:analysisType
+    range: AnalysisType
+  test_name:
+    slot_uri: pkg:testName
+  ontology_term:
+    slot_uri: pkg:ontologyTerm
+    range: uriorcurie
+    description: Only a tool-resolved CURIE; never guessed.
+  software_function:
+    slot_uri: pkg:softwareFunction
+  applied_to:
+    slot_uri: pkg:appliedTo
+    range: SampleSet
+    multivalued: true
+  variables:
+    slot_uri: pkg:variable
+    range: Variable
+    multivalued: true
+  covariates:
+    slot_uri: pkg:covariate
+    range: Variable
+    multivalued: true
+  multiplicity_correction:
+    slot_uri: pkg:multiplicityCorrection
+  sidedness:
+    slot_uri: pkg:sidedness
+  validation_scheme:
+    slot_uri: pkg:validationScheme
+  dataset_role:
+    slot_uri: pkg:datasetRole
+  produced_by:
+    slot_uri: pkg:producedBy
+    range: Analysis
+    multivalued: true
+  sample_set:
+    slot_uri: pkg:sampleSet
+    range: SampleSet
+    multivalued: true
+    description: One or more sample sets the result was computed on (e.g. one per
+      task or condition).
+  groups:
+    slot_uri: pkg:concernsGroup
+    range: Group
+    multivalued: true
+  direction:
+    slot_uri: pkg:direction
+  reported_in:
+    slot_uri: pkg:reportedIn
+    range: Node
+    multivalued: true
+    description: Figure, Table or Section ids.
+  values:
+    slot_uri: pkg:hasValue
+    range: StatisticValue
+    multivalued: true
+    inlined_as_list: true
+  statistic_kind:
+    slot_uri: pkg:statisticKind
+    range: StatisticKind
+    required: true
+  value:
+    slot_uri: schema:value
+    range: float
+  comparator:
+    slot_uri: pkg:comparator
+    range: Comparator
+  value_low:
+    slot_uri: schema:minValue
+    range: float
+  value_high:
+    slot_uri: schema:maxValue
+    range: float
+  ci_low:
+    slot_uri: pkg:ciLow
+    range: float
+  ci_high:
+    slot_uri: pkg:ciHigh
+    range: float
+  ci_level:
+    slot_uri: pkg:ciLevel
+    range: float
+  df:
+    slot_uri: pkg:df
+  measured_quantity:
+    slot_uri: pkg:measuredQuantity
+    description: What the number is about, in words.
+  same_quantity_as:
+    slot_uri: pkg:sameQuantityAs
+    range: StatisticValue
+    multivalued: true
+  claim_strength:
+    slot_uri: pkg:claimStrength
+    range: ClaimStrength
+  claim_location:
+    slot_uri: pkg:claimLocation
+    range: SectionRole
+  hedged:
+    slot_uri: pkg:hedged
+    range: boolean
+  scope:
+    slot_uri: pkg:scope
+  author_stated:
+    slot_uri: pkg:authorStated
+    range: boolean
+  qualifies:
+    slot_uri: pkg:qualifies
+    range: Claim
+    multivalued: true
+    description: Shortcut kept for compatibility; state qualification once, as an
+      EvidenceLink with relation qualifies and a rationale.
+  link_subject:
+    slot_uri: rdf:subject
+    range: Node
+    required: true
+  link_relation:
+    slot_uri: rdf:predicate
+    range: LinkRelation
+    required: true
+  link_object:
+    slot_uri: rdf:object
+    range: Node
+    required: true
+  checklist:
+    slot_uri: pkg:checklist
+    description: Guideline or checklist id, e.g. STROBE-2007, core
+  item_id:
+    slot_uri: pkg:itemId
+  item_text:
+    slot_uri: pkg:itemText
+    description: Paraphrase of the item.
+  verdict:
+    slot_uri: pkg:verdict
+    range: ChecklistVerdict
+    required: true
+  searched_sections:
+    slot_uri: pkg:searchedSection
+    multivalued: true
+  searched_sources:
+    slot_uri: pkg:searchedSource
+    multivalued: true
+  concerns:
+    slot_uri: pkg:concerns
+    range: Node
+    multivalued: true
+  finding_type:
+    slot_uri: pkg:findingType
+    range: FindingType
+    required: true
+  check_id:
+    slot_uri: pkg:checkId
+    required: true
+  severity:
+    slot_uri: pkg:severity
+    range: Severity
+    required: true
+  finding_status:
+    slot_uri: pkg:findingStatus
+    range: FindingStatus
+    required: true
+  computation:
+    slot_uri: pkg:computation
+    range: Computation
+    inlined: true
+  guideline_items:
+    slot_uri: pkg:guidelineItem
+    multivalued: true
+  suggested_verification:
+    slot_uri: pkg:suggestedVerification
+  constructive_suggestion:
+    slot_uri: pkg:constructiveSuggestion
+    description: Author-facing, constructive wording of what would resolve the finding.
+  generated_by_kind:
+    slot_uri: pkg:generatedByKind
+    range: FindingSource
+  formula:
+    slot_uri: pkg:formula
+  inputs_json:
+    slot_uri: pkg:inputsJson
+  expected:
+    slot_uri: pkg:expected
+  observed:
+    slot_uri: pkg:observed
+  tolerance:
+    slot_uri: pkg:tolerance
+  script:
+    slot_uri: pkg:script
+  target_url:
+    slot_uri: pkg:targetUrl
+  artifact_kind:
+    slot_uri: pkg:artifactKind
+    range: ArtifactKind
+  http_status:
+    slot_uri: pkg:httpStatus
+    range: integer
+  last_activity:
+    slot_uri: pkg:lastActivity
+  checked_at:
+    slot_uri: pkg:checkedAt
+    range: datetime
+  about:
+    slot_uri: pkg:about
+    range: Node
+  failure_reason:
+    slot_uri: pkg:failureReason
+    range: DeferralCategory
+  repo_features:
+    slot_uri: pkg:repoFeature
+    multivalued: true
+    description: feature=value, e.g. license=MIT, has_tests=true
+  dimension:
+    slot_uri: pkg:dimension
+    range: RubricDimension
+    required: true
+  score:
+    slot_uri: pkg:score
+    range: integer
+    minimum_value: 0
+    maximum_value: 3
+  not_applicable:
+    slot_uri: pkg:notApplicable
+    range: boolean
+  based_on:
+    slot_uri: pkg:basedOn
+    range: Node
+    multivalued: true
+  weighted_total:
+    slot_uri: pkg:weightedTotal
+    range: float
+  max_total:
+    slot_uri: pkg:maxTotal
+    range: float
+  weights_json:
+    slot_uri: pkg:weightsJson
+  robustness_flags:
+    slot_uri: pkg:robustnessFlag
+    multivalued: true
+  minimum_information_needed:
+    slot_uri: pkg:minimumInformationNeeded
+    multivalued: true
+  deferral_category:
+    slot_uri: pkg:deferralCategory
+    range: DeferralCategory
+    required: true
+  reason:
+    slot_uri: pkg:reason
+  reprocess_path:
+    slot_uri: pkg:reprocessPath
+  stage:
+    slot_uri: pkg:stage
+  started_at:
+    slot_uri: prov:startedAtTime
+    range: datetime
+  ended_at:
+    slot_uri: prov:endedAtTime
+    range: datetime
+  associated_agent:
+    slot_uri: prov:wasAssociatedWith
+    range: Agent
+    multivalued: true
+  used:
+    slot_uri: prov:used
+    range: DocumentVersion
+    multivalued: true
+  run_parameters:
+    slot_uri: pkg:runParameter
+    multivalued: true
+  agent_kind:
+    slot_uri: pkg:agentKind
+    range: AgentKind
+enums:
+  ExtractionMethod:
+    description: How a record was obtained from the source.
+    permissible_values:
+      text_stated:
+        description: Stated in body text.
+        meaning: pkgv:ExtractionMethod_text_stated
+      table_cell:
+        description: Read from a table cell.
+        meaning: pkgv:ExtractionMethod_table_cell
+      caption_stated:
+        description: Stated in a figure or table caption or note.
+        meaning: pkgv:ExtractionMethod_caption_stated
+      figure_read:
+        description: 'Read from a figure image: printed annotation, trend or digitized
+          value.'
+        meaning: pkgv:ExtractionMethod_figure_read
+      equation:
+        description: Read from an equation.
+        meaning: pkgv:ExtractionMethod_equation
+      computed:
+        description: Computed by a script from stated values.
+        meaning: pkgv:ExtractionMethod_computed
+      inferred:
+        description: Inferred by the extractor; requires rationale and supporting
+          quotes.
+        meaning: pkgv:ExtractionMethod_inferred
+      external_metadata:
+        description: From Crossref, OpenAlex, PubMed, PMC, a repository API or another
+          external source.
+        meaning: pkgv:ExtractionMethod_external_metadata
+  VerificationStatus:
+    permissible_values:
+      verified_exact:
+        description: Quote is a literal substring of the source text.
+        meaning: pkgv:VerificationStatus_verified_exact
+      verified_normalized:
+        description: Quote matches after the declared normalization.
+        meaning: pkgv:VerificationStatus_verified_normalized
+      visual_region:
+        description: Read from a figure/table image region; checked by the independent
+          reviewer, not by substring.
+        meaning: pkgv:VerificationStatus_visual_region
+      judge_confirmed:
+        description: Re-read and confirmed by the independent reviewer.
+        meaning: pkgv:VerificationStatus_judge_confirmed
+      unverified:
+        description: Not located; records relying only on this are dropped.
+        meaning: pkgv:VerificationStatus_unverified
+  VersionType:
+    permissible_values:
+      version_of_record:
+        meaning: pkgv:VersionType_version_of_record
+      accepted_manuscript:
+        meaning: pkgv:VersionType_accepted_manuscript
+      preprint:
+        meaning: pkgv:VersionType_preprint
+      supplement:
+        meaning: pkgv:VersionType_supplement
+      user_supplied:
+        meaning: pkgv:VersionType_user_supplied
+      extracted_text:
+        meaning: pkgv:VersionType_extracted_text
+  RetrievalRoute:
+    permissible_values:
+      user_supplied:
+        meaning: pkgv:RetrievalRoute_user_supplied
+      pmc_jats:
+        meaning: pkgv:RetrievalRoute_pmc_jats
+      europepmc_jats:
+        meaning: pkgv:RetrievalRoute_europepmc_jats
+      publisher_oa:
+        meaning: pkgv:RetrievalRoute_publisher_oa
+      unpaywall:
+        meaning: pkgv:RetrievalRoute_unpaywall
+      openalex:
+        meaning: pkgv:RetrievalRoute_openalex
+      arxiv:
+        meaning: pkgv:RetrievalRoute_arxiv
+      biorxiv:
+        meaning: pkgv:RetrievalRoute_biorxiv
+      institutional_proxy:
+        meaning: pkgv:RetrievalRoute_institutional_proxy
+      repository:
+        meaning: pkgv:RetrievalRoute_repository
+      not_retrieved:
+        meaning: pkgv:RetrievalRoute_not_retrieved
+  SectionRole:
+    permissible_values:
+      title:
+        meaning: pkgv:SectionRole_title
+      abstract:
+        meaning: pkgv:SectionRole_abstract
+      introduction:
+        meaning: pkgv:SectionRole_introduction
+      background:
+        meaning: pkgv:SectionRole_background
+      methods:
+        meaning: pkgv:SectionRole_methods
+      results:
+        meaning: pkgv:SectionRole_results
+      discussion:
+        meaning: pkgv:SectionRole_discussion
+      conclusion:
+        meaning: pkgv:SectionRole_conclusion
+      limitations:
+        meaning: pkgv:SectionRole_limitations
+      acknowledgements:
+        meaning: pkgv:SectionRole_acknowledgements
+      declarations:
+        meaning: pkgv:SectionRole_declarations
+      references:
+        meaning: pkgv:SectionRole_references
+      appendix:
+        meaning: pkgv:SectionRole_appendix
+      supplement:
+        meaning: pkgv:SectionRole_supplement
+      caption:
+        meaning: pkgv:SectionRole_caption
+      footnote:
+        description: Table or page footnote, including author notes.
+        meaning: pkgv:SectionRole_footnote
+      other:
+        meaning: pkgv:SectionRole_other
+  PlotType:
+    permissible_values:
+      line:
+        meaning: pkgv:PlotType_line
+      scatter:
+        meaning: pkgv:PlotType_scatter
+      bar:
+        meaning: pkgv:PlotType_bar
+      box:
+        meaning: pkgv:PlotType_box
+      violin:
+        meaning: pkgv:PlotType_violin
+      histogram:
+        meaning: pkgv:PlotType_histogram
+      heatmap:
+        meaning: pkgv:PlotType_heatmap
+      roc:
+        meaning: pkgv:PlotType_roc
+      schematic:
+        meaning: pkgv:PlotType_schematic
+      photograph:
+        meaning: pkgv:PlotType_photograph
+      micrograph:
+        meaning: pkgv:PlotType_micrograph
+      gel_blot:
+        meaning: pkgv:PlotType_gel_blot
+      map:
+        meaning: pkgv:PlotType_map
+      network:
+        meaning: pkgv:PlotType_network
+      table_image:
+        meaning: pkgv:PlotType_table_image
+      other:
+        meaning: pkgv:PlotType_other
+  ReadingTier:
+    permissible_values:
+      printed_annotation:
+        description: Text or numbers printed inside the figure.
+        meaning: pkgv:ReadingTier_printed_annotation
+      qualitative_trend:
+        description: Direction, ordering, crossing, saturation.
+        meaning: pkgv:ReadingTier_qualitative_trend
+      digitized_value:
+        description: Value estimated from axis calibration; always with an uncertainty
+          band.
+        meaning: pkgv:ReadingTier_digitized_value
+      descriptive:
+        description: Description only (images without axes).
+        meaning: pkgv:ReadingTier_descriptive
+  ResolutionStatus:
+    permissible_values:
+      resolved:
+        meaning: pkgv:ResolutionStatus_resolved
+      unresolved:
+        meaning: pkgv:ResolutionStatus_unresolved
+      ambiguous:
+        meaning: pkgv:ResolutionStatus_ambiguous
+      not_attempted:
+        meaning: pkgv:ResolutionStatus_not_attempted
+  CitationIntent:
+    description: Subset of CiTO.
+    permissible_values:
+      uses_method_in:
+        meaning: pkgv:CitationIntent_uses_method_in
+        exact_mappings:
+        - cito:usesMethodIn
+      obtains_background_from:
+        meaning: pkgv:CitationIntent_obtains_background_from
+        exact_mappings:
+        - cito:obtainsBackgroundFrom
+      confirms:
+        meaning: pkgv:CitationIntent_confirms
+        exact_mappings:
+        - cito:confirms
+      extends:
+        meaning: pkgv:CitationIntent_extends
+        exact_mappings:
+        - cito:extends
+      disagrees_with:
+        meaning: pkgv:CitationIntent_disagrees_with
+        exact_mappings:
+        - cito:disagreesWith
+      uses_data_from:
+        meaning: pkgv:CitationIntent_uses_data_from
+        exact_mappings:
+        - cito:usesDataFrom
+      cites_as_authority:
+        meaning: pkgv:CitationIntent_cites_as_authority
+        exact_mappings:
+        - cito:citesAsAuthority
+      cites_as_data_source:
+        meaning: pkgv:CitationIntent_cites_as_data_source
+        exact_mappings:
+        - cito:citesAsDataSource
+      cites_for_information:
+        meaning: pkgv:CitationIntent_cites_for_information
+        exact_mappings:
+        - cito:citesForInformation
+      cites_as_recommended_reading:
+        meaning: pkgv:CitationIntent_cites_as_recommended_reading
+        exact_mappings:
+        - cito:citesAsRecommendedReading
+      uses_conclusions_from:
+        meaning: pkgv:CitationIntent_uses_conclusions_from
+        exact_mappings:
+        - cito:usesConclusionsFrom
+      cites:
+        meaning: pkgv:CitationIntent_cites
+        exact_mappings:
+        - cito:cites
+  StatementType:
+    permissible_values:
+      funding:
+        meaning: pkgv:StatementType_funding
+      ethics_approval:
+        meaning: pkgv:StatementType_ethics_approval
+      consent:
+        meaning: pkgv:StatementType_consent
+      competing_interests:
+        meaning: pkgv:StatementType_competing_interests
+      data_availability:
+        meaning: pkgv:StatementType_data_availability
+      code_availability:
+        meaning: pkgv:StatementType_code_availability
+      materials_availability:
+        meaning: pkgv:StatementType_materials_availability
+      preregistration:
+        meaning: pkgv:StatementType_preregistration
+      author_contributions:
+        meaning: pkgv:StatementType_author_contributions
+      acknowledgements:
+        meaning: pkgv:StatementType_acknowledgements
+      other:
+        meaning: pkgv:StatementType_other
+  HypothesisStatus:
+    permissible_values:
+      stated:
+        description: Explicitly stated as a hypothesis or aim.
+        meaning: pkgv:HypothesisStatus_stated
+      implied:
+        description: Implied by the analyses; requires rationale.
+        meaning: pkgv:HypothesisStatus_implied
+  HypothesisKind:
+    permissible_values:
+      confirmatory:
+        meaning: pkgv:HypothesisKind_confirmatory
+      exploratory:
+        meaning: pkgv:HypothesisKind_exploratory
+      unclear:
+        meaning: pkgv:HypothesisKind_unclear
+  DesignType:
+    permissible_values:
+      randomized_controlled_trial:
+        meaning: pkgv:DesignType_randomized_controlled_trial
+      non_randomized_trial:
+        meaning: pkgv:DesignType_non_randomized_trial
+      cohort:
+        meaning: pkgv:DesignType_cohort
+      case_control:
+        meaning: pkgv:DesignType_case_control
+      cross_sectional:
+        meaning: pkgv:DesignType_cross_sectional
+      diagnostic_accuracy:
+        meaning: pkgv:DesignType_diagnostic_accuracy
+      prediction_model:
+        meaning: pkgv:DesignType_prediction_model
+      laboratory_experiment:
+        meaning: pkgv:DesignType_laboratory_experiment
+      animal_study:
+        meaning: pkgv:DesignType_animal_study
+      computational_benchmark:
+        meaning: pkgv:DesignType_computational_benchmark
+      simulation:
+        meaning: pkgv:DesignType_simulation
+      observational_measurement:
+        meaning: pkgv:DesignType_observational_measurement
+      qualitative:
+        meaning: pkgv:DesignType_qualitative
+      systematic_review:
+        meaning: pkgv:DesignType_systematic_review
+      meta_analysis:
+        meaning: pkgv:DesignType_meta_analysis
+      case_report:
+        meaning: pkgv:DesignType_case_report
+      method_development:
+        meaning: pkgv:DesignType_method_development
+      other:
+        meaning: pkgv:DesignType_other
+  TriState:
+    permissible_values:
+      'yes':
+        meaning: pkgv:TriState_yes
+      'no':
+        meaning: pkgv:TriState_no
+      not_reported:
+        meaning: pkgv:TriState_not_reported
+      not_applicable:
+        meaning: pkgv:TriState_not_applicable
+  CriterionKind:
+    permissible_values:
+      inclusion:
+        meaning: pkgv:CriterionKind_inclusion
+      exclusion:
+        meaning: pkgv:CriterionKind_exclusion
+  GroupRole:
+    permissible_values:
+      case:
+        meaning: pkgv:GroupRole_case
+      control:
+        meaning: pkgv:GroupRole_control
+      intervention:
+        meaning: pkgv:GroupRole_intervention
+      comparator:
+        meaning: pkgv:GroupRole_comparator
+      whole_sample:
+        meaning: pkgv:GroupRole_whole_sample
+      subgroup:
+        meaning: pkgv:GroupRole_subgroup
+      training_set:
+        meaning: pkgv:GroupRole_training_set
+      test_set:
+        meaning: pkgv:GroupRole_test_set
+      other:
+        meaning: pkgv:GroupRole_other
+  MaterialType:
+    permissible_values:
+      stimulus:
+        meaning: pkgv:MaterialType_stimulus
+      instrument_device:
+        meaning: pkgv:MaterialType_instrument_device
+      questionnaire_scale:
+        meaning: pkgv:MaterialType_questionnaire_scale
+      reagent:
+        meaning: pkgv:MaterialType_reagent
+      antibody:
+        meaning: pkgv:MaterialType_antibody
+      cell_line:
+        meaning: pkgv:MaterialType_cell_line
+      organism_strain:
+        meaning: pkgv:MaterialType_organism_strain
+      sample_specimen:
+        meaning: pkgv:MaterialType_sample_specimen
+      dataset_input:
+        meaning: pkgv:MaterialType_dataset_input
+      protocol:
+        meaning: pkgv:MaterialType_protocol
+      model_pretrained:
+        meaning: pkgv:MaterialType_model_pretrained
+      other:
+        meaning: pkgv:MaterialType_other
+  AccessClass:
+    permissible_values:
+      open:
+        meaning: pkgv:AccessClass_open
+      registration_required:
+        meaning: pkgv:AccessClass_registration_required
+      controlled_access:
+        meaning: pkgv:AccessClass_controlled_access
+      on_request:
+        meaning: pkgv:AccessClass_on_request
+      commercial_license:
+        meaning: pkgv:AccessClass_commercial_license
+      paywalled:
+        meaning: pkgv:AccessClass_paywalled
+      dead:
+        meaning: pkgv:AccessClass_dead
+      not_stated:
+        meaning: pkgv:AccessClass_not_stated
+      unknown:
+        meaning: pkgv:AccessClass_unknown
+  VariableRole:
+    permissible_values:
+      outcome:
+        meaning: pkgv:VariableRole_outcome
+      predictor:
+        meaning: pkgv:VariableRole_predictor
+      exposure:
+        meaning: pkgv:VariableRole_exposure
+      covariate:
+        meaning: pkgv:VariableRole_covariate
+      confounder:
+        meaning: pkgv:VariableRole_confounder
+      grouping:
+        meaning: pkgv:VariableRole_grouping
+      mediator:
+        meaning: pkgv:VariableRole_mediator
+      moderator:
+        meaning: pkgv:VariableRole_moderator
+      feature:
+        meaning: pkgv:VariableRole_feature
+      label_target:
+        meaning: pkgv:VariableRole_label_target
+      other:
+        meaning: pkgv:VariableRole_other
+  StepType:
+    permissible_values:
+      recruitment:
+        meaning: pkgv:StepType_recruitment
+      screening:
+        meaning: pkgv:StepType_screening
+      assignment:
+        meaning: pkgv:StepType_assignment
+      intervention_exposure:
+        meaning: pkgv:StepType_intervention_exposure
+      data_acquisition:
+        meaning: pkgv:StepType_data_acquisition
+      quality_control:
+        meaning: pkgv:StepType_quality_control
+      data_exclusion:
+        meaning: pkgv:StepType_data_exclusion
+      preprocessing:
+        meaning: pkgv:StepType_preprocessing
+      feature_extraction:
+        meaning: pkgv:StepType_feature_extraction
+      statistical_analysis:
+        meaning: pkgv:StepType_statistical_analysis
+      model_training:
+        meaning: pkgv:StepType_model_training
+      model_evaluation:
+        meaning: pkgv:StepType_model_evaluation
+      simulation:
+        meaning: pkgv:StepType_simulation
+      sample_preparation:
+        meaning: pkgv:StepType_sample_preparation
+      measurement:
+        meaning: pkgv:StepType_measurement
+      other:
+        meaning: pkgv:StepType_other
+  ParameterStatus:
+    permissible_values:
+      stated:
+        meaning: pkgv:ParameterStatus_stated
+      stated_without_value:
+        description: Named but value missing.
+        meaning: pkgv:ParameterStatus_stated_without_value
+      default_implied:
+        description: Implied to be a software default.
+        meaning: pkgv:ParameterStatus_default_implied
+      in_supplement:
+        meaning: pkgv:ParameterStatus_in_supplement
+      in_code:
+        meaning: pkgv:ParameterStatus_in_code
+      not_reported:
+        description: Expected for this method but never named in the paper or its
+          supplements (a reporting gap; give a rationale).
+        meaning: pkgv:ParameterStatus_not_reported
+  AnalysisType:
+    permissible_values:
+      descriptive:
+        meaning: pkgv:AnalysisType_descriptive
+      hypothesis_test:
+        meaning: pkgv:AnalysisType_hypothesis_test
+      correlation:
+        meaning: pkgv:AnalysisType_correlation
+      regression:
+        meaning: pkgv:AnalysisType_regression
+      classification:
+        meaning: pkgv:AnalysisType_classification
+      clustering:
+        meaning: pkgv:AnalysisType_clustering
+      dimensionality_reduction:
+        meaning: pkgv:AnalysisType_dimensionality_reduction
+      survival:
+        meaning: pkgv:AnalysisType_survival
+      meta_analysis:
+        meaning: pkgv:AnalysisType_meta_analysis
+      simulation:
+        meaning: pkgv:AnalysisType_simulation
+      qualitative_coding:
+        meaning: pkgv:AnalysisType_qualitative_coding
+      other:
+        meaning: pkgv:AnalysisType_other
+  StatisticKind:
+    permissible_values:
+      n:
+        meaning: pkgv:StatisticKind_n
+      count:
+        meaning: pkgv:StatisticKind_count
+      percent:
+        meaning: pkgv:StatisticKind_percent
+      proportion:
+        meaning: pkgv:StatisticKind_proportion
+      mean:
+        meaning: pkgv:StatisticKind_mean
+      median:
+        meaning: pkgv:StatisticKind_median
+      sd:
+        meaning: pkgv:StatisticKind_sd
+      se:
+        meaning: pkgv:StatisticKind_se
+      iqr:
+        meaning: pkgv:StatisticKind_iqr
+      min:
+        meaning: pkgv:StatisticKind_min
+      max:
+        meaning: pkgv:StatisticKind_max
+      range:
+        meaning: pkgv:StatisticKind_range
+      p_value:
+        meaning: pkgv:StatisticKind_p_value
+      test_statistic:
+        meaning: pkgv:StatisticKind_test_statistic
+      effect_size:
+        meaning: pkgv:StatisticKind_effect_size
+      correlation:
+        meaning: pkgv:StatisticKind_correlation
+      r_squared:
+        meaning: pkgv:StatisticKind_r_squared
+      odds_ratio:
+        meaning: pkgv:StatisticKind_odds_ratio
+      risk_ratio:
+        meaning: pkgv:StatisticKind_risk_ratio
+      hazard_ratio:
+        meaning: pkgv:StatisticKind_hazard_ratio
+      regression_coefficient:
+        meaning: pkgv:StatisticKind_regression_coefficient
+      auc:
+        meaning: pkgv:StatisticKind_auc
+      accuracy:
+        meaning: pkgv:StatisticKind_accuracy
+      precision:
+        meaning: pkgv:StatisticKind_precision
+      recall:
+        meaning: pkgv:StatisticKind_recall
+      sensitivity:
+        meaning: pkgv:StatisticKind_sensitivity
+      specificity:
+        meaning: pkgv:StatisticKind_specificity
+      f1:
+        meaning: pkgv:StatisticKind_f1
+      error_rate:
+        meaning: pkgv:StatisticKind_error_rate
+      rmse:
+        meaning: pkgv:StatisticKind_rmse
+      other:
+        meaning: pkgv:StatisticKind_other
+  Comparator:
+    permissible_values:
+      eq:
+        meaning: pkgv:Comparator_eq
+      lt:
+        meaning: pkgv:Comparator_lt
+      le:
+        meaning: pkgv:Comparator_le
+      gt:
+        meaning: pkgv:Comparator_gt
+      ge:
+        meaning: pkgv:Comparator_ge
+      approx:
+        meaning: pkgv:Comparator_approx
+  ClaimStrength:
+    permissible_values:
+      descriptive:
+        meaning: pkgv:ClaimStrength_descriptive
+      associational:
+        meaning: pkgv:ClaimStrength_associational
+      comparative:
+        meaning: pkgv:ClaimStrength_comparative
+      causal:
+        meaning: pkgv:ClaimStrength_causal
+      predictive:
+        meaning: pkgv:ClaimStrength_predictive
+      mechanistic:
+        meaning: pkgv:ClaimStrength_mechanistic
+      generalizing:
+        meaning: pkgv:ClaimStrength_generalizing
+      methodological:
+        description: Claim about a method's validity or utility.
+        meaning: pkgv:ClaimStrength_methodological
+      interpretive:
+        description: Explains what a result means (a proposed reading of the evidence,
+          not a new empirical statement).
+        meaning: pkgv:ClaimStrength_interpretive
+  LinkRelation:
+    permissible_values:
+      supports:
+        meaning: pkgv:LinkRelation_supports
+        exact_mappings:
+        - mp:supports
+      partially_supports:
+        meaning: pkgv:LinkRelation_partially_supports
+      contradicts:
+        meaning: pkgv:LinkRelation_contradicts
+        exact_mappings:
+        - mp:challenges
+      does_not_address:
+        meaning: pkgv:LinkRelation_does_not_address
+      addresses:
+        description: Claim or result addresses a hypothesis or question.
+        meaning: pkgv:LinkRelation_addresses
+      qualifies:
+        description: Limitation qualifies a claim.
+        meaning: pkgv:LinkRelation_qualifies
+      tests:
+        description: Analysis tests a hypothesis.
+        meaning: pkgv:LinkRelation_tests
+  ChecklistVerdict:
+    permissible_values:
+      reported:
+        meaning: pkgv:ChecklistVerdict_reported
+      partially_reported:
+        meaning: pkgv:ChecklistVerdict_partially_reported
+      not_reported:
+        meaning: pkgv:ChecklistVerdict_not_reported
+      not_applicable:
+        meaning: pkgv:ChecklistVerdict_not_applicable
+      unclear:
+        meaning: pkgv:ChecklistVerdict_unclear
+  FindingType:
+    permissible_values:
+      methodological_gap:
+        meaning: pkgv:FindingType_methodological_gap
+      internal_inconsistency:
+        meaning: pkgv:FindingType_internal_inconsistency
+      reporting_omission:
+        meaning: pkgv:FindingType_reporting_omission
+      overclaim:
+        meaning: pkgv:FindingType_overclaim
+      arithmetic_error:
+        meaning: pkgv:FindingType_arithmetic_error
+      statistical_concern:
+        meaning: pkgv:FindingType_statistical_concern
+      reproducibility_barrier:
+        meaning: pkgv:FindingType_reproducibility_barrier
+      transcription_discrepancy:
+        description: Two routes to the same content disagree (e.g. table text layer
+          vs image).
+        meaning: pkgv:FindingType_transcription_discrepancy
+      check_passed:
+        description: A deterministic check that ran and passed; kept for coverage
+          reporting.
+        meaning: pkgv:FindingType_check_passed
+  Severity:
+    permissible_values:
+      critical:
+        description: Would invalidate a headline claim if confirmed.
+        meaning: pkgv:Severity_critical
+      major:
+        description: Materially weakens a claim or blocks reproduction.
+        meaning: pkgv:Severity_major
+      minor:
+        description: Reporting defect.
+        meaning: pkgv:Severity_minor
+      info:
+        description: Clarification or check that passed.
+        meaning: pkgv:Severity_info
+  FindingStatus:
+    permissible_values:
+      confirmed:
+        meaning: pkgv:FindingStatus_confirmed
+      candidate:
+        meaning: pkgv:FindingStatus_candidate
+      not_checkable:
+        meaning: pkgv:FindingStatus_not_checkable
+      refuted:
+        meaning: pkgv:FindingStatus_refuted
+  FindingSource:
+    permissible_values:
+      deterministic_check:
+        meaning: pkgv:FindingSource_deterministic_check
+      judgment:
+        meaning: pkgv:FindingSource_judgment
+      reviewer:
+        meaning: pkgv:FindingSource_reviewer
+  ArtifactKind:
+    permissible_values:
+      supplement:
+        meaning: pkgv:ArtifactKind_supplement
+      code_repository:
+        meaning: pkgv:ArtifactKind_code_repository
+      dataset:
+        meaning: pkgv:ArtifactKind_dataset
+      protocol:
+        meaning: pkgv:ArtifactKind_protocol
+      materials:
+        meaning: pkgv:ArtifactKind_materials
+      preprint:
+        meaning: pkgv:ArtifactKind_preprint
+      registration:
+        meaning: pkgv:ArtifactKind_registration
+      software_package:
+        meaning: pkgv:ArtifactKind_software_package
+      model_weights:
+        meaning: pkgv:ArtifactKind_model_weights
+      webpage:
+        meaning: pkgv:ArtifactKind_webpage
+  DeferralCategory:
+    permissible_values:
+      paywalled:
+        meaning: pkgv:DeferralCategory_paywalled
+      no_oa_location:
+        meaning: pkgv:DeferralCategory_no_oa_location
+      fetch_failed:
+        meaning: pkgv:DeferralCategory_fetch_failed
+      network_artifact:
+        description: Blocked by this environment's network, not by the provider.
+        meaning: pkgv:DeferralCategory_network_artifact
+      not_machine_readable:
+        meaning: pkgv:DeferralCategory_not_machine_readable
+      licence_restricted:
+        meaning: pkgv:DeferralCategory_licence_restricted
+      controlled_access:
+        meaning: pkgv:DeferralCategory_controlled_access
+      not_found:
+        meaning: pkgv:DeferralCategory_not_found
+      out_of_scope:
+        meaning: pkgv:DeferralCategory_out_of_scope
+  RubricDimension:
+    permissible_values:
+      D1_data_availability:
+        meaning: pkgv:RubricDimension_D1_data_availability
+      D2_code_availability:
+        meaning: pkgv:RubricDimension_D2_code_availability
+      D3_computational_environment:
+        meaning: pkgv:RubricDimension_D3_computational_environment
+      D4_method_parameter_completeness:
+        meaning: pkgv:RubricDimension_D4_method_parameter_completeness
+      D5_materials_availability:
+        meaning: pkgv:RubricDimension_D5_materials_availability
+      D6_analysis_transparency:
+        meaning: pkgv:RubricDimension_D6_analysis_transparency
+      D7_result_verifiability:
+        meaning: pkgv:RubricDimension_D7_result_verifiability
+      D8_generalizability:
+        meaning: pkgv:RubricDimension_D8_generalizability
+  AgentKind:
+    permissible_values:
+      software:
+        meaning: pkgv:AgentKind_software
+      language_model:
+        meaning: pkgv:AgentKind_language_model
+      person:
+        meaning: pkgv:AgentKind_person
