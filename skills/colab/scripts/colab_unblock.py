@@ -170,7 +170,7 @@ def suggest(ask: dict) -> str:
         lead = f"ask {', '.join(who)} (who work in it) which space it belongs to, then " if who else ""
         return f"{lead}assign it to a space, or add it to [ignored] repos with a reason (a config PR in the meta repo)"
     if kind == "proposed":
-        return "accept or decline it in the Proposals inbox, with a reason when declining"
+        return "accept or decline it in the Proposals view, with a reason when declining"
     if kind == "your_move":
         if age > 30:
             return "close or park it if it's stale, saying why"
@@ -184,7 +184,7 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
            members: set[str] | None = None, budget: Budget | None = None) -> dict:
     """{"asks": [...ranked], "restricted": n, "notes": [...]}. Each ask: kind, item, url, tier, summary, who (the people
     waiting), since (their last move), age_days, holds_up, suggestion, untrusted."""
-    from colab import declared_tiers, field_value, is_external, item_stewards, label_space_tiers, lab_opt_in, parse_links, repo_key  # noqa: PLC0415
+    from colab import declared_tiers, field_value, is_external, item_stewards, label_space_tiers, lab_opt_in, parse_links, repo_key, RepoEntryError  # noqa: PLC0415
     now_t = now_t or datetime.now(timezone.utc)
     budget = budget or Budget(200)
     login = login.lower()
@@ -365,13 +365,18 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
         dependents: dict[str, list[str]] = {}
         for it in board_items:  # depends-on edges pointing at items I lead
             c = it.get("content") or {}
+            if not c.get("repository") or not c.get("number"):  # a draft issue has no repo: it can't depend on anything
+                continue
             edges, _ = parse_links(str(c.get("body") or ""))
-            src = f"{repo_key(c.get('repository') or '', org)}#{c.get('number')}"
+            src = f"{repo_key(c['repository'], org)}#{c['number']}"
             for e in edges:
-                if e["edge"] != "depends-on":
+                if e["edge"] != "depends-on" or e["target"].startswith("kg:"):
                     continue
                 owner_repo, _, num = e["target"].partition("#")
-                tgt = f"{repo_key(owner_repo, org)}#{num}"
+                try:
+                    tgt = f"{repo_key(owner_repo, org)}#{num}"
+                except RepoEntryError:  # free text in a body: a target the repo rules reject is no edge
+                    continue
                 if tgt in mine and str(field_value(it, "Status") or "").strip().lower() not in ("done", "closed"):
                     dependents.setdefault(tgt, []).append(src)
         for tgt, srcs in dependents.items():

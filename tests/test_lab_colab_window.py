@@ -1,5 +1,5 @@
-"""The board age window (lab-colab): the board holds items active in the last [sync] board_days (90); the Space views
-show the last [sync] recent_days (30) and an "Older" view the rest, keyed on the Last activity field that sync sets
+"""The board age window (lab-colab): the board holds items active in the last [sync] board_days (90); Overview
+shows the last [sync] recent_days (30) (with [sync] space_views, so do the Space views, and "Older" the rest), keyed on the Last activity field that sync sets
 from the issue/PR's own updated_at (the Project's `updated:` filter follows the board item, which every field write
 bumps). `sync --prune` archives items past the window and fills in Last activity. No network: in-memory fakes only.
 """
@@ -360,13 +360,24 @@ class StatusSkipsArchivedTests(unittest.TestCase):
 
 
 class ViewTests(unittest.TestCase):
-    def test_space_views_show_the_working_set_and_older_is_one_bucket(self) -> None:
+    def test_overview_shows_the_working_set_and_space_views_are_opt_in(self) -> None:
         views = {v["name"]: v for v in colab.desired_views(pp.pcfg())}
+        self.assertEqual(views["Overview"]["filter"], "is:issue is:open last-activity:>=@today-30d")
+        self.assertFalse(any(n.startswith("Space: ") or n == "Older" for n in views))
+        cfg = pp.pcfg()
+        cfg["sync"].update(recent_days=14, board_days=60)
+        self.assertEqual({v["name"]: v["filter"] for v in colab.desired_views(cfg)}["Overview"],
+                         "is:issue is:open last-activity:>=@today-14d")
+
+    def test_space_views_show_the_working_set_and_older_is_one_bucket(self) -> None:
+        on = pp.pcfg()
+        on["sync"]["space_views"] = True
+        views = {v["name"]: v for v in colab.desired_views(on)}
         self.assertEqual(views["Space: proj"]["filter"], "spaces:proj last-activity:>=@today-30d")
         self.assertEqual(views["Older"], {"name": "Older", "layout": "TABLE_LAYOUT", "filter": "last-activity:<@today-30d"})
         self.assertEqual(views["Agent queue"]["filter"], "status:Ready agent-ready:yes")  # the queues are unchanged
         cfg = pp.pcfg()
-        cfg["sync"].update(recent_days=14, board_days=60)
+        cfg["sync"].update(recent_days=14, board_days=60, space_views=True)
         views = {v["name"]: v["filter"] for v in colab.desired_views(cfg)}
         self.assertEqual(views["Space: infra"], "spaces:infra last-activity:>=@today-14d")
         self.assertEqual(views["Older"], "last-activity:<@today-14d")  # a fixed name: the window lives in the filter
