@@ -1,0 +1,244 @@
+"""Shared helpers for the paper-kg scripts: paths, IRIs, text normalization, JSON IO.
+
+Nothing here is specific to a paper or a domain.
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import hashlib
+import json
+import os
+import re
+import sys
+import unicodedata
+import uuid
+from pathlib import Path
+from typing import Any, Iterable
+
+SKILL_DIR = Path(__file__).resolve().parents[1]
+SCHEMA_DIR = SKILL_DIR / "schema"
+GEN_DIR = SCHEMA_DIR / "generated"
+SKILL_VERSION = "0.1.0"
+NORMALIZATION = "pkg-norm-v1"
+
+SHAPES_DIR = SCHEMA_DIR / "shapes"
+
+KB_BASE = "https://brainkb.org/kb/"
+_KB_NS = uuid.uuid5(uuid.NAMESPACE_URL, KB_BASE)
+
+# Work-directory layout (one per paper)
+STAGE_DIRS = ("source", "parsed", "extractions", "checks", "graph", "report", "inbox")
+
+
+def now_iso() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat()
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def mint_iri(kind: str, paper: str, local: str, variant: str = "paper-kg") -> str:
+    """Deterministic instance IRI, structsense convention: kb:<uuid5(name)>.
+
+    name = '<kind>|<paper DOI or id>|<variant>|<local id>'.
+    """
+    name = f"{kind}|{paper}|{variant}|{local}"
+    return KB_BASE + str(uuid.uuid5(_KB_NS, name))
+
+
+def mint_shared_iri(kind: str, key: str) -> str:
+    """Cross-paper IRI (agents, software by name+version): kb:<uuid5('<kind>|<key>')>."""
+    return KB_BASE + str(uuid.uuid5(_KB_NS, f"{kind}|{key}"))
+
+
+def paper_id_from(meta: dict, pdf_sha256: str | None = None) -> str:
+    """Work-directory name: the first identifier the paper has (PMID, PMCID, DOI, arXiv id); without one, the
+    first 12 hex digits of the supplied PDF's sha256, so two unidentified PDFs never share a directory."""
+    if meta.get("pmid"):
+        return f"PMID{meta['pmid']}"
+    if meta.get("pmcid"):
+        return meta["pmcid"].upper()
+    if meta.get("doi"):
+        return "DOI_" + re.sub(r"[^A-Za-z0-9]+", "_", meta["doi"]).strip("_")
+    if meta.get("arxiv_id"):
+        return "arXiv_" + re.sub(r"[^A-Za-z0-9.]+", "_", meta["arxiv_id"])
+    if pdf_sha256:
+        return f"pdf-{pdf_sha256[:12].lower()}"
+    raise ValueError("no identifier and no PDF: cannot name a work directory")
+
+
+# ---------------------------------------------------------------- confidential console mode
+CONFIDENTIAL_ENV = "PAPERKG_CONFIDENTIAL"
+QUIET_TEXT_FLAG = "--quiet-text"
+
+
+def confidential() -> bool:
+    """True when the console must carry no paper text (PAPERKG_CONFIDENTIAL=1, or --quiet-text on any script)."""
+    return os.environ.get(CONFIDENTIAL_ENV, "").strip().lower() not in ("", "0", "false", "no", "off")
+
+
+def _init_console() -> None:
+    """Every script imports this module, so the switch is read here, once: `--quiet-text` anywhere on the
+    command line is removed before argparse sees it and sets PAPERKG_CONFIDENTIAL=1, which child processes
+    (run.py stages, local_llm.py's verify calls) inherit."""
+    if QUIET_TEXT_FLAG in sys.argv[1:]:
+        sys.argv[1:] = [x for x in sys.argv[1:] if x != QUIET_TEXT_FLAG]
+        os.environ[CONFIDENTIAL_ENV] = "1"
+    if confidential():
+        sys.excepthook = _quiet_excepthook
+
+
+def _quiet_excepthook(etype, value, tb) -> None:
+    """In confidential mode an unexpected crash prints where it happened (files, lines, functions) and the
+    exception type, never the exception message or source lines, which can carry paper text."""
+    import traceback
+    frames = [f"  {Path(f.filename).name}:{f.lineno} in {f.name}" for f in traceback.extract_tb(tb)]
+    print("Traceback (confidential mode: messages withheld):\n" + "\n".join(frames) +
+          f"\n{etype.__module__}.{etype.__qualname__}", file=sys.stderr)
+
+
+_init_console()
+
+
+def say(*text: Any, quiet: str | None = None, file=None) -> None:
+    """Print a console line that may carry paper text (quotes, titles, labels, running heads, values, error
+    messages that embed them). In confidential mode print `quiet` instead (ids, counts and classes only),
+    or nothing. The full text always stays in the report files under the work directory."""
+    out = file or sys.stdout
+    if confidential():
+        if quiet is not None:
+            print(quiet, file=out)
+        return
+    print(*text, file=out)
+
+
+def redact(x: Any) -> str:
+    """str(x) normally; in confidential mode only an exception's class name (its message may quote the paper)."""
+    if not confidential():
+        return str(x)
+    return type(x).__name__ if isinstance(x, BaseException) else "[text withheld: confidential mode]"
+
+
+# ---------------------------------------------------------------- text
+_LIGATURES = {
+    "ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl",
+    "ﬅ": "st", "ﬆ": "st",
+}
+_DASHES = dict.fromkeys(map(ord, "‐‑‒–—―−"), "-")
+_QUOTES = {ord("‘"): "'", ord("’"): "'", ord("“"): '"', ord("”"): '"',
+           ord("′"): "'", ord("″"): '"'}
+
+
+def normalize_text(s: str) -> str:
+    """pkg-norm-v1: the ONLY transformation allowed between a quote and its source.
+
+    NFKC, ligature expansion, dash/quote folding, soft-hyphen removal,
+    end-of-line hyphenation joins ("quanti-\\nfication" -> "quantification"),
+    whitespace collapse, lowercase. Plus/minus and other symbols are kept.
+    """
+    if not s:
+        return ""
+    for k, v in _LIGATURES.items():
+        s = s.replace(k, v)
+    s = unicodedata.normalize("NFKC", s)
+    s = s.translate(_DASHES).translate(_QUOTES)
+    s = s.replace("­", "")
+    s = re.sub(r"(\w)-\s*\n\s*(\w)", r"\1\2", s)
+    s = re.sub(r"\s+", " ", s)
+    return s.strip().lower()
+
+
+def normalize_loose(s: str) -> str:
+    """Looser key used only to *locate* candidates (drops all non-alphanumerics).
+
+    A match found only this way is NOT a verified quote; it is reported for review.
+    """
+    return re.sub(r"[^0-9a-z]+", "", normalize_text(s))
+
+
+NUM_RE = re.compile(r"(?<![\w.])[-+]?(?:\d+(?:[.,]\d+)*|\.\d+)(?:[eE][-+]?\d+)?")
+
+
+def numbers_in(s: str) -> list[str]:
+    return [m.group(0).replace(",", "") for m in NUM_RE.finditer(s or "")]
+
+
+# ---------------------------------------------------------------- IO
+def read_json(path: Path, default: Any = None) -> Any:
+    path = Path(path)
+    if not path.exists():
+        return default
+    return json.loads(path.read_text())
+
+
+def write_json(path: Path, data: Any) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False, sort_keys=False))
+    tmp.replace(path)
+
+
+def workdir(root: Path, paper_id: str) -> Path:
+    w = Path(root) / paper_id
+    for d in STAGE_DIRS:
+        (w / d).mkdir(parents=True, exist_ok=True)
+    return w
+
+
+def load_state(w: Path) -> dict:
+    return read_json(w / "state.json", {"stages": {}})
+
+
+def mark_stage(w: Path, stage: str, status: str, **info: Any) -> None:
+    st = load_state(w)
+    st.setdefault("stages", {})[stage] = {"status": status, "at": now_iso(), **info}
+    write_json(w / "state.json", st)
+
+
+def iter_records(kg: dict) -> Iterable[tuple[str, dict]]:
+    """Yield (container_key, record) for every top-level list in a PaperKG dict."""
+    for key, val in kg.items():
+        if isinstance(val, list):
+            for rec in val:
+                if isinstance(rec, dict):
+                    yield key, rec
+        elif isinstance(val, dict) and key in ("publication", "reproducibility"):
+            yield key, val
+
+
+def http_session():
+    import requests
+
+    s = requests.Session()
+    s.headers["User-Agent"] = f"paper-kg/{SKILL_VERSION} (scholarly metadata client)"
+    return s
+
+
+# ---------------------------------------------------------------- SHACL shape modules
+def shape_modules(reusable_only: bool = False) -> list[dict]:
+    """The shape modules from schema/shapes/manifest.json, in load order, each with its
+    absolute `path` and `version_iri` (module IRI + '/' + manifest version)."""
+    man = json.loads((SHAPES_DIR / "manifest.json").read_text(encoding="utf-8"))
+    out = []
+    for m in man["modules"]:
+        if reusable_only and not m.get("reusable"):
+            continue
+        out.append({**m, "path": (SHAPES_DIR / m["file"]).resolve(),
+                    "version_iri": f"{m['iri']}/{man['version']}"})
+    return out
+
+
+_ORG_STOP = {"de", "du", "des", "la", "le", "les", "pour", "of", "the", "for", "and", "et", "d", "l"}
+
+
+def org_tokens(name: str) -> frozenset:
+    """Accent- and function-word-free name tokens: two spellings of one organization compare equal.
+    Any script is kept (a CJK or Cyrillic name has tokens); an empty set never matches anything."""
+    t = "".join(ch for ch in unicodedata.normalize("NFKD", name or "") if not unicodedata.combining(ch)).casefold()
+    return frozenset(x for x in re.findall(r"\w+", t) if x not in _ORG_STOP)

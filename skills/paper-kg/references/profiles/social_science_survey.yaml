@@ -1,0 +1,131 @@
+id: social_science_survey
+title: Social science, survey, and experimental behavioral research
+mixable: true
+detect:
+  design_types: [cross_sectional, cohort, randomized_controlled_trial, non_randomized_trial, qualitative, observational_measurement]
+  cues:
+    - "survey"
+    - "respondents"
+    - "questionnaire"
+    - "response rate"
+    - "sampling frame"
+    - "weighting"
+    - "likert"
+    - "scale"
+    - "panel"
+    - "interview"
+    - "focus group"
+    - "online sample"
+    - "mturk"
+    - "prolific"
+    - "attention check"
+    - "vignette"
+    - "manipulation check"
+    - "preregistered"
+    - "household"
+    - "census"
+  min_cue_hits: 3
+guidelines: [STROBE-2007, CONSORT-2010, SRQR-2014]
+checklist_items:
+  - id: social_science_survey:sampling-frame
+    text: "Check that the target population, sampling frame, sampling design (probability or nonprobability, strata, clusters), and recruitment platform are described."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "The sampling design determines to whom results generalize."
+  - id: social_science_survey:response-rate
+    text: "Check that response, completion, and attrition rates are reported with a standard definition, and whether nonresponse bias was assessed."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Low or differential response can bias estimates in unknown directions."
+  - id: social_science_survey:weighting
+    text: "Check whether survey weights, design effects, and clustering are used in estimation, and how weights were constructed."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Ignoring complex design features produces biased estimates and understated standard errors."
+  - id: social_science_survey:instrument-availability
+    text: "Check that the full questionnaire or stimulus materials, item wording, response options, and order are provided."
+    look_in: [supplement, methods]
+    default_severity_if_missing: major
+    why: "Wording and order effects can change responses; replication requires the exact instrument."
+  - id: social_science_survey:scale-psychometrics
+    text: "Check that multi-item scales report source, adaptation or translation, reliability in this sample, and evidence of measurement invariance when comparing groups."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+    why: "Group comparisons on non-invariant scales may reflect measurement rather than substantive differences."
+  - id: social_science_survey:data-quality-exclusions
+    text: "Check that attention checks, speeding, duplicate, and bot-detection rules are prespecified and that the number excluded by each rule is reported per condition."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Flexible exclusion rules are a common source of analytic flexibility and differential attrition."
+  - id: social_science_survey:manipulation-check
+    text: "For experiments, check that randomization procedure, manipulation checks, and balance across conditions are reported."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+    why: "Without manipulation checks, null or positive effects cannot be attributed to the intended manipulation."
+  - id: social_science_survey:preregistration-deviations
+    text: "Check whether a preregistration exists, whether hypotheses and analyses match it, and whether deviations are disclosed."
+    look_in: [methods, declarations]
+    default_severity_if_missing: minor
+    why: "Undisclosed deviations from preregistration reintroduce analytic flexibility."
+  - id: social_science_survey:causal-language
+    text: "Check that causal language is limited to designs that support it, and that observational associations are not described as effects."
+    look_in: [abstract, discussion, conclusion]
+    default_severity_if_missing: major
+    why: "Causal overclaiming from correlational survey data is a frequent and consequential error."
+  - id: social_science_survey:common-method-bias
+    text: "Check whether all variables come from the same self-report instrument and session, and whether common-method variance was addressed."
+    look_in: [methods, limitations]
+    default_severity_if_missing: minor
+    why: "Shared method variance inflates correlations among self-reported constructs."
+  - id: social_science_survey:missing-items
+    text: "Check item-level missingness and how it was handled (listwise deletion, multiple imputation, full-information maximum likelihood)."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+    why: "Listwise deletion under non-random missingness biases estimates."
+  - id: social_science_survey:qualitative-saturation
+    text: "For interview or focus-group components, check the sampling rationale, saturation criteria, coding procedure, and number of coders with agreement or consensus process."
+    look_in: [methods]
+    default_severity_if_missing: minor
+    why: "Qualitative claims depend on transparent sampling and coding."
+  - id: social_science_survey:confidentiality
+    text: "Check consent procedures, compensation, and how respondent confidentiality is protected in shared data."
+    look_in: [methods, declarations]
+    default_severity_if_missing: major
+    why: "Survey microdata can be re-identifiable, and consent determines what may be shared."
+deterministic_checks:
+  - percent_from_counts
+  - parts_sum_to_whole
+  - percent_sum_100
+  - n_flow
+  - cross_mention_equality
+  - mean_sd_plausibility
+  - grim
+  - statcheck
+  - effect_size_p_coherence
+  - ci_contains_estimate
+  - ci_p_coherence
+  - group_balance
+  - differential_exclusion
+  - multiplicity_count
+  - dangling_crossrefs
+  - decimal_precision
+ontologies: [OBI, STATO, NCIT, IAO, EFO]
+repository_patterns: [ICPSR, UK Data Service, GESIS, Harvard Dataverse, OSF, Qualitative Data Repository, Roper Center, AsPredicted, Zenodo]
+rubric_weights:
+  D1_data_availability: 1
+  D2_code_availability: 1
+  D3_computational_environment: 1
+  D4_method_parameter_completeness: 1
+  D5_materials_availability: 1
+  D6_analysis_transparency: 1
+  D7_result_verifiability: 1
+  D8_generalizability: 1
+robustness_flags:
+  - "convenience sample"
+  - "online panel"
+  - "low response rate"
+  - "self-report only"
+  - "single country"
+  - "cross-sectional"
+  - "no preregistration"
+  - "unweighted estimates"

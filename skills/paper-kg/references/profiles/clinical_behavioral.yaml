@@ -1,0 +1,150 @@
+id: clinical_behavioral
+title: Clinical and behavioral human-subjects research
+mixable: true
+detect:
+  design_types: [cross_sectional, case_control, cohort, diagnostic_accuracy, randomized_controlled_trial, non_randomized_trial, prediction_model, qualitative, case_report]
+  cues:
+    - "participants"
+    - "patients"
+    - "irb"
+    - "institutional review board"
+    - "ethics committee"
+    - "informed consent"
+    - "assent"
+    - "diagnosis"
+    - "diagnostic criteria"
+    - "dsm-5"
+    - "icd-10"
+    - "clinician"
+    - "clinic"
+    - "hospital"
+    - "inclusion criteria"
+    - "exclusion criteria"
+    - "comorbid"
+    - "questionnaire"
+    - "assessment"
+    - "reference standard"
+    - "healthy controls"
+    - "typically developing"
+    - "enrolled"
+    - "recruited"
+  min_cue_hits: 3
+guidelines: [STROBE-2007, STARD-2015, CONSORT-2010, TRIPOD-AI-2024, SRQR-2014]
+checklist_items:
+  - id: clinical_behavioral:partial-verification
+    text: "Check whether every participant received the same reference standard or diagnostic procedure, or whether only a subset (for example screen positives or referred cases) was verified, and whether groups were defined by different procedures."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Partial or differential verification biases sensitivity and specificity and can make groups non-comparable."
+  - id: clinical_behavioral:case-control-sampling
+    text: "Check whether cases and controls were drawn from the same source population and recruitment channel, or from different settings (for example clinic cases versus community controls)."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Two-gate sampling with different sources inflates group differences and accuracy (spectrum bias)."
+  - id: clinical_behavioral:demographic-balance
+    text: "Check that age, sex or gender, race and ethnicity, socioeconomic status, and other key demographics are reported per group and compared, with the comparison method stated."
+    look_in: [results, methods]
+    default_severity_if_missing: major
+    why: "Unbalanced demographics are a leading alternative explanation for group differences."
+  - id: clinical_behavioral:demographic-adjustment
+    text: "Where groups differ on demographics or other prognostic variables, check whether analyses adjust for them or justify not doing so, and whether adjusted and unadjusted results are both shown."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Unadjusted comparisons can attribute confounded differences to the condition or exposure."
+  - id: clinical_behavioral:site-effects
+    text: "For multi-site, multi-device, or multi-examiner data, check whether site, device, or examiner is reported per group and modeled or harmonized, and whether group membership is confounded with site."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Site or device differences that align with group labels can masquerade as group effects."
+  - id: clinical_behavioral:examiner-blinding
+    text: "Check whether the people administering or scoring the measures were blind to group status or diagnosis, and whether index measures were collected before or independently of the diagnostic decision."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Unblinded assessment and incorporation of the index measure into the diagnosis inflate associations."
+  - id: clinical_behavioral:differential-exclusion
+    text: "Check whether exclusions and data loss (failed sessions, poor data quality, non-compliance) are reported per group and whether rates differ between groups."
+    look_in: [results, methods]
+    default_severity_if_missing: major
+    why: "Differential exclusion can create or hide group differences and is a form of selection bias."
+  - id: clinical_behavioral:instrument-version
+    text: "Check that each clinical instrument, scale, or test is named with its version, edition, module, scoring algorithm, language or adaptation, and the norms or cutoffs used."
+    look_in: [methods]
+    default_severity_if_missing: minor
+    why: "Different versions and scoring algorithms produce non-comparable scores and cutoffs."
+  - id: clinical_behavioral:diagnostic-criteria
+    text: "Check that the diagnostic criteria and classification system (and edition) used to define groups are stated, along with who made the diagnosis and their qualifications."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Group definitions determine what the results generalize to."
+  - id: clinical_behavioral:comorbidity-medication
+    text: "Check whether comorbid conditions, medications, and concurrent treatments are reported per group and considered in the analysis or eligibility criteria."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+    why: "Comorbidities and medications are common confounders of physiological and behavioral measures."
+  - id: clinical_behavioral:timing-age-window
+    text: "Check whether the time between assessments (and between the measure and diagnosis) and the age or developmental window at each assessment are reported and comparable across groups."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+    why: "Differences in timing or developmental stage can drive differences attributed to group membership."
+  - id: clinical_behavioral:consent-irb
+    text: "Check that the approving ethics body, protocol or approval number, and consent procedures (including assent and guardian consent for minors or adults lacking capacity) are reported."
+    look_in: [methods, declarations]
+    default_severity_if_missing: major
+    why: "Ethics approval and consent are prerequisites for publication and data reuse."
+  - id: clinical_behavioral:prevalence-spectrum
+    text: "Check whether the prevalence of the condition in the sample and the severity spectrum are reported and compared with the intended-use population."
+    look_in: [results, discussion]
+    default_severity_if_missing: minor
+    why: "Predictive values and accuracy depend on prevalence and spectrum and do not transfer to other settings."
+  - id: clinical_behavioral:threshold-selection
+    text: "Check whether classification thresholds or cutoffs were prespecified or chosen on the same data used to report performance."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Data-driven cutoffs optimistically bias reported accuracy."
+  - id: clinical_behavioral:data-access-route
+    text: "Check whether a controlled-access route (named repository, data use agreement, or IRB process) is described when participant data cannot be public."
+    look_in: [declarations]
+    default_severity_if_missing: minor
+    why: "Without a named access route, restricted data are effectively unavailable."
+deterministic_checks:
+  - percent_from_counts
+  - parts_sum_to_whole
+  - percent_sum_100
+  - n_flow
+  - cross_mention_equality
+  - mean_sd_plausibility
+  - grim
+  - statcheck
+  - effect_size_p_coherence
+  - ci_contains_estimate
+  - ci_p_coherence
+  - confusion_matrix_feasibility
+  - auc_ci_plausibility
+  - group_balance
+  - differential_exclusion
+  - multiplicity_count
+  - dangling_crossrefs
+  - decimal_precision
+ontologies: [HP, MONDO, DOID, NCIT, SNOMEDCT, ICD10CM, LOINC, NCBITaxon, OBI, CMO, MFOMD, EFO]
+repository_patterns: [NDA, dbGaP, ClinicalTrials.gov, ISRCTN, EGA, UK Biobank, Vivli, ICPSR, OSF, Zenodo, Databrary, PhysioNet]
+rubric_weights:
+  D1_data_availability: 1
+  D2_code_availability: 1
+  D3_computational_environment: 1
+  D4_method_parameter_completeness: 1
+  D5_materials_availability: 1
+  D6_analysis_transparency: 1
+  D7_result_verifiability: 1
+  D8_generalizability: 1
+robustness_flags:
+  - "single site"
+  - "convenience sample"
+  - "clinic-referred sample"
+  - "two-gate design"
+  - "partial verification"
+  - "unblinded assessment"
+  - "small sample"
+  - "demographic imbalance"
+  - "no external validation"
+  - "single examiner"
+  - "data-driven cutoff"

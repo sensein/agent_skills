@@ -1,0 +1,17 @@
+# CQ1: For each hypothesis, which results bear on it and how (supports / contradicts / ...)?
+PREFIX pkg: <https://brainkb.org/paper-kg/>
+PREFIX pkgv: <https://brainkb.org/paper-kg/vocab/>
+PREFIX prov: <http://www.w3.org/ns/prov#>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX dcterms: <http://purl.org/dc/terms/>
+PREFIX mp: <http://purl.org/mp/>
+PREFIX oa: <http://www.w3.org/ns/oa#>
+SELECT ?hypothesis ?hText ?relation ?result ?rText WHERE {
+  ?hypothesis a pkg:Hypothesis ; pkg:statementText ?hText .
+  OPTIONAL {
+    ?link a pkg:EvidenceLink ; rdf:object ?hypothesis ; rdf:subject ?result ; rdf:predicate ?rel .
+    ?result a pkg:Result . OPTIONAL { ?result pkg:statementText ?rText }
+    BIND(STRAFTER(STR(?rel), "LinkRelation_") AS ?relation)
+  }
+} ORDER BY ?hypothesis

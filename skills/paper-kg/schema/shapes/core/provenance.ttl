@@ -1,0 +1,56 @@
+# Core provenance and naming shapes: reusable, class-free targets (see core/evidence.ttl for how to bind).
+@prefix sh:     <http://www.w3.org/ns/shacl#> .
+@prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:    <http://www.w3.org/2002/07/owl#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix prov:   <http://www.w3.org/ns/prov#> .
+@prefix pkg:    <https://brainkb.org/paper-kg/> .
+@prefix pkgv:   <https://brainkb.org/paper-kg/vocab/> .
+@prefix pkgs:   <https://brainkb.org/paper-kg/shapes/> .
+
+<https://brainkb.org/paper-kg/shapes/core/provenance> a owl:Ontology ;
+    owl:versionIRI <https://brainkb.org/paper-kg/shapes/core/provenance/0.2.0> ;
+    owl:versionInfo "0.2.0" ;
+    dcterms:title "paper-kg core provenance shapes" ;
+    dcterms:description "Records name the run that generated them, records read from a source carry evidence, inferred and computed records explain themselves, ontology terms are IRIs. Class-free targets; reusable." ;
+    dcterms:license <https://www.apache.org/licenses/LICENSE-2.0> ;
+    sh:declare [ sh:prefix "pkg" ; sh:namespace "https://brainkb.org/paper-kg/"^^xsd:anyURI ] ,
+               [ sh:prefix "pkgv" ; sh:namespace "https://brainkb.org/paper-kg/vocab/"^^xsd:anyURI ] .
+
+# I1. Every record with an extraction method names its generating run, and a record read from the
+#     source (anything but computed or external metadata) carries at least one evidence item.
+pkgs:EvidencedProvenance a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/core/provenance> ;
+    sh:targetSubjectsOf pkg:extractionMethod , pkg:hasEvidence ;
+    sh:property [ sh:path prov:wasGeneratedBy ; sh:minCount 1 ;
+                  sh:message "I1: every evidenced record names the extraction run that generated it." ] ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I1: a record read from the paper must carry at least one evidence item." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/core/provenance> ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:extractionMethod ?m .
+            FILTER (?m NOT IN (pkgv:ExtractionMethod_computed, pkgv:ExtractionMethod_external_metadata))
+            FILTER NOT EXISTS { $this pkg:hasEvidence ?e }
+        }""" ] .
+
+# I4. Inferred or computed records explain themselves.
+pkgs:InferredRationale a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/core/provenance> ;
+    sh:targetSubjectsOf pkg:extractionMethod ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I4: inferred or computed records require a rationale." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/core/provenance> ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:extractionMethod ?m .
+            FILTER (?m IN (pkgv:ExtractionMethod_inferred, pkgv:ExtractionMethod_computed))
+            FILTER NOT EXISTS { $this pkg:rationale ?r }
+        }""" ] .
+
+# I12. Ontology terms are only written when resolved by a tool: an http(s) IRI, never a bare CURIE.
+#      Existence is checked by scripts/validate_graph.py --check-ols.
+pkgs:OntologyTermSyntax a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/core/provenance> ;
+    sh:targetSubjectsOf pkg:ontologyTerm ;
+    sh:property [ sh:path pkg:ontologyTerm ; sh:nodeKind sh:IRI ; sh:pattern "^https?://" ;
+                  sh:message "I12: ontologyTerm must be an IRI expanded from a known CURIE prefix." ] .

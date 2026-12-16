@@ -1,0 +1,166 @@
+id: ML-REPRO
+title: Machine learning reproducibility checklist (NeurIPS paper checklist and the ML Reproducibility Checklist)
+url: https://neurips.cc/public/guides/PaperChecklist
+citation: "Pineau J, Vincent-Lamarre P, Sinha K, et al. Improving reproducibility in machine learning research (a report from the NeurIPS 2019 Reproducibility Program). J Mach Learn Res. 2021;22(164):1-20."
+applies_to_design_types: [computational_benchmark, method_development, prediction_model, simulation]
+license_note: >-
+  Items are paraphrased for audit use. Numbered items follow the NeurIPS paper
+  checklist (items 1-15, stable since 2023; item 16 on LLM usage was added later
+  and its number is approximate). Topic-based items (repro-*) paraphrase the
+  more granular ML Reproducibility Checklist and carry numbering approximate.
+  The checklist evolves yearly; consult the venue's current version.
+items:
+  - id: ML-REPRO:1
+    topic: claims
+    text: "Ensure the main claims in the abstract and introduction accurately reflect the contributions and scope, including stated assumptions."
+    look_in: [abstract, introduction]
+    default_severity_if_missing: major
+  - id: ML-REPRO:2
+    topic: limitations
+    text: "Discuss limitations, including strong assumptions, robustness to their violation, scope of evaluation (datasets, runs), and computational scaling."
+    look_in: [discussion, limitations]
+    default_severity_if_missing: minor
+  - id: ML-REPRO:3
+    topic: theory
+    text: "For each theoretical result, state the full set of assumptions and give a complete and correct proof."
+    look_in: [methods, appendix, supplement]
+    default_severity_if_missing: major
+  - id: ML-REPRO:4
+    topic: reproducibility
+    text: "Disclose all information needed to reproduce the main experimental results insofar as they affect the claims, whether or not code and data are released."
+    look_in: [methods, supplement, appendix]
+    default_severity_if_missing: major
+  - id: ML-REPRO:5
+    topic: open_access
+    text: "Provide open access to data and code with instructions sufficient to reproduce the main results, or explain why not."
+    look_in: [declarations, supplement]
+    default_severity_if_missing: major
+  - id: ML-REPRO:6
+    topic: experimental_details
+    text: "Specify all training and test details needed to understand the results: data splits, hyperparameters and how they were chosen, optimizer, and similar settings."
+    look_in: [methods, supplement, appendix]
+    default_severity_if_missing: major
+  - id: ML-REPRO:7
+    topic: statistical_significance
+    text: "Report error bars, confidence intervals, or significance tests, stating what variability they capture (seeds, splits, initialization), how they were computed, and the assumptions made."
+    look_in: [results, caption]
+    default_severity_if_missing: major
+  - id: ML-REPRO:8
+    topic: compute
+    text: "Report the compute resources (hardware type, memory, execution time) needed for each experiment and for the full project."
+    look_in: [methods, supplement, appendix]
+    default_severity_if_missing: minor
+  - id: ML-REPRO:9
+    topic: ethics
+    text: "Confirm that the research conforms to the venue's code of ethics, explaining any deviation."
+    look_in: [declarations]
+    default_severity_if_missing: info
+  - id: ML-REPRO:10
+    topic: broader_impacts
+    text: "Discuss potential positive and negative societal impacts of the work."
+    look_in: [discussion, declarations]
+    default_severity_if_missing: info
+  - id: ML-REPRO:11
+    topic: safeguards
+    text: "Describe safeguards for responsible release of data or models with high risk of misuse."
+    look_in: [declarations, discussion]
+    default_severity_if_missing: info
+  - id: ML-REPRO:12
+    topic: licenses
+    text: "Credit the creators of existing assets (code, data, models) used and state their licenses and terms of use."
+    look_in: [methods, references, declarations]
+    default_severity_if_missing: minor
+  - id: ML-REPRO:13
+    topic: new_assets
+    text: "Document newly released assets and provide their documentation alongside them."
+    look_in: [methods, supplement, declarations]
+    default_severity_if_missing: minor
+  - id: ML-REPRO:14
+    topic: human_subjects
+    text: "For crowdsourcing or human-subjects research, include participant instructions, screenshots where relevant, and compensation details."
+    look_in: [methods, supplement]
+    default_severity_if_missing: minor
+  - id: ML-REPRO:15
+    topic: ethics
+    text: "Describe risks to participants, whether they were disclosed, and whether institutional review board or equivalent approval was obtained."
+    look_in: [methods, declarations]
+    default_severity_if_missing: major
+  - id: ML-REPRO:16
+    numbering: approximate
+    topic: llm_usage
+    text: "Declare use of large language models when it is an important, original, or nonstandard component of the methods."
+    look_in: [methods, declarations]
+    default_severity_if_missing: info
+  # Granular items from the ML Reproducibility Checklist
+  - id: ML-REPRO:repro-algorithm-description
+    numbering: approximate
+    topic: models_algorithms
+    text: "Give a clear description of the mathematical setting, algorithm, and model, ideally with pseudocode."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: ML-REPRO:repro-complexity
+    numbering: approximate
+    topic: models_algorithms
+    text: "Analyze the time, space, or sample complexity of the algorithm where relevant."
+    look_in: [methods, appendix]
+    default_severity_if_missing: info
+  - id: ML-REPRO:repro-dataset-stats
+    numbering: approximate
+    topic: datasets
+    text: "Report relevant dataset statistics, such as number of examples and label distributions."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+  - id: ML-REPRO:repro-splits
+    numbering: approximate
+    topic: datasets
+    text: "Describe train, validation, and test splits, including how they were created and their sizes."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: ML-REPRO:repro-excluded-data
+    numbering: approximate
+    topic: datasets
+    text: "Explain any data excluded and all preprocessing steps."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: ML-REPRO:repro-simulation-env
+    numbering: approximate
+    topic: datasets
+    text: "For new data or simulation environments, give a complete description of collection or generation and a download link."
+    look_in: [methods, declarations]
+    default_severity_if_missing: minor
+  - id: ML-REPRO:repro-dependencies
+    numbering: approximate
+    topic: code
+    text: "Specify software dependencies and versions needed to run the code."
+    look_in: [methods, supplement]
+    default_severity_if_missing: minor
+  - id: ML-REPRO:repro-train-eval-code
+    numbering: approximate
+    topic: code
+    text: "Release both training and evaluation code, and pretrained models where applicable."
+    look_in: [declarations]
+    default_severity_if_missing: major
+  - id: ML-REPRO:repro-hyperparameter-search
+    numbering: approximate
+    topic: experimental_details
+    text: "Report the range of hyperparameters considered, the search method, and the criterion used to select the final values."
+    look_in: [methods, supplement, appendix]
+    default_severity_if_missing: major
+  - id: ML-REPRO:repro-number-of-runs
+    numbering: approximate
+    topic: experimental_details
+    text: "State the exact number of training and evaluation runs behind each reported result, and the seeds used."
+    look_in: [methods, results, caption]
+    default_severity_if_missing: major
+  - id: ML-REPRO:repro-central-tendency
+    numbering: approximate
+    topic: statistical_significance
+    text: "Define the summary statistic and spread reported (for example mean and standard deviation across seeds)."
+    look_in: [results, caption]
+    default_severity_if_missing: minor
+  - id: ML-REPRO:repro-baselines
+    numbering: approximate
+    topic: experimental_details
+    text: "Compare against appropriate, equally tuned baselines evaluated under the same protocol."
+    look_in: [methods, results]
+    default_severity_if_missing: major

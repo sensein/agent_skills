@@ -1,0 +1,27 @@
+# Classify the study (S4)
+
+Input: `extractions/profile.json` (draft from `select_checklists.py detect`), `parsed/fulltext.md`.
+
+1. Read the abstract, the methods overview and the analysis section.
+2. Choose **design types** (DesignType enum; several may apply). Typical combinations:
+   - a case–control comparison that also evaluates a classifier → `case_control`,
+     `diagnostic_accuracy` (index test vs reference standard) and/or `prediction_model`;
+   - a trial with an ML secondary analysis → `randomized_controlled_trial`, `prediction_model`;
+   - a benchmark of algorithms on public datasets → `computational_benchmark`, `method_development`.
+   Pick `diagnostic_accuracy` only when a test's agreement with a reference standard is
+   evaluated; `prediction_model` when a model predicts an outcome or class for individuals.
+3. Confirm **profiles** (mixable). Keep a candidate only if the paper's own methods need its
+   checklist (cue counts are a hint, not a decision). Fall back to `generic` if nothing fits.
+4. Write, for each design type and profile, one rationale entry with a verbatim quote:
+
+```json
+{"status": "confirmed", "profiles": ["computational_ml", "signal_timeseries"],
+ "design_types": ["cross_sectional", "prediction_model"],
+ "rationale": [{"for": "prediction_model", "quote": "<verbatim>", "block_id": "jats:b31"}],
+ "candidates": [...keep as detected...]}
+```
+
+5. Run `python scripts/select_checklists.py select WORK` and also write a `study_designs`
+   record (fragment `extractions/10_design.json`) with the same design types, setting,
+   `n_sites`, `randomized`/`blinded`/`preregistration`/`prospective` (TriState; use
+   `not_reported` when the paper is silent) and quoted evidence.
