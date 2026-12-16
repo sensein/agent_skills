@@ -262,7 +262,8 @@ class LexiconSource:
         return json.dumps([LEXICON_FORMAT, st.st_size, int(st.st_mtime), sorted(self.entity_types),
                            sorted(self.spec.get("namespaces") or []), self.static_sig,
                            sorted((k, sorted(v)) for k, v in self.props.items()),
-                           self.include_deprecated, self.camel, self.curie_prefix, self.local_names])
+                           self.include_deprecated, self.camel, self.curie_prefix, self.local_names,
+                           sorted(self.def_props)])
 
     def _match_type_of(self, prop_iri: str) -> Optional[str]:
         for mt, iris in self.props.items():
@@ -780,8 +781,7 @@ class ConceptMapper:
                 self.history.append("semantic:no ontology files available")
                 return None
             from semantic_index import SemanticIndex
-            self._sem = SemanticIndex(self.cfg)
-            self._sem.trusted = self.trusted  # one lexicon, one memo
+            self._sem = SemanticIndex(self.cfg, trusted=self.trusted)  # one lexicon, one memo
             self.history.append("semantic:" + (f"exact+bm25+dense ({self._sem.embedder.name})" if self._sem.embedder
                                                else "exact+bm25 (no embedding backend configured)"))
         return self._sem
@@ -854,7 +854,7 @@ class ConceptMapper:
     def usable_sources(self) -> list[str]:
         out = []
         for s in self.sources:
-            if s == "trusted":
+            if s in ("trusted", "semantic"):  # both read the cached trusted files
                 if self.trusted and self.trusted.available():
                     out.append(s)
             elif self._remote_client(s) is not None:
@@ -913,15 +913,18 @@ class ConceptMapper:
                 found = idx.search_many([(_q(it, surface_key), it.get("label"), it.get("sentence"))
                                          for it in pending])
                 still = []
-                remote_too = bool((self.cfg.get("semantic") or {}).get("remote_after_candidates", False))
+                park = bool((self.cfg.get("semantic") or {}).get("park_for_judge", False))
                 for it, cands in zip(pending, found):
                     if cands:
                         it["semantic_candidates"] = cands
                         self.counts["semantic_candidates"] += 1
-                    if not cands or remote_too:
-                        still.append(it)  # only items with no local candidate go on to remote APIs
-                    else:
+                    # parked: kept from remote APIs and left for scripts/relation_judge.py, only when
+                    # the caller runs the judge (park_for_judge) and two independent signals agree
+                    # on a candidate; one BM25 word in common is not evidence
+                    if park and any(len(c["signals"]) >= 2 for c in cands):
                         parked.append(it)
+                    else:
+                        still.append(it)
                 pending = still
                 continue
             client = self._remote_client(source)

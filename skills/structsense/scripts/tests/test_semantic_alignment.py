@@ -149,7 +149,9 @@ def test_calibration_scores_an_oracle_and_a_yes_sayer(cfg):
 
 def test_cascade_attaches_candidates_and_keeps_them_from_remote_apis(cfg, monkeypatch):
     cfg["sources_priority"] = ["trusted", "semantic", "ols"]
-    cfg["semantic"]["embedding"]["backend"] = None
+    cfg["semantic"]["park_for_judge"] = True
+    monkeypatch.setattr(si, "make_embedder", lambda c: HashEmbedder())
+    si.SemanticIndex(cfg).build(progress=lambda m: None)  # bm25 + dense agree -> parked
     mapper = cm.ConceptMapper(cfg)
     called = []
     monkeypatch.setattr(mapper, "_remote_client", lambda name: called.append(name) or None)
@@ -160,3 +162,49 @@ def test_cascade_attaches_candidates_and_keeps_them_from_remote_apis(cfg, monkey
     assert items[1]["semantic_candidates"][0]["ontology_id"] == f"{OBO}XO_0000002"
     assert items[1]["concept_mapping_provenance"] == "unmapped"
     assert called == []  # the item with local candidates never reached a remote API
+
+
+def test_default_does_not_park_and_usable_sources_accepts_semantic(cfg, monkeypatch):
+    cfg["sources_priority"] = ["trusted", "semantic", "ols"]
+    mapper = cm.ConceptMapper(cfg)
+    monkeypatch.setattr(mapper, "_remote_client", lambda name: None)
+    assert mapper.usable_sources() == ["trusted", "semantic"]  # no crash on the new source
+    called = []
+    monkeypatch.setattr(mapper, "_remote_client", lambda name: called.append(name) or None)
+    items = [{"entity": "local circuit inhibitory neuron cells", "label": "CellType"}]
+    mapper.map_items(items, "entity")
+    assert items[0]["semantic_candidates"] and called == ["ols"]  # candidates kept, cascade continued
+    assert items[0]["alignment_method"] == "no_match"
+
+
+def test_one_shared_word_does_not_park(cfg, monkeypatch):
+    cfg["sources_priority"] = ["trusted", "semantic", "ols"]
+    cfg["semantic"]["park_for_judge"] = True
+    mapper = cm.ConceptMapper(cfg)
+    called = []
+    monkeypatch.setattr(mapper, "_remote_client", lambda name: called.append(name) or None)
+    items = [{"entity": "zebra cell pattern", "label": "CellType"}]  # bm25 only ("cell")
+    mapper.map_items(items, "entity")
+    assert called == ["ols"] and items[0]["alignment_method"] != "awaiting_relation_judge"
+
+
+def test_guard_exclusions_and_routes_apply_to_every_signal(cfg):
+    idx = si.SemanticIndex(cfg, embedder=HashEmbedder())
+    idx.build(progress=lambda m: None)
+    assert idx.search("PV", None) == []  # bare short token without a label route
+    cfg2 = copy.deepcopy(cfg)
+    cfg2["trusted_ontologies"]["exclude_iri_patterns"] = ["XO_0000002$"]
+    idx2 = si.SemanticIndex(cfg2, embedder=HashEmbedder())
+    assert all(c["ontology_id"] != f"{OBO}XO_0000002" for c in idx2.search("interneuron cells", "CellType"))
+    cfg3 = copy.deepcopy(cfg)
+    cfg3["label_routing"]["Gene"] = ["HGNC"]
+    idx3 = si.SemanticIndex(cfg3, embedder=HashEmbedder())
+    assert idx3.bm25("interneuron", "Gene", 5) == []
+
+
+def test_calibration_cases_do_not_answer_themselves(cfg):
+    tm = cm.TrustedMapper(cfg)
+    tm.available()
+    for c in rj.calibration_cases(tm.lexicon, ["xo"], n=10, seed=1):
+        shown = rj.state(c["term"], None, c["candidate"]).split("\n", 1)[1]
+        assert c["term"] not in shown.lower(), c["truth"]

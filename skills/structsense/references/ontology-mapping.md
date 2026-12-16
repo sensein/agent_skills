@@ -18,7 +18,7 @@ Everything below is configuration: `concept_mapping.json` (sources, match
 properties, routing, tiers) and `trusted_ontologes/priority.md` (which ontology
 files, in what priority). Nothing about a particular ontology is in code.
 
-`sources_priority` (default `["trusted", "local_hybrid", "ols", "bioportal"]`) is walked in
+`sources_priority` (default `["trusted", "semantic", "local_hybrid", "ols", "bioportal"]`) is walked in
 order; an item goes to the next source only if every earlier one left it unmapped,
 and an unavailable source is skipped, not fatal:
 
@@ -116,8 +116,11 @@ run and the run history says so.
 
 A candidate is **never accepted by retrieval**. It is attached to the item as
 `semantic_candidates` (with label, definition, parent labels, synonyms and its rank per
-signal), the item stays `unmapped` with `alignment_method: awaiting_relation_judge`, and it is
-not sent to remote APIs (set `semantic.remote_after_candidates` to change that). Then:
+signal) and the item continues down the cascade as before. With `semantic.park_for_judge`
+(for runs that call the judge), an item on which two independent signals agree about a
+candidate stays local instead: `unmapped`, `alignment_method: awaiting_relation_judge`, never
+sent to remote APIs. A bare short token without a label route gets no candidates (the
+abbreviation guard), and `exclude_iri_patterns` applies to every signal. Then:
 
 ```bash
 python -m scripts.semantic_index build                       # once per ontology release
