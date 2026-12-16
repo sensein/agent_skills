@@ -7,6 +7,10 @@ supplements/preprints/errata, license, update notices), OpenAlex (PMID, PMCID,
 open-access status and locations) and the NCBI ID converter. Nothing is
 invented: a field no source returns stays absent.
 
+The work directory is named from the first identifier found (PMID, PMCID, DOI, arXiv id), or for a PDF
+without one from its sha256 (`pdf-<first 12 hex>`). A directory that already holds a different PDF is never
+reused: the run stops instead.
+
 Writes WORK/<paper_id>/source/metadata.json and the fragment
 extractions/00_metadata.json (publication, user-supplied document version, run).
 
@@ -172,14 +176,21 @@ def main() -> int:
             ic = ic or idconv(s, doi)
     given = {"pmid": a.pmid, "pmcid": a.pmcid.upper() if a.pmcid else None, "arxiv_id": a.arxiv}
     meta = summarize(doi, cr, oa, ic, given)
-    meta["paper_id"] = paper_id_from(meta)
+    pdf_sha = sha256_file(a.pdf) if a.pdf else None
+    meta["paper_id"] = paper_id_from(meta, pdf_sha)
     meta["resolved_at"] = now_iso()
     meta["sources_queried"] = [] if a.offline else ["crossref", "openalex", "ncbi_idconv"]
+    # a work directory belongs to one paper: never overwrite another PDF's source, fragments or state
+    prev = (read_json(a.out / meta["paper_id"] / "source" / "metadata.json", {}) or {}).get("user_pdf") or {}
+    if pdf_sha and prev.get("sha256") and prev["sha256"] != pdf_sha:
+        print(f"error: {a.out / meta['paper_id']} already holds a different PDF (sha256 {prev['sha256'][:12]}, "
+              f"this one {pdf_sha[:12]}); use another --out, or move that directory away first", file=sys.stderr)
+        return 3
     w = workdir(a.out, meta["paper_id"])
     pdf_rec = None
     if a.pdf:
         dst = w / "source" / "user_supplied.pdf"
-        if not dst.exists() or sha256_file(dst) != sha256_file(a.pdf):
+        if not dst.exists() or sha256_file(dst) != pdf_sha:
             shutil.copyfile(a.pdf, dst)
         meta["user_pdf"] = {"path": "source/user_supplied.pdf", "sha256": sha256_file(dst), "original_name": a.pdf.name}
         pdf_rec = {"id": "dv:user_pdf", "label": "user-supplied PDF", "version_of": "pub",

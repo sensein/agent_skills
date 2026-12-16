@@ -18,12 +18,37 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import GEN_DIR, now_iso, read_json, write_json  # noqa: E402
+from pkglib import GEN_DIR, now_iso, read_json, say, write_json  # noqa: E402
 
 SKIP = {"merged.json", "verified.json", "verification_report.json", "merge_report.json",
         "profile.json", "profile.detected.json", "quantity_index.json"}
 RDFMAP = read_json(GEN_DIR / "rdf_map.json")
 EVIDENCED = {c for c, m in RDFMAP["classes"].items() if "EvidencedNode" in m["ancestors"]}
+
+
+# evidence slots only the pipeline sets (verify_quotes.py / verify_check_quotes.py), never a fragment
+PIPELINE_EVIDENCE_SLOTS = ("verification", "normalization", "char_start", "char_end")
+
+
+def strip_supplied_verification(obj) -> int:
+    """Remove every verification status and match offset a fragment supplies for its evidence, at any depth,
+    so a fragment cannot mark its own quote as verified or judge-confirmed. Returns how many were removed."""
+    n = 0
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in ("evidence", "citing_evidence") and isinstance(v, list):
+                for ev in v:
+                    if isinstance(ev, dict):
+                        for slot in PIPELINE_EVIDENCE_SLOTS:
+                            if slot in ev:
+                                del ev[slot]
+                                n += slot == "verification"
+            else:
+                n += strip_supplied_verification(v)
+    elif isinstance(obj, list):
+        for x in obj:
+            n += strip_supplied_verification(x)
+    return n
 
 
 def container_classes() -> dict[str, str]:
@@ -205,7 +230,9 @@ def load_fragments(w: Path) -> list[tuple[str, dict]]:
     for f in sorted((w / "extractions").glob("*.json")):
         if f.name in SKIP or f.name.startswith("_"):
             continue
-        frags.append((str(f.relative_to(w)), read_json(f)))
+        frag = read_json(f)
+        strip_supplied_verification(frag)
+        frags.append((str(f.relative_to(w)), frag))
     return frags
 
 
@@ -230,7 +257,7 @@ def load_kg_inputs(w: Path, inputs: list[Path] | None = None) -> dict:
     kg, problems = merge_fragments(frags, paper_id or w.name)
     if problems:
         for p in problems:
-            print("merge:", p, file=sys.stderr)
+            print("merge:", p, file=sys.stderr)  # ids, file names and key names only
     return kg
 
 
@@ -265,8 +292,8 @@ def main() -> int:
         dang = dangling_refs(kg, known)
         pending = [d for d in dang if d.split(": ")[-1].strip("'") in planned]
         missing = [d for d in dang if d not in pending]
-        for e in errs:
-            print("schema:", e)
+        for e in errs:  # jsonschema messages embed the offending value (a label, a quote)
+            say("schema:", e, quiet=f"schema: at /{e.split(': ', 1)[0]} (message withheld: confidential mode)")
         for d in missing:
             print("dangling:", d)
         print(f"{len(errs)} schema error(s); {len(missing)} unresolved reference(s); "
@@ -285,7 +312,7 @@ def main() -> int:
     print(json.dumps({"counts": counts, "merge_problems": len(problems), "schema_errors": len(errs),
                       "dangling_refs": len(dangling)}, indent=1))
     for e in (problems + errs + dangling)[:40]:
-        print("  -", e)
+        say("  -", e, quiet=f"  - at /{e.split(': ', 1)[0]} (message withheld: confidential mode)" if e in errs else f"  - {e}")
     return 1 if (errs or dangling) else 0
 
 

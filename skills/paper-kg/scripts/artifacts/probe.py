@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pkglib import http_session, mark_stage, now_iso, read_json, write_json  # noqa: E402
+from pkglib import http_session, mark_stage, now_iso, read_json, say, write_json  # noqa: E402
 
 RUN = "run:artifacts"
 KIND = {"github": "code_repository", "gitlab": "code_repository", "huggingface": "model_weights",
@@ -311,7 +311,7 @@ def main() -> int:
     write_json(w / "checks" / "artifacts_report.json", report)
     mark_stage(w, "artifacts", "done", probes=len(probes), negative_facts=len(negs))
     for t in report["targets"]:
-        print(f"  {t['kind']:16s} {t['access']:18s} {t['url']}  {t['reason'] or ''}")
+        say(f"  {t['kind']:16s} {t['access']:18s} {t['url']}  {t['reason'] or ''}", quiet=f"  {t['kind']:16s} {t['access']:18s}")
     print("negative facts:", report["negative_facts"])
     if report["unextracted_statements"]:
         print(f"{len(report['unextracted_statements'])} availability-like phrase(s) not extracted as Statements; see artifacts_report.json")

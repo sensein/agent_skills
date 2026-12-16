@@ -29,7 +29,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import GEN_DIR, now_iso, shape_modules, write_json  # noqa: E402
+from pkglib import GEN_DIR, confidential, now_iso, shape_modules, write_json  # noqa: E402
 
 try:
     import pyshacl
@@ -110,14 +110,25 @@ def graph_checks(data: Graph) -> tuple[list[str], list[str]]:
     return errors, warnings
 
 
-def check_ols(data: Graph) -> list[str]:
+def check_ols(data: Graph, warnings: list[str] | None = None) -> list[str]:
+    """Terms OLS4 does not know are errors. A network failure (timeout, DNS, non-JSON reply) is not a statement
+    about the term: it is logged as a warning and validation goes on."""
     import requests
 
     out = []
     for o in set(data.objects(None, URIRef("https://brainkb.org/paper-kg/ontologyTerm"))):
         iri = str(o)
-        r = requests.get("https://www.ebi.ac.uk/ols4/api/terms", params={"iri": iri}, timeout=30)
-        if r.status_code != 200 or not r.json().get("_embedded"):
+        try:
+            r = requests.get("https://www.ebi.ac.uk/ols4/api/terms", params={"iri": iri}, timeout=30)
+            found = r.status_code == 200 and bool(r.json().get("_embedded"))
+            unreachable = r.status_code >= 429
+        except (requests.RequestException, ValueError, AttributeError) as e:
+            found, unreachable = False, type(e).__name__
+        if unreachable:
+            if warnings is not None:
+                warnings.append(f"ontologyTerm {iri} not checked: OLS4 unreachable "
+                                f"({unreachable if isinstance(unreachable, str) else f'HTTP {r.status_code}'})")
+        elif not found:
             out.append(f"ontologyTerm {iri} not found in OLS4")
     return out
 
@@ -127,7 +138,7 @@ def validate(ttl: Path, ols: bool = False, shapes: Path | None = None) -> dict:
     conforms, results = shacl(data, shapes)
     errors, warnings = graph_checks(data)
     if ols:
-        errors += check_ols(data)
+        errors += check_ols(data, warnings)
     by_msg = defaultdict(int)
     for r in results:
         if r["severity"] == "Violation":
@@ -161,7 +172,7 @@ def main() -> int:
     write_json(a.ttl.with_name(a.ttl.name[: -len(a.ttl.suffix)] + ".validation.json"), rep)
     print(f"{a.ttl}: {rep['triples']} triples; SHACL conforms={rep['shacl_conforms']} "
           f"({rep['violations']} violations); graph errors={len(rep['graph_errors'])}")
-    if not a.quiet:
+    if not a.quiet and not confidential():  # SHACL messages can embed literal values
         for msg, n in list(rep["violation_summary"].items())[:30]:
             print(f"  {n:4d} x {msg}")
         for e in rep["graph_errors"] + rep["graph_warnings"]:
