@@ -77,10 +77,18 @@ find "$HF_HOME/hub" -path '*/refs/*' -type f
 **Non-HF weights**: `/orcd/data/satra/002/models/<name>`. Check before
 downloading anything large.
 
-**Tool caches**: `/orcd/data/satra/002/cache/<tool>`. senselab uses the
-group-writable `/orcd/data/satra/002/cache/senselab`; create once with
-`mkdir -p` + `chmod g+ws` (setgid inherits the group, not group-write). Models
-senselab pulls via HF follow the rules above.
+**Tool caches**: `/orcd/data/satra/002/cache/<tool>`, group-writable (create
+once with `mkdir -p` + `chmod 2775`: setgid inherits the group, not
+group-write). Check here before fetching anything a tool caches.
+
+| Cache | Tool | Use |
+| --- | --- | --- |
+| `/orcd/data/satra/002/cache/senselab` | senselab | its shared cache; models it pulls via HF follow the rules above |
+| `/orcd/data/satra/002/cache/structsense-ontologies` | structsense | all trusted ontologies, verified, with `ontologies.lock.json` (URL, sha256, version IRI per file), including the BioPortal-only ones no keyless source serves. `export STRUCTSENSE_ONTOLOGY_CACHE=/orcd/data/satra/002/cache/structsense-ontologies` |
+
+A new shared cache or dataset gets a row here (and a key in
+`assets/sensein.json`), so every member's agent finds it instead of fetching
+its own copy.
 
 **Projects**: `/orcd/data/satra/002/projects/<project>`, or the project's own
 tree (`/orcd/data/dandi/...`, `/orcd/data/linc/...`).

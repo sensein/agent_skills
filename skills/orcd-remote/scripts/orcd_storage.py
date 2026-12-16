@@ -240,6 +240,8 @@ def print_conventions(cfg: dict) -> None:
     labels = {
         "hf_home": "Hugging Face cache (export HF_HOME=...)",
         "senselab_cache": "senselab shared cache (group-writable)",
+        "structsense_ontology_cache": "structsense ontologies (export STRUCTSENSE_ONTOLOGY_CACHE=...)",
+        "tool_caches": "other tool caches: create with mkdir -p + chmod 2775",
         "models": "shared model weights",
         "datasets": "shared datasets",
         "projects": "project trees",
