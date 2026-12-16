@@ -75,7 +75,7 @@ import ontology_cache  # noqa: E402  (download-on-demand cache for the trusted o
 
 SKILL_DIR = _SCRIPTS_DIR.parent
 DEFAULT_CONFIG = SKILL_DIR / "concept_mapping.json"
-LEXICON_FORMAT = 5
+LEXICON_FORMAT = 6  # 6: classes (definition, parents) + class_text (FTS5) for the semantic index
 
 logger = logging.getLogger("concept_mapping")
 
@@ -86,6 +86,8 @@ _RESOURCE = f"{{{_RDF}}}resource"
 _XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 _XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
 _RDF_ID = f"{{{_RDF}}}ID"
+_SUBCLASS = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
+_DEFINITION_PROPS = ["http://purl.obolibrary.org/obo/IAO_0000115", "http://www.w3.org/2004/02/skos/core#definition"]
 _GREEK = {"α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "ε": "epsilon",
           "κ": "kappa", "λ": "lambda", "μ": "mu", "θ": "theta", "ω": "omega"}
 
@@ -227,6 +229,9 @@ class LexiconSource:
         self.include_deprecated = bool(tcfg.get("include_deprecated", False))
         self.camel = bool(tcfg.get("split_camel_case", True))
         self.local_names = bool(tcfg.get("index_local_name_when_unlabeled", False))
+        # definitions and named parents are kept per class for the semantic index and the
+        # relation judge; they are never match keys
+        self.def_props = set(tcfg.get("definition_properties") or _DEFINITION_PROPS)
         self.static_sig = ""  # set by Lexicon: the known-namespace registry this index was built against
 
     @property
@@ -257,7 +262,8 @@ class LexiconSource:
         return json.dumps([LEXICON_FORMAT, st.st_size, int(st.st_mtime), sorted(self.entity_types),
                            sorted(self.spec.get("namespaces") or []), self.static_sig,
                            sorted((k, sorted(v)) for k, v in self.props.items()),
-                           self.include_deprecated, self.camel, self.curie_prefix, self.local_names])
+                           self.include_deprecated, self.camel, self.curie_prefix, self.local_names,
+                           sorted(self.def_props)])
 
     def _match_type_of(self, prop_iri: str) -> Optional[str]:
         for mt, iris in self.props.items():
@@ -317,8 +323,15 @@ class LexiconSource:
                         if self.deprecated_prop and prop == self.deprecated_prop:
                             deprecated = (ch.text or "").strip().lower() == "true"
                             continue
-                        mt = self._match_type_of(prop)
+                        if prop == _SUBCLASS and ch.get(_RESOURCE):
+                            ann["_parent"].append(ch.get(_RESOURCE))
+                            continue
                         lang = ch.get(_XML_LANG)
+                        if prop in self.def_props:
+                            if ch.text and ch.text.strip() and (not lang or lang.lower().startswith("en")):
+                                ann["_definition"].append(ch.text.strip())
+                            continue
+                        mt = self._match_type_of(prop)
                         if mt and ch.text and ch.text.strip() and (not lang or lang.lower().startswith("en")):
                             ann[mt].append(ch.text.strip())
                     if (ann or self.local_names) and (self.include_deprecated or not deprecated):
@@ -340,15 +353,26 @@ class LexiconSource:
             for p, o in g.predicate_objects(c):
                 if self.deprecated_prop and str(p) == self.deprecated_prop:
                     deprecated = str(o).lower() == "true"
+                if str(p) == _SUBCLASS and isinstance(o, URIRef):
+                    ann["_parent"].append(str(o))
+                    continue
+                if str(p) in self.def_props:
+                    if isinstance(o, Literal) and (not o.language or o.language.startswith("en")):
+                        ann["_definition"].append(str(o))
+                    continue
                 mt = self._match_type_of(str(p))
                 if mt and isinstance(o, Literal) and (not o.language or o.language.startswith("en")):
                     ann[mt].append(str(o))
             if (ann or self.local_names) and (self.include_deprecated or not deprecated):
                 yield str(c), ann
 
-    def rows(self) -> Iterator[tuple[str, str, str, str, str]]:
-        """(key, iri, prefix, match_type, preferred label)."""
+    def rows(self) -> Iterator[tuple]:
+        """(key, iri, prefix, match_type, preferred label, extra). One row per match key
+        (extra None), then one `_class` row per class whose extra is (definition, parents)."""
         for iri, ann in self.classes():
+            ann = dict(ann)
+            definition = (ann.pop("_definition", None) or [None])[0]
+            parents = list(dict.fromkeys(ann.pop("_parent", None) or []))
             local = iri.rstrip("/#").rsplit("/", 1)[-1].rsplit("#", 1)[-1]
             if not ann.get("label") and self.local_names and not re.fullmatch(r"[A-Za-z]*[_:]?\d+", local):
                 # opaque ids (CL_0000540, 12345) are not names; readable local names are
@@ -364,7 +388,8 @@ class LexiconSource:
                     for k in forms:
                         if k and (k, mt) not in seen:
                             seen.add((k, mt))
-                            yield k, iri, prefix, mt, label
+                            yield k, iri, prefix, mt, label, None
+            yield "", iri, prefix, "_class", label, (definition, parents)
 
 
 # ---------------------------------------------------------------------------
@@ -397,7 +422,8 @@ class Lexicon:
             if ver != LEXICON_FORMAT:
                 # an index built by another version of this script: rebuild from scratch
                 self._db.executescript("DROP TABLE IF EXISTS terms; DROP TABLE IF EXISTS sources; "
-                                       "DROP TABLE IF EXISTS namespaces;")
+                                       "DROP TABLE IF EXISTS namespaces; DROP TABLE IF EXISTS classes; "
+                                       "DROP TABLE IF EXISTS class_text;")
                 self._db.execute(f"PRAGMA user_version = {LEXICON_FORMAT}")
             self._db.executescript("""
                 CREATE TABLE IF NOT EXISTS sources (name TEXT PRIMARY KEY, file TEXT, signature TEXT,
@@ -407,6 +433,12 @@ class Lexicon:
                 CREATE INDEX IF NOT EXISTS terms_key ON terms(key);
                 CREATE TABLE IF NOT EXISTS namespaces (source TEXT, prefix TEXT, namespace TEXT,
                     classes INTEGER, role TEXT);
+                CREATE INDEX IF NOT EXISTS terms_iri ON terms(iri);
+                CREATE TABLE IF NOT EXISTS classes (source TEXT, iri TEXT, prefix TEXT, label TEXT,
+                    definition TEXT, parents TEXT);
+                CREATE INDEX IF NOT EXISTS classes_iri ON classes(iri);
+                CREATE VIRTUAL TABLE IF NOT EXISTS class_text USING fts5(iri UNINDEXED, source UNINDEXED,
+                    text, tokenize = 'unicode61 remove_diacritics 2');
             """)
         return self._db
 
@@ -464,6 +496,8 @@ class Lexicon:
         for gone in set(self.status()) - names:  # dropped from priority.md
             db.execute("DELETE FROM terms WHERE source = ?", (gone,))
             db.execute("DELETE FROM namespaces WHERE source = ?", (gone,))
+            db.execute("DELETE FROM classes WHERE source = ?", (gone,))
+            db.execute("DELETE FROM class_text WHERE source = ?", (gone,))
             db.execute("DELETE FROM sources WHERE name = ?", (gone,))
         db.commit()
         return done
@@ -480,14 +514,21 @@ class Lexicon:
           4. anything else                -> unregistered: kept, never used for mapping
         """
         db = self.db()
-        for table in ("terms", "namespaces"):
+        for table in ("terms", "namespaces", "classes", "class_text"):
             db.execute(f"DELETE FROM {table} WHERE source = ?", (s.name,))
         db.execute("DELETE FROM sources WHERE name = ?", (s.name,))
         ns_classes: dict[str, set] = defaultdict(set)
         known_prefix: dict[str, Optional[str]] = {}
         batch: list[tuple] = []
+        cbatch: list[tuple] = []
         n_rows = 0
-        for key, iri, _p, mt, label in s.rows():
+        for key, iri, _p, mt, label, extra in s.rows():
+            if mt == "_class":
+                cbatch.append((s.name, iri, None, label, extra[0], json.dumps(extra[1]) if extra[1] else None))
+                if len(cbatch) >= 50000:
+                    db.executemany("INSERT INTO classes VALUES (?,?,?,?,?,?)", cbatch)
+                    cbatch.clear()
+                continue
             ns = namespace_of(iri)
             if ns not in known_prefix:
                 hit = obo_prefix(iri)
@@ -503,6 +544,8 @@ class Lexicon:
                 batch.clear()
         if batch:
             db.executemany("INSERT INTO terms VALUES (?,?,?,?,?,?)", batch)
+        if cbatch:
+            db.executemany("INSERT INTO classes VALUES (?,?,?,?,?,?)", cbatch)
         pending = {ns: len(v) for ns, v in ns_classes.items() if not known_prefix.get(ns)}
         declared = s.spec.get("namespaces") or []
         if not s.curie_prefix and not declared:
@@ -522,6 +565,13 @@ class Lexicon:
                        (s.own_prefix, s.name, ns.replace("%", "\\%").replace("_", "\\_") + "%"))
         unregistered = {ns: n for ns, n in pending.items() if ns not in primary and ns not in covered}
         db.execute("UPDATE terms SET prefix = NULL WHERE source = ? AND prefix = '?'", (s.name,))
+        # a class has its terms' prefix; the search text is its label, every match key and its definition
+        db.execute("UPDATE classes SET prefix = (SELECT t.prefix FROM terms t WHERE t.source = classes.source "
+                   "AND t.iri = classes.iri AND t.prefix IS NOT NULL LIMIT 1) WHERE source = ?", (s.name,))
+        db.execute("INSERT INTO class_text (iri, source, text) SELECT c.iri, c.source, "
+                   "coalesce(c.label, '') || ' ' || coalesce((SELECT group_concat(DISTINCT t.key) FROM terms t "
+                   "WHERE t.source = c.source AND t.iri = c.iri), '') || ' ' || coalesce(c.definition, '') "
+                   "FROM classes c WHERE c.source = ? AND c.prefix IS NOT NULL", (s.name,))
         roles = []
         for ns, iris in ns_classes.items():
             if known_prefix.get(ns):
@@ -724,6 +774,18 @@ class ConceptMapper:
         self.history: list[str] = []
         self.counts: dict[str, int] = defaultdict(int)
 
+    def _semantic_index(self):
+        if not hasattr(self, "_sem"):
+            self._sem = None
+            if not (self.trusted and self.trusted.available()):
+                self.history.append("semantic:no ontology files available")
+                return None
+            from semantic_index import SemanticIndex
+            self._sem = SemanticIndex(self.cfg, trusted=self.trusted)  # one lexicon, one memo
+            self.history.append("semantic:" + (f"exact+bm25+dense ({self._sem.embedder.name})" if self._sem.embedder
+                                               else "exact+bm25 (no embedding backend configured)"))
+        return self._sem
+
     def remote_route(self, label: Optional[str]) -> Optional[list[str]]:
         """Ontologies a remote search may return for this label: remote.label_ontologies
         first (remote-only routes, e.g. Measurement -> STATO/PATO/OBI), then the
@@ -792,7 +854,7 @@ class ConceptMapper:
     def usable_sources(self) -> list[str]:
         out = []
         for s in self.sources:
-            if s == "trusted":
+            if s in ("trusted", "semantic"):  # both read the cached trusted files
                 if self.trusted and self.trusted.available():
                     out.append(s)
             elif self._remote_client(s) is not None:
@@ -820,6 +882,7 @@ class ConceptMapper:
                 else:
                     still.append(it)
             pending = still
+        parked: list[dict] = []  # items with semantic candidates, left for scripts/relation_judge.py
         for source in self.sources:
             if not pending:
                 break
@@ -837,6 +900,30 @@ class ConceptMapper:
                     else:
                         if m.get("trusted_ambiguous"):
                             it["trusted_ambiguous"] = m["trusted_ambiguous"]
+                        still.append(it)
+                pending = still
+                continue
+            if source == "semantic":
+                # exact + BM25 + embedding candidates from the same trusted files, fused; never
+                # accepted here: scripts/relation_judge.py decides the SKOS relation, or the item
+                # stays unmapped. Items keep going to later (remote) sources, if any are listed.
+                idx = self._semantic_index()
+                if idx is None:
+                    continue
+                found = idx.search_many([(_q(it, surface_key), it.get("label"), it.get("sentence"))
+                                         for it in pending])
+                still = []
+                park = bool((self.cfg.get("semantic") or {}).get("park_for_judge", False))
+                for it, cands in zip(pending, found):
+                    if cands:
+                        it["semantic_candidates"] = cands
+                        self.counts["semantic_candidates"] += 1
+                    # parked: kept from remote APIs and left for scripts/relation_judge.py, only when
+                    # the caller runs the judge (park_for_judge) and two independent signals agree
+                    # on a candidate; one BM25 word in common is not evidence
+                    if park and any(len(c["signals"]) >= 2 for c in cands):
+                        parked.append(it)
+                    else:
                         still.append(it)
                 pending = still
                 continue
@@ -906,6 +993,13 @@ class ConceptMapper:
             it["alignment_method"] = "remote_error" if it.get("mapping_remote_error") else "no_match"
             it["mapping_sources_tried"] = list(self.sources)
             self.counts["unmapped"] += 1
+        for it in parked:
+            for f in ("ontology_id", "ontology_label", "ontology"):
+                it[f] = None
+            it["concept_mapping_provenance"] = "unmapped"
+            it["alignment_method"] = "awaiting_relation_judge"
+            it["mapping_sources_tried"] = self.sources[:self.sources.index("semantic") + 1]
+            self.counts["awaiting_relation_judge"] += 1
 
     @staticmethod
     def _apply(it: dict, m: dict) -> None:
