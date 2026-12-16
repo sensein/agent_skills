@@ -99,7 +99,11 @@ class StatusTests(unittest.TestCase):
         self.assertIn("Needs triage, 30+ days on the board: 1 (oldest: o/r#2 (91d))", text)
         self.assertEqual(cst.stale_days({"sync": {"triage_stale_days": 45}}), 45)
 
-    def test_views_include_the_triage_split(self) -> None:
+    def test_one_triage_view_replaces_the_split(self) -> None:
         names = {v["name"]: v["filter"] for v in colab.desired_views(people.pcfg())}
-        self.assertEqual(names["Needs triage"], "is:open no:status created:>=@today-30d")
-        self.assertEqual(names["Needs triage, 30+ days"], "is:open no:status created:<@today-30d")
+        self.assertEqual(names["Triage"], "is:issue is:open no:status")
+        self.assertNotIn("Needs triage", names)
+        old = [{"name": "Needs triage", "id": "A", "filter": "is:open no:status created:>=@today-30d"},
+               {"name": "Needs triage, 30+ days", "id": "B", "filter": "is:open no:status created:<@today-30d"},
+               {"name": "Needs triage, 30+ days", "id": "C", "filter": "is:open no:status created:<@today-30d is:issue"}]
+        self.assertEqual([v["id"] for v in colab.legacy_views(people.pcfg(), old)], ["A", "B"])  # C was edited
