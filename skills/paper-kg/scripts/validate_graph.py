@@ -18,6 +18,7 @@ Exit 0 = conforms, 1 = violations, 2 = usage error. Writes <stem>.validation.jso
 
 --shapes validates against a shapes file instead of this skill's modules, e.g. the
 graph/PAPER.shapes.ttl written next to a graph (what a consumer without the skill uses).
+A shapes file runs SPARQL over the data: treat one from elsewhere like code.
 """
 from __future__ import annotations
 
@@ -157,7 +158,7 @@ def main() -> int:
         print(f"no such file: {a.ttl}", file=sys.stderr)
         return 2
     rep = validate(a.ttl, a.check_ols, a.shapes)
-    write_json(a.ttl.with_suffix(".validation.json"), rep)
+    write_json(a.ttl.with_name(a.ttl.name[: -len(a.ttl.suffix)] + ".validation.json"), rep)
     print(f"{a.ttl}: {rep['triples']} triples; SHACL conforms={rep['shacl_conforms']} "
           f"({rep['violations']} violations); graph errors={len(rep['graph_errors'])}")
     if not a.quiet:

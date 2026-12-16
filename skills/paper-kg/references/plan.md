@@ -1,9 +1,9 @@
 # paper-kg: plan, review of 2026-12-15
 
 This page records what the skill does today, what a re-review found, and the planned changes in
-order. It reflects Satra's asks of 2026-12-15:
+order. It reflects the asks of 2026-12-15:
 
-- use local models the way the autism voice review did (Clairic extracts, Clef checks);
+- use local models the way an earlier internal literature review did (Clairic extracts per code-found unit, Clef checks);
 - extract the publication's own entities from text and images;
 - make review and coverage exhaustive, not limited to parts of the paper or of an image;
 - build a faceted graph viewer that points to the text and images;
@@ -110,7 +110,7 @@ Nothing is truncated or capped silently:
 |---|---|---|
 | front matter: people, ORCIDs, affiliations, funders, awards, dates, license, copyright, article type | **code** | JATS, Crossref, OpenAlex, PubMed (MeSH). ROR and ORCID identifiers only when a lookup resolves them. For a PDF-only paper, Clairic labels front-matter blocks with span-grounded text fields. |
 | table structure (column roles, row families), statistic clauses, methods entities, entity-candidate types | **Clairic 27B** via `orcd-llm batch --verb extract` | one unit per call; every numeral listed as `v1..vN` and picked through an enum; code copies the printed string |
-| figure kind, panel direction and significance marks | **Clairic** (image path) | ungrounded with images, so **direction only, never numbers**, as in the autism review. A printed number on a figure is kept only if OCR found it with a box. |
+| figure kind, panel direction and significance marks | **Clairic** (image path) | ungrounded with images, so **direction only, never numbers**, as in the earlier internal review. A printed number on a figure is kept only if OCR found it with a box. |
 | id plan; design, claims, hypotheses, limitations, links; synthesis across units | **qwen4**, thinking on, `ask --json-schema` | chunked by section |
 | per-field checks of Clairic labels, claim strength and hedging, link relations, `nothing_to_extract` | **Clef 27B** via `orcd-llm batch --verb decide --permute 3 --neutral-keys` | 3 option rotations × 2 key schemes |
 | a check Clef contradicts or cannot settle | **qwen4 tier 2** | a verdict counts only with a verbatim quote, else `unclear` |
@@ -122,15 +122,15 @@ Nothing is truncated or capped silently:
 and its false-alarm rate are reported per field and **per model**; clef-flash and Clef are
 reported separately, never pooled. A field below its catch-rate floor goes to tier 2.
 
-**Expected cost.** In the autism review, Clef caught 0.20 of planted `analysis_status` errors and
+**Expected cost.** In the earlier internal review, Clef caught 0.20 of planted `analysis_status` errors and
 0.61 of `direction` errors. Framing fields such as claim strength and hedging will mostly go to
-tier 2, and tier 2 on every such field is new cost (the autism review sent a capped sample).
+tier 2, and tier 2 on every such field is new cost (the earlier internal review sent a capped sample).
 
 **Judgment.** Findings become typed questions over code-made candidates (one per checklist item,
 per analysis, per claim) instead of one open list, and the variation over repeated runs is
 reported.
 
-**Domain-neutral fields are untested.** The autism review's useful fields were domain enums.
+**Domain-neutral fields are untested.** The earlier internal review's useful fields were domain enums.
 Clairic is tuned on business documents, so step 5 tests the domain-neutral wording against
 profile vocabularies on synthetic papers before any real run.
 
@@ -242,7 +242,7 @@ Hand-checked gold sets are not used, and agreement between models is not validat
   paper-kg's own parsers. Each has front matter with known people, organizations and grants;
   tables (permuted columns, swapped groups, footnote markers, panel tables); result sentences with
   known statistics; methods with known splits and groups; figures drawn from known data with known
-  text. The autism review's `synth_truth.py` is domain-specific and writes its own format, so this
+  text. The earlier internal review's `synth_truth.py` is domain-specific and writes its own format, so this
   is **new code**, not an adaptation.
 - **Planted errors** (§3.2).
 - **Metrics:** per field and per class, imbalance-aware (prevalence, per-class recall, balanced
@@ -275,7 +275,7 @@ leak scan.
 
 **GPU.** Clairic and Clef 27B need H100 or H200; Clairic fails on A100. Exhaustive units are many:
 the test paper has about 600 blocks and 100 cells, plus mentions, and each checked field costs 6
-Clef variants. Expect 5–10× the autism review's 3.6 min per paper. This is measured in step 5 and
+Clef variants. Expect 5–10× the earlier internal review's 3.6 min per paper. This is measured in step 5 and
 reported. Jobs are preemptible, with a fallback partition.
 
 ## 5. Open questions

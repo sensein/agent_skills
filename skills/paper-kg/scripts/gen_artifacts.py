@@ -124,6 +124,18 @@ def build_maps(expanded_path: Path) -> tuple[dict, str, str]:
     return rdf_map, "\n".join(hier) + "\n", "\n".join(skos) + "\n"
 
 
+def shapes_header() -> str:
+    """owl:Ontology header for the generated shape module, versioned from schema/shapes/manifest.json,
+    so the graph's dcterms:conformsTo names a version IRI that is defined."""
+    man = json.loads((SRC.parent / "shapes" / "manifest.json").read_text())
+    iri = next(m["iri"] for m in man["modules"] if m.get("generated"))
+    v = man["version"]
+    return (f"\n# module header (scripts/gen_artifacts.py)\n<{iri}> a <http://www.w3.org/2002/07/owl#Ontology> ;\n"
+            f"    <http://www.w3.org/2002/07/owl#versionIRI> <{iri}/{v}> ;\n"
+            f"    <http://www.w3.org/2002/07/owl#versionInfo> \"{v}\" ;\n"
+            f"    <http://purl.org/dc/terms/title> \"paper-kg closed shapes generated from schema/paper_kg.yaml\" .\n")
+
+
 def generate(dest: Path) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     schema = yaml.safe_load(SRC.read_text())
@@ -133,6 +145,8 @@ def generate(dest: Path) -> None:
                   + yaml.safe_dump(expanded, sort_keys=False, allow_unicode=True))
     run(["gen-json-schema", "--closed", str(ep)], dest / "paper_kg.schema.json")
     run(["gen-shacl", str(ep)], dest / "paper_kg_shapes.ttl")
+    with open(dest / "paper_kg_shapes.ttl", "a", encoding="utf-8") as f:
+        f.write(shapes_header())
     run(["gen-owl", "--no-metaclasses", "--no-type-objects", str(ep)], dest / "paper_kg.owl.ttl")
     rdf_map, hier, skos = build_maps(ep)
     (dest / "rdf_map.json").write_text(json.dumps(rdf_map, indent=1, sort_keys=True))

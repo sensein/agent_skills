@@ -193,6 +193,11 @@ class Builder:
         return self.g
 
 
+def out_path(stem: Path, suffix: str) -> Path:
+    """<stem><suffix>, appended (never Path.with_suffix): paper ids such as arXiv_2401.12345 contain dots."""
+    return stem.with_name(stem.name + suffix)
+
+
 def build(kg: dict, out_stem: Path, allow_dangling: bool = False) -> dict:
     paper_key = (kg.get("publication") or {}).get("doi") or kg["paper_id"]
     b = Builder(paper_key)
@@ -201,16 +206,16 @@ def build(kg: dict, out_stem: Path, allow_dangling: bool = False) -> dict:
     report = {"paper_key": paper_key, "triples": len(g), "nodes": len(b.ids),
               "problems": b.problems, "built_at": now_iso()}
     out_stem.parent.mkdir(parents=True, exist_ok=True)
-    write_json(out_stem.with_suffix(".build.json"), report)
-    write_json(out_stem.with_suffix(".idmap.json"), b.ids)
+    write_json(out_path(out_stem, ".build.json"), report)
+    write_json(out_path(out_stem, ".idmap.json"), b.ids)
     if fatal:
         raise BuildError("\n".join(fatal[:50]) + (f"\n... {len(fatal)} problems" if len(fatal) > 50 else ""))
     graph_iri = describe_graph(g, kg, paper_key, b.ids)
     report["graph_iri"] = graph_iri
     report["conforms_to"] = [m["version_iri"] for m in shape_modules()]
-    write_json(out_stem.with_suffix(".build.json"), report)
-    g.serialize(out_stem.with_suffix(".ttl"), format="turtle")
-    g.serialize(out_stem.with_suffix(".jsonld"), format="json-ld", indent=1)
+    write_json(out_path(out_stem, ".build.json"), report)
+    g.serialize(out_path(out_stem, ".ttl"), format="turtle")
+    g.serialize(out_path(out_stem, ".jsonld"), format="json-ld", indent=1)
     write_shapes(g, graph_iri, out_stem)
     return report
 
@@ -260,8 +265,8 @@ def write_shapes(data: Graph, graph_iri: str, out_stem: Path) -> None:
     for t in hier:
         union.add(t)
         hg.add(t)
-    union.serialize(out_stem.with_name(out_stem.name + ".shapes.ttl"), format="turtle")
-    ds.serialize(out_stem.with_suffix(".trig"), format="trig")
+    union.serialize(out_path(out_stem, ".shapes.ttl"), format="turtle")
+    ds.serialize(out_path(out_stem, ".trig"), format="trig")
 
 
 def main() -> int:
@@ -279,7 +284,7 @@ def main() -> int:
     except BuildError as e:
         print(f"BUILD FAILED\n{e}", file=sys.stderr)
         return 1
-    print(f"built {stem}.ttl: {rep['triples']} triples, {rep['nodes']} nodes")
+    print(f"built {out_path(stem, '.ttl')}: {rep['triples']} triples, {rep['nodes']} nodes")
     return 0
 
 
