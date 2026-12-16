@@ -34,7 +34,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import GEN_DIR, NORMALIZATION, mark_stage, normalize_loose, normalize_text, now_iso, numbers_in, read_json, write_json  # noqa: E402
+from pkglib import (_DASHES, GEN_DIR, NORMALIZATION, NUM_RE, mark_stage, normalize_loose, normalize_text,  # noqa: E402
+                    now_iso, read_json, say, write_json)
 
 RDFMAP = read_json(GEN_DIR / "rdf_map.json")
 TEXTUAL = {"text_stated", "table_cell", "caption_stated"}
@@ -99,35 +100,50 @@ class Corpus:
         return None
 
 
+def number_tokens(text: str) -> list[tuple[float, bool]]:
+    """Whole numeric tokens of a text (dashes folded to '-', thousands commas removed), each with whether a
+    percent sign or the word 'percent' follows it."""
+    t = (text or "").translate(_DASHES)
+    out = []
+    for m in NUM_RE.finditer(t):
+        try:
+            x = float(m.group(0).replace(",", ""))
+        except ValueError:
+            continue
+        tail = t[m.end():m.end() + 9].lstrip().lower()
+        out.append((x, tail.startswith("%") or tail.startswith("percent")))
+    return out
+
+
 def num_matches(value: float, texts: list[str]) -> bool:
+    """The number must be one whole token of the text, equal to it: 12.4 does not match "12", 3 does not match
+    "300", 0.4 does not match "Figure 0". The one conversion accepted is a proportion recorded for a printed
+    percentage (0.45 for "45%")."""
     if value is None:
         return True
-    cands = []
-    for t in texts:
-        for s in numbers_in(t or ""):
-            try:
-                cands.append((float(s), s))
-            except ValueError:
-                pass
-    for x, s in cands:
-        dec = len(s.split(".")[1]) if "." in s else 0
-        tol = 0.5 * 10 ** (-dec) + 1e-12
-        for target in (value, value * 100, value / 100):
-            if abs(target - x) <= tol or math.isclose(target, x, rel_tol=1e-9):
+    for x, pct in (tok for t in texts for tok in number_tokens(t)):
+        for target in ((value, value * 100) if pct else (value,)):
+            if math.isclose(target, x, rel_tol=1e-9, abs_tol=1e-12):
                 return True
     return False
 
 
 def verify_evidence(ev: dict, corpus: Corpus, stats: Counter, notes: list) -> None:
+    # a status is the pipeline's to set: merge.py strips any value a fragment supplies, so one present here was
+    # set by this stage on an earlier run (judge_confirmed is set by no script today; it would be kept the same way)
     if ev.get("verification") in ("judge_confirmed",):
         stats["judge_confirmed_kept"] += 1
         return
     q = ev.get("quote")
+    if q is not None and not normalize_text(q):
+        q = None
+        ev.pop("quote", None)
     if ev.get("cell") and "/cell/" in str(ev["cell"]):  # accept the cell id form "table1/cell/3,2"
         ev["cell"] = str(ev["cell"]).split("/cell/")[-1]
     if ev.get("table") and ev.get("cell") and (ev["table"], ev["cell"]) in corpus.cells:
         b = corpus.cells[(ev["table"], ev["cell"])]
-        if q is None or normalize_text(q) in b["text_norm"] or normalize_text(b["text"]) in normalize_text(q or ""):
+        # the quote must be the cell text or a part of it; a short cell ("3", "NA") never vouches for a longer quote
+        if q is None or normalize_text(q) in b["text_norm"]:
             ev["verification"] = "verified_exact" if (q is None or q in b["text"]) else "verified_normalized"
             ev.setdefault("quote", b["text"])
             ev["block_id"], ev["source_version"] = b["block_id"], b["version"]
@@ -307,9 +323,12 @@ def main() -> int:
     print(f"evidence: {dict(stats)}")
     print(f"dropped {len(dropped)} record(s) {dict(by_class)}; references removed: {len(cleaned)}")
     for d in dropped[:25]:
-        print(f"  - {d['class']} {d['id']}: {d['reason']}")
+        say(f"  - {d['class']} {d['id']}: {d['reason']}",
+            quiet=f"  - {d['class']} {d['id']}: {re.sub(r'=[^ ]+', '=<value>', d['reason'])}")
     for n in notes[:15]:
-        print("  note:", n)
+        say("  note:", n)  # notes quote the paper
+    if notes:
+        say(quiet=f"  notes: {len(notes)} (text withheld: confidential mode; see extractions/verification_report.json)")
     if len(dropped) > 25 or len(notes) > 15:
         print(f"  (console shows the first 25 dropped / 15 notes; all {len(dropped)} / {len(notes)} are in "
               "extractions/verification_report.json)")

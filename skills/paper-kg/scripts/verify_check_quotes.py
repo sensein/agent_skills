@@ -21,7 +21,8 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import mark_stage, now_iso, read_json, write_json  # noqa: E402
+from merge import strip_supplied_verification  # noqa: E402
+from pkglib import mark_stage, now_iso, read_json, say, write_json  # noqa: E402
 from verify_quotes import Corpus, verify_evidence  # noqa: E402
 
 # files written by scripts from verified inputs (nothing to verify) or not fragments at all
@@ -59,10 +60,13 @@ def main() -> int:
         if not isinstance(frag, dict):
             continue
         stats, notes = Counter(), []
+        strip_supplied_verification(frag)  # a status is set here, never taken from the fragment
 
         def fn(ev: dict) -> None:
             if not ev.get("quote") and not ev.get("cell"):
-                return  # pointer-only evidence (figure/table region) needs no text match
+                if ev.get("figure") or ev.get("table"):
+                    ev["verification"] = "visual_region"  # pointer-only evidence (a region) needs no text match
+                return
             verify_evidence(ev, corpus, stats, notes)
             if ev.get("verification") == "unverified":
                 unverified.append({"file": p.name, "quote": (ev.get("quote") or "")[:200]})
@@ -76,7 +80,11 @@ def main() -> int:
     for f, s in per_file.items():
         print(f"{f}: {s}")
     for u in unverified[:25]:
-        print(f"  unverified in {u['file']}: {u['quote'][:120]!r}")
+        say(f"  unverified in {u['file']}: {u['quote'][:120]!r}")
+    if unverified:
+        say(quiet="  unverified quotes by file: "
+            + ", ".join(f"{f} {n}" for f, n in sorted(Counter(u["file"] for u in unverified).items()))
+            + " (text withheld: confidential mode; see checks/quote_report.json)")
     return 1 if unverified else 0
 
 

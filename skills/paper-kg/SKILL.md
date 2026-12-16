@@ -13,8 +13,9 @@ tables), checked (gaps, inconsistencies, reproducibility), or turned into RDF. I
 standalone: Python scripts do retrieval, parsing, verification, checks, graph building and
 validation; you (the model) do the reading, following the prompts in `prompts/`.
 
-Setup once (Python 3.15 recommended; 3.11+ works): `uv venv --python 3.15 && uv pip install -r requirements.txt`, then
-`python scripts/check_deps.py`. Run every command from this skill's directory.
+Setup once (Python 3.15 recommended; 3.11 or newer is required): `uv venv --python 3.15 && uv pip install -r requirements.txt`,
+then `.venv/bin/python scripts/check_deps.py`. Run every command from this skill's directory with the venv's Python
+(`source .venv/bin/activate` first, or write `.venv/bin/python` where the commands below say `python`).
 
 ## Workflow
 
@@ -23,7 +24,7 @@ done and what comes next.
 
 | step | who | do | output |
 |---|---|---|---|
-| 1 ingest | script | `python scripts/run.py ingest --pdf PAPER.pdf --out ROOT` (or `--doi/--pmid/--pmcid`; add `--proxy` for the institutional route, see [`references/access.md`](references/access.md)) | `WORK/`: metadata, JATS/PDF, parsed blocks, figure and table crops, references, links, `extractions/0*.json`, draft profile |
+| 1 ingest | script | `python scripts/run.py ingest --pdf PAPER.pdf --out ROOT` (or `--doi/--pmid/--pmcid/--arxiv`; add `--proxy` for the institutional route, see [`references/access.md`](references/access.md)) | `WORK/`: metadata, JATS/PDF, parsed blocks, figure and table crops, references, links, `extractions/0*.json`, draft profile |
 | 2 classify | model | [`prompts/classify_study.md`](prompts/classify_study.md): confirm profiles and design types in `extractions/profile.json` | confirmed profile |
 | 3 flow | model (5 parallel subagents) | Read [`prompts/extraction_contract.md`](prompts/extraction_contract.md), then [`prompts/extract_flow.md`](prompts/extract_flow.md) (step 0: id plan, then passes A–E), with [`prompts/read_figure.md`](prompts/read_figure.md) and [`prompts/transcribe_table.md`](prompts/transcribe_table.md) | `extractions/10…50_*.json`, `checks/table_transcriptions.json` |
 | 4 verify | script | `python scripts/run.py verify WORK`: merges fragments, then drops any record whose quote or number is not in the source | `extractions/verified.json` + report |
@@ -35,9 +36,13 @@ done and what comes next.
 server (MIT ORCD through orcd-llm, or any OpenAI-compatible vLLM/SGLang endpoint) with
 `scripts/local_llm.py`: same prompts, same files, same checks. Use it when the paper must not
 leave the institution or for batches. SystemOne decision models (Clef) cross-check claims and
-links (`s1check`). Read [`references/local_models.md`](references/local_models.md) first. With a
-confidential paper, run the commands and report counts; do not Read `parsed/`, `WORK/llm/` or
-the fragments yourself.
+links (`s1check`). Read [`references/local_models.md`](references/local_models.md) first.
+
+**Confidential paper.** Set `PAPERKG_CONFIDENTIAL=1` in the environment before the first command
+(or add `--quiet-text` to `run.py` and every script you call). Every script then prints only ids,
+counts and classes: no quotes, titles, running heads, labels or values, which stay in the report
+files under `WORK/`. Run the commands and report counts; do not Read `parsed/`, `WORK/llm/` or the
+fragments yourself.
 
 When the user later supplies files you could not retrieve (supplements, a version-of-record
 PDF), put them in `WORK/inbox/` and run `python scripts/reprocess_inbox.py WORK`.
@@ -87,5 +92,5 @@ person's check.
 
 ## Tests
 
-`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities`
+`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes`
 (includes a lint that fails if paper-specific words enter the core).

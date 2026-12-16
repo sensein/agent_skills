@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import SKILL_DIR, mark_stage, write_json  # noqa: E402
+from pkglib import SKILL_DIR, mark_stage, say, write_json  # noqa: E402
 
 
 def main() -> int:
@@ -36,7 +36,7 @@ def main() -> int:
         out[q.stem] = {"question": title, "n": len(rows), "rows": rows}
         print(f"{q.stem}: {len(rows)} row(s) — {title}")
         for r in rows[: a.show]:
-            print("   ", {k: (v[:70] if isinstance(v, str) else v) for k, v in r.items()})
+            say("   ", {k: (v[:70] if isinstance(v, str) else v) for k, v in r.items()})  # rows carry labels and quotes
     write_json(ttl[0].with_name(ttl[0].name[: -len(ttl[0].suffix)] + ".cqs.json"), out)
     mark_stage(a.work, "cqs", "done", questions=len(out), empty=[k for k, v in out.items() if not v["n"]])
     return 0

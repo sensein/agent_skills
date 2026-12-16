@@ -31,7 +31,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import mark_stage, now_iso, read_json, sha256_file, write_json  # noqa: E402
+from pkglib import mark_stage, now_iso, read_json, say, sha256_file, write_json  # noqa: E402
 from proxy_fetch import Fetcher, citation_pdf_url, env  # noqa: E402
 
 EXT_TYPES = {".pdf": "application/pdf", ".docx": "docx", ".xlsx": "xlsx", ".zip": "application/zip",
@@ -115,6 +115,12 @@ def plos_file_url(doi: str | None, href: str) -> str | None:
     return f"https://journals.plos.org/{PLOS_JOURNALS[m.group(1)]}/article/file?id={doi}.{s.group(1)}&type=supplementary"
 
 
+def retrieved_access_class(route: str) -> str:
+    """A file fetched through the institutional proxy is subscription content (`paywalled`, retrieved with the
+    user's own access), never `open`; every other route this script takes is open access."""
+    return "paywalled" if route == "institutional_proxy" else "open"
+
+
 def route_of(url: str) -> str:
     if url.startswith(PMC_CLOUD):
         return "pmc_cloud"
@@ -163,10 +169,19 @@ def oa_pdf_candidates(meta: dict, pkg: dict | None = None) -> list[tuple[str, st
 def fetch_pdf(f: Fetcher, meta: dict, src: Path, use_proxy: bool, attempts: list, pkg: dict | None = None) -> dict | None:
     for route, url in oa_pdf_candidates(meta, pkg):
         if route == "unpaywall_api":
-            r = f.s.get(url, timeout=30)
-            if r.status_code != 200:
+            # a DNS failure, timeout or non-JSON reply is this environment's problem, not the paper's: log it and go on
+            try:
+                r = f.s.get(url, timeout=30)
+                if r.status_code != 200:
+                    attempts.append({"what": "pdf", "route": route, "ok": False, "status": r.status_code,
+                                     "failure": "network_artifact" if r.status_code >= 429 else "fetch_failed",
+                                     "detail": f"HTTP {r.status_code} from the Unpaywall API"})
+                    continue
+                best = (r.json().get("best_oa_location") or {}).get("url_for_pdf")
+            except (OSError, ValueError, AttributeError) as e:  # requests' errors are OSErrors; bad JSON a ValueError
+                attempts.append({"what": "pdf", "route": route, "ok": False, "failure": "network_artifact",
+                                 "detail": f"Unpaywall API: {type(e).__name__}"})
                 continue
-            best = (r.json().get("best_oa_location") or {}).get("url_for_pdf")
             if not best:
                 continue
             route, url = "unpaywall", best
@@ -348,7 +363,7 @@ def main() -> int:
                 rec["media_type"] = media
             if got:
                 rec["local_path"] = str(Path(got.path).relative_to(w))
-                rec["access_class"] = "open"
+                rec["access_class"] = retrieved_access_class(tried[-1]["route"])
                 rec["retrieval_route"] = tried[-1]["route"]
                 rec["sha256"] = sha256_file(Path(got.path))
             else:
@@ -371,7 +386,8 @@ def main() -> int:
           f"pdf versions={sum(1 for v in manifest['versions'] if v['kind'] == 'pdf')} (+user PDF: {has_user_pdf}); "
           f"supplements retrieved {n_got}/{n_sup}; deferred={len(frag['deferred_items'])}")
     for d in frag["deferred_items"]:
-        print(f"  deferred {d['about']}: {d['deferral_category']} - {d['reason'][:110]}")
+        say(f"  deferred {d['about']}: {d['deferral_category']} - {d['reason'][:110]}",
+            quiet=f"  deferred {d['about']}: {d['deferral_category']}")
     return 0
 
 

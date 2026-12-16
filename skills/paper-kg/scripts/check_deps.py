@@ -24,8 +24,8 @@ def _ver(mod: str) -> str:
 def main() -> int:
     missing = 0
     print(f"python {sys.version.split()[0]}")
-    if sys.version_info < (3, 10):
-        print("  ! Python >= 3.10 is required")
+    if sys.version_info < (3, 11):
+        print("  ! Python >= 3.11 is required")
         missing += 1
     for mod, why in PY:
         try:

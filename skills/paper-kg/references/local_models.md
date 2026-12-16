@@ -29,6 +29,7 @@ The orcd backend needs an orcd-llm checkout that has `ask --json-schema`. Check 
 
 ```bash
 export ORCD_LLM=/path/to/orcd-llm/orcd_llm.py
+export PAPERKG_CONFIDENTIAL=1                                   # confidential paper: console prints ids and counts only
 python scripts/run.py ingest --pmcid PMC... --out ROOT          # scripts, as before
 python scripts/local_llm.py classify WORK                       # profile.json + checklist selection
 python scripts/local_llm.py flow WORK                           # id plan, passes A-E, cross-check, links
@@ -42,8 +43,13 @@ python scripts/run.py audit WORK
 ```
 
 `status.py WORK` works as usual between steps. The driver prints counts and file paths, never the
-text a model wrote, so with a confidential paper the host agent can run the whole sequence without
-reading the paper or the outputs (see the data rule in the orcd-llm skill).
+text a model wrote. The scripted stages (`run.py`, `verify_quotes.py`, `verify_check_quotes.py`,
+`merge.py`, `parse_pdf.py` and the rest) can echo paper text (unverified quotes, running heads, schema
+errors that embed a value), so **for a confidential paper set `PAPERKG_CONFIDENTIAL=1`** in the
+environment (or pass `--quiet-text` to `run.py` or to any script) before the first command. Every
+script then prints only ids, counts and classes, and the text stays in the report files under
+`WORK/`. With that set, the host agent can run the whole sequence without reading the paper or the
+outputs (see the data rule in the orcd-llm skill).
 
 ## What makes a local model usable here
 

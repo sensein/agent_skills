@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import mark_stage, normalize_text, now_iso, numbers_in, read_json, write_json  # noqa: E402
+from pkglib import mark_stage, normalize_text, now_iso, numbers_in, read_json, say, write_json  # noqa: E402
 
 RUN = "run:table_compare"
 GREEK = re.compile(r"[Ͱ-Ͽ±×≤≥]")
@@ -210,8 +210,9 @@ def main() -> int:
     write_json(w / "checks" / "table_routes_report.json", report)
     mark_stage(w, "table_compare", "done", differences=n)
     for tid, rep in report["tables"].items():
-        print(tid, "routes=" + ",".join(rep["routes"]), "differences=", len(rep["differences"]),
-              [f"{d['a']}->{d['b']}" for d in rep["differences"]][:8], rep.get("symbols", ""))
+        say(tid, "routes=" + ",".join(rep["routes"]), "differences=", len(rep["differences"]),
+            [f"{d['a']}->{d['b']}" for d in rep["differences"]][:8], rep.get("symbols", ""),
+            quiet=f"{tid} routes={','.join(rep['routes'])} differences= {len(rep['differences'])}")
     return 0
 
 
