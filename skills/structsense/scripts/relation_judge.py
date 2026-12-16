@@ -14,19 +14,21 @@
 The default backend is orcd-llm `batch` on a decision model (Clef) with option-order
 averaging and neutral keys (`--permute 3 --neutral-keys`), so each answer comes with
 probabilities, the number of orders it was asked in, the spread and whether the top option
-flipped. A flipped answer is undecided. The best candidate is the one with the strongest
-relation (exact > close > broader/narrower > related), ties broken by probability; it is
+flipped. A flipped answer is undecided. Among candidates judged exact or close, the most
+probable wins; only when there is none, the most probable broader or narrower one. It is
 written with alignment_method `semantic_judged` and its relation as match_tier, the
-probabilities kept on the item. Nothing is accepted on probability alone unless the user sets
+probabilities kept on every candidate. A `related` judgment is recorded, never mapped. Nothing is accepted on probability alone unless the user sets
 `semantic.judge.min_probability` (fitted out of sample, never on the items being judged).
 
 `calibrate` measures the judge on cases whose answer is known from the ontology itself:
-for sampled classes C, the term is a synonym of C (its label when it has none) and the
-candidate is C (truth exact), a parent (broader), a child (narrower) or a sibling (a planted
-wrong candidate: correct answers are related or none). It reports, per relation, recall and
-precision, balanced accuracy and macro-F1 over the truth classes, the catch rate (planted
-wrong candidates NOT judged exact/close), the false-rejection rate (true matches judged
-something else), the flip rate and the case counts. This is synthetic truth from ontology
+for sampled classes C that have an exact synonym, the term is that synonym and the candidate
+is C (truth exact: exact or close is correct), a parent (broader), a child when C has one
+(narrower) or a sibling (planted wrong: related or none is correct). The term's own text is
+removed from what the judge is shown (the candidate's synonyms and parent labels), so no case
+answers itself. It reports, per truth class, recall and precision, balanced accuracy and
+macro-F1, the catch rate (siblings NOT judged exact/close), the false-rejection rate (true
+matches judged neither exact nor close), how often a parent or child is accepted as a match,
+the flip rate and the case counts. This is synthetic truth from ontology
 structure; it says nothing about meaning-in-context errors, which need cases from papers.
 
     python -m scripts.relation_judge run work/result.json [--top 5]
@@ -57,7 +59,9 @@ RELATIONS = {
 }
 SKOS = {"exact": "exactMatch", "close": "closeMatch", "broader": "broadMatch", "narrower": "narrowMatch",
         "related": "relatedMatch"}
-STRENGTH = {"exact": 0, "close": 1, "broader": 2, "narrower": 2, "related": 3}
+# exact and close compete on probability; a broader/narrower mapping only when no candidate is
+# exact or close; related is recorded on the candidate but never written as a mapping
+GROUP = {"exact": 0, "close": 0, "broader": 1, "narrower": 1}
 QUESTIONS = {"relation": {"type": "choice", "instructions": "How does the CANDIDATE CLASS relate to what the "
                           "TERM means in its CONTEXT? Read the class's definition and parents.",
                           "criteria": RELATIONS}}
@@ -137,11 +141,11 @@ def judge_items(items: list[dict], backend: Callable, top: int = 5, min_probabil
             c["judge"] = {"relation": rel, **{k: a.get(k) for k in ("probabilities", "spread", "flipped", "orders")
                                               if k in a}}
             judged.append(c)
-            if rel in SKOS:
+            if rel in GROUP:
                 p = a["probabilities"][rel]
                 if min_probability is not None and p < min_probability:
                     continue
-                key = (STRENGTH[rel], -p)
+                key = (GROUP[rel], -p)
                 if best is None or key < best[0]:
                     best = (key, c, rel, p)
         if best:
@@ -177,22 +181,33 @@ def calibration_cases(lex: "cm.Lexicon", sources: list[str], n: int, seed: int =
         for iri, key in db.execute("SELECT iri, key FROM terms WHERE source = ? AND match_type = 'exact_synonym'",
                                    (src,)):
             syn[iri].append(key)
-        pool = [c for c in info if parents[c] and children[c]]
+        # leaves included; the term must differ from the label, so a synonym is required
+        pool = [c for c in info if parents[c] and [x for x in syn[c] if x != cm.norm(info[c][2])]]
         rng.shuffle(pool)
         for c in pool[:n]:
-            term = rng.choice(syn[c]) if syn[c] else info[c][2]
+            term = rng.choice([x for x in syn[c] if x != cm.norm(info[c][2])])
             p = rng.choice(parents[c])
-            ch = rng.choice(children[c])
             sibs = [s for s in children[p] if s != c]
-            picks = [("exact", c), ("broader", p), ("narrower", ch)] + ([("sibling", rng.choice(sibs))] if sibs else [])
+            picks = [("exact", c), ("broader", p)]
+            if children[c]:
+                picks.append(("narrower", rng.choice(children[c])))
+            if sibs:
+                picks.append(("sibling", rng.choice(sibs)))
+            hide = cm.norm(term)
             for truth, cand in picks:
                 r = info[cand]
                 cases.append({"truth": truth, "term": term, "class": c, "source": src,
                               "candidate": {"ontology_id": cand, "source": src, "ontology": r[1],
                                             "ontology_label": r[2], "definition": r[3],
-                                            "parent_labels": [info[x][2] for x in parents[cand]][:5],
-                                            "synonyms": syn[cand]}})
+                                            "parent_labels": [info[x][2] for x in parents[cand]
+                                                              if cm.norm(info[x][2]) != hide][:5],
+                                            "synonyms": [x for x in syn[cand] if x != hide]}})
     return cases
+
+
+CORRECT = {"exact": {"exact", "close"}, "broader": {"broader"}, "narrower": {"narrower"},
+           "sibling": {"related", "none"}}
+ACCEPTED = {"exact", "close"}
 
 
 def calibrate(cases: list[dict], backend: Callable) -> dict:
@@ -205,27 +220,29 @@ def calibrate(cases: list[dict], backend: Callable) -> dict:
         flips += bool(a.get("flipped"))
         conf[c["truth"]][rel or "undecided"] += 1
         c["judged"] = rel
-    correct = {"exact": {"exact"}, "broader": {"broader"}, "narrower": {"narrower"}, "sibling": {"related", "none"}}
     per = {}
-    for t, ok in correct.items():
+    for t, ok in CORRECT.items():
         tot = sum(conf[t].values())
         tp = sum(conf[t][x] for x in ok)
-        pred = sum(conf[u][x] for u in correct for x in ok)  # cases judged into t's correct set
+        pred = sum(conf[u][x] for u in CORRECT for x in ok)  # every case judged into t's correct set
         prec = tp / pred if pred else None
         rec = tp / tot if tot else None
         f1 = (2 * prec * rec / (prec + rec)) if prec and rec else (0.0 if tot else None)
         per[t] = {"n": tot, "recall": rec, "precision": prec, "f1": f1}
     recs = [v["recall"] for v in per.values() if v["recall"] is not None]
     f1s = [v["f1"] for v in per.values() if v["f1"] is not None]
-    wrong = [c for c in cases if c["truth"] != "exact"]
-    caught = sum(1 for c in wrong if c["judged"] not in ("exact", "close"))
-    true = [c for c in cases if c["truth"] == "exact"]
-    rejected = sum(1 for c in true if c["judged"] not in ("exact", "close"))
+
+    def rate(truths, judged_in):
+        sel = [c for c in cases if c["truth"] in truths]
+        return (sum(1 for c in sel if c["judged"] in judged_in) / len(sel)) if sel else None
+    sib = rate({"sibling"}, ACCEPTED)
+    exact_ok = rate({"exact"}, ACCEPTED)
     return {"n_cases": len(cases), "prevalence": {t: v["n"] / len(cases) for t, v in per.items()} if cases else {},
             "per_truth": per, "balanced_accuracy": sum(recs) / len(recs) if recs else None,
             "macro_f1": sum(f1s) / len(f1s) if f1s else None,
-            "catch_rate": caught / len(wrong) if wrong else None, "n_planted_wrong": len(wrong),
-            "false_rejection_rate": rejected / len(true) if true else None,
+            "catch_rate": None if sib is None else 1 - sib, "n_planted_wrong": per["sibling"]["n"],
+            "false_rejection_rate": None if exact_ok is None else 1 - exact_ok,
+            "parent_or_child_accepted_rate": rate({"broader", "narrower"}, ACCEPTED),
             "flip_rate": flips / len(cases) if cases else None,
             "confusion": {t: dict(v) for t, v in conf.items()}}
 

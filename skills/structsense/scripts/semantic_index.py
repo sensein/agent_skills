@@ -93,8 +93,10 @@ class CommandEmbedder(Embedder):
     """A command that reads JSONL {id, text} and writes JSONL {id, embedding}.
     `{input}`, `{output}` and `{model}` in the command are replaced."""
 
-    def __init__(self, command: list[str], model: str = "", query_prefix: str = "", doc_prefix: str = ""):
+    def __init__(self, command: list[str], model: str = "", query_prefix: str = "", doc_prefix: str = "",
+                 query_command: Optional[list[str]] = None):
         self.command, self.model, self.query_prefix, self.doc_prefix = command, model, query_prefix, doc_prefix
+        self.query_command = query_command  # e.g. orcd-llm embed ... --prompt query
         self.name = model or Path(command[0]).name
 
     def embed(self, texts, kind="doc"):
@@ -106,8 +108,9 @@ class CommandEmbedder(Embedder):
             with open(inp, "w") as fh:
                 for i, x in enumerate(texts):
                     fh.write(json.dumps({"id": str(i), "text": pre + x}) + "\n")
+            base = self.query_command if kind == "query" and self.query_command else self.command
             cmd = [c.replace("{input}", str(inp)).replace("{output}", str(outp)).replace("{model}", self.model)
-                   for c in self.command]
+                   for c in base]
             subprocess.run(cmd, check=True)
             vec = {}
             with open(outp) as fh:
@@ -139,21 +142,23 @@ def make_embedder(cfg: dict) -> Optional[Embedder]:
         return OpenAIEmbedder(url, e.get("model", ""), os.environ.get(e.get("api_key_env") or "STRUCTSENSE_EMBED_KEY"),
                               int(e.get("batch_size", 256)), e.get("query_prefix", ""), e.get("doc_prefix", ""))
     if kind == "command" and e.get("command"):
-        return CommandEmbedder(list(e["command"]), e.get("model", ""), e.get("query_prefix", ""), e.get("doc_prefix", ""))
+        return CommandEmbedder(list(e["command"]), e.get("model", ""), e.get("query_prefix", ""), e.get("doc_prefix", ""),
+                               list(e["query_command"]) if e.get("query_command") else None)
     return None
 
 
 # ---------------------------------------------------------------- index
 
 class SemanticIndex:
-    def __init__(self, cfg: Optional[dict] = None, embedder: Optional[Embedder] = None):
+    def __init__(self, cfg: Optional[dict] = None, embedder: Optional[Embedder] = None,
+                 trusted: Optional["cm.TrustedMapper"] = None):
         self.cfg = cfg or cm.load_config()
         self.scfg = self.cfg.get("semantic") or {}
-        self.trusted = cm.TrustedMapper(self.cfg)
+        self.trusted = trusted or cm.TrustedMapper(self.cfg)
         self.lex = self.trusted.lexicon
         self.embedder = embedder if embedder is not None else make_embedder(self.cfg)
         self.emb_dir = self.lex.dir / "emb"
-        self._mats: dict[str, tuple] = {}
+        self._mats: dict[str, Optional[tuple]] = {}
 
     # -- storage
     def _paths(self, source: str) -> tuple[Path, Path]:
@@ -162,7 +167,9 @@ class SemanticIndex:
 
     def _wanted_sig(self, source: str) -> Optional[str]:
         st = self.lex.status().get(source)
-        return json.dumps([DOC_FORMAT, st["signature"]]) if st else None
+        e = self.embedder
+        cmd = getattr(e, "command", None)
+        return json.dumps([DOC_FORMAT, st["signature"], e.name, getattr(e, "doc_prefix", ""), cmd]) if st else None
 
     def stale(self) -> list[str]:
         if self.embedder is None:
@@ -191,7 +198,8 @@ class SemanticIndex:
             texts.append(doc_text(label, keys.get(iri, []), definition))
         return iris, prefixes, texts
 
-    def build(self, only: Optional[list[str]] = None, progress: Callable[[str], None] = print) -> dict:
+    def build(self, only: Optional[list[str]] = None, progress: Callable[[str], None] = print,
+              chunk: int = 20000) -> dict:
         import numpy as np
 
         if self.embedder is None:
@@ -205,33 +213,36 @@ class SemanticIndex:
                 continue
             iris, prefixes, texts = self.class_docs(name)
             progress(f"embedding {name}: {len(texts)} classes with {self.embedder.name}")
-            mat = self.embedder.embed(texts, "doc").astype("float16") if texts else np.zeros((0, 1), "float16")
+            parts = []  # float16 per chunk: a large ontology is never held as one float32 matrix
+            for i in range(0, len(texts), chunk):
+                parts.append(self.embedder.embed(texts[i:i + chunk], "doc").astype("float16"))
+            mat = np.concatenate(parts) if parts else np.zeros((0, 1), "float16")
             npy, meta = self._paths(name)
             np.save(npy, mat)
             meta.write_text(json.dumps({"signature": self._wanted_sig(name), "model": self.embedder.name,
                                         "doc_format": DOC_FORMAT, "dim": int(mat.shape[1]) if len(mat) else 0,
                                         "iris": iris, "prefixes": prefixes}))
+            self._mats.pop(name, None)
             done[name] = len(iris)
         return done
 
     def _matrix(self, source: str):
+        """(float32 matrix, iris, prefixes), loaded once per run."""
         import numpy as np
 
         if source not in self._mats:
             npy, meta = self._paths(source)
-            if not (npy.exists() and meta.exists()):
-                self._mats[source] = None
-            else:
+            self._mats[source] = None
+            if npy.exists() and meta.exists():
                 m = json.loads(meta.read_text())
                 if m.get("signature") != self._wanted_sig(source):
-                    logger.warning("embeddings of %s are stale (ontology or doc format changed); "
+                    logger.warning("embeddings of %s are stale (ontology, model or doc format changed); "
                                    "run `python -m scripts.semantic_index build`", source)
-                    self._mats[source] = None
                 else:
-                    self._mats[source] = (np.load(npy, mmap_mode="r"), m["iris"], m["prefixes"])
+                    self._mats[source] = (np.load(npy).astype("float32"), m["iris"], m["prefixes"])
         return self._mats[source]
 
-    # -- search
+    # -- filters shared by every signal
     def _admitted(self, label: Optional[str]):
         route = self.trusted.route(label)
         srcs = [s for s in self.trusted.available() if s.admits(label)]
@@ -239,7 +250,16 @@ class SemanticIndex:
         def ok(prefix: Optional[str]) -> bool:
             p = (prefix or "").upper()
             return bool(p) and (route is None or p in route or p in self.trusted.always)
-        return srcs, ok
+        return srcs, ok, route
+
+    def _excluded(self, iri: str) -> bool:
+        return any(x.search(iri) for x in self.trusted.exclude)
+
+    def _guarded(self, term: str, label: Optional[str]) -> bool:
+        """The abbreviation guard of the exact lookup: a bare short token needs a label route."""
+        t = self.trusted
+        return bool(t.abbrev_len and t.abbrev_needs_route and t.route(label) is None
+                    and len(re.sub(r"[^A-Za-z0-9]", "", term)) <= t.abbrev_len)
 
     def exact(self, term: str, label: Optional[str]) -> list[tuple[str, str]]:
         found = self.trusted.candidates(term, label) or self.trusted.candidates(term, label, weak=True)
@@ -249,22 +269,29 @@ class SemanticIndex:
         toks = [t for t in re.findall(r"\w+", cm.norm(term)) if t]
         if not toks:
             return []
-        srcs, ok = self._admitted(label)
-        names = {s.name for s in srcs}
-        q = " OR ".join(f'"{t}"' for t in toks)
-        rows = self.lex.db().execute(
-            "SELECT ct.iri, ct.source, c.prefix FROM class_text ct JOIN classes c "
-            "ON c.iri = ct.iri AND c.source = ct.source WHERE class_text MATCH ? "
-            "ORDER BY bm25(class_text) LIMIT ?", (q, k * 20)).fetchall()
-        out = [(iri, src) for iri, src, prefix in rows if src in names and ok(prefix)]
+        srcs, ok, route = self._admitted(label)
+        if not srcs:
+            return []
+        q = " OR ".join('"' + t.replace('"', '""') + '"' for t in toks)
+        sql = ("SELECT ct.iri, ct.source, c.prefix FROM class_text ct JOIN classes c "
+               "ON c.iri = ct.iri AND c.source = ct.source WHERE class_text MATCH ? AND ct.source IN (%s)"
+               % ",".join("?" * len(srcs)))
+        args: list = [q] + [s.name for s in srcs]
+        if route is not None:  # the route filters inside the query, before ranking and LIMIT
+            allowed = sorted(set(route) | set(self.trusted.always))
+            sql += " AND upper(c.prefix) IN (%s)" % ",".join("?" * len(allowed))
+            args += allowed
+        sql += " ORDER BY bm25(class_text) LIMIT ?"
+        rows = self.lex.db().execute(sql, args + [k * 3]).fetchall()
+        out = [(iri, src) for iri, src, prefix in rows if ok(prefix) and not self._excluded(iri)]
         return list(dict.fromkeys(out))[:k]
 
-    def dense(self, texts: list[str], label: Optional[str], k: int) -> list[list[tuple[str, str]]]:
+    def dense(self, texts: list[str], label: Optional[str], k: int, qchunk: int = 256) -> list[list[tuple[str, str]]]:
         import numpy as np
 
         if self.embedder is None or not texts:
             return [[] for _ in texts]
-        srcs, ok = self._admitted(label)
+        srcs, ok, _ = self._admitted(label)
         q = self.embedder.embed(texts, "query").astype("float32")
         hits: list[list[tuple[float, str, str]]] = [[] for _ in texts]
         for s in srcs:
@@ -272,14 +299,17 @@ class SemanticIndex:
             if m is None or not len(m[1]):
                 continue
             mat, iris, prefixes = m
-            keep = np.fromiter((ok(p) for p in prefixes), dtype=bool, count=len(prefixes))
+            keep = np.fromiter((ok(p) and not self._excluded(i) for p, i in zip(prefixes, iris)),
+                               dtype=bool, count=len(prefixes))
             if not keep.any():
                 continue
-            sims = q @ np.asarray(mat, dtype="float32").T  # (n_query, n_class)
-            sims[:, ~keep] = -np.inf
-            top = np.argsort(-sims, axis=1)[:, :k]
-            for qi in range(len(texts)):
-                hits[qi] += [(float(sims[qi, j]), iris[j], s.name) for j in top[qi] if np.isfinite(sims[qi, j])]
+            sub, idx = mat[keep], np.nonzero(keep)[0]
+            kk = min(k, len(idx))
+            for a in range(0, len(texts), qchunk):  # bounded (qchunk x classes) similarity blocks
+                sims = q[a:a + qchunk] @ sub.T
+                top = np.argpartition(-sims, kk - 1, axis=1)[:, :kk]
+                for r in range(sims.shape[0]):
+                    hits[a + r] += [(float(sims[r, j]), iris[idx[j]], s.name) for j in top[r]]
         return [[(iri, src) for _, iri, src in sorted(h, key=lambda x: -x[0])[:k]] for h in hits]
 
     def search(self, term: str, label: Optional[str] = None, context: Optional[str] = None,
@@ -295,8 +325,9 @@ class SemanticIndex:
         k = int(k or self.scfg.get("k", 20))
         rrf_k = float(self.scfg.get("rrf_k", 60))
         groups: dict[Optional[str], list[int]] = {}
-        for i, (_, label, _) in enumerate(queries):
-            groups.setdefault(label, []).append(i)
+        for i, (term, label, _) in enumerate(queries):
+            if not self._guarded(term, label):
+                groups.setdefault(label, []).append(i)
         out: list[list[dict]] = [[] for _ in queries]
         use_ctx = self.scfg.get("context_query", True)
         for label, idxs in groups.items():
@@ -318,6 +349,8 @@ class SemanticIndex:
                 fused: dict[tuple[str, str], dict] = {}
                 for signal, hits in lists.items():
                     for rank, key in enumerate(hits, 1):
+                        if self._excluded(key[0]):
+                            continue
                         c = fused.setdefault(key, {"ontology_id": key[0], "source": key[1], "signals": {}, "rrf": 0.0})
                         c["signals"][signal] = rank
                         c["rrf"] += 1.0 / (rrf_k + rank)

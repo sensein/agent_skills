@@ -24,12 +24,16 @@ human edit is held to the same rules as a judge's fix.
 1. **trusted** — the ontology files in `trusted_ontologes/`, in `priority.md` order
    (indexed once: `python -m scripts.concept_mapping index`). Only when none of them
    names the term does the item move on.
-2. **local_hybrid** — the local mapper (`http://localhost:8000`), if it is running.
-3. **ols** — OLS through its MCP server, `https://www.ebi.ac.uk/ols4/api/mcp`
+2. **semantic** — exact + BM25 + embedding candidates from the same cached files, fused
+   (`scripts/semantic_index.py`). Candidates are attached as `semantic_candidates`, never
+   accepted here; with `semantic.park_for_judge` an item two signals agree on stays local for
+   `scripts/relation_judge.py` instead of going to remote APIs.
+3. **local_hybrid** — the local mapper (`http://localhost:8000`), if it is running.
+4. **ols** — OLS through its MCP server, `https://www.ebi.ac.uk/ols4/api/mcp`
    (`scripts/ols_mcp_map.py`, `remote.ols_mcp_url`). The server's `searchClasses`
    ranks loosely and returns no synonyms, so a hit counts only when a class label
    equals the query; anything weaker stays unmapped for the judge to look at.
-4. **bioportal** — last; needs `BIOPORTAL_API_KEY`.
+5. **bioportal** — last; needs `BIOPORTAL_API_KEY`.
 
 Every mode uses this cascade:
 
