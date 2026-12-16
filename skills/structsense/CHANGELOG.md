@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased — Ontologies fetched from their publishers, with a lockfile
+
+- **No ontology file is hosted by this repository any more.** Every file used to come from the
+  `structsense-ontologies-v1` GitHub release. `ontologies.json` (format 2) now lists each file's
+  publisher sources, tried in order: OBO PURLs, the publisher's GitHub release or commit, AberOWL,
+  other publisher URLs, and BioPortal (with `BIOPORTAL_API_KEY`, sent as a header). Without a key,
+  97 of the 111 earlier files arrive with their pinned bytes; 5 more
+  only at another version, 5 only from BioPortal, and the 3 basal-ganglia taxonomies only via
+  `import-local`.
+- **Conversions are part of the fetch.** OWL/XML and OBO uploads that were converted with ROBOT
+  1.9.10 are converted again (`robot` or `ROBOT_JAR`). The BICAN `cell_taxonomy` model is generated
+  with LinkML `gen-owl` from brain-bican/models at its pinned commit. That commit is still the
+  current model; the file is pinned by source, because the bytes depend on the LinkML version.
+- **A lockfile in the cache** (`ontologies.lock.json`) records the URL, sha256, size, version IRI,
+  conversion tool and time of each file. `prefetch --lock FILE` reproduces those bytes exactly.
+  A pinned file whose sources have moved on is refused unless `STRUCTSENSE_ONTOLOGY_ACCEPT_NEW=1`.
+- **The 8 enabled OBO ontologies that had no manifest entry now have one.** These are go-basic,
+  uberon, pcl, mondo-simple, chebi-lite, mp, fbbt and pr. They are unpinned and track their latest
+  release; `pin NAME` pins one at its lockfile bytes.
+- `discover` lists OBO Foundry (or `--ols`, OLS4) ontologies not in the manifest, and `--add ID`
+  adds one. `build-manifest` and `publish_ontologies.sh` are gone.
+
 ## Unreleased — Scopes on modality or topic alone; controlled access with no named committee
 
 - **A scope pinned only by a modality or a topic failed `ApplicabilityScopeShape`.**
