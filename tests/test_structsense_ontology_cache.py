@@ -304,7 +304,8 @@ class UpstreamSourceTests(Base):
         rec = oc.read_lock(self.cache)["tiny.owl"]
         self.assertFalse(rec["matches_pin"])
         boom = mock.Mock(side_effect=AssertionError("network used"))
-        self.assertEqual(oc.resolve("tiny.owl", manifest=m, cache=self.cache, opener=boom), p)  # lockfile size rules
+        with mock.patch.dict(os.environ, {oc.ENV_ACCEPT_NEW: "1"}):  # reused while ACCEPT_NEW holds
+            self.assertEqual(oc.resolve("tiny.owl", manifest=m, cache=self.cache, opener=boom), p)
 
     def test_unpinned_takes_the_source_and_records_version_iri(self):
         data = TINY_OWL.replace(b"<owl:Class", b'<owl:Ontology><owl:versionIRI rdf:resource='
@@ -402,6 +403,155 @@ class UpstreamSourceTests(Base):
         e = oc.pin_from_lock(mpath, "tiny.owl", cache=self.cache)
         self.assertTrue(oc.pinned(e))
         self.assertEqual(e["sha256"], self.manifest["tiny.owl"]["sha256"])
+
+
+class ReviewFixTests(Base):
+    """Regression tests for the PR #138 review (pins on warm caches, HTTP errors, keys on redirects,
+    truncation, cold-cache readme, lockfile corruption, stale temp files)."""
+
+    def _entry(self, **kw):
+        e = {"file": "tiny.owl", "sha256": self.manifest["tiny.owl"]["sha256"], "size": len(TINY_OWL),
+             "sources": [{"kind": "obo_purl", "url": (self.release / "tiny.owl").as_uri()}]}
+        e.update(kw)
+        return {"tiny.owl": e}
+
+    def test_pin_bump_reaches_a_warm_cache(self):
+        old = self.tmp / "old.owl"
+        old.write_bytes(TINY_OWL + b"<!-- old -->")
+        m_old = {"tiny.owl": {"file": "tiny.owl", "sha256": __import__("hashlib").sha256(old.read_bytes()).hexdigest(),
+                              "size": old.stat().st_size, "sources": [{"kind": "url", "url": old.as_uri()}]}}
+        oc.resolve("tiny.owl", manifest=m_old, cache=self.cache)
+        p = oc.resolve("tiny.owl", manifest=self._entry(), cache=self.cache, accept_new=False)  # pin bumped
+        self.assertEqual(p.read_bytes(), TINY_OWL)
+        self.assertEqual(oc.verify(manifest=self._entry(), cache=self.cache)["ok"], ["tiny.owl"])
+
+    def test_accept_new_does_not_stick_for_strict_runs(self):
+        newer = self.tmp / "newer.owl"
+        newer.write_bytes(TINY_OWL + b"<!-- next -->")
+        m = self._entry(sources=[{"kind": "aberowl", "url": newer.as_uri()},
+                                 {"kind": "obo_purl", "url": (self.release / "tiny.owl").as_uri()}])
+        m_new_first = self._entry(sources=[{"kind": "aberowl", "url": newer.as_uri()}])
+        oc.resolve("tiny.owl", manifest=m_new_first, cache=self.cache, accept_new=True)
+        self.assertEqual(oc.verify(manifest=m, cache=self.cache)["not_the_pin"], ["tiny.owl"])
+        self.assertIsNone(oc.cached_path("tiny.owl", m, self.cache, accept_new=False))
+        p = oc.resolve("tiny.owl", manifest=m, cache=self.cache, accept_new=False)
+        self.assertEqual(p.read_bytes(), TINY_OWL)
+
+    def test_http_error_is_not_a_network_outage(self):
+        def opener(url):
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        with self.assertRaises(oc.OntologyUnavailable) as cm:
+            oc.resolve("tiny.owl", manifest=self._entry(), cache=self.cache, opener=opener)
+        self.assertFalse(cm.exception.network)
+        self.assertIn("HTTP 404", str(cm.exception))
+
+    def test_mismatch_plus_404_is_a_checksum_mismatch(self):
+        newer = self.tmp / "newer.owl"
+        newer.write_bytes(TINY_OWL + b"<!-- next -->")
+        m = self._entry(sources=[{"kind": "aberowl", "url": newer.as_uri()},
+                                 {"kind": "url", "url": "https://example.org/gone.owl"}])
+
+        def opener(url):
+            if url.startswith("https://"):
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            return oc._open_url(url)
+        with self.assertRaises(oc.ChecksumMismatch):
+            oc.resolve("tiny.owl", manifest=m, cache=self.cache, accept_new=False, opener=opener)
+
+    def test_malformed_source_is_reported_not_raised(self):
+        m = self._entry(sources=[{"kind": "url"}, {"kind": "obo_purl", "url": (self.release / "tiny.owl").as_uri()}])
+        self.assertTrue(oc.resolve("tiny.owl", manifest=m, cache=self.cache).is_file())
+
+    def test_truncated_download_is_refused(self):
+        class Short(io.BytesIO):
+            headers = {"Content-Length": "100000"}
+        with self.assertRaises(oc.OntologyUnavailable) as cm:
+            oc.resolve("tiny.owl", manifest={"tiny.owl": {"file": "tiny.owl", "pin": "none", "sources": [
+                {"kind": "url", "url": "https://example.org/t.owl"}]}}, cache=self.cache,
+                opener=lambda url: Short(TINY_OWL[:12]))
+        self.assertIn("truncated", str(cm.exception))
+        self.assertFalse((self.cache / "tiny.owl").exists())
+
+    def test_key_kept_on_same_host_redirect_dropped_on_other_host(self):
+        import http.server
+        got = {}
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                got[(self.server.server_port, self.path)] = self.headers.get("Authorization")
+                if self.path == "/start":
+                    self.send_response(302)
+                    self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/same")
+                elif self.path == "/same":
+                    self.send_response(302)
+                    self.send_header("Location", f"http://127.0.0.1:{other.server_port}/other")
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Length", "2")
+                self.end_headers()
+                if self.path == "/other":
+                    self.wfile.write(b"ok")
+        a = http.server.HTTPServer(("127.0.0.1", 0), H)
+        other = http.server.HTTPServer(("127.0.0.1", 0), H)
+        for srv in (a, other):
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            self.addCleanup(srv.server_close)
+            self.addCleanup(srv.shutdown)
+        with oc._open_url(f"http://127.0.0.1:{a.server_port}/start", headers={"Authorization": "apikey token=K"}) as r:
+            self.assertEqual(r.read(), b"ok")
+        self.assertEqual(got[(a.server_port, "/start")], "apikey token=K")
+        self.assertEqual(got[(a.server_port, "/same")], "apikey token=K")
+        self.assertIsNone(got[(other.server_port, "/other")])
+
+    def test_bioportal_acronym_is_escaped(self):
+        url, _, _ = (lambda: (mock.patch.dict(os.environ, {oc.ENV_BIOPORTAL_KEY: "k"}).start(),
+                              oc._bioportal({"acronym": "A/../B?x", "submission": 2}))[1])()
+        mock.patch.stopall()
+        self.assertEqual(url, "https://data.bioontology.org/ontologies/A%2F..%2FB%3Fx/submissions/2/download")
+
+    def test_linkml_file_names_are_checked(self):
+        with mock.patch.object(oc.shutil, "which", return_value="/bin/true"):
+            with self.assertRaises(oc.SourceSkipped):
+                oc._linkml_owl({"base": "https://x/", "schema": "../evil.yaml"}, str(self.tmp / "o"),
+                               oc._open_url, str(self.tmp))
+            with self.assertRaises(oc.SourceSkipped):
+                oc._linkml_owl({"base": "https://x/", "schema": "-o.yaml"}, str(self.tmp / "o"),
+                               oc._open_url, str(self.tmp))
+
+    def test_corrupt_lockfile_is_moved_aside(self):
+        self.cache.mkdir()
+        oc.lock_path(self.cache).write_text("{not json")
+        oc.resolve("tiny.owl", manifest=self._entry(), cache=self.cache)
+        self.assertEqual(len(list(self.cache.glob(oc.LOCK_NAME + ".corrupt-*"))), 1)
+        self.assertIn("tiny.owl", oc.read_lock(self.cache))
+
+    def test_stale_temp_files_are_cleaned(self):
+        self.cache.mkdir()
+        (self.cache / ".tiny.owl.abc.part").write_bytes(b"x")
+        (self.cache / ".tiny.owl.def.work").mkdir()
+        oc.resolve("tiny.owl", manifest=self._entry(), cache=self.cache)
+        self.assertEqual(sorted(f.name for f in self.cache.glob(".tiny.owl.*")), [".tiny.owl.lock"])
+
+    def test_readme_on_a_cold_cache_with_unpinned_entries(self):
+        import concept_mapping as cm
+        mpath = self.tmp / "m.json"
+        mpath.write_text(json.dumps({"format": 2, "ontologies": [
+            {"file": "tiny.owl", "pin": "none", "sources": [{"kind": "obo_purl", "url": "https://x/tiny.owl"}]}]}))
+        prio = self.tmp / "priority.md"
+        prio.write_text("| Priority | Name | File | CURIE prefix | Namespace | Labels | Notes |\n"
+                        "|---:|---|---|---|---|---|---|\n| 1 | tiny | tiny.owl | TINY | - | * | fixture |\n")
+        empty = self.tmp / "no_files"
+        empty.mkdir()
+        cfg = {"trusted_ontologies": {"directory": str(empty), "priority_file": str(prio),
+                                      "lexicon_dir": str(self.tmp / "lex")}}
+        with mock.patch.dict(os.environ, {oc.ENV_CACHE: str(self.cache)}), \
+                mock.patch.object(oc, "MANIFEST_PATH", mpath):
+            n = cm.write_readme(cm.Lexicon(cfg), self.tmp / "README.md")
+        self.assertEqual(n, 1)
+        self.assertIn("| not cached |", (self.tmp / "README.md").read_text())
 
 
 class SkillSizeTests(unittest.TestCase):

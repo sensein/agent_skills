@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -150,8 +151,15 @@ def read_lock(cache: Optional[Path] = None, path: Optional[Path] = None) -> dict
 
 
 def _record(cache: Path, name: str, rec: Optional[dict]) -> None:
-    """Set (or with None, drop) one file's lockfile record; a lock serialises writers."""
+    """Set (or with None, drop) one file's lockfile record; a lock serializes writers. A lockfile that does
+    not parse is moved aside (never silently replaced by a one-record file)."""
     with _lock(cache, LOCK_NAME):
+        lp = lock_path(cache)
+        if lp.is_file():
+            try:
+                json.loads(lp.read_text())
+            except ValueError:
+                os.replace(lp, lp.with_name(f"{LOCK_NAME}.corrupt-{int(_dt.datetime.now().timestamp())}"))
         files = read_lock(cache)
         if rec is None:
             files.pop(name, None)
@@ -184,9 +192,12 @@ def version_iri(path: Path) -> Optional[str]:
 
 # ---------------------------------------------------------------- cache state
 
-def cached_path(name: str, manifest: Optional[dict] = None, cache: Optional[Path] = None) -> Optional[Path]:
+def cached_path(name: str, manifest: Optional[dict] = None, cache: Optional[Path] = None,
+                accept_new: Optional[bool] = None) -> Optional[Path]:
     """The cached file if present and of the recorded size; never downloads, never hashes. The lockfile's
-    record decides; without one, a pinned entry's manifest size does (e.g. a cache filled by hand)."""
+    record decides; without one, a pinned entry's manifest size does (e.g. a cache filled by hand). A pinned
+    file whose record names other bytes than the pin (the pin was bumped, or another version was taken with
+    ACCEPT_NEW) counts as not cached, so a strict run fetches the pinned bytes again."""
     manifest = load_manifest() if manifest is None else manifest
     e = manifest.get(name)
     cache = cache or cache_dir()
@@ -196,6 +207,9 @@ def cached_path(name: str, manifest: Optional[dict] = None, cache: Optional[Path
     size = p.stat().st_size
     rec = read_lock(cache).get(name)
     if rec:
+        if pinned(e) and rec.get("sha256") != e["sha256"] and \
+                not (accept_new_default() if accept_new is None else accept_new):
+            return None
         return p if rec.get("size") == size else None
     return p if pinned(e) and size == e.get("size") else None
 
@@ -214,9 +228,28 @@ def _lock(cache: Path, name: str) -> Iterator[None]:
         f.close()
 
 
+class _SameHostAuth(urllib.request.HTTPRedirectHandler):
+    """Carry credential headers (kept unredirected on the request) across a redirect only when it stays on
+    the same scheme and host, so a BioPortal key never reaches another server."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            a, b = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
+            if (a.scheme, a.netloc) == (b.scheme, b.netloc):
+                for k, v in req.unredirected_hdrs.items():
+                    if k != "Host":
+                        new.add_unredirected_header(k, v)
+        return new
+
+
 def _open_url(url: str, timeout: float = 120.0, headers: Optional[dict] = None):
-    req = urllib.request.Request(url, headers={"User-Agent": "structsense-ontology-cache", **(headers or {})})
-    return urllib.request.urlopen(req, timeout=timeout)
+    req = urllib.request.Request(url, headers={"User-Agent": "structsense-ontology-cache"})
+    if not headers:
+        return urllib.request.urlopen(req, timeout=timeout)
+    for k, v in headers.items():  # credentials: urllib copies ordinary headers onto any redirect
+        req.add_unredirected_header(k, v)
+    return urllib.request.build_opener(_SameHostAuth).open(req, timeout=timeout)
 
 
 def _fetch_to(url: str, tmp_fh, opener: Callable = _open_url, headers: Optional[dict] = None) -> tuple[str, int]:
@@ -226,6 +259,10 @@ def _fetch_to(url: str, tmp_fh, opener: Callable = _open_url, headers: Optional[
             h.update(chunk)
             tmp_fh.write(chunk)
             n += len(chunk)
+        declared = (getattr(r, "headers", None) or {}).get("Content-Length")
+        enc = (getattr(r, "headers", None) or {}).get("Content-Encoding")
+    if declared and not enc and declared.isdigit() and int(declared) != n:
+        raise OSError(f"truncated download: {n} of {declared} bytes")
     return h.hexdigest(), n
 
 
@@ -243,7 +280,8 @@ class SourceSkipped(Exception):
 def _bioportal(src: dict) -> tuple[str, dict, str]:
     key = os.environ.get(ENV_BIOPORTAL_KEY, "").strip()
     sub = src.get("submission")
-    path = f"/ontologies/{src['acronym']}/" + (f"submissions/{sub}/download" if sub else "download")
+    acr = urllib.parse.quote(str(src["acronym"]), safe="")
+    path = f"/ontologies/{acr}/" + (f"submissions/{int(sub)}/download" if sub else "download")
     shown = BIOPORTAL_API + path
     if not key:
         raise SourceSkipped(f"BioPortal {src['acronym']}: set {ENV_BIOPORTAL_KEY} to use it")
@@ -296,6 +334,8 @@ def _linkml_owl(src: dict, out: str, opener: Callable, workdir: str) -> str:
         raise SourceSkipped("needs LinkML `gen-owl` to generate the OWL (pip install linkml)")
     base = src["base"].rstrip("/") + "/"
     for f in [src["schema"], *src.get("imports", [])]:
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*\.ya?ml", f):
+            raise SourceSkipped(f"bad LinkML file name {f!r} in the manifest")
         with open(os.path.join(workdir, f), "wb") as fh:
             _fetch_to(base + f, fh, opener)
     with open(out, "wb") as fh:
@@ -345,20 +385,24 @@ def resolve(name: str, *, manifest: Optional[dict] = None, cache: Optional[Path]
     want = expect_sha256 or (e["sha256"] if pinned(e) else None)
 
     def hit() -> Optional[Path]:
-        p = cached_path(name, manifest, cache)
+        p = cached_path(name, manifest, cache, accept_new=accept_new and not expect_sha256)
         if p and expect_sha256:
             rec = read_lock(cache).get(name)
             if (rec.get("sha256") if rec else sha256_file(p)) != expect_sha256:
                 return None
         return p
 
-    if hit():
-        return hit()  # type: ignore[return-value]
+    found = hit()
+    if found:
+        return found
     dest = cache / name
     with _lock(cache, name):
         found = hit()  # another process may have finished meanwhile
         if found:
             return found
+        for stale in list(cache.glob(f".{name}.*.part")) + list(cache.glob(f".{name}.*.work")):
+            # left by a killed run: nothing else can be fetching `name` while we hold its lock
+            shutil.rmtree(stale, ignore_errors=True) if stale.is_dir() else stale.unlink(missing_ok=True)
         problems: list[str] = []
         network = mismatch = False
         for src in sources_of(e):
@@ -373,8 +417,11 @@ def resolve(name: str, *, manifest: Optional[dict] = None, cache: Optional[Path]
                 differs = bool(want) and digest != want
                 if differs and not (accept_new and not expect_sha256):
                     mismatch = True
+                    hint = ""
+                    if tool and src.get("robot_version") and src["robot_version"] not in tool:
+                        hint = f"; converted with {tool}, the pin was made with ROBOT {src['robot_version']}"
                     problems.append(f"{label}: serves another version (sha256 {digest[:12]}..., {n} bytes; "
-                                    f"pinned {want[:12]}...)")
+                                    f"pinned {want[:12]}...{hint})")
                     continue
                 _install(tmp, dest)
                 tmp = ""
@@ -390,9 +437,13 @@ def resolve(name: str, *, manifest: Optional[dict] = None, cache: Optional[Path]
                 return dest
             except SourceSkipped as ex:
                 problems.append(f"{label}: skipped, {ex}")
-            except (urllib.error.URLError, OSError, TimeoutError, subprocess.SubprocessError) as ex:
-                network = network or isinstance(ex, (urllib.error.URLError, TimeoutError))
-                problems.append(f"{label}: {getattr(ex, 'reason', ex)}")
+            except urllib.error.HTTPError as ex:  # the server answered: not a network outage
+                problems.append(f"{label}: HTTP {ex.code}")
+            except (urllib.error.URLError, OSError, TimeoutError, subprocess.SubprocessError,
+                    http.client.HTTPException, ValueError, KeyError) as ex:
+                network = network or (isinstance(ex, (urllib.error.URLError, TimeoutError, ConnectionError))
+                                      and not isinstance(ex, urllib.error.HTTPError))
+                problems.append(f"{label}: {getattr(ex, 'reason', ex)!s}"[:400])
             finally:
                 if tmp and os.path.exists(tmp):
                     os.unlink(tmp)
@@ -444,11 +495,11 @@ def import_local(src: Path, names: Optional[list[str]] = None, *, manifest: Opti
             finally:
                 if tmp and os.path.exists(tmp):
                     os.unlink(tmp)
-        rec = {"sha256": digest, "size": f.stat().st_size, "url": None, "kind": "import-local",
-               "version_iri": version_iri(cache / name), "fetched": _now()}
-        if pinned(e):
-            rec["matches_pin"] = True
-        _record(cache, name, rec)
+            rec = {"sha256": digest, "size": f.stat().st_size, "url": None, "kind": "import-local",
+                   "version_iri": version_iri(cache / name), "fetched": _now()}
+            if pinned(e):
+                rec["matches_pin"] = True
+            _record(cache, name, rec)
         out["imported"].append(name)
         log(f"imported {name}")
     return out
@@ -476,19 +527,22 @@ def verify(names: Optional[list[str]] = None, *, manifest: Optional[dict] = None
     manifest = load_manifest() if manifest is None else manifest
     cache = cache or cache_dir()
     lock = read_lock(cache)
-    out = {"ok": [], "bad": [], "not_cached": [], "unrecorded": []}
+    out = {"ok": [], "bad": [], "not_cached": [], "unrecorded": [], "not_the_pin": []}
     for name in (names or sorted(manifest)):
         p = cache / name
         e = _entry(name, manifest)
-        want = (lock.get(name) or {}).get("sha256") or (e["sha256"] if pinned(e) else None)
+        recorded = (lock.get(name) or {}).get("sha256")
+        want = recorded or (e["sha256"] if pinned(e) else None)
         if not p.is_file():
             out["not_cached"].append(name)
         elif want is None:
             out["unrecorded"].append(name)
-        elif sha256_file(p) == want:
-            out["ok"].append(name)
+        elif sha256_file(p) != want:
+            out["bad"].append(name)  # the bytes are not what the lockfile says: corrupt or edited
+        elif pinned(e) and want != e["sha256"]:
+            out["not_the_pin"].append(name)  # another version (ACCEPT_NEW) or a bumped pin: refetched strictly
         else:
-            out["bad"].append(name)
+            out["ok"].append(name)
     return out
 
 
@@ -548,8 +602,8 @@ def add_entry(path: Path, entry: dict) -> None:
 
 
 def pin_from_lock(path: Path, name: str, cache: Optional[Path] = None) -> dict:
-    """Pin `name` in the manifest at the bytes its lockfile record names. The URL it came from moves to the
-    front of its sources when that URL is itself versioned (a release path); otherwise the sources stay."""
+    """Pin `name` in the manifest at the bytes its lockfile record names (sha256, size, version IRI). The
+    sources are left as they are: point the first one at a versioned URL by hand if the source moves."""
     rec = read_lock(cache).get(name)
     if not rec:
         raise OntologyError(f"{name} has no lockfile record: fetch it first")
@@ -576,7 +630,8 @@ def _main(argv: Optional[list[str]] = None) -> int:
     p = sub.add_parser("prefetch", help="download ontologies into the cache")
     p.add_argument("names", nargs="*")
     p.add_argument("--all", action="store_true")
-    p.add_argument("--lock", type=Path, help="a lockfile: fetch its files at exactly its sha256s")
+    p.add_argument("--lock", type=Path, help="a lockfile: fetch its files at exactly its sha256s (this "
+                   "replaces those files in the cache; give a project its own STRUCTSENSE_ONTOLOGY_CACHE)")
     p.add_argument("--accept-new", action="store_true", help="take another version than the pinned one")
     p = sub.add_parser("import-local", help="seed the cache from a directory of ontology files")
     p.add_argument("dir", type=Path)
@@ -623,7 +678,10 @@ def _main(argv: Optional[list[str]] = None) -> int:
         elif a.cmd == "verify":
             r = verify(a.names or None, manifest=manifest)
             say(f"ok {len(r['ok'])}, bad {len(r['bad'])}, not cached {len(r['not_cached'])}, "
-                f"cached without a record {len(r['unrecorded'])}")
+                f"cached without a record {len(r['unrecorded'])}, another version than the pin "
+                f"{len(r['not_the_pin'])}")
+            for n in r["not_the_pin"]:
+                say(f"NOT THE PIN {n} (a strict run fetches the pinned bytes again)")
             for n in r["bad"]:
                 say(f"BAD {n}")
             return 1 if r["bad"] else 0

@@ -114,7 +114,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/ado.owl"
+          "url": "https://purl.obolibrary.org/obo/ado.owl"
         },
         {
           "kind": "bioportal",
@@ -359,7 +359,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/chebi/chebi_lite.owl"
+          "url": "https://purl.obolibrary.org/obo/chebi/chebi_lite.owl"
         }
       ]
     },
@@ -372,11 +372,11 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/cl/releases/2026-06-08/cl-basic.owl"
+          "url": "https://purl.obolibrary.org/obo/cl/releases/2026-06-08/cl-basic.owl"
         },
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/cl/cl-basic.owl",
+          "url": "https://purl.obolibrary.org/obo/cl/cl-basic.owl",
           "note": "the latest release: used only with STRUCTSENSE_ONTOLOGY_ACCEPT_NEW=1 once it moves on"
         }
       ]
@@ -390,11 +390,11 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/cl/releases/2026-06-08/cl.owl"
+          "url": "https://purl.obolibrary.org/obo/cl/releases/2026-06-08/cl.owl"
         },
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/cl.owl",
+          "url": "https://purl.obolibrary.org/obo/cl.owl",
           "note": "the latest release: used only with STRUCTSENSE_ONTOLOGY_ACCEPT_NEW=1 once it moves on"
         }
       ]
@@ -554,7 +554,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/doid/releases/2026-08-31/doid.owl"
+          "url": "https://purl.obolibrary.org/obo/doid/releases/2026-08-31/doid.owl"
         },
         {
           "kind": "bioportal",
@@ -804,7 +804,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/fbbt.owl"
+          "url": "https://purl.obolibrary.org/obo/fbbt.owl"
         }
       ]
     },
@@ -831,7 +831,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/go/go-basic.owl"
+          "url": "https://purl.obolibrary.org/obo/go/go-basic.owl"
         }
       ]
     },
@@ -879,11 +879,11 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/hp/releases/2026-09-01/hp-base.owl"
+          "url": "https://purl.obolibrary.org/obo/hp/releases/2026-09-01/hp-base.owl"
         },
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/hp/hp-base.owl",
+          "url": "https://purl.obolibrary.org/obo/hp/hp-base.owl",
           "note": "the latest release: used only with STRUCTSENSE_ONTOLOGY_ACCEPT_NEW=1 once it moves on"
         }
       ]
@@ -942,7 +942,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/mf.owl"
+          "url": "https://purl.obolibrary.org/obo/mf.owl"
         }
       ]
     },
@@ -955,7 +955,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/mfoem.owl"
+          "url": "https://purl.obolibrary.org/obo/mfoem.owl"
         }
       ]
     },
@@ -968,7 +968,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/mfomd.owl"
+          "url": "https://purl.obolibrary.org/obo/mfomd.owl"
         }
       ]
     },
@@ -1010,7 +1010,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/mondo/mondo-simple.owl"
+          "url": "https://purl.obolibrary.org/obo/mondo/mondo-simple.owl"
         }
       ]
     },
@@ -1021,7 +1021,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/mp.owl"
+          "url": "https://purl.obolibrary.org/obo/mp.owl"
         }
       ]
     },
@@ -1053,7 +1053,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/nbo.owl"
+          "url": "https://purl.obolibrary.org/obo/nbo.owl"
         }
       ]
     },
@@ -1070,7 +1070,7 @@
         },
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/ncbitaxon/subsets/taxslim.owl",
+          "url": "https://purl.obolibrary.org/obo/ncbitaxon/subsets/taxslim.owl",
           "note": "the latest release: used only with STRUCTSENSE_ONTOLOGY_ACCEPT_NEW=1 once it moves on"
         }
       ]
@@ -1618,7 +1618,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/pcl.owl"
+          "url": "https://purl.obolibrary.org/obo/pcl.owl"
         }
       ]
     },
@@ -1663,7 +1663,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/pr.owl"
+          "url": "https://purl.obolibrary.org/obo/pr.owl"
         }
       ]
     },
@@ -1742,7 +1742,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/sibo.owl"
+          "url": "https://purl.obolibrary.org/obo/sibo.owl"
         },
         {
           "kind": "bioportal",
@@ -1827,7 +1827,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/uberon.owl"
+          "url": "https://purl.obolibrary.org/obo/uberon.owl"
         }
       ]
     },
@@ -1858,7 +1858,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/wbbt.owl"
+          "url": "https://purl.obolibrary.org/obo/wbbt.owl"
         }
       ]
     },
@@ -1889,7 +1889,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/xao.owl"
+          "url": "https://purl.obolibrary.org/obo/xao.owl"
         }
       ]
     },
@@ -1902,7 +1902,7 @@
       "sources": [
         {
           "kind": "obo_purl",
-          "url": "http://purl.obolibrary.org/obo/zfa.owl"
+          "url": "https://purl.obolibrary.org/obo/zfa.owl"
         }
       ]
     }
