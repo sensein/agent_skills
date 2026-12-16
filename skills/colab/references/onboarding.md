@@ -148,7 +148,7 @@ Follow the orcd-remote skill for the cluster steps; it has the scripts. If they 
 Re-run the Part A checks. If pieces are still missing, update the request and tell them what's still waiting and on whom.
 
 1. `<py> <this-skill-dir>/scripts/colab.py sync --dry-run`, then explain what it would add, and run it without `--dry-run` if they agree.
-2. Give them the board link (the config's Project; for sensein https://github.com/orgs/sensein/projects/67) and the views: their space, *My work*, *Proposals inbox*.
+2. Give them the board link (the config's Project; for sensein https://github.com/orgs/sensein/projects/67) and the views: *Overview*, *By space* (slice by their repo), *My work*, *Pick up work*, *Proposals*.
 3. Run `next` for them and read back two or three items they could pick up.
 4. Tell them the ground rules in four lines:
    - you propose and a steward accepts;

@@ -239,7 +239,9 @@ def print_conventions(cfg: dict) -> None:
     )
     labels = {
         "hf_home": "Hugging Face cache (export HF_HOME=...)",
-        "senselab_cache": "senselab shared cache (group-writable)",
+        "senselab_cache": "senselab shared cache (create on first use)",
+        "structsense_ontology_cache": "structsense ontologies (export STRUCTSENSE_ONTOLOGY_CACHE=...)",
+        "tool_caches": "other tool caches: create with mkdir -p + chmod 2775",
         "models": "shared model weights",
         "datasets": "shared datasets",
         "projects": "project trees",
@@ -251,7 +253,7 @@ def print_conventions(cfg: dict) -> None:
     }
     for key, label in labels.items():
         if key in conv:
-            print(f"  {conv[key]:<44} {label}")
+            print(f"  {conv[key]:<52} {label}")
     for key, label in (("hf_revision_policy", "HF models: "), ("group_scratch_mode", "Group scratch: ")):
         if key in conv:
             print(textwrap.fill(label + conv[key], width=78,

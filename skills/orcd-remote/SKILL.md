@@ -133,7 +133,8 @@ groups: `--group-config` or `ORCD_GROUP_CONFIG`). Covers which
 `/orcd/data/{satra,dandi,linc}` trees are ours, the WebMoira lists that grant
 access, and consolidation: one shared `HF_HOME` with every model **pinned by
 commit hash, never a floating `main`**; shared `models/`, `datasets/`,
-`cache/<tool>` (senselab); per-user `users/`.
+`cache/<tool>` (senselab, structsense ontologies); per-user `users/`. Check
+there before downloading anything reusable, and list new shared assets there.
 
 ## On the cluster
 
