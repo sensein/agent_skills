@@ -378,3 +378,16 @@ class ProxySupplementAccessTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConfidentialTracebackTest(unittest.TestCase):
+    def test_crash_message_withheld(self):
+        import subprocess
+        code = ("import sys; sys.path.insert(0, 'scripts'); import pkglib; "
+                "raise ValueError('MARKERWORDXYZ from the paper')")
+        env = dict(os.environ, PAPERKG_CONFIDENTIAL="1")
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env,
+                           cwd=str(Path(__file__).resolve().parents[1]))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("MARKERWORDXYZ", r.stdout + r.stderr)
+        self.assertIn("ValueError", r.stderr)
