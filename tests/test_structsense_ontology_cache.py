@@ -562,17 +562,52 @@ class SharedCacheTests(Base):
         lk = self.cache / ".tiny.owl.lock"
         lk.write_text("")
         lk.chmod(0o444)  # as if another member created it without group write
-        with self.assertRaises(oc.OntologyError) as cm:
+        with mock.patch.object(oc.time, "sleep"), self.assertRaises(oc.OntologyError) as cm:
             oc.resolve("tiny.owl", manifest=self.manifest, cache=self.cache)
         self.assertIn("chmod g+w", str(cm.exception))
 
     def test_group_writable_cache_gets_group_writable_files(self):
         self.cache.mkdir()
         self.cache.chmod(0o2775)
-        p = oc.resolve("tiny.owl", manifest=self.manifest, cache=self.cache)
+        old = os.umask(0o077)  # a restrictive umask must not leave files private
+        try:
+            p = oc.resolve("tiny.owl", manifest=self.manifest, cache=self.cache)
+        finally:
+            os.umask(old)
         self.assertEqual(p.stat().st_mode & 0o777, 0o664)
         self.assertEqual(oc.lock_path(self.cache).stat().st_mode & 0o777, 0o664)
         self.assertEqual((self.cache / ".tiny.owl.lock").stat().st_mode & 0o777, 0o664)
+
+
+class SharedCacheMoreTests(Base):
+    def test_private_cache_keeps_owner_only_write(self):
+        self.cache.mkdir()
+        self.cache.chmod(0o755)
+        p = oc.resolve("tiny.owl", manifest=self.manifest, cache=self.cache)
+        self.assertEqual(p.stat().st_mode & 0o777, 0o644)
+
+    def test_fd_closed_when_fchmod_fails(self):
+        self.cache.mkdir()
+        self.cache.chmod(0o2775)
+        closed = []
+        real_close = os.close
+        with mock.patch.object(oc.os, "fchmod", side_effect=OSError(30, "Read-only file system")), \
+                mock.patch.object(oc.os, "close", side_effect=lambda fd: (closed.append(fd), real_close(fd))):
+            with self.assertRaises(OSError):
+                with oc._lock(self.cache, "tiny.owl"):
+                    pass
+        self.assertEqual(len(closed), 1)
+
+    def test_unwritable_cache_dir_says_so(self):
+        if os.geteuid() == 0:
+            self.skipTest("root ignores file modes")
+        self.cache.mkdir()
+        self.cache.chmod(0o555)
+        self.addCleanup(self.cache.chmod, 0o755)
+        with self.assertRaises(oc.OntologyError) as cm:
+            with oc._lock(self.cache, "tiny.owl"):
+                pass
+        self.assertIn("not writable", str(cm.exception))
 
 
 class SkillSizeTests(unittest.TestCase):

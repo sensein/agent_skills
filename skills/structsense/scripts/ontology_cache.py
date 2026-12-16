@@ -44,6 +44,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -220,23 +221,33 @@ def _lock(cache: Path, name: str) -> Iterator[None]:
     # network filesystems emulate flock with POSIX locks, which need a writable descriptor; in a shared
     # (group-writable) cache a new lock file is made group-writable so every member can take it
     path = cache / f".{name}.lock"
-    try:
-        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o664)
-    except PermissionError:
-        raise OntologyError(f"cannot open the lock file {path}: another user created it without group write; "
-                            "make it group-writable (chmod g+w) or remove it") from None
-    if cache.stat().st_mode & 0o020:
+    fd = -1
+    for attempt in range(20):  # a member who just created it may not have made it group-writable yet
         try:
-            os.fchmod(fd, 0o664)
+            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o664)
+            break
         except PermissionError:
-            pass  # another member's file: already usable, since we could open it for writing
+            if not path.exists():
+                raise OntologyError(f"cannot create the lock file {path}: the cache directory is not writable "
+                                    "for you") from None
+            if attempt == 19:
+                raise OntologyError(f"cannot open the lock file {path}: another user created it without "
+                                    "group write; make it group-writable (chmod g+w) or remove it") from None
+            time.sleep(0.25)
     try:
+        if hasattr(os, "fchmod") and fcntl is not None and cache.stat().st_mode & 0o020:
+            try:
+                os.fchmod(fd, 0o664)
+            except PermissionError:
+                pass  # another member's file: already usable, since we could open it for writing
         if fcntl is not None:
             fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        try:
+            yield
+        finally:
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
-        if fcntl is not None:
-            fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
 
 
@@ -279,7 +290,8 @@ def _fetch_to(url: str, tmp_fh, opener: Callable = _open_url, headers: Optional[
 
 
 def _install(src_tmp: str, dest: Path) -> None:
-    os.chmod(src_tmp, 0o664 if dest.parent.stat().st_mode & 0o020 else 0o644)  # group cache: group-writable
+    # a group-writable cache (setgid, so files keep the group) gets group-writable files
+    os.chmod(src_tmp, 0o664 if fcntl is not None and dest.parent.stat().st_mode & 0o020 else 0o644)
     os.replace(src_tmp, dest)
 
 
