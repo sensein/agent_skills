@@ -365,10 +365,12 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
         dependents: dict[str, list[str]] = {}
         for it in board_items:  # depends-on edges pointing at items I lead
             c = it.get("content") or {}
+            if not c.get("repository") or not c.get("number"):  # a draft issue has no repo: it can't depend on anything
+                continue
             edges, _ = parse_links(str(c.get("body") or ""))
-            src = f"{repo_key(c.get('repository') or '', org)}#{c.get('number')}"
+            src = f"{repo_key(c['repository'], org)}#{c['number']}"
             for e in edges:
-                if e["edge"] != "depends-on":
+                if e["edge"] != "depends-on" or e["target"].startswith("kg:"):
                     continue
                 owner_repo, _, num = e["target"].partition("#")
                 tgt = f"{repo_key(owner_repo, org)}#{num}"

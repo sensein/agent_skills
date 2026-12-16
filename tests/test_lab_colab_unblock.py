@@ -84,6 +84,14 @@ class UnblockTests(unittest.TestCase):
         gh = UnblockGH(hits=[t.hit("sensein/proj", 5, by="b", comments=1)], comments={"sensein/proj#5": [c("me", "2026-11-22T00:00:00Z", 50)]})
         self.assertEqual(gather(gh, items=[])["asks"], [])
 
+    def test_draft_issue_and_kg_edge_on_the_board_do_not_crash(self) -> None:
+        draft = {"status": "Ready", "lead": "", "spaces": ["proj"], "contributions": "", "labels": [],
+                 "content": {"title": "a draft issue", "body": "```links\ndepends-on: sensein/proj#21\n```"}}
+        items = [board(21, "In progress", lead="me"), draft,
+                 board(22, "Ready", body="```links\ndepends-on: kg:concept/x\ndepends-on: sensein/proj#21\n```")]
+        by = {a["item"]: a for a in gather(UnblockGH(), items=items)["asks"]}  # used to raise RepoEntryError
+        self.assertEqual((by["proj#21"]["kind"], by["proj#21"]["depended_on_by"]), ("depended_on", ["proj#22"]))
+
     def test_board_blocked_depended_on_and_proposed(self) -> None:
         items = [board(20, "Blocked", lead="me"), board(21, "In progress", lead="me"),
                  board(22, "Ready", body="```links\ndepends-on: sensein/proj#21\n```"),
