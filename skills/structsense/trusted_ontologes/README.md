@@ -39,8 +39,11 @@ Coverage without a BioPortal key, as checked on 2026-12-15:
 How the cache works:
 - **Location.** `${STRUCTSENSE_ONTOLOGY_CACHE:-${XDG_CACHE_HOME:-~/.cache}/structsense/ontologies}`, shared by
   all runs and projects.
-- **A lab-wide cache.** Point `STRUCTSENSE_ONTOLOGY_CACHE` at a group-writable directory (setgid, mode 2775)
-  so a lab fetches each ontology once. Files, lock files and the lockfile are then written group-writable, so any member can use and
+- **A lab-wide cache.** Point `STRUCTSENSE_ONTOLOGY_CACHE` at a group-writable directory so a lab fetches
+  each ontology once. Set it up with `chgrp <lab group> DIR; chmod 2775 DIR`. Setgid is required, so new
+  files keep the lab group. Do not set the sticky bit: refreshing a file replaces it, and the sticky bit
+  forbids that for files another member owns. Lock files created before this change may be 644. If a member
+  gets a lock error, run `chmod g+w DIR/.*.lock` once. Files, lock files and the lockfile are then written group-writable, so any member can use and
   refresh the cache.
 - **Lockfile.** `ontologies.lock.json` in the cache records, per file:
   - the URL the file came from;
