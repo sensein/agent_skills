@@ -14,9 +14,56 @@ generates, into `schema/generated/`:
   external term (e.g. CiTO citation intents, Micropublication `mp:supports`)
 - `rdf_map.json`: slot → predicate and range map used by `build_graph.py`
 
-`schema/pkg_extra_shapes.ttl` holds the invariant shapes I1–I14 (evidence, verification,
-rationale for inferred and computed records, rubric basis, negative facts listing searched
-sections, labels at most 60 characters, ontology terms as IRIs, and more).
+`schema/shapes/` holds the invariant shapes I1–I14 as modules, listed in load order in
+`schema/shapes/manifest.json`:
+
+| module IRI (`https://brainkb.org/paper-kg/shapes/…`) | file | reusable | rules |
+|---|---|---|---|
+| `core/evidence` | `core/evidence.ttl` | yes | I14 evidence locates something and has a verification status; I2 text/table/caption-stated records have verified evidence; I3 figure reads point at a figure |
+| `core/provenance` | `core/provenance.ttl` | yes | I1 generating run and evidence; I4 rationale for inferred and computed records; I12 ontology terms are IRIs |
+| `paper_kg/flow` | `paper_kg/flow.ttl` | no | I4 implied hypotheses; I5 figure-read bands; I6 intervals contain their value; I7 results linked to an analysis |
+| `paper_kg/audit` | `paper_kg/audit.ttl` | no | I8 findings; I9 rubric; I10 searched negatives; I13 deferred items |
+| `paper_kg/naming` | `paper_kg/naming.ttl` | no | I11 labels at most 60 characters, one per node (kept out of core: it would reject imported or multilingual labels) |
+| `paper_kg/bindings` | `paper_kg/bindings.ttl` | no | binds the core shapes to `pkg:EvidencedNode` and `pkg:Evidence` |
+| `paper_kg/schema` | `../generated/paper_kg_shapes.ttl` | no | closed shapes generated from the LinkML schema |
+
+Each module is an `owl:Ontology` with `owl:versionIRI` `<module IRI>/<version>` and
+`owl:imports` for the modules it builds on. Every built graph has one node describing itself
+(`prov:Entity`, `dcmitype:Dataset`) with `dcterms:subject` the publication and
+`dcterms:conformsTo` each module's version IRI. `build_graph.py` also writes
+`graph/<id>.shapes.ttl` (all modules plus the class hierarchy) and `graph/<id>.trig` (the data
+and each module as named graphs), so anyone can re-validate without this skill:
+
+    pyshacl -s graph/<id>.shapes.ttl -e graph/<id>.shapes.ttl -i rdfs -a graph/<id>.ttl
+
+Pass the shapes file as the ontology graph too (`-e`) with RDFS inference (`-i rdfs`): the
+class-bound shapes target `pkg:EvidencedNode` and similar superclasses, which match nothing
+without the class hierarchy, and the graph would then "conform" vacuously. Validate the `.ttl`,
+not the `.trig`: pyshacl treats every named graph of a TriG file, the shape graphs included, as
+data. `owl:imports` is documentation; pyshacl does not follow it by default and the IRIs do not
+resolve yet.
+
+The generated module (`paper_kg/schema`) has closed shapes on some widely used classes
+(`prov:Agent`, `prov:Activity`, `schema:Dataset`, `schema:SoftwareSourceCode`, `mp:Claim`,
+`fabio:ResearchPaper`, `doco:*`, `biro:*`). Use it to validate a paper-kg graph on its own. Do not
+apply it to a store that merges other skills' graphs: their triples on those classes would be
+rejected as unknown properties.
+
+### Reusing the core shapes in another skill
+
+The `core/` modules target nodes by property, not by class (paper-kg's evidence vocabulary under `pkg:`, used here as the lab's shared terms): any subject of
+`pkg:extractionMethod` or `pkg:hasEvidence`, and any object of `pkg:hasEvidence`. A skill that
+records evidence with those properties (and `oa:exact`, `pkg:inFigure`, `pkg:inTable`,
+`pkg:verification`, `prov:wasGeneratedBy`) can load `core/*.ttl` as they are. To cover its own
+classes as well, it writes a small bindings file that adds targets to the same shape IRIs, as
+`paper_kg/bindings.ttl` does:
+
+    pkgs:EvidencedProvenance sh:targetClass ex:MyAssertion .
+
+Adding targets keeps each rule and its message in one place. Wrapping a shape in `sh:node`
+would report only a generic "does not conform" result. `tests/test_schema_shapes.py`
+validates a small graph that uses none of paper-kg's classes with the core modules alone.
+The module IRIs are not yet dereferenceable; load the files.
 
 ## Namespaces
 

@@ -1,0 +1,21 @@
+# paper-kg naming shapes. Not in core: they constrain every rdfs:label in the graph, which would
+# reject imported ontology labels or multilingual labels in another skill's graph.
+@prefix sh:     <http://www.w3.org/ns/shacl#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:    <http://www.w3.org/2002/07/owl#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix pkgs:   <https://brainkb.org/paper-kg/shapes/> .
+
+<https://brainkb.org/paper-kg/shapes/paper_kg/naming> a owl:Ontology ;
+    owl:versionIRI <https://brainkb.org/paper-kg/shapes/paper_kg/naming/0.2.0> ;
+    owl:versionInfo "0.2.0" ;
+    dcterms:title "paper-kg naming shapes" ;
+    dcterms:license <https://www.apache.org/licenses/LICENSE-2.0> .
+
+# I11. Labels are names, not prose.
+pkgs:ShortLabels a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/naming> ;
+    sh:targetSubjectsOf rdfs:label ;
+    sh:property [ sh:path rdfs:label ; sh:maxLength 60 ; sh:maxCount 1 ;
+                  sh:message "I11: rdfs:label is a short name (<= 60 characters); put prose in rdfs:comment or statementText." ] .
+

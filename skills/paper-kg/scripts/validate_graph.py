@@ -5,17 +5,20 @@ Layers (all on by default):
   1. SHACL generated from the LinkML schema (closed shapes, cardinality, datatypes,
      enum membership as SKOS concept IRIs), with the class hierarchy as the
      ontology graph and RDFS inference.
-  2. Invariant SHACL (schema/pkg_extra_shapes.ttl): provenance, verified
-     evidence, figure-read bands, intervals, linked results, computations on
-     deterministic findings, evidence-backed rubric scores, searched negatives,
-     short labels.
+  2. Invariant SHACL modules (schema/shapes/, listed in manifest.json): the reusable
+     core (evidence locates something and is verified; provenance; rationales; short
+     labels; ontology-term syntax) and paper-kg's flow, audit and binding modules.
   3. Graph checks: no blank nodes; every SKOS concept used exists in the
      generated vocabulary; one connected component (warning).
   4. Optional --check-ols: every pkg:ontologyTerm CURIE resolves in EBI OLS4.
 
 Exit 0 = conforms, 1 = violations, 2 = usage error. Writes <stem>.validation.json.
 
-    python scripts/validate_graph.py graph/PAPER.ttl [--check-ols]
+    python scripts/validate_graph.py graph/PAPER.ttl [--check-ols] [--shapes FILE]
+
+--shapes validates against a shapes file instead of this skill's modules, e.g. the
+graph/PAPER.shapes.ttl written next to a graph (what a consumer without the skill uses).
+A shapes file runs SPARQL over the data: treat one from elsewhere like code.
 """
 from __future__ import annotations
 
@@ -26,7 +29,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import GEN_DIR, SCHEMA_DIR, now_iso, write_json  # noqa: E402
+from pkglib import GEN_DIR, now_iso, shape_modules, write_json  # noqa: E402
 
 try:
     import pyshacl
@@ -37,10 +40,12 @@ except ImportError:  # pragma: no cover
 PKGV = "https://brainkb.org/paper-kg/vocab/"
 
 
-def load_shapes() -> Graph:
+def load_shapes(path: Path | None = None) -> Graph:
     g = Graph()
-    g.parse(GEN_DIR / "paper_kg_shapes.ttl")
-    g.parse(SCHEMA_DIR / "pkg_extra_shapes.ttl")
+    if path is not None:
+        return g.parse(path)
+    for m in shape_modules():
+        g.parse(m["path"], format="turtle")
     return g
 
 
@@ -50,8 +55,10 @@ def ontology_graph() -> Graph:
     return g
 
 
-def shacl(data: Graph) -> tuple[bool, list[dict]]:
-    conforms, rg, _ = pyshacl.validate(data, shacl_graph=load_shapes(), ont_graph=ontology_graph(),
+def shacl(data: Graph, shapes: Path | None = None) -> tuple[bool, list[dict]]:
+    sg = load_shapes(shapes)
+    # a shipped shapes file carries the class hierarchy itself; use it as the ontology graph too
+    conforms, rg, _ = pyshacl.validate(data, shacl_graph=sg, ont_graph=sg if shapes else ontology_graph(),
                                        inference="rdfs", advanced=True, allow_warnings=True)
     SH = "http://www.w3.org/ns/shacl#"
     out = []
@@ -115,9 +122,9 @@ def check_ols(data: Graph) -> list[str]:
     return out
 
 
-def validate(ttl: Path, ols: bool = False) -> dict:
+def validate(ttl: Path, ols: bool = False, shapes: Path | None = None) -> dict:
     data = Graph().parse(ttl)
-    conforms, results = shacl(data)
+    conforms, results = shacl(data, shapes)
     errors, warnings = graph_checks(data)
     if ols:
         errors += check_ols(data)
@@ -129,7 +136,8 @@ def validate(ttl: Path, ols: bool = False) -> dict:
            "violations": sum(1 for r in results if r["severity"] == "Violation"),
            "violation_summary": dict(sorted(by_msg.items(), key=lambda kv: -kv[1])),
            "results": results[:500], "graph_errors": errors, "graph_warnings": warnings,
-           "conforms": conforms and not errors, "validated_at": now_iso()}
+           "conforms": conforms and not errors, "validated_at": now_iso(),
+           "shapes": str(shapes) if shapes else [m["version_iri"] for m in shape_modules()]}
     return rep
 
 
@@ -138,9 +146,10 @@ def main() -> int:
     ap.add_argument("ttl", type=Path, help="graph .ttl file or a paper work directory")
     ap.add_argument("--check-ols", action="store_true")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--shapes", type=Path, help="validate against this shapes file instead of the skill's modules")
     a = ap.parse_args()
     if a.ttl.is_dir():  # a paper work directory: validate its graph
-        cands = [t for t in sorted((a.ttl / "graph").glob("*.ttl"))]
+        cands = [t for t in sorted((a.ttl / "graph").glob("*.ttl")) if not t.name.endswith(".shapes.ttl")]
         if not cands:
             print(f"no graph/*.ttl under {a.ttl}", file=sys.stderr)
             return 2
@@ -148,8 +157,8 @@ def main() -> int:
     if not a.ttl.exists():
         print(f"no such file: {a.ttl}", file=sys.stderr)
         return 2
-    rep = validate(a.ttl, a.check_ols)
-    write_json(a.ttl.with_suffix(".validation.json"), rep)
+    rep = validate(a.ttl, a.check_ols, a.shapes)
+    write_json(a.ttl.with_name(a.ttl.name[: -len(a.ttl.suffix)] + ".validation.json"), rep)
     print(f"{a.ttl}: {rep['triples']} triples; SHACL conforms={rep['shacl_conforms']} "
           f"({rep['violations']} violations); graph errors={len(rep['graph_errors'])}")
     if not a.quiet:
