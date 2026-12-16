@@ -267,6 +267,7 @@ leak scan.
 |---|---|---|
 | 1 | Python 3.15; pypdfium2 renders; SHACL modules with `conformsTo` and shipped shapes | done: tests pass on 3.15; the test paper rebuilds and validates with 0 violations; figure crops exist |
 | 2 | publication entities (§3.3 front matter); supplement and figure routes; the JATS elements dropped today; caps from F4 removed or logged | the test paper's 8 author affiliations and 1 editor, 1 ORCID, deduplicated funders with Funder Registry ids, statement-only funders, 5 awards and history dates are in the graph; supplements retrieved or deferred with every route tried |
+| 2 (status) | | done on the test paper: 9 people (8 authors, 1 editor), 1 ORCID, 9 affiliations, 3 funders (ANR's two spellings merged, Funder Registry ids), 5 grants linked from the funding statement, dates, type, copyright; 7/7 supplements and 5 publisher graphics (2 figures, 2 tables, 1 equation) from the md5-checked PMC package, where 0/7 were retrieved before; TIFF supplements converted to PNG; graph conforms (0 violations). Caps removed or logged: pass D figures (now all), requote (chunked, all records), result values in prompts, checklist profiles, report evidence and diagram (stated), verify notes. Not done: MeSH keywords (no `<kwd>` in the test paper; PubMed MeSH route left for step 4); equation graphic not yet linked to its equation record |
 | 3 | synthetic-truth generator (JATS and PDF) and metrics | a set of synthetic papers with frozen truth, before any wording iteration |
 | 4 | unit enumeration, coverage ledger, targeted passes, coverage in the report | 0 units uncovered without a logged reason on the test paper; enumeration recall and precision on synthetic papers |
 | 5 | local path on Clairic, Clef and qwen4 per §3.2, with planted errors | the chain runs end to end; per-field metrics on synthetic truth and per-model catch rates reported |
@@ -277,6 +278,11 @@ leak scan.
 the test paper has about 600 blocks and 100 cells, plus mentions, and each checked field costs 6
 Clef variants. Expect 5–10× the earlier internal review's 3.6 min per paper. This is measured in step 5 and
 reported. Jobs are preemptible, with a fallback partition.
+
+**Image supplements are often text.** In the test paper, S1 Fig is a TIFF of transcript examples. The
+unit pass (step 4) gives every image supplement and graphic an image unit that is transcribed
+(with Clairic span grounding unavailable for images, transcriptions are `visual_transcription` and
+checked by Clef), not only described.
 
 ## 5. Open questions
 

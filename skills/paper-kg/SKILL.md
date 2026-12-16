@@ -87,5 +87,5 @@ person's check.
 
 ## Tests
 
-`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm`
+`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities`
 (includes a lint that fails if paper-specific words enter the core).

@@ -21,12 +21,13 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import mark_stage, normalize_loose, now_iso, read_json, write_json  # noqa: E402
+from pkglib import mark_stage, normalize_loose, now_iso, org_tokens, read_json, write_json  # noqa: E402
 
 FIG_CAP = re.compile(r"^(fig\.?|figure)\s*([A-Z]?\d+)[.:]", re.I)
 TAB_CAP = re.compile(r"^(table)\s*([A-Z]?\d+|[IVX]+)\b", re.I)
@@ -205,6 +206,16 @@ def table_region(cap: dict, blocks: list[dict], page_h: float, page_w: float, bo
     return [max(0, x0 - 4), ctop - 2, min(page_w, x1 + 4), y1 - 1]
 
 
+def package_graphic(graphics: list[dict], href: str | None) -> dict | None:
+    """The publisher's image for a JATS <graphic> href (hrefs often omit the extension)."""
+    if not href:
+        return None
+    for g in graphics:
+        if g.get("ok") and g.get("path") and href in (g["file"], g["file"].rsplit(".", 1)[0]):
+            return g
+    return None
+
+
 def label_key(label: str) -> str:
     m = re.search(r"([A-Z]?\d+|[IVX]+)", label or "")
     kind = "table" if re.match(r"tab", label or "", re.I) else "fig"
@@ -219,6 +230,115 @@ def quote_of(text: str, n: int = 240) -> str:
     return cut[: cut.rfind(" ")] if " " in cut else cut
 
 
+_org_tokens = org_tokens
+
+
+def publication_entities(frag: dict, front: dict, kwds: list, ev, jver) -> dict:
+    """Person, Organization, Grant and Keyword records from parse_jats' front matter.
+
+    Organizations merge under a printed Funder Registry id; a funder printed without an id
+    joins one with an id when their name tokens agree after dropping function words
+    ('Agence Nationale de la Recherche' / 'Agence Nationale pour la Recherche'), keeping the
+    other spelling in alternate_names. Affiliations merge on identical text. Nothing is looked up
+    here: ROR ids and further ORCIDs come only from a resolver tool."""
+    orgs: dict[str, dict] = {}
+
+    def org(name: str, role: str, section: str, fid: str | None = None, country: str | None = None) -> str:
+        toks = _org_tokens(name)
+        key = None
+        for k, o in orgs.items():
+            same_id = fid and o.get("funder_id") == fid
+            same_name = role == "funder" and "funder" in o["organization_roles"] and o["_tokens"] == toks
+            same_text = o["name"] == name or name in o.get("alternate_names", [])
+            if same_id or same_name or same_text:
+                key = k
+                break
+        if key is None:
+            key = f"org:{len(orgs) + 1}"
+            orgs[key] = {"id": key, "label": name[:60], "name": name, "organization_roles": [], "_tokens": toks,
+                         "extraction_method": "document_metadata", "evidence": []}
+        o = orgs[key]
+        if name != o["name"] and name not in o.get("alternate_names", []):
+            o.setdefault("alternate_names", []).append(name)
+        if fid and not o.get("funder_id"):
+            o["funder_id"] = fid
+        if country and not o.get("country"):
+            o["country"] = country
+        if role not in o["organization_roles"]:
+            o["organization_roles"].append(role)
+        if not any(e["quote"] == name for e in o["evidence"]):
+            o["evidence"].append(ev(name, section=section, version=jver))
+        return key
+
+    aff_org = {a["id"]: org(a["text"], "affiliation", "Front matter > Affiliations", country=a.get("country"))
+               for a in front.get("affiliations", []) if a.get("id") and a.get("text")}
+    people, authors, editors = [], [], []
+    for i, p in enumerate(front.get("people", []), 1):
+        pid = f"person:{i}"
+        rec = {"id": pid, "label": p["name"][:60], "name": p["name"], "person_roles": [p["type"] if p["type"] in ("author", "editor", "reviewer") else "other"],
+               "extraction_method": "document_metadata",
+               "evidence": [ev(p["name"], section="Front matter > " + ("Authors" if p["type"] == "author" else "Contributors"), version=jver)]}
+        for k_in, k_out in (("given", "given_name"), ("family", "family_name"), ("orcid", "orcid"), ("position", "author_position")):
+            if p.get(k_in):
+                rec[k_out] = p[k_in]
+        if p.get("credit"):
+            rec["credit_roles"] = p["credit"]
+        affs = [aff_org[a] for a in p.get("aff_ids", []) if a in aff_org]
+        if affs:
+            rec["affiliations"] = affs
+        if p.get("corresponding"):
+            rec["corresponding"] = True
+        if p.get("equal_contribution"):
+            rec["equal_contribution"] = True
+        people.append(rec)
+        (authors if p["type"] == "author" else editors if p["type"] == "editor" else []).append(pid)
+    grants, funders = [], []
+    for ag in front.get("awards", []):
+        fids = [org(f["name"], "funder", "Front matter > Funding", fid=f.get("funder_id")) for f in ag.get("funders", [])]
+        funders += [f for f in fids if f not in funders]
+        for j, aw in enumerate(ag.get("award_ids", []), 1):
+            gid = f"grant:{ag.get('id') or len(grants) + 1}/{j}"
+            rec = {"id": gid, "label": aw[:60], "award_id": aw, "funders": fids, "extraction_method": "document_metadata",
+                   "evidence": [ev(aw, section="Front matter > Funding", version=jver)]}
+            names = {p["name"]: p["id"] for p in people}
+            rcp = [names[r] for r in ag.get("recipients", []) if r in names]
+            if rcp:
+                rec["award_recipients"] = rcp
+            frag["grants"].append(rec)
+            grants.append(gid)
+    for o in orgs.values():
+        o.pop("_tokens", None)
+    frag["people"] += people
+    frag["organizations"] += list(orgs.values())
+    kw_ids = []
+    for i, k in enumerate(kwds, 1):
+        frag["keywords"].append({"id": f"kw:{i}", "label": k[:60], "name": k, "keyword_source": "author_keyword"})
+        kw_ids.append(f"kw:{i}")
+    return {"authors": authors, "editors": editors, "grants": grants, "funders": funders, "keywords": kw_ids}
+
+
+def update_publication(w: Path, front: dict, ids: dict) -> None:
+    """Add front-matter fields to the publication record in extractions/00_metadata.json (it owns it)."""
+    p = w / "extractions" / "00_metadata.json"
+    md = read_json(p, None)
+    if not md or not isinstance(md.get("publication"), dict) or not front:
+        return
+    pub = md["publication"]
+    for k_out, v in (("author_records", ids["authors"]), ("editors", ids["editors"]), ("keywords_of", ids["keywords"]),
+                     ("funded_by", ids["grants"]), ("subjects", front.get("subjects")),
+                     ("related_articles", front.get("related_articles")), ("article_type", front.get("article_type")),
+                     ("received_date", (front.get("dates") or {}).get("received")),
+                     ("accepted_date", (front.get("dates") or {}).get("accepted")),
+                     ("published_date", (front.get("dates") or {}).get("published")),
+                     ("copyright_statement", (front.get("permissions") or {}).get("statement")),
+                     ("copyright_holder", (front.get("permissions") or {}).get("holder"))):
+        if v:
+            pub[k_out] = v
+        else:
+            pub.pop(k_out, None)
+    write_json(p, md)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("work", type=Path)
@@ -227,6 +347,7 @@ def main() -> int:
     w = a.work
     meta = read_json(w / "source" / "metadata.json", {})
     jats = read_json(w / "parsed" / "jats.json", {})
+    graphics = (read_json(w / "source" / "manifest.json", {}) or {}).get("graphics", [])
     pdfp = read_json(w / "parsed" / "pdf_blocks.json", {})
     doc = read_json(w / "parsed" / "document.json", {})
     pdf_path = w / pdfp["source"] if pdfp and not Path(pdfp["source"]).is_absolute() else (Path(pdfp["source"]) if pdfp else None)
@@ -237,7 +358,8 @@ def main() -> int:
     run = "run:components"
     frag: dict = {"extraction_runs": [{"id": run, "label": "component extraction", "stage": "components", "started_at": now_iso(),
                                        "associated_agent": ["agent:paper-kg"], "used": [v for v in ("dv:jats", pdf_version) if v and v in doc.get("versions", [])]}],
-                  "sections": [], "figures": [], "tables": [], "equations": [], "references": [], "statements": []}
+                  "sections": [], "figures": [], "tables": [], "equations": [], "references": [], "statements": [],
+                  "people": [], "organizations": [], "grants": [], "keywords": []}
     jver = "dv:jats" if jats else None
 
     def ev(quote, page=None, section=None, version=None, figure=None, table=None, bbox=None, cell=None):
@@ -266,16 +388,20 @@ def main() -> int:
                "extraction_method": "caption_stated", "evidence": []}
         if f.get("caption"):
             rec["evidence"].append(ev(quote_of(f["caption"]), version=jver or pdf_version))
+        g = package_graphic(graphics, f.get("graphic"))
+        if g:
+            # the image as published: read this, not a render of the PDF page
+            rec["image_path"] = g["path"]
         if cap and pdf_path:
             rec["page"] = cap["page"]
             pw, ph = sizes[cap["page"] - 1]
             region, how = figure_region(cap, blocks, imgs.get(cap["page"], []), ph, pw)
             out = w / "parsed" / "figures" / f"{key}.png"
-            if render_region(pdf_path, cap["page"], region, out, a.dpi):
+            if render_region(pdf_path, cap["page"], region, out, a.dpi) and not g:
                 rec["image_path"] = str(out.relative_to(w))
             rec["evidence"].append(ev(None, page=cap["page"], version=pdf_version, figure=key, bbox=region))
             rec["evidence"][-1].pop("quote", None)
-            rec["notes"] = f"region located by {how}"
+            rec["notes"] = f"PDF region located by {how}" + ("; image_path is the publisher's graphic" if g else "")
             render_page(pdf_path, cap["page"], w / "parsed" / "pages" / f"page-{cap['page']:02d}.png")
         frag["figures"].append(rec)
 
@@ -312,6 +438,10 @@ def main() -> int:
                 cell["parsed_values"] = pv
             cells.append(cell)
         rec["cells"] = cells
+        g = package_graphic(graphics, t.get("graphic"))
+        if g:
+            rec["image_path"] = g["path"]
+            rec["extraction_routes"].append("publisher_image")
         cap = pdf_caps.get(key)
         if cap and pdf_path:
             rec["page"] = cap["page"]
@@ -320,6 +450,7 @@ def main() -> int:
             out = w / "parsed" / "tables" / f"{key}.png"
             if render_region(pdf_path, cap["page"], region, out, a.dpi):
                 rec["extraction_routes"].append("pdf_image")
+                rec.setdefault("image_path", str(out.relative_to(w)))
             rec["evidence"].append({"page": cap["page"], "source_version": pdf_version, "table": key,
                                     "bbox": ",".join(f"{x:.1f}" for x in region)})
             # second route: PDF text layer inside the region
@@ -393,16 +524,26 @@ def main() -> int:
         rec["resolution_source"] = ("jats" if r.get("doi") else "crossref_reference_list") if doi else "none"
         ctx = contexts.get(r.get("id"), [])
         if ctx:
-            rec["citing_evidence"] = [ev(quote_of(c, 300), version=jver) for c in ctx[:5]]
+            rec["citing_evidence"] = [ev(quote_of(c, 300), version=jver) for c in ctx]
         frag["references"].append(rec)
+
+    # ---------- publication entities (JATS front matter)
+    front_ids = publication_entities(frag, jats.get("front") or {}, jats.get("keywords") or [], ev, jver)
+    update_publication(w, jats.get("front") or {}, front_ids)
 
     # ---------- declarations
     for b in jats.get("blocks", []):
         if b["kind"] == "declaration":
             st = b.get("declaration", "other")
-            frag["statements"].append({"id": f"stmt:{b['block_id']}", "label": st.replace("_", " ")[:60], "statement_type": st,
-                                       "text": b["text"], "extraction_method": "text_stated",
-                                       "evidence": [ev(quote_of(b["text"], 400), section=b["section_path"], version=jver)]})
+            # id from type + text, not the block number: new blocks elsewhere must not renumber statements
+            sid = f"stmt:{st}:{hashlib.sha1(b['text'].encode('utf-8')).hexdigest()[:8]}"
+            rec = {"id": sid, "label": st.replace("_", " ")[:60], "statement_type": st,
+                   "text": b["text"], "extraction_method": "text_stated",
+                   "evidence": [ev(b["text"], section=b["section_path"], version=jver)]}
+            if st == "funding" and front_ids["grants"]:
+                rec["mentions_grants"] = front_ids["grants"]
+                rec["mentions_organizations"] = front_ids["funders"]
+            frag["statements"].append(rec)
 
     # ---------- links and identifiers
     links = []

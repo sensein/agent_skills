@@ -51,11 +51,11 @@ def detect(w: Path) -> dict:
                 hits[c] = n
         need = (p.get("detect") or {}).get("min_cue_hits", 3)
         cands.append({"id": pid, "distinct_cues": len(hits), "min_cue_hits": need, "meets_threshold": len(hits) >= need,
-                      "cues": dict(sorted(hits.items(), key=lambda kv: -kv[1])[:15]),
+                      "cues": dict(sorted(hits.items(), key=lambda kv: -kv[1])),
                       "design_types_hint": (p.get("detect") or {}).get("design_types", [])})
     cands.sort(key=lambda c: -c["distinct_cues"])
     return {"status": "draft", "detected_at": now_iso(), "candidates": cands,
-            "profiles": [c["id"] for c in cands if c["meets_threshold"] and c["id"] != "generic"][:3] or ["generic"],
+            "profiles": [c["id"] for c in cands if c["meets_threshold"] and c["id"] != "generic"] or ["generic"],
             "design_types": [], "rationale": [],
             "_instructions": "Confirm `profiles` and fill `design_types` (DesignType enum) with a quoted rationale each, "
                              "then set status to 'confirmed' and run `select`. See prompts/classify_study.md."}
