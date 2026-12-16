@@ -1,0 +1,177 @@
+id: STROBE-2007
+title: STrengthening the Reporting of OBservational studies in Epidemiology
+url: https://www.strobe-statement.org/
+citation: "von Elm E, Altman DG, Egger M, Pocock SJ, Gotzsche PC, Vandenbroucke JP. The STROBE statement: guidelines for reporting observational studies. Lancet. 2007;370:1453-1457."
+applies_to_design_types: [cohort, case_control, cross_sectional]
+license_note: Items are paraphrased for audit use; consult the official checklist and its design-specific versions.
+items:
+  - id: STROBE-2007:1a
+    topic: title_abstract
+    text: "Name the observational design with a commonly used term in the title or abstract."
+    look_in: [title, abstract]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:1b
+    topic: title_abstract
+    text: "Give an informative, balanced summary of what was done and found in the abstract."
+    look_in: [abstract]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:2
+    topic: background
+    text: "Explain the scientific background and the rationale for the investigation."
+    look_in: [introduction, background]
+    default_severity_if_missing: info
+  - id: STROBE-2007:3
+    topic: objectives
+    text: "State the specific objectives, including any prespecified hypotheses."
+    look_in: [introduction]
+    default_severity_if_missing: major
+  - id: STROBE-2007:4
+    topic: design
+    text: "Present the key elements of the study design early in the methods."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STROBE-2007:5
+    topic: setting
+    text: "Describe the setting, locations, and relevant dates, including periods of recruitment, exposure, follow-up, and data collection."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:6a
+    topic: participants
+    text: "Describe eligibility criteria and the sources and methods of participant selection, plus follow-up methods (cohort) or case ascertainment and control selection with rationale (case-control), as applicable."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STROBE-2007:6b
+    topic: participants
+    text: "For matched designs, give the matching criteria and the number of exposed and unexposed, or of controls per case."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:7
+    topic: variables
+    text: "Clearly define all outcomes, exposures, predictors, potential confounders, and effect modifiers, with diagnostic criteria where applicable."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STROBE-2007:8
+    topic: measurement
+    text: "For each variable of interest, give data sources and measurement methods, and describe whether assessment was comparable across groups."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STROBE-2007:9
+    topic: bias
+    text: "Describe any efforts made to address potential sources of bias."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STROBE-2007:10
+    topic: sample_size
+    text: "Explain how the study size was arrived at."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:11
+    topic: quantitative_variables
+    text: "Explain how quantitative variables were handled in the analyses, including which groupings or cut points were chosen and why."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:12a
+    topic: statistics
+    text: "Describe all statistical methods, including those used to control for confounding."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STROBE-2007:12b
+    topic: statistics
+    text: "Describe any methods used to examine subgroups and interactions."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:12c
+    topic: missing_data
+    text: "Explain how missing data were addressed."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: STROBE-2007:12d
+    topic: statistics
+    text: "Explain design-specific analytic handling: loss to follow-up (cohort), matching (case-control), or the sampling strategy (cross-sectional)."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:12e
+    topic: robustness
+    text: "Describe any sensitivity analyses."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:13a
+    topic: participant_flow
+    text: "Report the number of individuals at each stage, from potentially eligible through examined, confirmed eligible, included, followed up, and analyzed."
+    look_in: [results]
+    default_severity_if_missing: major
+  - id: STROBE-2007:13b
+    topic: participant_flow
+    text: "Give the reasons for non-participation at each stage."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:13c
+    topic: participant_flow
+    text: "Consider a flow diagram showing participant numbers through the study."
+    look_in: [results, caption]
+    default_severity_if_missing: info
+  - id: STROBE-2007:14a
+    topic: descriptive_data
+    text: "Give demographic, clinical, and social characteristics of participants and information on exposures and potential confounders."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:14b
+    topic: missing_data
+    text: "Indicate the number of participants with missing data for each variable of interest."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:14c
+    topic: descriptive_data
+    text: "For cohort studies, summarize follow-up time (for example average and total)."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:15
+    topic: outcome_data
+    text: "Report numbers of outcome events or summary measures: over time (cohort), by exposure category (case-control), or overall (cross-sectional)."
+    look_in: [results]
+    default_severity_if_missing: major
+  - id: STROBE-2007:16a
+    topic: main_results
+    text: "Give unadjusted and, where applicable, confounder-adjusted estimates with their precision, stating which confounders were adjusted for and why."
+    look_in: [results]
+    default_severity_if_missing: major
+  - id: STROBE-2007:16b
+    topic: main_results
+    text: "Report category boundaries when continuous variables were categorized."
+    look_in: [results, methods]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:16c
+    topic: main_results
+    text: "Where relevant, consider translating relative risk estimates into absolute risk over a meaningful time period."
+    look_in: [results]
+    default_severity_if_missing: info
+  - id: STROBE-2007:17
+    topic: other_analyses
+    text: "Report other analyses done, such as subgroup, interaction, and sensitivity analyses."
+    look_in: [results, supplement]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:18
+    topic: key_results
+    text: "Summarize key results with reference to the study objectives."
+    look_in: [discussion]
+    default_severity_if_missing: info
+  - id: STROBE-2007:19
+    topic: limitations
+    text: "Discuss limitations, including sources of potential bias or imprecision and the likely direction and magnitude of any bias."
+    look_in: [discussion, limitations]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:20
+    topic: interpretation
+    text: "Give a cautious overall interpretation that weighs objectives, limitations, multiplicity of analyses, similar studies, and other relevant evidence."
+    look_in: [discussion, conclusion]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:21
+    topic: generalizability
+    text: "Discuss the external validity of the study results."
+    look_in: [discussion, limitations]
+    default_severity_if_missing: minor
+  - id: STROBE-2007:22
+    topic: funding
+    text: "Give funding sources and the role of funders for this study and, if applicable, for the original study on which it builds."
+    look_in: [declarations, acknowledgements]
+    default_severity_if_missing: minor

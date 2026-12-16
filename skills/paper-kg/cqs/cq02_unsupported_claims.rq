@@ -1,0 +1,17 @@
+# CQ2: Which claims have no result linked as supporting or partially supporting them?
+PREFIX pkg: <https://brainkb.org/paper-kg/>
+PREFIX pkgv: <https://brainkb.org/paper-kg/vocab/>
+PREFIX prov: <http://www.w3.org/ns/prov#>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX dcterms: <http://purl.org/dc/terms/>
+PREFIX mp: <http://purl.org/mp/>
+PREFIX oa: <http://www.w3.org/ns/oa#>
+SELECT ?claim ?text ?strength WHERE {
+  ?claim a mp:Claim ; pkg:statementText ?text .
+  OPTIONAL { ?claim pkg:claimStrength ?s . BIND(STRAFTER(STR(?s), "ClaimStrength_") AS ?strength) }
+  FILTER NOT EXISTS {
+    ?link a pkg:EvidenceLink ; rdf:object ?claim ; rdf:predicate ?rel .
+    FILTER(?rel IN (pkgv:LinkRelation_supports, pkgv:LinkRelation_partially_supports))
+  }
+}

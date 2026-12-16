@@ -1,0 +1,112 @@
+id: SRQR-2014
+title: Standards for Reporting Qualitative Research (SRQR)
+url: https://www.equator-network.org/reporting-guidelines/srqr/
+citation: "O'Brien BC, Harris IB, Beckman TJ, Reed DA, Cook DA. Standards for reporting qualitative research: a synthesis of recommendations. Acad Med. 2014;89(9):1245-1251."
+applies_to_design_types: [qualitative]
+license_note: Items are paraphrased for audit use; consult the official checklist.
+items:
+  - id: SRQR-2014:1
+    topic: title
+    text: "Give a concise description of the study's nature and topic, identifying it as qualitative or naming the approach or data collection method."
+    look_in: [title]
+    default_severity_if_missing: minor
+  - id: SRQR-2014:2
+    topic: abstract
+    text: "Summarize key elements (background, purpose, methods, results, conclusions) in the format of the intended publication."
+    look_in: [abstract]
+    default_severity_if_missing: minor
+  - id: SRQR-2014:3
+    topic: problem_formulation
+    text: "Describe and frame the problem or phenomenon studied, reviewing relevant theory and prior work, and state its significance."
+    look_in: [introduction, background]
+    default_severity_if_missing: info
+  - id: SRQR-2014:4
+    topic: purpose
+    text: "State the purpose of the study and its specific objectives or questions."
+    look_in: [introduction]
+    default_severity_if_missing: major
+  - id: SRQR-2014:5
+    topic: approach
+    text: "Name the qualitative approach (such as ethnography, grounded theory, case study, phenomenology) and guiding theory, and, where appropriate, the research paradigm, with rationale."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: SRQR-2014:6
+    topic: reflexivity
+    text: "Describe researcher characteristics that may influence the research (experience, relationships with participants, assumptions) and how they were handled."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: SRQR-2014:7
+    topic: context
+    text: "Describe the setting or site and salient contextual factors, with rationale."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: SRQR-2014:8
+    topic: sampling
+    text: "Explain how and why participants, documents, or events were selected, the criteria for deciding when no further sampling was needed (such as saturation), and the rationale."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: SRQR-2014:9
+    topic: ethics
+    text: "Report ethics review approval or an explanation for its absence, consent procedures, and how confidentiality and data security were handled."
+    look_in: [methods, declarations]
+    default_severity_if_missing: major
+  - id: SRQR-2014:10
+    topic: data_collection
+    text: "Describe data collection methods and procedures, including start and end dates, iterative processes, triangulation of sources or methods, and any modification of procedures."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: SRQR-2014:11
+    topic: data_collection
+    text: "Describe the instruments (such as interview guides or questionnaires) and devices (such as audio recorders) used, and whether and how they changed during the study."
+    look_in: [methods, supplement]
+    default_severity_if_missing: minor
+  - id: SRQR-2014:12
+    topic: units_of_study
+    text: "Report the number and relevant characteristics of participants, documents, or events included."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+  - id: SRQR-2014:13
+    topic: data_processing
+    text: "Describe how data were processed before and during analysis, including transcription, data entry, management, security, verification, coding, and anonymization."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: SRQR-2014:14
+    topic: data_analysis
+    text: "Describe how inferences, themes, or categories were identified and developed, including who was involved, and cite the specific paradigm or approach."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: SRQR-2014:15
+    topic: trustworthiness
+    text: "Describe techniques used to enhance trustworthiness and credibility (such as member checking, audit trail, triangulation), with rationale."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: SRQR-2014:16
+    topic: synthesis
+    text: "Present main findings, such as interpretations, themes, or a model, and connect them to prior research or theory."
+    look_in: [results]
+    default_severity_if_missing: major
+  - id: SRQR-2014:17
+    topic: empirical_links
+    text: "Support analytic findings with evidence from the data, such as quotations, field notes, or excerpts."
+    look_in: [results]
+    default_severity_if_missing: major
+  - id: SRQR-2014:18
+    topic: discussion
+    text: "Summarize main findings, explain how they extend prior work, and discuss application, transferability, and contribution to the field."
+    look_in: [discussion]
+    default_severity_if_missing: minor
+  - id: SRQR-2014:19
+    topic: limitations
+    text: "Discuss the trustworthiness and limitations of the findings."
+    look_in: [discussion, limitations]
+    default_severity_if_missing: minor
+  - id: SRQR-2014:20
+    topic: conflicts_of_interest
+    text: "Report potential sources of influence or perceived influence on conduct and conclusions, and how they were managed."
+    look_in: [declarations]
+    default_severity_if_missing: minor
+  - id: SRQR-2014:21
+    topic: funding
+    text: "Report sources of funding and other support, and the role of funders in data collection, interpretation, and reporting."
+    look_in: [declarations, acknowledgements]
+    default_severity_if_missing: minor

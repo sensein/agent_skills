@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Stage runner. Scripted stages run here; model stages are named with the prompt to follow.
+
+    python scripts/run.py ingest --pdf paper.pdf --out WORK_ROOT   # S0-S3 + detect, prints the work dir
+    python scripts/run.py ingest --doi 10.xxxx/yyy --out WORK_ROOT [--proxy]
+    python scripts/run.py verify WORK          # merge + verify quotes after the model's flow passes
+    python scripts/run.py audit WORK           # select, checks, artifacts, rubric, review, graph, CQs, report
+    python scripts/run.py stage NAME WORK      # one stage (see STAGES)
+    python scripts/status.py WORK              # what is done and what to do next
+
+Any failing stage stops the run with its exit code; earlier outputs stay in place.
+
+Confidential paper: add --quiet-text (or set PAPERKG_CONFIDENTIAL=1). Every stage then prints ids, counts and
+classes only, never quotes, titles, running heads, labels or values; the text stays in the work directory's reports.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PY = sys.executable
+sys.path.insert(0, str(HERE))
+import pkglib  # noqa: E402,F401  (reads --quiet-text / PAPERKG_CONFIDENTIAL; the stages inherit the switch)
+
+STAGES = {
+    "acquire": ["acquire_source.py", "{w}"],
+    "parse_pdf": ["parse_pdf.py", "{w}"],
+    "parse_jats": ["parse_jats.py", "{w}"],
+    "segment": ["segment.py", "{w}"],
+    "components": ["extract_components.py", "{w}"],
+    "supplements": ["parse_supplements.py", "{w}"],
+    "inbox": ["reprocess_inbox.py", "{w}"],
+    "merge": ["merge.py", "{w}"],
+    "verify": ["verify_quotes.py", "{w}"],
+    "detect": ["select_checklists.py", "detect", "{w}"],
+    "select": ["select_checklists.py", "select", "{w}"],
+    "checks": ["run_checks.py", "{w}"],
+    "tables": ["compare_tables.py", "{w}"],
+    "artifacts": ["artifacts/probe.py", "{w}"],
+    "rubric": ["score_rubric.py", "{w}"],
+    "review": ["apply_review.py", "{w}"],
+    "quotes": ["verify_check_quotes.py", "{w}"],
+    "build": ["build_graph.py", "{w}"],
+    "validate": ["validate_graph.py", "{w}"],
+    "cqs": ["run_cqs.py", "{w}"],
+    "report": ["render_report.py", "{w}"],
+}
+INGEST = ["acquire", "parse_pdf", "parse_jats", "segment", "components", "supplements", "merge", "verify", "detect"]
+VERIFY = ["merge", "verify"]
+AUDIT = ["select", "tables", "checks", "artifacts", "rubric", "review", "quotes", "build", "validate", "cqs", "report"]
+
+
+def run_stage(name: str, w: Path, extra: list[str] | None = None) -> int:
+    if name == "parse_pdf" and not any((w / "source").glob("*.pdf")):
+        print(f"[{name}] skipped: no PDF in source/")
+        return 0
+    if name == "parse_jats" and not any((w / "source").glob("*jats*.xml")):
+        print(f"[{name}] skipped: no JATS in source/")
+        return 0
+    if name == "review" and not (w / "checks" / "_review.json").exists():
+        print("[review] skipped: no checks/_review.json (follow prompts/judge_review.md)")
+        return 0
+    if name == "select" and (json.loads((w / "extractions" / "profile.json").read_text()).get("status")
+                             if (w / "extractions" / "profile.json").exists() else None) != "confirmed":
+        print("[select] stopped: extractions/profile.json is not confirmed (follow prompts/classify_study.md)")
+        return 2
+    cmd = [PY, str(HERE / STAGES[name][0])] + [a.format(w=w) for a in STAGES[name][1:]] + (extra or [])
+    print(f"[{name}] {' '.join(Path(c).name if i < 2 else c for i, c in enumerate(cmd))}", flush=True)
+    return subprocess.call(cmd)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    ing = sub.add_parser("ingest")
+    for k in ("--pdf", "--doi", "--pmid", "--pmcid", "--arxiv"):
+        ing.add_argument(k)
+    ing.add_argument("--out", required=True, type=Path)
+    ing.add_argument("--proxy", action="store_true")
+    ing.add_argument("--offline", action="store_true")
+    for name in ("verify", "audit"):
+        sub.add_parser(name).add_argument("work", type=Path)
+    st = sub.add_parser("stage")
+    st.add_argument("name", choices=sorted(STAGES))
+    st.add_argument("work", type=Path)
+    st.add_argument("extra", nargs=argparse.REMAINDER)
+    a = ap.parse_args()
+
+    if a.cmd == "ingest":
+        cmd = [PY, str(HERE / "resolve_ids.py"), "--out", str(a.out)]
+        for k in ("pdf", "doi", "pmid", "pmcid", "arxiv"):
+            if getattr(a, k):
+                cmd += [f"--{k}", str(getattr(a, k))]
+        if a.offline:
+            cmd.append("--offline")
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        sys.stdout.write(res.stdout)
+        sys.stderr.write(res.stderr)
+        if res.returncode:
+            return res.returncode
+        work = next((ln.split("=", 1)[1].strip() for ln in res.stdout.splitlines() if ln.startswith("work=")), None)
+        if not work:
+            print("resolve_ids.py did not report work=<dir>", file=sys.stderr)
+            return 1
+        w = Path(work)
+        for s in INGEST:
+            extra = ["--proxy"] if (s == "acquire" and a.proxy) else []
+            if s == "acquire" and a.offline:
+                print("[acquire] skipped: offline")
+                continue
+            rc = run_stage(s, w, extra)
+            if rc:
+                return rc
+        print(f"\nwork dir: {w}\nnext: confirm extractions/profile.json (prompts/classify_study.md), then the flow passes "
+              f"(prompts/extract_flow.md), then `python scripts/run.py verify {w}`")
+        return 0
+    w = a.work
+    if a.cmd == "stage":
+        return run_stage(a.name, w, a.extra)
+    for s in (VERIFY if a.cmd == "verify" else AUDIT):
+        rc = run_stage(s, w)
+        if rc:
+            return rc
+    from status import next_step  # noqa: E402  (state-aware: skips steps already done)
+    from pkglib import load_state  # noqa: E402
+    print(f"next: {next_step(w, load_state(w))}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

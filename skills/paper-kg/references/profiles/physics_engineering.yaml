@@ -1,0 +1,127 @@
+id: physics_engineering
+title: Physics and engineering (experimental measurement, instrumentation, and simulation)
+mixable: true
+detect:
+  design_types: [observational_measurement, laboratory_experiment, simulation, method_development, computational_benchmark]
+  cues:
+    - "uncertainty"
+    - "systematic error"
+    - "statistical error"
+    - "calibration"
+    - "apparatus"
+    - "detector"
+    - "sensor"
+    - "prototype"
+    - "simulation"
+    - "finite element"
+    - "monte carlo"
+    - "boundary conditions"
+    - "mesh"
+    - "convergence"
+    - "tolerance"
+    - "si units"
+    - "signal-to-noise"
+    - "resolution"
+    - "experimental setup"
+    - "fabricated"
+  min_cue_hits: 3
+guidelines: [ML-REPRO]
+checklist_items:
+  - id: physics_engineering:uncertainty-budget
+    text: "Check that measured quantities carry uncertainties and that statistical and systematic components are separated, with an uncertainty budget listing the contributing sources."
+    look_in: [methods, results, supplement]
+    default_severity_if_missing: major
+    why: "Without an uncertainty budget, agreement or disagreement with predictions cannot be judged."
+  - id: physics_engineering:uncertainty-meaning
+    text: "Check whether reported uncertainties and error bars state what they represent (standard deviation, standard error, confidence level, coverage factor)."
+    look_in: [results, caption]
+    default_severity_if_missing: minor
+    why: "Error bars of unknown meaning can differ in width by large factors."
+  - id: physics_engineering:calibration
+    text: "Check that instrument calibration procedures, references or standards, dates, and traceability are reported."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Uncalibrated instruments introduce unquantified systematic error."
+  - id: physics_engineering:units-dimensions
+    text: "Check that units are stated for all quantities, consistent across text, tables, and figures, and that equations are dimensionally consistent."
+    look_in: [methods, results, caption]
+    default_severity_if_missing: major
+    why: "Unit and dimension errors are common and can invalidate quantitative conclusions."
+  - id: physics_engineering:blind-analysis
+    text: "Check whether analysis choices (cuts, selections, fit ranges) were fixed before looking at the signal region or outcome, for example via blind analysis."
+    look_in: [methods]
+    default_severity_if_missing: minor
+    why: "Tuning selections while seeing the result biases measurements toward expectations."
+  - id: physics_engineering:simulation-code-versions
+    text: "Check that simulation or analysis codes are named with versions, input files or configuration, and random seeds, and whether they are available."
+    look_in: [methods, declarations]
+    default_severity_if_missing: major
+    why: "Simulation results depend on code versions and inputs that are rarely reconstructible from text."
+  - id: physics_engineering:numerical-convergence
+    text: "Check that numerical results report convergence studies for mesh, time step, sample count, or basis size, and the solver tolerances used."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+    why: "Unconverged numerical results may reflect discretization rather than physics."
+  - id: physics_engineering:model-validation
+    text: "Check whether simulations or models are validated against analytical solutions, benchmarks, or independent experiments, with the agreement quantified."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Unvalidated models can produce precise but wrong predictions."
+  - id: physics_engineering:boundary-initial-conditions
+    text: "Check that boundary conditions, initial conditions, material properties, and physical constants used are fully specified with sources."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+    why: "These inputs determine simulation outputs and are needed to reproduce them."
+  - id: physics_engineering:setup-description
+    text: "Check that the experimental setup, geometry, components with part numbers or specifications, and environmental conditions are described, ideally with a schematic."
+    look_in: [methods, caption]
+    default_severity_if_missing: minor
+    why: "Hardware details are required to rebuild the experiment."
+  - id: physics_engineering:repeat-measurements
+    text: "Check how many repeated measurements, devices, or samples underlie each result and whether device-to-device variation is reported."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Results from a single device or run may not generalize to the technology or phenomenon."
+  - id: physics_engineering:fit-procedure
+    text: "Check that fitting procedures specify the model, free and fixed parameters, fit range, goodness-of-fit, and parameter uncertainties."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+    why: "Fit results are uninterpretable without the model, range, and fit quality."
+  - id: physics_engineering:data-selection
+    text: "Check that data cuts, event selections, and discarded runs are listed with their criteria and the fraction of data removed."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Undisclosed selection can manufacture or hide effects."
+  - id: physics_engineering:performance-comparison
+    text: "For device or method performance claims, check that comparisons with the state of the art use equivalent conditions and metrics."
+    look_in: [results, discussion]
+    default_severity_if_missing: minor
+    why: "Comparisons under different conditions overstate improvement."
+deterministic_checks:
+  - cross_mention_equality
+  - ci_contains_estimate
+  - sampling_nyquist
+  - duration_frames_rate
+  - percent_from_counts
+  - parts_sum_to_whole
+  - dangling_crossrefs
+  - decimal_precision
+ontologies: [UO, QUDT, OBI, EDAM, CHEBI, ENVO]
+repository_patterns: [Zenodo, Figshare, GitHub, Software Heritage, HEPData, CERN Open Data, Materials Project, NOMAD, Materials Cloud, arXiv, IEEE DataPort]
+rubric_weights:
+  D1_data_availability: 1
+  D2_code_availability: 1
+  D3_computational_environment: 1
+  D4_method_parameter_completeness: 1.5
+  D5_materials_availability: 1
+  D6_analysis_transparency: 1
+  D7_result_verifiability: 1
+  D8_generalizability: 0.5
+robustness_flags:
+  - "single device"
+  - "single run"
+  - "no uncertainty budget"
+  - "systematic errors not reported"
+  - "no convergence study"
+  - "unvalidated simulation"
+  - "no calibration reported"

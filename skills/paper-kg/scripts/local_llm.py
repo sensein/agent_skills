@@ -1,0 +1,1660 @@
+#!/usr/bin/env python3
+"""Run paper-kg's model steps on a local open-model server instead of the host agent.
+
+The host agent normally reads the paper and writes the fragments (SKILL.md steps 2, 3, 5, 7).
+This driver gives the same prompts to a local chat model with schema-constrained output, writes
+the same fragment files, and then lets the same scripts verify them. Nothing is trusted because a
+model wrote it: quotes are still located by `verify_quotes.py`, arithmetic is still done by
+`run_checks.py`, the graph still has to pass SHACL.
+
+Backends
+  orcd    MIT ORCD/Engaging via the orcd-llm client (`orcd_llm.py ask --json-schema`, `batch`):
+          chat models (qwen4, gemma4, qwen3.8) and SystemOne models (clef, clef-flash for
+          decisions; clairic, clairic-flash for typed extraction). Path: --orcd-llm or $ORCD_LLM.
+  openai  any OpenAI-compatible server with structured outputs (vLLM, SGLang): --base-url or
+          $PAPER_KG_LLM_BASE_URL, key in $PAPER_KG_LLM_API_KEY. Chat steps only.
+
+Steps (each writes the files the matching prompt describes; run `status.py WORK` between them)
+    python scripts/local_llm.py check                         # backend reachable, servers running
+    python scripts/local_llm.py classify WORK                 # prompts/classify_study.md -> profile.json
+    python scripts/local_llm.py flow WORK [--passes A,B,C,D,E] # step 0 id plan + passes A-E (+ links)
+    python scripts/local_llm.py links WORK                    # re-resolve extractions/_pending_links.json
+    python scripts/run.py verify WORK
+    python scripts/local_llm.py requote WORK                  # re-extract quotes of dropped records
+    python scripts/local_llm.py s1check WORK                  # SystemOne cross-checks -> checks/_s1_checks.json
+    python scripts/local_llm.py assess WORK                   # prompts/assess_gaps.md -> checks/*.json
+    python scripts/run.py audit WORK
+    python scripts/local_llm.py review WORK --chat gemma4     # prompts/judge_review.md, a different model
+    python scripts/run.py audit WORK
+
+Outputs that a model wrote are files; this driver prints counts and paths, never their text, so a
+confidential manuscript can be processed without its content entering the host agent's context.
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures as cf
+import copy
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+from pkglib import CONFIDENTIAL_ENV, GEN_DIR, now_iso, org_tokens, read_json, redact, write_json  # noqa: E402
+
+PY = sys.executable
+PROMPTS = ROOT / "prompts"
+SCHEMA = read_json(GEN_DIR / "paper_kg.schema.json")
+DEFS = SCHEMA["$defs"]
+
+# pass -> (fragment stem, top-level keys it writes, extra prompt files)
+PASSES = {
+    "A": ("10_design", ["study_designs", "populations", "eligibility_criteria", "groups", "sample_sets", "statements",
+                                 "organizations", "grants"], []),
+    "B": ("20_methods", ["materials", "variables", "process_steps", "parameters", "software", "datasets"], []),
+    "C": ("30_analyses", ["analyses"], []),
+    "D": ("40_results", ["results"], ["read_figure.md"]),
+    "E": ("50_argument", ["research_questions", "hypotheses", "claims", "limitations", "evidence_links"], []),
+}
+# record types every empirical paper has at least one of (an empty pass is a failed read, not a finding)
+NONEMPTY = {"A": ["study_designs", "sample_sets"], "B": ["variables", "process_steps"], "C": ["analyses"],
+            "D": ["results"], "E": ["claims"]}
+OWNERS = {"A": ["grp:", "ss:", "pop:", "crit:", "sd:", "org:a", "grant:a"], "B": ["mat:", "var:", "step:", "par:", "sw:", "ds:"],
+          "C": ["an:"], "D": ["R", "sv:"], "E": ["RQ", "H", "C", "L", "link:"]}
+PLAN_KEYS = ["groups", "sample_sets", "variables", "process_steps", "analyses", "hypotheses", "research_questions"]
+# Retry schedule after a failed or unparseable reply: a little more temperature each time breaks repetition
+# loops (the pattern of allenai/olmocr's pipeline); the first attempt is deterministic.
+TEMPERATURES = [0.0, 0.1, 0.3, 0.5]
+
+# Rules added to every extraction prompt. The exact-copy / null wording follows allenai/ai2-scholarqa-lib's
+# per-paper quote prompt: a sanctioned way to say "not in the paper" keeps the model from inventing a quote.
+# Unlike that prompt, gaps ("...") are not allowed: paper-kg's verifiers match one contiguous passage.
+LOCAL_RULES = """\
+## Rules for this run (you are a local model; scripts check everything you write)
+
+- Reply with ONE JSON object that matches the given schema. No prose outside it.
+- Quotes: copy EXACT text from the attached full text (fulltext.md), character for character, 8-40
+  words, including the number you extract. One contiguous passage: never join pieces with "..." and
+  never repair hyphenation or line breaks (the verifier looks for the exact run of words).
+  If the paper does not state something, OMIT the record or slot; never write NA, unknown or a guess.
+- Put the block id (e.g. jats:b31) and page from the block header in each evidence item.
+- Never write extraction_runs, agents, Turtle, IRIs or UUIDs; the driver adds provenance.
+- Ids: use the id plan and the existing ids listed below; define only ids with your own prefixes.
+"""
+
+
+# ---------------------------------------------------------------- schema helpers
+
+
+def _refs(node, out: set[str]) -> None:
+    if isinstance(node, dict):
+        r = node.get("$ref")
+        if isinstance(r, str) and r.startswith("#/$defs/"):
+            name = r.split("/")[-1]
+            if name not in out:
+                out.add(name)
+                _refs(DEFS[name], out)
+        for v in node.values():
+            _refs(v, out)
+    elif isinstance(node, list):
+        for v in node:
+            _refs(v, out)
+
+
+def _strip(node):
+    """Drop keywords grammar backends may not compile (format); keep enums, types, required, refs. A `label`
+    is a name of at most 60 characters (shape I11), so the grammar caps it."""
+    if isinstance(node, dict):
+        out = {k: _strip(v) for k, v in node.items() if k not in ("format", "description", "title", "$id", "$schema",
+                                                                 "metamodel_version")}
+        lab = out.get("properties", {}).get("label") if isinstance(out.get("properties"), dict) else None
+        if isinstance(lab, dict) and "string" in (lab.get("type") if isinstance(lab.get("type"), list) else [lab.get("type")]):
+            lab["maxLength"] = 60
+        return out
+    if isinstance(node, list):
+        return [_strip(v) for v in node]
+    return node
+
+
+def _no_evidence_id(defs: dict) -> dict:
+    ev = defs.get("Evidence")
+    if ev and "id" in ev.get("properties", {}):
+        ev = copy.deepcopy(ev)
+        ev["properties"].pop("id")
+        ev["required"] = [r for r in ev.get("required", []) if r != "id"]
+        defs["Evidence"] = ev
+    return defs
+
+
+def quoted(schema: dict) -> dict:
+    """Evidence the model writes carries a quote (a table or figure pointer alone gets no verification status).
+    Figure readings in pass D are the exception: a digitized value may have no printed text."""
+    ev = (schema.get("$defs") or {}).get("Evidence")
+    if ev:
+        ev["required"] = sorted(set(ev.get("required", [])) | {"quote"})
+        ev["properties"]["quote"] = {"type": "string", "minLength": 3}
+    return schema
+
+
+def sub_schema(keys: list[str], extra: dict | None = None, nonempty: list[str] | None = None) -> dict:
+    """The PaperKG JSON Schema restricted to some top-level keys (plus extra properties), with only the
+    $defs those keys reach. Every key is required and arrays are not nullable: with optional keys a
+    grammar-constrained model can (and does) stop at `{}`. Keys in `nonempty` need at least one record."""
+    props = {}
+    for k in keys:
+        p = copy.deepcopy(SCHEMA["properties"][k])
+        if isinstance(p.get("type"), list) and "array" in p["type"]:
+            p["type"] = "array"
+            if k in (nonempty or []):
+                p["minItems"] = 1
+        props[k] = p
+    props.update(extra or {})
+    used: set[str] = set()
+    _refs(props, used)
+    defs = {k: copy.deepcopy(DEFS[k]) for k in sorted(used)}
+    # Records read from the paper carry a quote (contract rule 1): the grammar must not let the model skip it.
+    for k in keys:
+        if k in NO_QUOTE_KEYS:
+            continue
+        item = (SCHEMA["properties"][k].get("items") or {}).get("$ref", "").split("/")[-1]
+        d = defs.get(item)
+        if d and "evidence" in d.get("properties", {}):
+            ev = d["properties"]["evidence"]
+            ev["type"] = "array"
+            ev["minItems"] = 1
+            d["required"] = sorted(set(d.get("required", [])) | {"evidence", "extraction_method", "label"})
+    return _strip({"type": "object", "additionalProperties": False, "properties": props, "required": list(props),
+                   "$defs": _no_evidence_id(defs)})
+
+
+# records that may state an absence (computed, with searched sections) rather than quote the paper
+NO_QUOTE_KEYS = {"negative_facts", "checklist_assessments", "findings"}
+
+
+def compact(kg: dict) -> dict:
+    """Records for a prompt: bookkeeping slots removed (the model cites ids and quotes, not provenance)."""
+    drop = {"generated_by", "verification", "match_offset", "text_norm", "verified_quote", "source_version"}
+
+    def walk(x):
+        if isinstance(x, dict):
+            return {k: walk(v) for k, v in x.items() if k not in drop and v not in (None, [], {})}
+        if isinstance(x, list):
+            return [walk(v) for v in x]
+        return x
+    return walk({k: v for k, v in kg.items() if k not in ("extraction_runs", "agents", "references", "sections",
+                                                          "document_versions")})
+
+
+def enum_values(name: str) -> list[str]:
+    d = DEFS.get(name, {})
+    return list(d.get("enum") or [])
+
+
+# ---------------------------------------------------------------- backends
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+class Backend:
+    name = "?"
+
+    def chat_json(self, model: str, prompt: str, files: list[Path], schema: dict, schema_name: str, out: Path,
+                  max_tokens: int, temperature: float, think: bool) -> dict:
+        raise NotImplementedError
+
+    def provenance(self, model: str, out: Path) -> dict:
+        return {}
+
+
+class OrcdBackend(Backend):
+    """Shells out to orcd_llm.py; prompts and schemas go in private files, never on argv."""
+    name = "orcd"
+
+    def __init__(self, path: str | None):
+        p = path or os.environ.get("ORCD_LLM")
+        if not p:
+            raise SystemExit("orcd backend: give --orcd-llm PATH/orcd_llm.py or set ORCD_LLM")
+        self.path = Path(p).expanduser().resolve()
+        if not self.path.is_file():
+            raise SystemExit(f"orcd backend: {self.path} not found")
+
+    def argv(self, *args: str) -> list[str]:
+        head = [str(self.path)] if os.access(self.path, os.X_OK) else ["uv", "run", "--quiet", "--script", str(self.path)]
+        return head + list(args)
+
+    def run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+        res = subprocess.run(self.argv(*args), capture_output=True, text=True)
+        if check and res.returncode:
+            # the client's own messages name debug files; they never quote model output
+            raise LLMError(f"orcd_llm {args[0]} exited {res.returncode}: {res.stderr.strip()[-600:]}")
+        return res
+
+    def chat_json(self, model, prompt, files, schema, schema_name, out, max_tokens, temperature, think):
+        with tempfile.TemporaryDirectory(prefix="pkg-llm-", dir=out.parent) as tmp:
+            os.chmod(tmp, 0o700)
+            pf, sf = Path(tmp) / "prompt.txt", Path(tmp) / "schema.json"
+            pf.write_text(prompt)
+            sf.write_text(json.dumps(schema))
+            args = ["ask", "-m", model, f"@{pf}", "--json-schema", str(sf), "--schema-name", schema_name,
+                    "--provenance", "-o", str(out), "-q", "--pdf", "text", "--max-tokens", str(max_tokens),
+                    "--temperature", str(temperature), "--share", "private"]
+            for f in files:
+                args += ["-f", str(f)]
+            if think:
+                args.append("--think")
+            self.run(*args)
+        return json.loads(out.read_text())
+
+    def provenance(self, model, out):
+        return read_json(out.with_name(out.name + ".provenance.json"), {}) or {}
+
+    def batch(self, verb: str, models: str, spec_flag: str, spec: Path, inp: Path, out: Path,
+              threshold: str | None) -> None:
+        args = ["batch", "--verb", verb, "-i", str(inp), "-o", str(out), spec_flag, str(spec), "--pdf", "text",
+                "--share", "private"]
+        args += (["--cascade", models] if "," in models or threshold else ["-m", models])
+        if threshold:
+            args += ["--threshold", threshold]
+        self.run(*args)
+
+
+class OpenAIBackend(Backend):
+    """Any OpenAI-compatible server with response_format json_schema (text inputs only)."""
+    name = "openai"
+
+    def __init__(self, base_url: str | None):
+        self.base = (base_url or os.environ.get("PAPER_KG_LLM_BASE_URL") or "").rstrip("/")
+        if not self.base:
+            raise SystemExit("openai backend: give --base-url or set PAPER_KG_LLM_BASE_URL")
+        self.key = os.environ.get("PAPER_KG_LLM_API_KEY", "")
+
+    def chat_json(self, model, prompt, files, schema, schema_name, out, max_tokens, temperature, think):
+        text = prompt
+        for f in files:
+            if f.suffix.lower() in (".md", ".txt", ".json", ".csv", ".tsv"):
+                text += f"\n\n===== {f.name} =====\n{f.read_text(errors='replace')}"
+        body = {"model": model, "messages": [{"role": "user", "content": text}], "max_tokens": max_tokens,
+                "temperature": temperature,
+                "response_format": {"type": "json_schema", "json_schema": {"name": schema_name, "schema": schema,
+                                                                           "strict": True}},
+                "chat_template_kwargs": {"enable_thinking": bool(think)}}
+        req = urllib.request.Request(f"{self.base}/chat/completions", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json",
+                                              **({"Authorization": f"Bearer {self.key}"} if self.key else {})})
+        try:
+            with urllib.request.urlopen(req, timeout=3600) as r:
+                reply = json.loads(r.read())
+        except OSError as e:
+            raise LLMError(f"{self.base}: {e.__class__.__name__} {getattr(e, 'code', '')}")
+        choice = reply["choices"][0]
+        if choice.get("finish_reason") not in (None, "stop"):
+            raise LLMError(f"reply ended with finish_reason={choice.get('finish_reason')} (raise --max-tokens?)")
+        content = choice["message"].get("content") or ""
+        try:
+            data = json.loads(content)
+        except json.JSONDecodeError:
+            raise LLMError("reply is not JSON")
+        out.write_text(json.dumps(data, indent=1, ensure_ascii=False))
+        os.chmod(out, 0o600)
+        self._prov = {"backend": "openai", "base_url": self.base, "model": model,
+                      "server_model": reply.get("model"), "date": now_iso()}
+        return data
+
+    def provenance(self, model, out):
+        return getattr(self, "_prov", {})
+
+
+def ground(schema: dict, w: Path) -> dict:
+    """Evidence pointers may only name this paper's document versions, tables and figures: the prompts' examples
+    (dv:user_pdf, table1) are otherwise copied verbatim."""
+    ev = (schema.get("$defs") or {}).get("Evidence")
+    if not ev:
+        return schema
+    schema = copy.deepcopy(schema)
+    props = schema["$defs"]["Evidence"]["properties"]
+    comp = read_json(w / "extractions" / "02_components.json", {}) or {}
+    for slot, ids in (("source_version", doc_versions(w)),
+                      ("table", [t["id"] for t in comp.get("tables", []) if t.get("id")]),
+                      ("figure", [f["id"] for f in comp.get("figures", []) if f.get("id")])):
+        if slot in props:
+            props[slot] = {"anyOf": [{"type": "null"}, {"type": "string", "enum": ids}]} if ids else {"type": "null"}
+    return schema
+
+
+def make_backend(a) -> Backend:
+    kind = a.backend or ("openai" if (a.base_url or os.environ.get("PAPER_KG_LLM_BASE_URL")) and not
+                         (a.orcd_llm or os.environ.get("ORCD_LLM")) else "orcd")
+    return OrcdBackend(a.orcd_llm) if kind == "orcd" else OpenAIBackend(a.base_url)
+
+
+# ---------------------------------------------------------------- provenance -> agent + run
+
+
+def agent_record(backend: Backend, model: str, prov: dict) -> dict:
+    """An Agent naming the model that wrote a fragment: repository and pinned revision when the backend reports
+    them (orcd-llm's provenance file), else the served model name. Nothing is guessed."""
+    m = (prov.get("models") or {}).get(model) or {}
+    rec = {"id": f"agent:llm-{re.sub(r'[^A-Za-z0-9.-]', '-', model)}", "label": f"{model} ({backend.name})"[:60],
+           "agent_kind": "language_model"}
+    name = m.get("hf_repo") or prov.get("server_model") or prov.get("model")
+    if name:
+        rec["name"] = name
+    if m.get("sha"):
+        rec["version"] = m["sha"]
+    notes = {k: m[k] for k in ("image", "engine") if m.get(k)}
+    if notes:
+        rec["notes"] = json.dumps(notes, sort_keys=True)
+    return rec
+
+
+def drop_evidence_ids(x) -> None:
+    """Evidence items get deterministic ids from their parent at merge; model-chosen ones collide across records."""
+    if isinstance(x, dict):
+        for e in x.get("evidence") or []:
+            if isinstance(e, dict):
+                e.pop("id", None)
+        for v in x.values():
+            drop_evidence_ids(v)
+    elif isinstance(x, list):
+        for v in x:
+            drop_evidence_ids(v)
+
+
+def short_labels(x) -> None:
+    """Safety net for backends without maxLength: a label is a name; cut at a word boundary to <= 60 chars."""
+    if isinstance(x, dict):
+        lab = x.get("label")
+        if isinstance(lab, str) and len(lab) > 60:
+            x["label"] = lab[:60].rsplit(" ", 1)[0].rstrip(" ,;:-") or lab[:60]
+        for v in x.values():
+            short_labels(v)
+    elif isinstance(x, list):
+        for v in x:
+            short_labels(v)
+
+
+def _num_strings(v) -> list[str]:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return []
+    out = {repr(v), str(v)}
+    if float(v).is_integer():
+        out.add(str(int(v)))
+    return [x for x in out if x]
+
+
+def inherit_value_evidence(frag: dict) -> int:
+    """A StatisticValue inside a record without its own evidence takes the parent's quote that contains its
+    raw text (or its number). verify_quotes.py still requires the number to occur in that quote."""
+    n = 0
+    for recs in frag.values():
+        for r in recs if isinstance(recs, list) else []:
+            if not isinstance(r, dict) or not r.get("evidence"):
+                continue
+            for v in r.get("values") or []:
+                if not isinstance(v, dict) or v.get("evidence"):
+                    continue
+                raw = (v.get("raw_text") or "").strip()
+                pick = [e for e in r["evidence"] if raw and raw in (e.get("quote") or "")]
+                if not pick:
+                    pick = [e for e in r["evidence"] if any(x in (e.get("quote") or "") for x in _num_strings(v.get("value")))]
+                if pick:
+                    v["evidence"] = [dict(e) for e in pick[:1]]
+                    n += 1
+    return n
+
+
+def stamp(frag: dict, run_id: str, label: str, stage: str, agent: dict, used: list[str], started: str) -> dict:
+    frag = {k: v for k, v in frag.items() if v not in (None, [], {})}
+    drop_evidence_ids(frag)
+    short_labels(frag)
+    inherit_value_evidence(frag)
+    frag["extraction_runs"] = [{"id": run_id, "label": label[:60], "stage": stage, "started_at": started,
+                                "ended_at": now_iso(), "associated_agent": [agent["id"]], "used": used}]
+    frag["agents"] = [agent]
+    return frag
+
+
+# ---------------------------------------------------------------- work-dir context
+
+
+def doc_versions(w: Path) -> list[str]:
+    d = read_json(w / "extractions" / "01_sources.json", {}) or {}
+    return [v["id"] for v in d.get("document_versions", []) if v.get("id")] or ["dv:jats"]
+
+
+def existing_ids(w: Path) -> str:
+    """Ids the ingest already minted (figures, tables, equations, references, versions, statements)."""
+    lines = []
+    for f in sorted((w / "extractions").glob("0*.json")):
+        d = read_json(f, {}) or {}
+        for k, v in d.items():
+            if isinstance(v, list) and v and isinstance(v[0], dict) and k not in ("extraction_runs", "agents"):
+                ids = [r.get("id") for r in v if r.get("id")]
+                if k in ("figures", "tables", "equations", "statements", "document_versions"):
+                    lines.append(f"- {k}: " + "; ".join(f"{r.get('id')} = {(r.get('label') or '')[:50]}" for r in v))
+                elif ids:
+                    lines.append(f"- {k}: {ids[0]} ... {ids[-1]} ({len(ids)})")
+    return "\n".join(lines)
+
+
+def prompt_text(*names: str) -> str:
+    return "\n\n".join((PROMPTS / n).read_text() for n in names)
+
+
+READABLE = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def readable_image(w: Path, p: Path) -> Path:
+    """A PNG copy of a TIFF/GIF/BMP graphic (cached in parsed/figures/), so the model gets a format it reads."""
+    if p.suffix.lower() in READABLE:
+        return p
+    out = w / "parsed" / "figures" / f"{p.name}.png"
+    if not out.exists():
+        from PIL import Image
+
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with Image.open(p) as im:
+            im.convert("RGB").save(out)
+    return out
+
+
+def figure_files(w: Path, limit: int) -> list[Path]:
+    """Every image of the paper: each figure's image (the publisher's graphic when acquired, else the PDF crop),
+    then every page of every image supplement (parsed/supplements.json)."""
+    comp = read_json(w / "extractions" / "02_components.json", {}) or {}
+    figs = [w / f["image_path"] for f in comp.get("figures", []) if f.get("image_path") and (w / f["image_path"]).exists()]
+    if not figs:
+        figs = sorted(p for p in (w / "parsed" / "figures").glob("*") if p.suffix.lower() in READABLE)
+    sup = read_json(w / "parsed" / "supplements.json", {}) or {}
+    figs += [w / pg["path"] for s in sup.get("supplements", []) if s.get("status") == "image"
+             for pg in s.get("pages", []) if (w / pg["path"]).exists()]
+    figs = [readable_image(w, p) for p in dict.fromkeys(figs)]
+    if 0 <= limit < len(figs):
+        print(f"  pass D: attaching {limit} of {len(figs)} figure images (--figures); the rest are not read in this pass",
+              file=sys.stderr)
+        return figs[:limit]
+    return figs
+
+
+def validate(frag_path: Path, w: Path) -> list[str]:
+    # the validator's full messages go back to the local model for repair and are never echoed: captured here with
+    # the confidential console switch off for this one child (counts-only output would leave nothing to repair)
+    res = subprocess.run([PY, str(HERE / "merge.py"), "--validate-only", str(frag_path), str(w)], capture_output=True,
+                         text=True, env={**os.environ, CONFIDENTIAL_ENV: "0"})
+    return [ln for ln in res.stdout.splitlines() if ln.startswith(("schema:", "dangling:"))]
+
+
+def contract_problems(frag: dict) -> list[str]:
+    """Contract rules the JSON Schema cannot express (from the shapes): a result names the analysis that produced
+    it or says why none is described (I7)."""
+    out = []
+    for r in frag.get("results") or []:
+        for v in (r.get("values") or []) if isinstance(r, dict) else []:
+            if isinstance(v, dict) and not v.get("evidence"):
+                out.append(f"contract: results:{r.get('id')}/values/{v.get('id')}: a value needs its own evidence "
+                           "(a table value: its cell and the cell's exact text)")
+        if isinstance(r, dict) and not r.get("produced_by") and not r.get("rationale"):
+            out.append(f"contract: results:{r.get('id')}: set produced_by (the analysis id from the id plan) or, if "
+                       "the paper describes no analysis for it, a rationale saying so")
+    return out
+
+
+def record_ids(frag: dict) -> set[str]:
+    return {r["id"] for v in frag.values() if isinstance(v, list) for r in v if isinstance(r, dict) and r.get("id")}
+
+
+def retains(before: dict, after: dict, minimum: float = 0.9) -> bool:
+    """A repair must not silently drop content (cf. allenai/asta-theorizer's jsonRepairLooksSane): it keeps at
+    least `minimum` of the record ids, unless the error list itself named the missing ones."""
+    b = record_ids(before)
+    return not b or len(b & record_ids(after)) / len(b) >= minimum
+
+
+# ---------------------------------------------------------------- the core call: ask, check, repair
+
+
+class Runner:
+    def __init__(self, a, backend: Backend):
+        self.a, self.backend = a, backend
+
+    def ask(self, model: str, prompt: str, files: list[Path], schema: dict, name: str, out: Path,
+            max_tokens: int | None = None) -> tuple[dict, dict]:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if getattr(self.a, "work", None) is not None:
+            schema = ground(schema, self.a.work)
+        last = None
+        for attempt, temp in enumerate(TEMPERATURES[: max(1, self.a.attempts)]):
+            try:
+                data = self.backend.chat_json(model, prompt, files, schema, name, out, max_tokens or self.a.max_tokens,
+                                              temp, self.a.think)
+                return data, self.backend.provenance(model, out)
+            except (LLMError, json.JSONDecodeError) as e:
+                last = e
+                print(f"  {name}: attempt {attempt + 1} failed (...{redact(e)[-300:]})", file=sys.stderr)
+        raise LLMError(f"{name}: no valid reply after {self.a.attempts} attempts: {last}")
+
+    def fragment(self, w: Path, model: str, base_prompt: str, files: list[Path], schema: dict, name: str,
+                 dest: Path, run_id: str, label: str, stage: str, split=None) -> dict:
+        """Ask for a fragment, stamp provenance, write it, validate, and repair with the validator's errors."""
+        raw_dir = w / "llm"
+        started = now_iso()
+        data, prov = self.ask(model, base_prompt, files, schema, name, raw_dir / f"{dest.stem}.raw.json")
+        agent = agent_record(self.backend, model, prov)
+        side = split(data) if split else None
+        frag = stamp(data, run_id, label, stage, agent, doc_versions(w), started)
+        write_json(dest, frag)
+        errs = validate(dest, w) + contract_problems(frag)
+        for r in range(self.a.repair):
+            if not errs:
+                break
+            print(f"  {dest.name}: {len(errs)} validation problem(s); repair round {r + 1}", file=sys.stderr)
+            body = {k: v for k, v in frag.items() if k not in ("extraction_runs", "agents")}
+            fix_prompt = (base_prompt + "\n\n## Repair\n\nYour previous reply is below. The validator reported the "
+                          "problems listed after it. Return the COMPLETE corrected object: fix only what the "
+                          "problems name, keep every other record unchanged, never invent ids or quotes. A "
+                          "'dangling' reference names an id no fragment defines: if the id has one of YOUR "
+                          "prefixes, add the record it names (with a verbatim quote from the paper); otherwise "
+                          "change the reference to an id from the id plan or existing ids, or remove it.\n\n"
+                          "### Previous reply\n```json\n" + json.dumps(body, ensure_ascii=False) + "\n```\n\n"
+                          "### Problems\n" + "\n".join(f"- {e}" for e in errs[:80]))
+            fixed, prov = self.ask(model, fix_prompt, files, schema, name, raw_dir / f"{dest.stem}.repair{r + 1}.json")
+            if split:
+                side = split(fixed)
+            if not retains(body, fixed):
+                print(f"  {dest.name}: repair dropped >10% of records; kept the previous version", file=sys.stderr)
+                break
+            frag = stamp(fixed, run_id, label, stage, agent, doc_versions(w), started)
+            write_json(dest, frag)
+            errs = validate(dest, w) + contract_problems(frag)
+        n = sum(len(v) for k, v in frag.items() if isinstance(v, list) and k not in ("extraction_runs", "agents"))
+        print(f"{dest.relative_to(w)}: {n} record(s); {len(errs)} validation problem(s) left")
+        return {"fragment": str(dest), "records": n, "problems": len(errs), "side": side}
+
+
+# ---------------------------------------------------------------- steps
+
+
+def cmd_check(a) -> int:
+    b = make_backend(a)
+    if isinstance(b, OrcdBackend):
+        res = b.run("models", check=False)
+        print(res.stdout.strip() or res.stderr.strip()[-800:])
+        st = b.run("status", check=False)
+        print(st.stdout.strip() or st.stderr.strip()[-800:])
+        help_ = b.run("ask", "-h", check=False).stdout
+        if "--json-schema" not in help_:
+            print("this orcd_llm.py has no `ask --json-schema`; update the orcd-llm checkout")
+            return 1
+    else:
+        try:
+            with urllib.request.urlopen(f"{b.base}/models", timeout=30) as r:
+                print("models:", [m.get("id") for m in json.loads(r.read()).get("data", [])])
+        except OSError as e:
+            print(f"{b.base}: {e}")
+            return 1
+    return 0
+
+
+def cmd_classify(a) -> int:
+    w = a.work
+    runner = Runner(a, make_backend(a))
+    prof = read_json(w / "extractions" / "profile.json", {}) or {}
+    profiles = sorted(p.stem for p in (ROOT / "references" / "profiles").glob("*.yaml"))
+    schema = {"type": "object", "additionalProperties": False, "required": ["profiles", "design_types", "rationale"],
+              "properties": {
+                  "profiles": {"type": "array", "items": {"type": "string", "enum": profiles}, "minItems": 1},
+                  "design_types": {"type": "array", "items": {"type": "string", "enum": enum_values("DesignType")},
+                                   "minItems": 1},
+                  "rationale": {"type": "array", "items": {
+                      "type": "object", "additionalProperties": False, "required": ["for", "quote"],
+                      "properties": {"for": {"type": "string"}, "quote": {"type": "string"},
+                                     "block_id": {"type": "string"}}}}}}
+    prompt = (prompt_text("classify_study.md") + "\n\n" + LOCAL_RULES +
+              "\n## Draft profile (cue counts are hints, not decisions)\n```json\n" +
+              json.dumps({k: prof.get(k) for k in ("candidates", "proposed_profiles") if k in prof})[:20000] +
+              "\n```\nReply with profiles, design_types and one rationale entry (verbatim quote) per item. "
+              "Do not run scripts; the driver does.")
+    data, prov = runner.ask(a.chat, prompt, [w / "parsed" / "fulltext.md"], schema, "profile",
+                            w / "llm" / "profile.raw.json", 4096)
+    prof.update(status="confirmed", profiles=data["profiles"], design_types=data["design_types"],
+                rationale=data["rationale"], confirmed_by=agent_record(runner.backend, a.chat, prov), confirmed_at=now_iso())
+    write_json(w / "extractions" / "profile.json", prof)
+    print(f"profile: {data['profiles']} designs {data['design_types']}")
+    return subprocess.call([PY, str(HERE / "select_checklists.py"), "select", str(w)])
+
+
+def idplan(a, runner: Runner, w: Path) -> dict:
+    item = {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["id", "description"],
+                                       "properties": {"id": {"type": "string"}, "description": {"type": "string"}}}}
+    schema = {"type": "object", "additionalProperties": False, "properties": {k: item for k in PLAN_KEYS}}
+    prompt = (prompt_text("extraction_contract.md", "extract_flow.md") + "\n\n" + LOCAL_RULES +
+              "\n## Your task: Step 0 only (the id plan)\n\nRead the abstract, methods and results of the attached "
+              "full text and list the ids the five passes will share, with one short description each. Use the "
+              "prefixes shown (grp:, ss:, var:, step:, an:, H, RQ). Reuse the paper's own labels (H1, RQ2) where it "
+              "has them. Do not write the passes.\n\n## Existing ids\n" + existing_ids(w))
+    data, _ = runner.ask(a.chat, prompt, [w / "parsed" / "fulltext.md"], schema, "idplan", w / "llm" / "idplan.raw.json",
+                         8192)
+    plan = {k: {i["id"]: i["description"] for i in data.get(k, []) if i.get("id")} for k in PLAN_KEYS}
+    plan["owners"] = OWNERS
+    write_json(w / "extractions" / "_idplan.json", plan)
+    print(f"extractions/_idplan.json: {sum(len(v) for k, v in plan.items() if k != 'owners')} planned id(s)")
+    return plan
+
+
+PASS_INPUTS: dict[str, tuple[str, list[Path], dict]] = {}
+RDFMAP = read_json(GEN_DIR / "rdf_map.json")
+
+
+def range_problems(kg: dict) -> list[str]:
+    """References that exist but point at the wrong kind of record (a sample set in `groups`, a variable where a
+    group belongs). The JSON Schema only types ids as strings; SHACL rejects these later."""
+    cc = {k: v["range"] for k, v in RDFMAP["slots"]["PaperKG"].items() if v["kind"] == "inlined"}
+    anc = {c: set(m["ancestors"]) for c, m in RDFMAP["classes"].items()}
+    cls_of: dict[str, str] = {}
+
+    def index(rec, cls):
+        if isinstance(rec, dict):
+            if rec.get("id"):
+                cls_of.setdefault(rec["id"], cls)
+            for sname, meta in RDFMAP["slots"].get(cls, {}).items():
+                if meta["kind"] == "inlined":
+                    for v in (rec.get(sname) if isinstance(rec.get(sname), list) else [rec.get(sname)]):
+                        index(v, meta["range"])
+    for key, cls in cc.items():
+        for r in kg.get(key) or []:
+            index(r, cls)
+    out = []
+
+    def check(rec, cls, path):
+        if not isinstance(rec, dict):
+            return
+        for sname, meta in RDFMAP["slots"].get(cls, {}).items():
+            val = rec.get(sname)
+            if val is None:
+                continue
+            vals = val if isinstance(val, list) else [val]
+            if meta["kind"] == "ref" and meta["range"] in anc:
+                for v in vals:
+                    got = cls_of.get(v) if isinstance(v, str) else None
+                    if got and meta["range"] not in anc.get(got, set()):
+                        out.append(f"range: {path}{rec.get('id')}.{sname}: '{v}' is a {got}, but {sname} takes "
+                                   f"{meta['range']} ids")
+            elif meta["kind"] == "inlined":
+                for v in vals:
+                    check(v, meta["range"], f"{path}{rec.get('id')}/{sname}/")
+    for key, cls in cc.items():
+        for r in kg.get(key) or []:
+            check(r, cls, f"{key}:")
+    return out
+
+
+def cross_check(a, runner: Runner, w: Path) -> dict:
+    """After all passes: references across fragments must resolve (a planned id its owner never wrote is a
+    dangling reference now). Each referring fragment gets one repair round with its own list."""
+    subprocess.run([PY, str(HERE / "merge.py"), str(w)], capture_output=True, text=True)
+    dangling = (read_json(w / "extractions" / "merge_report.json", {}) or {}).get("dangling_refs") or []
+    wrong = range_problems(read_json(w / "extractions" / "merged.json", {}) or {})
+    by_frag: dict[str, list[str]] = {}
+    frags = {p: record_ids(read_json(w / "extractions" / f"{stem}.json", {}) or {}) for p, (stem, _, _) in PASSES.items()}
+    for d in dangling + wrong:
+        body = d.split(": ", 1)[1] if d.startswith("range: ") else d
+        rid = body.split(":", 1)[1].split("/", 1)[0].split(".", 1)[0] if ":" in body else ""
+        for p, ids in frags.items():
+            if rid in ids:
+                by_frag.setdefault(p, []).append(d if d.startswith("range: ") else f"dangling: {d} (no fragment defines it)")
+    fixed = {}
+    for p, errs in by_frag.items():
+        if p not in PASS_INPUTS:
+            fixed[p] = {"dangling": len(errs), "repaired": False}
+            continue
+        prompt, files, schema = PASS_INPUTS[p]
+        stem = PASSES[p][0]
+        dest = w / "extractions" / f"{stem}.json"
+        frag = read_json(dest)
+        body = {k: v for k, v in frag.items() if k not in ("extraction_runs", "agents")}
+        fix = (prompt + "\n\n## Repair (whole-paper check)\n\nYour fragment is below, then problems found across all "
+               "fragments. 'dangling': the id is defined nowhere; add the record if the id has one of YOUR prefixes and "
+               "the paper states it (with a verbatim quote), otherwise remove the reference. 'range': the slot takes a "
+               "different kind of record; use an id of the right kind (e.g. a grp: group, not an ss: sample set or a "
+               "var: variable) or remove it. Return the COMPLETE corrected object.\n\n```json\n"
+               + json.dumps(body, ensure_ascii=False) + "\n```\n\n" + "\n".join(f"- {e}" for e in errs))
+        try:
+            data, _ = runner.ask(a.chat, fix, files, schema, f"pass_{p}", w / "llm" / f"{stem}.cross.json")
+        except LLMError as e:
+            fixed[p] = {"dangling": len(errs), "error": str(e)}
+            continue
+        if p == "E":
+            data.pop("pending_links", None)
+        if retains(body, data):
+            data.update({k: frag[k] for k in ("extraction_runs", "agents")})
+            write_json(dest, data)
+        fixed[p] = {"dangling": len(errs), "repaired": retains(body, data)}
+    if by_frag:
+        subprocess.run([PY, str(HERE / "merge.py"), str(w)], capture_output=True, text=True)
+        left = (read_json(w / "extractions" / "merge_report.json", {}) or {}).get("dangling_refs") or []
+        left_range = range_problems(read_json(w / "extractions" / "merged.json", {}) or {})
+        print(f"cross-check: {len(dangling)} dangling and {len(wrong)} wrong-kind reference(s) in passes "
+              f"{sorted(by_frag)}; {len(left)} dangling and {len(left_range)} wrong-kind left")
+    return fixed
+
+
+def pending_split(data: dict):
+    pend = data.pop("pending_links", None) or []
+    return pend
+
+
+def dedup_publication_entities(frag_path: Path, w: Path) -> None:
+    """An organization or grant pass A wrote that the front matter already has (same funder id, award id or name
+    tokens) is dropped and every reference is pointed at the front-matter record."""
+    frag = read_json(frag_path, {}) or {}
+    comp = read_json(w / "extractions" / "02_components.json", {}) or {}
+    orgs = {}
+    for o in comp.get("organizations", []):
+        for nm in [o.get("name") or o.get("label") or ""] + (o.get("alternate_names") or []):
+            if org_tokens(nm):  # an empty token set never matches
+                orgs.setdefault(org_tokens(nm), o["id"])
+    fids = {o["funder_id"]: o["id"] for o in comp.get("organizations", []) if o.get("funder_id")}
+    awards = {g.get("award_id"): g["id"] for g in comp.get("grants", []) if g.get("award_id")}
+    remap = {}
+    keep = []
+    for o in frag.get("organizations") or []:
+        tgt = fids.get(o.get("funder_id")) or orgs.get(org_tokens(o.get("name") or o.get("label") or "") or None)
+        (remap.__setitem__(o["id"], tgt) if tgt else keep.append(o))
+    if "organizations" in frag:
+        frag["organizations"] = keep
+    keep = []
+    for g in frag.get("grants") or []:
+        tgt = awards.get(g.get("award_id"))
+        (remap.__setitem__(g["id"], tgt) if tgt else keep.append(g))
+    if "grants" in frag:
+        frag["grants"] = keep
+    if not remap:
+        return
+
+    def fix(x):
+        if isinstance(x, dict):
+            return {k: fix(v) for k, v in x.items()}
+        if isinstance(x, list):
+            out = [fix(v) for v in x]
+            # two references that now name one record collapse; other lists keep their items as they are
+            if any(isinstance(v, str) and v in remap for v in x):
+                out = list(dict.fromkeys(out))
+            return out
+        return remap.get(x, x) if isinstance(x, str) else x
+
+    write_json(frag_path, fix(frag))
+    print(f"  pass A: {len(remap)} organization/grant record(s) matched the front matter and were merged: {remap}")
+
+
+def run_pass(a, runner: Runner, w: Path, p: str, plan: dict) -> dict:
+    stem, keys, extra = PASSES[p]
+    others = {q: OWNERS[q] for q in OWNERS if q != p}
+    extra_props = None
+    if p == "E":
+        extra_props = {"pending_links": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["claim", "result_description", "relation", "rationale"],
+            "properties": {"claim": {"type": "string"}, "result_description": {"type": "string"},
+                           "relation": {"type": "string", "enum": ["supports", "partially_supports", "contradicts",
+                                                                   "does_not_address"]},
+                           "rationale": {"type": "string"}}}}}
+    # a record type the id plan reserved ids for is not optional for its owner pass
+    nonempty = sorted(set(NONEMPTY.get(p, [])) | {k for k in keys if plan.get(k)})
+    schema = sub_schema(keys, extra_props, nonempty)
+    if p != "D":
+        quoted(schema)
+    else:
+        # every number carries its own evidence: a table value cites its cell (row,col) with the cell's text
+        sv = schema["$defs"].get("StatisticValue")
+        if sv and "evidence" in sv.get("properties", {}):
+            sv["properties"]["evidence"]["type"] = "array"
+            sv["properties"]["evidence"]["minItems"] = 1
+            sv["required"] = sorted(set(sv.get("required", [])) | {"evidence", "raw_text"})
+    prompt = (prompt_text("extraction_contract.md", "extract_flow.md", *extra) + "\n\n" + LOCAL_RULES +
+              f"\n## Your task: pass {p} only -> fragment extractions/{stem}.json\n\nWrite only these top-level keys: "
+              f"{', '.join(keys)}{' and pending_links' if p == 'E' else ''}. Your id prefixes: {OWNERS[p]}. "
+              f"Other passes own {others}: refer to their records only by planned ids.\n"
+              + ("Every StatisticValue carries its own evidence. A value read from a table is ONE cell: "
+                 "extraction_method table_cell, evidence {table, cell: \"row,col\" from the grid, quote: that "
+                 "cell's exact text}; a mean and its CI in two cells are two values.\n" if p == "D" else "")
+              + ("Result ids do not exist yet: write every result->claim link as a pending_links entry; write "
+                 "claim->hypothesis, analysis->hypothesis and limitation->claim links as evidence_links.\n" if p == "E" else "")
+              + "\n## Id plan (extractions/_idplan.json)\n```json\n" + json.dumps(plan, ensure_ascii=False) + "\n```\n"
+              "\n## Existing ids\n" + existing_ids(w))
+    files = [w / "parsed" / "fulltext.md"]
+    if p == "D" and a.figures:
+        files += figure_files(w, a.figures)
+    PASS_INPUTS[p] = (prompt, files, schema)
+    res = runner.fragment(w, a.chat, prompt, files, schema, f"pass_{p}", w / "extractions" / f"{stem}.json",
+                          f"run:local-flow-{p}", f"extract pass {p} ({a.chat})", "extract",
+                          split=pending_split if p == "E" else None)
+    if p == "A":
+        dedup_publication_entities(w / "extractions" / f"{stem}.json", w)
+    if p == "E":
+        write_json(w / "extractions" / "_pending_links.json", res["side"] or [])
+        print(f"extractions/_pending_links.json: {len(res['side'] or [])} pending link(s)")
+    return res
+
+
+def resolve_links(a, runner: Runner, w: Path) -> dict | None:
+    """Pending result->claim links -> EvidenceLinks. The model only chooses, per pending entry, which result ids
+    (an enum of the ids that exist) capture it and with which relation; the script writes the links, and each
+    link's evidence is the chosen result's own quote, so no id or quote is invented."""
+    pend = read_json(w / "extractions" / "_pending_links.json", []) or []
+    results = (read_json(w / "extractions" / "40_results.json", {}) or {}).get("results", [])
+    if not pend or not results:
+        print("links: nothing to resolve" if not pend else "links: no results fragment yet")
+        return None
+    rids = [r["id"] for r in results if r.get("id")]
+    brief = [{"id": r.get("id"), "label": r.get("label"), "statement": r.get("statement_text") or r.get("description"),
+              "values": [v.get("raw_text") for v in (r.get("values") or [])], "reported_in": r.get("reported_in")}
+             for r in results]
+    rel = ["supports", "partially_supports", "contradicts", "does_not_address"]
+    schema = {"type": "object", "additionalProperties": False, "required": ["entries"], "properties": {"entries": {
+        "type": "array", "minItems": len(pend), "maxItems": len(pend),
+        "items": {"type": "object", "additionalProperties": False,
+                                   "required": ["entry", "thinking", "matches"],
+                                   "properties": {
+                                       "entry": {"type": "integer", "minimum": 0, "maximum": len(pend) - 1},
+                                       "thinking": {"type": "string"},
+                                       "matches": {"type": "array", "items": {
+                                           "type": "object", "additionalProperties": False,
+                                           "required": ["result", "relation"],
+                                           "properties": {"result": {"type": "string", "enum": rids},
+                                                          "relation": {"type": "string", "enum": rel}}}}}}}}}
+    prompt = (LOCAL_RULES + "\n## Your task: resolve pending result->claim links\n\nEach pending entry describes, "
+              "in words, a result that bears on a claim. For each entry (by its index), first write one sentence in "
+              "`thinking` naming the results that capture it, then list in `matches` EVERY result id that captures the "
+              "entry or part of it (often several: one per symptom, group, model or table row), with a relation: the "
+              "entry's relation, or partially_supports when a result covers only part of it. Leave `matches` empty "
+              "only when no result captures any part of the entry.\n\n### Pending entries\n```json\n" +
+              json.dumps(list(enumerate(pend)), ensure_ascii=False) + "\n```\n\n### Results\n```json\n" +
+              json.dumps(brief, ensure_ascii=False) + "\n```")
+    started = now_iso()
+    data, prov = runner.ask(a.chat, prompt, [w / "parsed" / "fulltext.md"], schema, "links", w / "llm" / "links.raw.json",
+                            16384)
+    agent = agent_record(runner.backend, a.chat, prov)
+    by_id = {r["id"]: r for r in results}
+    arg = read_json(w / "extractions" / "50_argument.json", {}) or {}
+    existing = {(l.get("link_subject"), l.get("link_object")) for l in arg.get("evidence_links", [])}
+    n = len(arg.get("evidence_links", []))
+    links, unresolved, done = [], [], set()
+    for e in data.get("entries", []):
+        i = e.get("entry")
+        if not isinstance(i, int) or i >= len(pend) or i in done:
+            continue
+        done.add(i)
+        entry = pend[i]
+        ok = 0
+        for m in e.get("matches", []):
+            r = by_id.get(m.get("result"))
+            if not r or (r["id"], entry["claim"]) in existing:
+                continue
+            ev = [dict(x) for x in (r.get("evidence") or [])[:1]]
+            if not ev:
+                continue
+            existing.add((r["id"], entry["claim"]))
+            n += 1
+            ok += 1
+            links.append({"id": f"link:{n}", "label": f"{r['id']} {m['relation']} {entry['claim']}"[:60],
+                          "link_subject": r["id"], "link_object": entry["claim"], "link_relation": m["relation"],
+                          "extraction_method": "inferred", "rationale": entry.get("rationale") or entry["result_description"],
+                          "evidence": ev})
+        if not ok:
+            unresolved.append({**entry, "reason": e.get("thinking") or "no result chosen"})
+    unresolved += [{**pend[i], "reason": "not answered"} for i in range(len(pend)) if i not in done]
+    dest = w / "extractions" / "55_links.json"
+    write_json(dest, stamp({"evidence_links": links}, "run:local-links", f"resolve links ({a.chat})", "extract",
+                           agent, doc_versions(w), started))
+    problems = validate(dest, w)
+    write_json(w / "extractions" / "_unresolved_links.json", unresolved)
+    if not problems and not unresolved:
+        (w / "extractions" / "_pending_links.json").unlink(missing_ok=True)
+    print(f"extractions/55_links.json: {len(links)} link(s); {len(problems)} validation problem(s); "
+          f"{len(unresolved)} of {len(pend)} pending entries unresolved (extractions/_unresolved_links.json)")
+    return {"fragment": str(dest), "records": len(links), "problems": len(problems), "side": unresolved}
+
+
+def cmd_flow(a) -> int:
+    w = a.work
+    runner = Runner(a, make_backend(a))
+    plan = read_json(w / "extractions" / "_idplan.json") if (w / "extractions" / "_idplan.json").exists() and not a.replan \
+        else idplan(a, runner, w)
+    passes = [p.strip().upper() for p in a.passes.split(",") if p.strip()]
+    report = {}
+    with cf.ThreadPoolExecutor(max_workers=max(1, a.concurrency)) as ex:
+        futs = {ex.submit(run_pass, a, runner, w, p, plan): p for p in passes}
+        for f in cf.as_completed(futs):
+            p = futs[f]
+            try:
+                report[p] = {k: v for k, v in f.result().items() if k != "side"}
+            except LLMError as e:
+                report[p] = {"error": str(e)}
+                print(f"pass {p}: {redact(e)}", file=sys.stderr)
+    report["cross_check"] = cross_check(a, runner, w)
+    if "E" in passes or "D" in passes:
+        try:
+            r = resolve_links(a, runner, w)
+            if r:
+                report["links"] = {k: v for k, v in r.items() if k != "side"}
+        except LLMError as e:
+            report["links"] = {"error": str(e)}
+    write_json(w / "llm" / "flow_report.json", {"at": now_iso(), "model": a.chat, "passes": report})
+    bad = [p for p, r in report.items() if r.get("error") or r.get("problems")]
+    print(f"flow: {len(report)} step(s); with errors or validation problems: {bad or 'none'}")
+    print(f"next: python scripts/run.py verify {w}  then  python scripts/local_llm.py requote {w}")
+    return 1 if bad else 0
+
+
+def cmd_links(a) -> int:
+    r = resolve_links(a, Runner(a, make_backend(a)), a.work)
+    return 1 if r and r.get("problems") else 0
+
+
+def requote_checks(a, runner: Runner, w: Path) -> None:
+    """Audit files (checks/checklists.json, checks/judgment.json) whose quotes verify_check_quotes.py could not
+    locate: one re-quote round. A quote the model reports as not stated is removed; a checklist answer that
+    rested on it becomes `unclear` with a note, never a silently kept claim of `reported`."""
+    subprocess.run([PY, str(HERE / "verify_check_quotes.py"), str(w)], capture_output=True, text=True)
+    todo = []
+    for name in ("checklists.json", "judgment.json"):
+        d = read_json(w / "checks" / name, {}) or {}
+        for k, v in d.items():
+            if not isinstance(v, list):
+                continue
+            for r in v:
+                for j, e in enumerate((r.get("evidence") or []) if isinstance(r, dict) else []):
+                    if e.get("verification") == "unverified":
+                        todo.append({"key": f"{name}|{r['id']}|{j}", "record": r.get("label") or r["id"],
+                                     "context": r.get("rationale") or r.get("title") or r.get("statement_text"),
+                                     "quote": e.get("quote")})
+    if not todo:
+        print("requote checks: every audit quote verified")
+        return
+    schema = {"type": "object", "additionalProperties": False, "required": ["quotes"], "properties": {"quotes": {
+        "type": "array", "minItems": len(todo), "maxItems": len(todo), "items": {
+            "type": "object", "additionalProperties": False, "required": ["key", "quote"],
+            "properties": {"key": {"type": "string", "enum": [t["key"] for t in todo]},
+                           "quote": {"type": ["string", "null"]}}}}}}
+    prompt = (LOCAL_RULES + "\n## Your task: re-quote\n\nThese quotes are not found verbatim in the paper. For "
+              "each key, copy ONE EXACT contiguous passage (no '...') from the attached full text that says what the "
+              "quote meant, or null "
+              "if the paper does not say it.\n\n```json\n" + json.dumps(todo, ensure_ascii=False) + "\n```")
+    data, _ = runner.ask(a.chat, prompt, [w / "parsed" / "fulltext.md"], schema, "requote_checks",
+                         w / "llm" / "requote_checks.raw.json", 8192)
+    got = {q["key"]: q.get("quote") for q in data.get("quotes", [])}
+    files: dict[str, dict] = {}
+    fixed = removed = 0
+    for key, quote in got.items():
+        name, rid, j = key.split("|")
+        d = files.setdefault(name, read_json(w / "checks" / name))
+        for k, v in d.items():
+            for r in (v if isinstance(v, list) else []):
+                if isinstance(r, dict) and r.get("id") == rid and int(j) < len(r.get("evidence") or []):
+                    ev = r["evidence"][int(j)]
+                    if quote:
+                        ev["quote"] = quote
+                        ev.pop("verification", None)
+                        fixed += 1
+                    else:
+                        ev["_remove"] = True
+                        removed += 1
+    prune_quotes(w, files)
+    res = subprocess.run([PY, str(HERE / "verify_check_quotes.py"), str(w)], capture_output=True, text=True)
+    late = 0
+    if res.returncode:
+        # one round only: a re-quote that still is not located is removed, not retried until it passes
+        again = {n: read_json(w / "checks" / n) for n in ("checklists.json", "judgment.json") if (w / "checks" / n).exists()}
+        for d in again.values():
+            for v in d.values():
+                for r in (v if isinstance(v, list) else []):
+                    for e in (r.get("evidence") or []) if isinstance(r, dict) else []:
+                        if e.get("verification") == "unverified":
+                            e["_remove"] = True
+                            late += 1
+        prune_quotes(w, again)
+        res = subprocess.run([PY, str(HERE / "verify_check_quotes.py"), str(w)], capture_output=True, text=True)
+    print(f"requote checks: {len(todo)} unverified; {fixed} re-quoted; {removed + late} removed (not stated, or "
+          f"re-quote not located); verify_check_quotes exit {res.returncode}")
+
+
+def prune_quotes(w: Path, files: dict[str, dict]) -> None:
+    """Remove evidence marked _remove. A checklist answer left without a quote cannot stay `reported`: it becomes
+    `unclear`, computed, with a note saying why."""
+    for name, d in files.items():
+        for v in d.values():
+            for r in (v if isinstance(v, list) else []):
+                if not isinstance(r, dict) or not r.get("evidence"):
+                    continue
+                r["evidence"] = [e for e in r["evidence"] if not e.get("_remove")]
+                if not r["evidence"]:
+                    del r["evidence"]
+                    if "verdict" in r and r["verdict"] in ("reported", "partially_reported", "not_applicable"):
+                        r["verdict"] = "unclear"
+                        r["extraction_method"] = "computed"
+                        r["rationale"] = ((r.get("rationale") or "") + " [quote not located in the paper; verdict "
+                                          "set to unclear by the driver]").strip()
+        write_json(w / "checks" / name, d)
+
+
+def cmd_requote(a) -> int:
+    if a.checks:
+        requote_checks(a, Runner(a, make_backend(a)), a.work)
+        return 0
+    """Records verify_quotes.py dropped get one more read of the source: the model copies the exact words or
+    says the paper does not state it (null). The record is then re-verified like any other."""
+    w = a.work
+    runner = Runner(a, make_backend(a))
+    rep = read_json(w / "extractions" / "verification_report.json", {}) or {}
+    dropped = [d for d in rep.get("dropped", []) if d.get("id") and not d.get("inlined_in")
+               and d.get("class") != "EvidenceLink"]
+    frags = {f: read_json(f) for f in sorted((w / "extractions").glob("[1-5]*.json"))}
+    where = {}
+    for f, d in frags.items():
+        for k, v in d.items():
+            if isinstance(v, list):
+                for i, r in enumerate(v):
+                    if isinstance(r, dict) and r.get("id"):
+                        where[r["id"]] = (f, k, i)
+    todo = [d for d in dropped if d["id"] in where]
+    if not todo:
+        print("requote: no dropped records from model fragments")
+        return 0
+    all_items = []
+    for d in todo:
+        f, k, i = where[d["id"]]
+        r = frags[f][k][i]
+        all_items.append({"id": d["id"], "reason": d.get("reason"), "class": d.get("class"),
+                      "record": {kk: r.get(kk) for kk in ("label", "statement_text", "description", "values", "value",
+                                                         "evidence") if r.get(kk) is not None}})
+    ev_schema = copy.deepcopy(DEFS["Evidence"])
+    used: set[str] = set()
+    _refs(ev_schema, used)
+    step = max(1, a.limit)
+    fixed = absent = 0
+    touched = set()
+    # every dropped record is re-read: --limit sets how many go in one request, not how many are tried
+    for start in range(0, len(all_items), step):
+        fx, ab = _requote_chunk(a, runner, w, all_items[start:start + step], used, frags, where, touched,
+                                start // step)
+        fixed, absent = fixed + fx, absent + ab
+        for f in touched:  # after every request, so a later failure keeps the earlier re-quotes
+            write_json(f, frags[f])
+    print(f"requote: {len(all_items)} sent in {-(-len(all_items) // step)} request(s); {fixed} re-quoted; "
+          f"{absent} reported as not stated (left dropped)")
+    print(f"next: python scripts/run.py verify {w}")
+    return 0
+
+
+def _requote_chunk(a, runner, w, items, used, frags, where, touched, n) -> tuple[int, int]:
+    schema = _strip({"type": "object", "additionalProperties": False, "required": ["records"], "properties": {
+        "records": {"type": "array", "minItems": len(items), "maxItems": len(items),
+                    "items": {"type": "object", "additionalProperties": False,
+                                               "required": ["id", "evidence"],
+                                               "properties": {"id": {"type": "string"},
+                                                              "evidence": {"anyOf": [{"type": "null"},
+                                                                                     {"type": "array",
+                                                                                      "items": {"$ref": "#/$defs/Evidence"}}]}}}}},
+        "$defs": _no_evidence_id({**{k: DEFS[k] for k in used}, "Evidence": DEFS["Evidence"]})})
+    prompt = (prompt_text("extraction_contract.md") + "\n\n" + LOCAL_RULES +
+              "\n## Your task: re-quote dropped records\n\nThe verifier could not find these records' quotes (or their "
+              "numbers) in the source. For each, find the passage in the attached full text that states it and copy "
+              "the EXACT words (with the number). If the paper does not state it, return evidence null. Never "
+              "paraphrase, never adjust the record to fit a quote.\n\n```json\n" + json.dumps(items, ensure_ascii=False) + "\n```")
+    data, _ = runner.ask(a.chat, prompt, [w / "parsed" / "fulltext.md"], schema, f"requote{n or ''}",
+                         w / "llm" / f"requote{'' if not n else f'.{n}'}.raw.json")
+    fixed = absent = 0
+    for rec in data.get("records", []):
+        if rec.get("id") not in where:
+            continue
+        f, k, i = where[rec["id"]]
+        if rec.get("evidence"):
+            drop_evidence_ids(rec)
+            frags[f][k][i]["evidence"] = rec["evidence"]
+            frags[f][k][i]["notes"] = ((frags[f][k][i].get("notes") or "") + " [evidence re-quoted]").strip()
+            fixed += 1
+            touched.add(f)
+        else:
+            absent += 1
+    return fixed, absent
+
+
+# ---------------------------------------------------------------- SystemOne cross-checks (Clef / Clairic)
+
+CLAIM_CUES = re.compile(r"\b(we (show|found|find|demonstrate|conclude|observed|report)|our (results|findings|data) "
+                        r"(show|suggest|indicate|demonstrate)|this (study|work) (shows|demonstrates|suggests|provides)|"
+                        r"(results|findings|data) (show|suggest|indicate|demonstrate|support|confirm)|suggests? that|"
+                        r"demonstrat\w+ that|indicat\w+ that|evidence (that|for)|for the first time|"
+                        r"outperform\w*|significantly|could be used|can be used|is associated with|predict\w*)\b", re.I)
+CLAIM_SECTIONS = ("abstract", "result", "discussion", "conclusion")
+HEDGES = re.compile(r"\b(may|might|could|suggest\w*|possibl\w*|potential\w*|appear\w*|likely|preliminary|tentativ\w*|"
+                    r"indicat\w*|seem\w*|perhaps)\b", re.I)
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def sentences(text: str) -> list[str]:
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+(?=[A-Z(])", text or "") if len(s.strip()) > 25]
+
+
+def strength_criteria() -> dict:
+    """ClaimStrength options with the schema's own definitions."""
+    yaml_defs = {}
+    try:
+        import yaml
+        y = yaml.safe_load((ROOT / "schema" / "paper_kg.yaml").read_text())
+        yaml_defs = {k: (v or {}).get("description", k) for k, v in y["enums"]["ClaimStrength"]["permissible_values"].items()}
+    except Exception:  # noqa: BLE001 - definitions are a help, the enum is what matters
+        pass
+    return {v: yaml_defs.get(v, v) for v in enum_values("ClaimStrength")}
+
+
+def s1_records(w: Path) -> tuple[list[dict], dict]:
+    kg = read_json(w / "extractions" / "verified.json", {}) or {}
+    claims = {c["id"]: c for c in kg.get("claims", [])}
+    results = {r["id"]: r for r in kg.get("results", [])}
+    q = lambda r: " | ".join(e.get("quote", "") for e in (r.get("evidence") or []) if e.get("quote"))  # noqa: E731
+    recs, meta = [], {}
+    strength_q = {
+        "strength": {"type": "choice", "instructions": "How strong is the claim as WORDED in the quoted sentence? "
+                     "Judge the wording, not whether it is true.", "criteria": strength_criteria()},
+        "hedged": {"type": "noul", "instructions": "Is the claim hedged in its wording (may, suggests, could, "
+                   "preliminary, possibly)?"},
+        "support": {"type": "choice", "instructions": "Using only the results listed, is the claim supported? "
+                    "The claim must not say more than the results do, in scope, in numbers or in certainty.",
+                    "criteria": {"supported": "the results back the claim as worded",
+                                 "weak": "the results back a narrower or more hedged version of the claim",
+                                 "unsupported": "no listed result backs the claim"}},
+    }
+    links_by_claim: dict[str, list[str]] = {}
+    for l in kg.get("evidence_links", []):
+        if l.get("link_object") in claims and l.get("link_subject") in results and l.get("link_relation") in (
+                "supports", "partially_supports"):
+            links_by_claim.setdefault(l["link_object"], []).append(l["link_subject"])
+    for cid, c in claims.items():
+        rs = [results[r] for r in links_by_claim.get(cid, [])]
+        state = (f"CLAIM ({c.get('claim_location')}): {c.get('statement_text')}\nQUOTE: {q(c)}\n\nRESULTS LINKED AS "
+                 "SUPPORT:\n" + ("\n".join(f"- {r.get('label')}: {r.get('description') or ''} "
+                                            f"{[v.get('raw_text') for v in (r.get('values') or [])]} QUOTE: {q(r)}"
+                                            for r in rs) or "(none)"))
+        qs = {k: v for k, v in strength_q.items() if k != "support" or rs}
+        recs.append({"id": f"claim:{cid}", "state": state, "questions": qs})
+        meta[f"claim:{cid}"] = {"claim": cid, "strength": c.get("claim_strength"), "hedged": c.get("hedged"),
+                                "n_results": len(rs)}
+    # result -> claim links: SciFact-style relation, with the paper-kg label set
+    rel = {"supports": "the result shows what the claim says", "partially_supports":
+           "the result shows part of the claim, or a narrower version of it",
+           "contradicts": "the result shows the opposite of the claim", "does_not_address": "the result is about "
+           "something else, or cannot tell whether the claim is right (extrapolation)"}
+    for l in kg.get("evidence_links", []):
+        c, r = claims.get(l.get("link_object")), results.get(l.get("link_subject"))
+        if not (c and r):
+            continue
+        state = (f"CLAIM: {c.get('statement_text')}\nCLAIM QUOTE: {q(c)}\n\nRESULT: {r.get('label')}: "
+                 f"{r.get('description') or ''} {[v.get('raw_text') for v in (r.get('values') or [])]}\n"
+                 f"RESULT QUOTE: {q(r)}")
+        recs.append({"id": f"link:{l['id']}", "state": state, "questions": {"relation": {
+            "type": "choice", "instructions": "What does the result say about the claim?", "criteria": rel}}})
+        meta[f"link:{l['id']}"] = {"link": l["id"], "relation": l.get("link_relation")}
+    # candidate claims the extraction may have missed: cue sentences in claim-bearing sections
+    covered = [_norm(e.get("quote", "")) for c in claims.values() for e in (c.get("evidence") or [])]
+    doc = read_json(w / "parsed" / "document.json", {}) or {}
+    seen = set()
+    for b in doc.get("blocks", []):
+        sec = (b.get("section_path") or "").lower()
+        if b.get("version") not in (None, "dv:jats") and any(x.get("version") == "dv:jats" for x in doc.get("blocks", [])[:5]):
+            continue
+        if not any(s in sec for s in CLAIM_SECTIONS) or b.get("kind") not in (None, "paragraph", "abstract"):
+            continue
+        for s in sentences(b.get("text", "")):
+            n = _norm(s)
+            if n in seen or not CLAIM_CUES.search(s) or any(n[:60] in cv or cv[:60] in n for cv in covered if cv):
+                continue
+            seen.add(n)
+            rid = f"cand:{b.get('block_id')}:{len(seen)}"
+            recs.append({"id": rid, "state": f"SECTION: {b.get('section_path')}\nSENTENCE: {s}", "questions": {
+                "is_claim": {"type": "noul", "instructions": "Does this sentence state a finding or conclusion of "
+                             "THIS paper (not background, not someone else's work, not a plan)?"}}})
+            meta[rid] = {"block_id": b.get("block_id"), "page": b.get("page"), "section": b.get("section_path"),
+                         "sentence": s, "hedge_words": sorted({m.lower() for m in HEDGES.findall(s)})}
+    return recs, meta
+
+
+def p_of(ans: dict, key: str):
+    a = (ans or {}).get(key) or {}
+    if isinstance(a, dict):
+        if "probabilities" in a:
+            return a["probabilities"]
+        if "noul" in a:  # SystemOne yes/no: probability of true
+            return a["noul"]
+        if "p_true" in a:
+            return a["p_true"]
+        if "value" in a:
+            return a["value"]
+    return a
+
+
+def top(probs) -> tuple[str | None, float | None]:
+    if isinstance(probs, dict) and probs:
+        k = max(probs, key=lambda x: probs[x])
+        return k, probs[k]
+    return None, None
+
+
+def cmd_s1check(a) -> int:
+    """Cross-check the model's labels with SystemOne decision models (independent, probability-scored):
+    claim strength and hedging against the wording, claim support against linked results (the
+    asta check-claims rule: no more than the quote says), each result->claim link's relation, and
+    cue sentences no claim covers. Disagreements are written for the review step; nothing is changed."""
+    w = a.work
+    b = make_backend(a)
+    if not isinstance(b, OrcdBackend):
+        raise SystemExit("s1check needs the orcd backend (SystemOne decision models)")
+    recs, meta = s1_records(w)
+    if not recs:
+        print("s1check: no claims or links in extractions/verified.json (run.py verify first)")
+        return 1
+    d = w / "llm"
+    d.mkdir(exist_ok=True)
+    inp, out = d / "s1_input.jsonl", d / "s1_output.jsonl"
+    inp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs))
+    os.chmod(inp, 0o600)
+    dummy = d / "s1_default_questions.json"
+    dummy.write_text(json.dumps({"x": {"type": "noul"}}))
+    b.batch("decide", a.decider, "-Q", dummy, inp, out, a.threshold)
+    got = {}
+    for ln in out.read_text().splitlines():
+        try:
+            r = json.loads(ln)
+            got[str(r.get("id"))] = r
+        except json.JSONDecodeError:
+            continue
+    flags = {"claim_strength": [], "hedged": [], "claim_support": [], "link_relation": [], "missed_claims": [],
+             "needs_review": [], "errors": []}
+    for rid, m in meta.items():
+        r = got.get(rid)
+        if not r or r.get("status") == "error":
+            flags["errors"].append({"id": rid, "error": (r or {}).get("error", {}).get("type", "missing")})
+            continue
+        ans = r.get("answers") or {}
+        if r.get("status") == "needs_review":
+            flags["needs_review"].append(rid)
+        if rid.startswith("claim:"):
+            k, p = top(p_of(ans, "strength"))
+            if k and m["strength"] and k != m["strength"]:
+                flags["claim_strength"].append({"claim": m["claim"], "extracted": m["strength"], "s1": k, "p": p})
+            ph = p_of(ans, "hedged")
+            ph = ph.get("true") if isinstance(ph, dict) else ph
+            if isinstance(ph, (int, float)) and m["hedged"] is not None and (ph >= 0.5) != bool(m["hedged"]):
+                flags["hedged"].append({"claim": m["claim"], "extracted": m["hedged"], "p_hedged": ph})
+            k, p = top(p_of(ans, "support"))
+            if k in ("weak", "unsupported"):
+                flags["claim_support"].append({"claim": m["claim"], "s1": k, "p": p, "n_results": m["n_results"]})
+        elif rid.startswith("link:"):
+            k, p = top(p_of(ans, "relation"))
+            if k and k != m["relation"]:
+                flags["link_relation"].append({"link": m["link"], "extracted": m["relation"], "s1": k, "p": p})
+        else:
+            pc = p_of(ans, "is_claim")
+            pc = pc.get("true") if isinstance(pc, dict) else pc
+            if isinstance(pc, (int, float)) and pc >= 0.5:
+                flags["missed_claims"].append({**m, "p_claim": pc})
+    report = {"at": now_iso(), "decider": a.decider, "threshold": a.threshold, "records": len(recs),
+              "counts": {k: len(v) for k, v in flags.items()}, **flags,
+              "note": "Candidates for the review step (prompts/judge_review.md): a SystemOne model disagreed with the "
+                      "extraction. Probabilities are the decider's; a disagreement is not an error until checked."}
+    write_json(w / "checks" / "_s1_checks.json", report)
+    print(f"checks/_s1_checks.json: {len(recs)} record(s) scored; {report['counts']}")
+    return 0
+
+
+# ---------------------------------------------------------------- assess + review
+
+
+def loose(props: dict) -> dict:
+    return {"type": "object", "additionalProperties": False, "properties": props}
+
+
+def cmd_assess(a) -> int:
+    w = a.work
+    runner = Runner(a, make_backend(a))
+    todo = read_json(w / "checks" / "_checklist_todo.json")
+    if todo is None:
+        raise SystemExit("checks/_checklist_todo.json missing: confirm the profile (classify) and run "
+                         "select_checklists.py select first")
+    verified = json.dumps(compact(read_json(w / "extractions" / "verified.json", {}) or {}), ensure_ascii=False)
+    base = (prompt_text("extraction_contract.md", "assess_gaps.md") + "\n\n" + LOCAL_RULES +
+            "\n## Inputs\n\n### checks/_checklist_todo.json\n```json\n" + json.dumps(todo, ensure_ascii=False) +
+            "\n```\n\n### extractions/verified.json (records you may cite by id)\n```json\n" + verified + "\n```\n")
+    s1 = read_json(w / "checks" / "_s1_checks.json")
+    if s1:
+        base += "\n### checks/_s1_checks.json (SystemOne disagreements; candidates only)\n```json\n" + \
+                json.dumps({k: s1[k] for k in ("claim_support", "claim_strength", "hedged")}, ensure_ascii=False) + "\n```\n"
+    files = [w / "parsed" / "fulltext.md"]
+    req_item = {"type": "object", "additionalProperties": True,
+                "required": ["id", "check", "args", "concerns", "title", "finding_type", "severity_if_failed", "rationale"],
+                "properties": {"id": {"type": "string"}, "check": {"type": "string"}, "args": {"type": "object"},
+                               "concerns": {"type": "array", "items": {"type": "string"}},
+                               "title": {"type": "string"}, "finding_type": {"type": "string",
+                                                                             "enum": enum_values("FindingType") or None},
+                               "severity_if_failed": {"type": "string", "enum": enum_values("Severity") or None},
+                               "rationale": {"type": "string"}, "constructive_suggestion": {"type": "string"}}}
+    for k in ("finding_type", "severity_if_failed"):
+        if req_item["properties"][k]["enum"] is None:
+            del req_item["properties"][k]["enum"]
+    jobs = [
+        ("check_requests", {"type": "object", "additionalProperties": False, "required": ["requests"],
+                            "properties": {"requests": {"type": "array", "items": req_item}}},
+         "Write checks/check_requests.json only (section 1): check requests whose inputs are located numbers.",
+         w / "checks" / "check_requests.json", False),
+        ("judgment", quoted(sub_schema(["findings", "negative_facts"])),
+         "Write checks/judgment.json only: findings that need reading (not arithmetic) and negative facts.",
+         w / "checks" / "judgment.json", True),
+    ]
+    rc = 0
+    parts = set(a.parts.split(","))
+    for name, schema, task, dest, fragment in jobs:
+        if name not in parts:
+            continue
+        prompt = base + f"\n## Your task\n\n{task}\n"
+        if name == "check_requests":
+            prompt += ("\n### Executable checks (use these argument names exactly)\n" +
+                       check_signatures(todo.get("deterministic_checks") or []) + "\n")
+        try:
+            if fragment:
+                runner.fragment(w, a.chat, prompt, files, schema, name, dest, f"run:local-assess-{name}",
+                                f"assess {name} ({a.chat})", "assess")
+            else:
+                data, _ = runner.ask(a.chat, prompt, files, schema, name, w / "llm" / f"{name}.raw.json")
+                write_json(dest, data)
+                print(f"{dest.relative_to(w)}: {len(data.get('requests', []))} request(s)")
+        except LLMError as e:
+            print(f"assess {name}: {redact(e)}", file=sys.stderr)
+            rc = 1
+    try:
+        if "checklists" in parts:
+            assess_checklists(a, runner, w, base, files, todo)
+    except LLMError as e:
+        print(f"assess checklists: {redact(e)}", file=sys.stderr)
+        rc = 1
+    # ids the artifact probe owns (nf:no-*) stay the probe's; a model record with the same id is renamed
+    # (artifacts/probe.py writes nf:no-* during the audit, which runs after this step)
+    probe = record_ids(read_json(w / "checks" / "artifacts.json", {}) or {})
+    jd = read_json(w / "checks" / "judgment.json")
+    if jd:
+        for r in jd.get("negative_facts", []) + jd.get("findings", []):
+            rid = r.get("id") or ""
+            if rid in probe or rid.startswith("nf:no-"):
+                r["id"] = "nf:llm-" + rid.split(":", 1)[1] if rid.startswith("nf:") else f"{rid}-llm"
+        write_json(w / "checks" / "judgment.json", jd)
+    for script in ("run_checks.py", "compare_tables.py"):
+        subprocess.call([PY, str(HERE / script), str(w)])
+    try:
+        requote_checks(a, runner, w)
+    except LLMError as e:
+        print(f"requote checks: {redact(e)}", file=sys.stderr)
+    if "check_requests" in parts:
+        try:
+            req_schema = next(j[1] for j in jobs if j[0] == "check_requests")
+            sig = check_signatures(todo.get("deterministic_checks") or [])
+            repair_requests(a, runner, w, base + "\n### Executable checks\n" + sig + "\n", files, req_schema)
+        except LLMError as e:
+            print(f"check request repair: {redact(e)}", file=sys.stderr)
+    print(f"next: python scripts/run.py audit {w}")
+    return rc
+
+
+def check_signatures(names: list[str]) -> str:
+    """The executable checks' Python signatures and first doc lines, so requests name real arguments."""
+    import inspect
+    sys.path.insert(0, str(HERE))
+    from checks import stats_core as sc
+    out = []
+    for n in names:
+        fn = getattr(sc, n, None)
+        if fn is None or n not in getattr(sc, "__all__", []):
+            continue
+        doc = (inspect.getdoc(fn) or "").split("\n")[0]
+        out.append(f"- {n}{inspect.signature(fn)}" + (f": {doc}" if doc else ""))
+    return "\n".join(out)
+
+
+def repair_requests(a, runner: Runner, w: Path, base: str, files: list[Path], schema: dict) -> None:
+    """One round: rejected requests go back with run_checks.py's reasons; the model fixes or drops them."""
+    rep = read_json(w / "checks" / "checks_report.json", {}) or {}
+    rej = rep.get("requests_rejected") or []
+    if not rej:
+        return
+    doc = read_json(w / "checks" / "check_requests.json", {}) or {}
+    reqs = doc.get("requests", [])
+    bad = {r["id"]: r["reason"] for r in rej if r.get("id")}
+    todo = [r for r in reqs if r.get("id") in bad]
+    prompt = (base + "\n## Your task: fix rejected check requests\n\nrun_checks.py rejected the requests below "
+              "(reason after each). Return corrected versions using the exact argument names in the signatures, "
+              "with every number located in the records named in `concerns`. Omit a request that cannot be fixed "
+              "from located numbers.\n\n" + "\n".join(f"- {json.dumps(r, ensure_ascii=False)}\n  REJECTED: {bad[r['id']]}"
+                                                   for r in todo))
+    data, _ = runner.ask(a.chat, prompt, files, schema, "check_requests", w / "llm" / "check_requests.repair.json")
+    keep = [r for r in reqs if r.get("id") not in bad]
+    doc["requests"] = keep + data.get("requests", [])
+    write_json(w / "checks" / "check_requests.json", doc)
+    subprocess.call([PY, str(HERE / "run_checks.py"), str(w)], stdout=subprocess.DEVNULL)
+    left = len((read_json(w / "checks" / "checks_report.json", {}) or {}).get("requests_rejected") or [])
+    print(f"check requests: {len(todo)} rejected sent back; {len(data.get('requests', []))} returned; {left} still rejected")
+
+
+def assess_checklists(a, runner: Runner, w: Path, base: str, files: list[Path], todo: dict) -> None:
+    """One assessment per worklist item, in chunks; each chunk's schema pins its exact item ids, so no item is
+    skipped or invented. The script writes the records the way assess_gaps.md specifies."""
+    items = todo.get("items") or []
+    sections = [x.get("id") for x in (read_json(w / "extractions" / "02_components.json", {}) or {}).get("sections", [])
+                if x.get("id")]
+    ev = _strip(_no_evidence_id({"Evidence": DEFS["Evidence"]})["Evidence"])
+    verdicts = enum_values("ChecklistVerdict")
+    records, started, agent = [], now_iso(), None
+    size = max(1, a.chunk)
+    for c in range(0, len(items), size):
+        chunk = items[c:c + size]
+        ids = [i["id"] for i in chunk]
+        schema = {"type": "object", "additionalProperties": False, "required": ["assessments"], "properties": {
+            "assessments": {"type": "array", "minItems": len(chunk), "maxItems": len(chunk), "items": {
+                "type": "object", "additionalProperties": False,
+                "required": ["item", "verdict", "rationale", "searched_sections", "evidence", "confidence"],
+                "properties": {"item": {"type": "string", "enum": ids},
+                               "verdict": {"type": "string", "enum": verdicts},
+                               "rationale": {"type": "string"},
+                               "searched_sections": {"type": "array", "items": {"type": "string", "enum": sections}
+                                                     if sections else {"type": "string"}},
+                               "concerns": {"type": "array", "items": {"type": "string"}},
+                               "evidence": {"type": "array", "items": {"$ref": "#/$defs/Evidence"}},
+                               "confidence": {"type": "number", "minimum": 0, "maximum": 1}}}}},
+            "$defs": {"Evidence": ev, **{k: _strip(DEFS[k]) for k in _reach(ev)}}}
+        quoted(schema)
+        prompt = (base + "\n## Your task: checklist assessments, items " f"{c + 1}-{c + len(chunk)} of {len(items)}\n\n"
+                  "One assessment per item below, in any order. reported / partially_reported need a verbatim quote "
+                  "in evidence; not_reported needs searched_sections and empty evidence; use unclear when the item "
+                  "could be in an unretrieved supplement.\n\n```json\n" + json.dumps(chunk, ensure_ascii=False) + "\n```")
+        data, prov = runner.ask(a.chat, prompt, files, schema, "checklists",
+                                w / "llm" / f"checklists.{c // size + 1}.raw.json")
+        agent = agent or agent_record(runner.backend, a.chat, prov)
+        by = {i["id"]: i for i in chunk}
+        seen = set()
+        for r in data.get("assessments", []):
+            it = by.get(r.get("item"))
+            if not it or it["id"] in seen:
+                continue
+            seen.add(it["id"])
+            has_quote = bool(r.get("evidence"))
+            rec = {"id": f"ca:{it['checklist']}:{it['id'].split(':')[-1]}",
+                   "label": f"{it['checklist']} {it['id'].split(':')[-1]}"[:60], "checklist": it["checklist"],
+                   "item_id": it["id"].split(":")[-1], "item_text": it.get("text"), "verdict": r["verdict"],
+                   "extraction_method": "text_stated" if has_quote else "computed", "rationale": r.get("rationale"),
+                   "confidence": r.get("confidence")}
+            if has_quote:
+                rec["evidence"] = r["evidence"]
+            if r.get("searched_sections"):
+                rec["searched_sections"] = r["searched_sections"]
+            if r.get("concerns"):
+                rec["concerns"] = r["concerns"]
+            records.append(rec)
+        missing = [i for i in ids if i not in seen]
+        print(f"  checklists {c + 1}-{c + len(chunk)}: {len(seen)} assessed" + (f", missing {missing}" if missing else ""))
+    dest = w / "checks" / "checklists.json"
+    write_json(dest, stamp({"checklist_assessments": records}, "run:local-assess-checklists",
+                           f"assess checklists ({a.chat})", "assess", agent or agent_record(runner.backend, a.chat, {}),
+                           doc_versions(w), started))
+    errs = validate(dest, w)
+    from collections import Counter
+    print(f"checks/checklists.json: {len(records)} of {len(items)} item(s); verdicts "
+          f"{dict(Counter(r['verdict'] for r in records))}; {len(errs)} validation problem(s)")
+
+
+def _reach(node) -> set[str]:
+    out: set[str] = set()
+    _refs(node, out)
+    return out
+
+
+def review_checks(w: Path) -> dict:
+    """What the judge reviews, in priority order (judge_review.md): every judgment finding, deterministic findings
+    that did not pass, rubric scores, and the checklist answers that are not `reported`. Passing checks and
+    reported checklist items are counted, not sent."""
+    from collections import Counter
+    det = (read_json(w / "checks" / "deterministic.json", {}) or {}).get("findings", [])
+    judg = read_json(w / "checks" / "judgment.json", {}) or {}
+    cl = (read_json(w / "checks" / "checklists.json", {}) or {}).get("checklist_assessments", [])
+    keep = lambda r: {k: v for k, v in compact({"x": [r]})["x"][0].items() if k != "item_text"}  # noqa: E731
+    return {
+        "judgment_findings": [keep(r) for r in judg.get("findings", [])],
+        "negative_facts": [keep(r) for r in judg.get("negative_facts", [])],
+        "deterministic_not_passed": [keep(r) for r in det if r.get("finding_type") != "check_passed"],
+        "deterministic_counts": dict(Counter(r.get("check_id", "?").split(":")[0] for r in det)),
+        "rubric": (read_json(w / "checks" / "reproducibility.json", {}) or {}).get("rubric_scores", []),
+        "checklist_counts": dict(Counter(r.get("verdict") for r in cl)),
+        "checklist_not_reported": [keep(r) for r in cl if r.get("verdict") != "reported"],
+    }
+
+
+def cmd_review(a) -> int:
+    w = a.work
+    runner = Runner(a, make_backend(a))
+    flow = read_json(w / "llm" / "flow_report.json", {}) or {}
+    if flow.get("model") == a.chat and not a.same_model:
+        raise SystemExit(f"review: {a.chat} wrote the extraction; the judge must be a different model "
+                         "(--chat gemma4, or --same-model to accept a weaker review)")
+    kg = json.dumps(compact(read_json(w / "extractions" / "verified.json", {}) or {}), ensure_ascii=False)
+    checks = review_checks(w)
+    s1 = read_json(w / "checks" / "_s1_checks.json")
+    fs = quoted(sub_schema(["findings"]))
+    op = {"type": "object", "additionalProperties": False, "required": ["op", "target", "note"],
+          "properties": {"op": {"type": "string", "enum": ["confirm", "set_status", "set_severity", "note", "correct",
+                                                          "drop", "add_finding"]},
+                         "target": {"type": "string"}, "note": {"type": "string"},
+                         "finding_status": {"type": "string", "enum": enum_values("FindingStatus")},
+                         "severity": {"type": "string", "enum": enum_values("Severity")},
+                         "slot": {"type": "string"}, "value": {"type": ["string", "number", "boolean"]},
+                         "evidence": {"type": "array", "items": {"$ref": "#/$defs/Evidence"}},
+                         "record": {"$ref": "#/$defs/Finding"}}}
+    schema = {"type": "object", "additionalProperties": False, "required": ["operations"], "$defs": fs["$defs"],
+              "properties": {
+        "operations": {"type": "array", "items": op},
+        "coverage_gaps": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                                                     "properties": {"section": {"type": "string"},
+                                                                    "missing": {"type": "string"}}}}}}
+    prompt = (prompt_text("judge_review.md", "extraction_contract.md") + "\n\n" + LOCAL_RULES +
+              "\n## Inputs\n\n### extractions/verified.json\n```json\n" + kg + "\n```\n\n### checks\n```json\n" +
+              json.dumps(checks, ensure_ascii=False) + "\n```\n"
+              + ("\n### checks/_s1_checks.json: SystemOne disagreements and possibly missed claims. Examine each; "
+                 "a disagreement you confirm becomes a `correct` or `add_finding`, a missed claim a coverage gap.\n"
+                 "```json\n" + json.dumps(s1, ensure_ascii=False) + "\n```\n" if s1 else "")
+              + "\nReply with operations and coverage_gaps only; the driver adds the reviewer.")
+    data, prov = runner.ask(a.chat, prompt, [w / "parsed" / "fulltext.md"], schema, "review",
+                            w / "llm" / "review.raw.json")
+    agent = agent_record(runner.backend, a.chat, prov)
+    agent["id"] = "agent:judge"
+    agent["label"] = f"independent judge ({a.chat})"[:60]
+    data["reviewer"] = agent
+    write_json(w / "checks" / "_review.json", data)
+    ops = {}
+    for o in data.get("operations", []):
+        ops[o.get("op")] = ops.get(o.get("op"), 0) + 1
+    print(f"checks/_review.json: operations {ops}; coverage gaps {len(data.get('coverage_gaps', []))}")
+    print(f"next: python scripts/run.py audit {w}")
+    return 0
+
+
+# ---------------------------------------------------------------- CLI
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--backend", choices=["orcd", "openai"], help="default: orcd if ORCD_LLM/--orcd-llm is set, "
+                    "else openai if a base URL is set")
+    ap.add_argument("--orcd-llm", help="path to orcd_llm.py (default $ORCD_LLM)")
+    ap.add_argument("--base-url", help="OpenAI-compatible base URL ending in /v1 (default $PAPER_KG_LLM_BASE_URL)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("check")
+
+    def common(sp, chat_default="qwen4"):
+        sp.add_argument("work", type=Path)
+        sp.add_argument("--chat", default=chat_default, help=f"chat model (default {chat_default})")
+        sp.add_argument("--max-tokens", type=int, default=32768, help="reply tokens per request")
+        sp.add_argument("--attempts", type=int, default=3, help="tries per request (temperature rises on retries)")
+        sp.add_argument("--repair", type=int, default=2, help="repair rounds fed with the validator's errors")
+        sp.add_argument("--no-think", action="store_true",
+                        help="turn the model's thinking off (on by default: without it a grammar-constrained model "
+                             "skips optional slots and answers open lists with [])")
+        return sp
+
+    common(sub.add_parser("classify"))
+    fl = common(sub.add_parser("flow"))
+    fl.add_argument("--passes", default="A,B,C,D,E")
+    fl.add_argument("--replan", action="store_true", help="rewrite extractions/_idplan.json")
+    fl.add_argument("--concurrency", type=int, default=3, help="passes in flight (the server runs <= 4 at once)")
+    fl.add_argument("--figures", type=int, default=-1,
+                    help="pass D: attach figure images (-1: every figure; N: the first N, logged; 0: none)")
+    common(sub.add_parser("links"))
+    rq = common(sub.add_parser("requote"))
+    rq.add_argument("--limit", type=int, default=80, help="dropped records per request; all are re-read")
+    rq.add_argument("--checks", action="store_true", help="re-quote the audit files (checks/) instead")
+    s1 = sub.add_parser("s1check")
+    s1.add_argument("work", type=Path)
+    s1.add_argument("--decider", default="clef-flash", help="SystemOne decision model(s): one name, or a cascade "
+                    "'clef-flash,clef' (with --threshold)")
+    s1.add_argument("--threshold", help="cascade escalation threshold; fit it on hand-labelled items, do not guess")
+    asx = common(sub.add_parser("assess"))
+    asx.add_argument("--chunk", type=int, default=40, help="checklist items per request")
+    asx.add_argument("--parts", default="check_requests,checklists,judgment", help="which files to write")
+    rv = common(sub.add_parser("review"), chat_default="gemma4")
+    rv.add_argument("--same-model", action="store_true", help="allow the extraction model as its own judge")
+    a = ap.parse_args()
+    a.think = not getattr(a, "no_think", False)
+    if getattr(a, "work", None) is not None:
+        a.work = a.work.resolve()
+        (a.work / "llm").mkdir(exist_ok=True)
+        os.chmod(a.work / "llm", 0o700)
+    fn = {"check": cmd_check, "classify": cmd_classify, "flow": cmd_flow, "links": cmd_links, "requote": cmd_requote,
+          "s1check": cmd_s1check, "assess": cmd_assess, "review": cmd_review}[a.cmd]
+    t0 = time.time()
+    try:
+        rc = fn(a)
+    except LLMError as e:
+        print(f"error: {redact(e)}", file=sys.stderr)
+        rc = 1
+    print(f"({a.cmd}: {time.time() - t0:.0f} s)", file=sys.stderr)
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,165 @@
+id: MDAR-2021
+title: Materials Design Analysis Reporting (MDAR) framework for the life sciences
+url: https://doi.org/10.1073/pnas.2103238118
+citation: "Macleod M, Collings AM, Graf C, et al. The MDAR (Materials Design Analysis Reporting) Framework for transparent reporting in the life sciences. Proc Natl Acad Sci USA. 2021;118(17):e2103238118."
+applies_to_design_types: [laboratory_experiment, animal_study, method_development, observational_measurement]
+license_note: >-
+  Items are paraphrased for audit use; consult the official MDAR checklist and
+  elaboration document. MDAR is organized by section (materials, design,
+  analysis, reporting) rather than numbered items, so item ids are topic-based
+  and every item carries numbering approximate.
+items:
+  # Materials
+  - id: MDAR-2021:materials-newly-created
+    numbering: approximate
+    topic: materials
+    text: "For newly created materials, state whether and how they will be made available, with any restrictions."
+    look_in: [methods, declarations]
+    default_severity_if_missing: minor
+  - id: MDAR-2021:antibodies
+    numbering: approximate
+    topic: materials
+    text: "For antibodies, give the source, catalog or clone number, and a persistent identifier such as an RRID, plus any validation for the application used."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+  - id: MDAR-2021:cell-lines
+    numbering: approximate
+    topic: materials
+    text: "For cell lines, give the source, identifier such as an RRID, authentication method and date, and mycoplasma testing status."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+  - id: MDAR-2021:experimental-animals
+    numbering: approximate
+    topic: materials
+    text: "For laboratory animals, give species, strain, sex, age, source, and identifiers where available."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: MDAR-2021:wild-field-samples
+    numbering: approximate
+    topic: materials
+    text: "For animals or samples collected in the field, give species, sex, age, location, and collection permits."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: MDAR-2021:plants-microbes
+    numbering: approximate
+    topic: materials
+    text: "For plants and microbes, give species and strain or line, source, and identifiers where available."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: MDAR-2021:human-participants
+    numbering: approximate
+    topic: materials
+    text: "For human research participants or human-derived samples, describe the relevant population characteristics (such as sex, age, ancestry) and recruitment."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+  - id: MDAR-2021:sequences-constructs
+    numbering: approximate
+    topic: materials
+    text: "Provide sequences or accession numbers for oligonucleotides, plasmids, and other constructs, with their sources."
+    look_in: [methods, supplement]
+    default_severity_if_missing: minor
+  - id: MDAR-2021:chemicals-reagents
+    numbering: approximate
+    topic: materials
+    text: "Identify key chemicals, reagents, and kits by source and catalog or lot number where relevant."
+    look_in: [methods, supplement]
+    default_severity_if_missing: minor
+  - id: MDAR-2021:instruments-software
+    numbering: approximate
+    topic: materials
+    text: "Identify key instruments and software with manufacturer, model or version, and identifiers such as RRIDs."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  # Design
+  - id: MDAR-2021:study-protocol
+    numbering: approximate
+    topic: design
+    text: "State whether a study protocol was prepared in advance and whether and where it is registered or accessible."
+    look_in: [methods, declarations]
+    default_severity_if_missing: minor
+  - id: MDAR-2021:lab-protocol
+    numbering: approximate
+    topic: design
+    text: "Provide or cite detailed laboratory protocols, for example in a protocol repository."
+    look_in: [methods, supplement]
+    default_severity_if_missing: minor
+  - id: MDAR-2021:sample-size
+    numbering: approximate
+    topic: sample_size
+    text: "Explain how sample size was determined, or state that no calculation was done."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: MDAR-2021:randomization
+    numbering: approximate
+    topic: randomization
+    text: "State whether and how samples or subjects were randomized to groups."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: MDAR-2021:blinding
+    numbering: approximate
+    topic: blinding
+    text: "State whether investigators were blinded to group allocation during the experiment and outcome assessment."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: MDAR-2021:inclusion-exclusion
+    numbering: approximate
+    topic: exclusions
+    text: "Report inclusion and exclusion criteria for data or subjects, and whether they were established in advance."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: MDAR-2021:replication
+    numbering: approximate
+    topic: replication
+    text: "Define what constitutes a sample, distinguish biological from technical replicates, and report how many times each experiment was independently repeated."
+    look_in: [methods, caption]
+    default_severity_if_missing: major
+  - id: MDAR-2021:ethics
+    numbering: approximate
+    topic: ethics
+    text: "Report ethics approval and consent for human work, and the approving body for animal work, with identifiers."
+    look_in: [methods, declarations]
+    default_severity_if_missing: major
+  - id: MDAR-2021:dual-use
+    numbering: approximate
+    topic: biosafety
+    text: "Address dual-use research of concern and biosafety oversight where applicable."
+    look_in: [methods, declarations]
+    default_severity_if_missing: info
+  # Analysis
+  - id: MDAR-2021:attrition
+    numbering: approximate
+    topic: participant_flow
+    text: "Report any samples or subjects lost or excluded from analysis, with reasons."
+    look_in: [results, caption]
+    default_severity_if_missing: major
+  - id: MDAR-2021:statistics
+    numbering: approximate
+    topic: statistics
+    text: "Describe statistical tests, whether one- or two-sided, the exact n used for each test, the definition of center and dispersion measures, and how assumptions were checked."
+    look_in: [methods, caption, results]
+    default_severity_if_missing: major
+  - id: MDAR-2021:data-availability
+    numbering: approximate
+    topic: data_availability
+    text: "Provide a data availability statement with repository names and accession numbers, following community deposition requirements."
+    look_in: [declarations]
+    default_severity_if_missing: major
+  - id: MDAR-2021:code-availability
+    numbering: approximate
+    topic: code_availability
+    text: "Provide a code availability statement with repository and version or identifier for custom code central to the conclusions."
+    look_in: [declarations]
+    default_severity_if_missing: major
+  # Reporting
+  - id: MDAR-2021:community-standards
+    numbering: approximate
+    topic: reporting_standards
+    text: "State which community reporting guidelines or minimum-information standards the study follows, where relevant."
+    look_in: [methods, declarations]
+    default_severity_if_missing: info
+  - id: MDAR-2021:image-integrity
+    numbering: approximate
+    topic: reporting_standards
+    text: "Describe image acquisition and any processing applied to images, ensuring adjustments are applied uniformly and do not obscure data."
+    look_in: [methods, caption]
+    default_severity_if_missing: minor

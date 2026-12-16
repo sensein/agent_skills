@@ -1,0 +1,139 @@
+# Graph model, identifiers and provenance
+
+## Source of truth
+
+`schema/paper_kg.yaml` (LinkML) defines every class, slot and enum. `scripts/gen_artifacts.py`
+generates, into `schema/generated/`:
+
+- `paper_kg.schema.json`: JSON Schema used to validate fragments (`merge.py`)
+- `paper_kg_shapes.ttl`: closed SHACL node shapes (unknown properties are violations)
+- `paper_kg.owl.ttl` and `class_hierarchy.ttl`: OWL and the `rdfs:subClassOf` graph, used as
+  the SHACL ontology graph with RDFS inference
+- `paper_kg_skos.ttl`: one `skos:ConceptScheme` per enum; each value is a concept
+  `pkgv:<Enum>_<value>` with a definition and, where one exists, `skos:exactMatch` to an
+  external term (e.g. CiTO citation intents, Micropublication `mp:supports`)
+- `rdf_map.json`: slot → predicate and range map used by `build_graph.py`
+
+`schema/shapes/` holds the invariant shapes I1–I14 as modules, listed in load order in
+`schema/shapes/manifest.json`:
+
+| module IRI (`https://brainkb.org/paper-kg/shapes/…`) | file | reusable | rules |
+|---|---|---|---|
+| `core/evidence` | `core/evidence.ttl` | yes | I14 evidence locates something and has a verification status; I2 text/table/caption-stated records have verified evidence; I3 figure reads point at a figure |
+| `core/provenance` | `core/provenance.ttl` | yes | I1 generating run and evidence; I4 rationale for inferred and computed records; I12 ontology terms are IRIs |
+| `paper_kg/flow` | `paper_kg/flow.ttl` | no | I4 implied hypotheses; I5 figure-read bands; I6 intervals contain their value; I7 results linked to an analysis |
+| `paper_kg/audit` | `paper_kg/audit.ttl` | no | I8 findings; I9 rubric; I10 searched negatives; I13 deferred items |
+| `paper_kg/naming` | `paper_kg/naming.ttl` | no | I11 labels at most 60 characters, one per node (kept out of core: it would reject imported or multilingual labels) |
+| `paper_kg/bindings` | `paper_kg/bindings.ttl` | no | binds the core shapes to `pkg:EvidencedNode` and `pkg:Evidence` |
+| `paper_kg/schema` | `../generated/paper_kg_shapes.ttl` | no | closed shapes generated from the LinkML schema |
+
+Each module is an `owl:Ontology` with `owl:versionIRI` `<module IRI>/<version>` and
+`owl:imports` for the modules it builds on. Every built graph has one node describing itself
+(`prov:Entity`, `dcmitype:Dataset`) with `dcterms:subject` the publication and
+`dcterms:conformsTo` each module's version IRI. `build_graph.py` also writes
+`graph/<id>.shapes.ttl` (all modules plus the class hierarchy) and `graph/<id>.trig` (the data
+and each module as named graphs), so anyone can re-validate without this skill:
+
+    pyshacl -s graph/<id>.shapes.ttl -e graph/<id>.shapes.ttl -i rdfs -a graph/<id>.ttl
+
+Pass the shapes file as the ontology graph too (`-e`) with RDFS inference (`-i rdfs`): the
+class-bound shapes target `pkg:EvidencedNode` and similar superclasses, which match nothing
+without the class hierarchy, and the graph would then "conform" vacuously. Validate the `.ttl`,
+not the `.trig`: pyshacl treats every named graph of a TriG file, the shape graphs included, as
+data. `owl:imports` is documentation; pyshacl does not follow it by default and the IRIs do not
+resolve yet.
+
+The generated module (`paper_kg/schema`) has closed shapes on some widely used classes
+(`prov:Agent`, `prov:Activity`, `schema:Dataset`, `schema:SoftwareSourceCode`, `mp:Claim`,
+`fabio:ResearchPaper`, `doco:*`, `biro:*`). Use it to validate a paper-kg graph on its own. Do not
+apply it to a store that merges other skills' graphs: their triples on those classes would be
+rejected as unknown properties.
+
+### Reusing the core shapes in another skill
+
+The `core/` modules target nodes by property, not by class (paper-kg's evidence vocabulary under `pkg:`, used here as the lab's shared terms): any subject of
+`pkg:extractionMethod` or `pkg:hasEvidence`, and any object of `pkg:hasEvidence`. A skill that
+records evidence with those properties (and `oa:exact`, `pkg:inFigure`, `pkg:inTable`,
+`pkg:verification`, `prov:wasGeneratedBy`) can load `core/*.ttl` as they are. To cover its own
+classes as well, it writes a small bindings file that adds targets to the same shape IRIs, as
+`paper_kg/bindings.ttl` does:
+
+    pkgs:EvidencedProvenance sh:targetClass ex:MyAssertion .
+
+Adding targets keeps each rule and its message in one place. Wrapping a shape in `sh:node`
+would report only a generic "does not conform" result. `tests/test_schema_shapes.py`
+validates a small graph that uses none of paper-kg's classes with the core modules alone.
+The module IRIs are not yet dereferenceable; load the files.
+
+## Namespaces
+
+| prefix | IRI | use |
+|---|---|---|
+| `pkg:` | `https://brainkb.org/paper-kg/` | classes and properties minted by this skill |
+| `pkgv:` | `https://brainkb.org/paper-kg/vocab/` | SKOS concepts for enum values |
+| `kb:` | `https://brainkb.org/kb/` | instance IRIs |
+
+Classes reuse established vocabularies where they fit: `fabio:ResearchPaper`,
+`doco:Section/Figure/Table/Formula`, `biro:BibliographicReference`, `mp:Claim`,
+`schema:Dataset`, `schema:SoftwareSourceCode`, `prov:Activity`, `prov:Agent`. Evidence uses
+Web Annotation terms (`oa:exact`, `oa:start`, `oa:end`).
+
+## Instance IRIs
+
+Fragments use short local ids (`H1`, `an:groupdiff`, `table2/cell/3,1`). `build_graph.py` mints
+
+    kb:<uuid5(uuid5(NAMESPACE_URL, "https://brainkb.org/kb/"), "<Class>|<DOI or paper id>|paper-kg|<local id>")>
+
+so the same paper always yields the same IRIs and a re-run updates nodes instead of
+duplicating them. No blank nodes are emitted (inlined evidence and values get minted IRIs).
+
+## Provenance
+
+Every fragment declares one `ExtractionRun` (`prov:Activity`) associated with an `Agent`
+(`prov:Agent`: the scripts, the host model, the reviewer). Records point to it with
+`prov:wasGeneratedBy`; runs `prov:used` the document versions they read. Document versions
+(JATS, user PDF, supplements) are linked to the publication with `pkg:versionOf`. Review
+operations are a separate run whose overlay records keep the earlier value in `skos:note`.
+
+## Publication entities
+
+The front matter is read by code, not by a model (`extraction_method: document_metadata`, each
+record quoting its own front-matter block):
+
+| class | from JATS | identifiers |
+|---|---|---|
+| `pkg:Person` (schema:Person) | `<contrib>`: authors and editors, author position, CRediT roles, corresponding, equal contribution | ORCID (`https://orcid.org/...`); e-mail addresses are never kept |
+| `pkg:Organization` (schema:Organization) | `<aff>` (role `affiliation`), `<funding-source>` (role `funder`); pass A adds ethics bodies, repositories and sites named only in statements | Funder Registry `https://doi.org/10.13039/N`, ROR |
+| `pkg:Grant` | `<award-group>`: award id, funders, recipients | award id |
+| `pkg:Keyword` | `<kwd-group>`; MeSH and publisher subjects | source (`author_keyword`, `mesh`, `publisher_subject`) |
+
+The publication also gets dates (received, accepted, published), article type, subjects,
+copyright, related articles, `author_records` and `editors`. Funders spelled two ways in one
+paper are one organization (same funder id, or the same name tokens ignoring accents and
+function words). An organization or grant pass A writes that matches a front-matter record is
+merged into it. Statement ids are `stmt:<type>:<sha1(text)[:8]>`, so they stay stable when blocks
+are added before them.
+
+## Images and supplements
+
+`acquire_source.py` takes the PMC open-access package (`pmc-oa-opendata`, md5-checked) when the
+paper has one: every supplement and the publisher's figure, table and equation graphics
+(`source/graphics/`). A figure's or table's `image_path` is then the image as published; the
+PDF crop is the fallback. Supplement routes are recorded per file (`retrieval_route`:
+`pmc_cloud`, `publisher_file`, `pmc_bin`, `doi_target`, `institutional_proxy`). Image
+supplements (TIFF, GIF and the like) are converted to PNG pages (`derived_path`) so that a
+vision model can read them; `local_path` stays the file as published.
+
+## Evidence
+
+Each `EvidencedNode` has `extraction_method` (`text_stated`, `table_cell`, `caption_stated`,
+`figure_read`, `equation`, `computed`, `inferred`, `external_metadata`), `confidence`, and
+`evidence` items (quote, source version, page, section path, block id, character offsets,
+figure, table, cell, bounding box) with a `verification` status set by `verify_quotes.py`
+(`verified_exact`, `verified_normalized`, `visual_region`, `judge_confirmed`). Text
+normalization `pkg-norm-v1` is the only transformation allowed between a quote and its source.
+
+## Outputs per paper
+
+`graph/<paper_id>.ttl`, `.jsonld`, `.paperkg.json` (the merged, validated JSON),
+`.idmap.json` (local id → IRI), `.build.json`, `.validation.json`, `.cqs.json`.

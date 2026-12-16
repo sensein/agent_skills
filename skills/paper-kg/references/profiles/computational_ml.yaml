@@ -1,0 +1,156 @@
+id: computational_ml
+title: Computational and machine-learning studies
+mixable: true
+detect:
+  design_types: [prediction_model, computational_benchmark, method_development, diagnostic_accuracy, simulation]
+  cues:
+    - "machine learning"
+    - "deep learning"
+    - "classifier"
+    - "classification"
+    - "neural network"
+    - "random forest"
+    - "support vector"
+    - "gradient boosting"
+    - "logistic regression"
+    - "cross-validation"
+    - "train"
+    - "test set"
+    - "validation set"
+    - "hyperparameter"
+    - "feature selection"
+    - "accuracy"
+    - "auc"
+    - "f1"
+    - "benchmark"
+    - "baseline"
+    - "overfitting"
+    - "embedding"
+  min_cue_hits: 3
+guidelines: [TRIPOD-AI-2024, REFORMS-2024, ML-REPRO, CLAIM-2020, STARD-2015]
+checklist_items:
+  - id: computational_ml:class-imbalance-metric
+    text: "Check the class distribution in each partition and whether the reported metrics are appropriate for it (for example balanced accuracy, precision-recall, or AUC alongside accuracy) and whether a trivial majority-class baseline is reported."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Accuracy on imbalanced data can look strong while the model ignores the minority class."
+  - id: computational_ml:split-strategy
+    text: "Check that the split strategy (holdout, k-fold, nested, leave-one-subject-out, temporal, site-wise) is fully described with fold counts and repetitions, and matches the claimed generalization target."
+    look_in: [methods]
+    default_severity_if_missing: critical
+    why: "The split defines what generalization the performance estimate actually measures."
+  - id: computational_ml:selection-outside-cv
+    text: "Check whether feature selection, parameter selection, dimensionality reduction, normalization, imputation, or resampling were fit on the full sample before cross-validation or splitting, rather than inside each training fold."
+    look_in: [methods]
+    default_severity_if_missing: critical
+    why: "Any data-dependent step fit on the full sample leaks test information and inflates performance."
+  - id: computational_ml:grouped-leakage
+    text: "Check that repeated samples, segments, windows, or recordings from the same individual, site, or source are kept within a single partition."
+    look_in: [methods]
+    default_severity_if_missing: critical
+    why: "Splitting correlated samples across partitions lets the model memorize individuals instead of learning the task."
+  - id: computational_ml:hyperparameters-seeds
+    text: "Check that final hyperparameters, the search space, the search method, the selection criterion, and the random seeds or number of repeated runs are reported."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+    why: "Unreported tuning and seeds prevent reproduction and hide optimistic selection."
+  - id: computational_ml:tuning-on-test
+    text: "Check that model selection, early stopping, and threshold choice used only training or validation data, never the data used to report final performance."
+    look_in: [methods]
+    default_severity_if_missing: critical
+    why: "Selecting on the test set turns it into a training set and biases results upward."
+  - id: computational_ml:baselines
+    text: "Check that results are compared with simple and established baselines (chance, majority class, a linear model, prior published methods) tuned and evaluated under the same protocol."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Without fair baselines, gains cannot be attributed to the proposed method."
+  - id: computational_ml:metric-uncertainty
+    text: "Check that performance metrics carry confidence intervals or variability across folds, seeds, or bootstrap resamples, with the method stated, and that comparisons between models are tested appropriately."
+    look_in: [results, methods]
+    default_severity_if_missing: major
+    why: "Point estimates from small test sets are highly variable and differences may be noise."
+  - id: computational_ml:calibration
+    text: "When probabilities or risk scores are produced or used, check whether calibration is assessed (calibration plot, slope, intercept, Brier score)."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+    why: "Good discrimination does not imply the predicted probabilities can be trusted."
+  - id: computational_ml:resampling-disclosure
+    text: "Check whether oversampling, undersampling, synthetic sample generation, or class weighting was used, where in the pipeline it was applied, and that evaluation was done on the original, unresampled distribution."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Resampling before splitting leaks synthetic copies into the test set and distorts metrics."
+  - id: computational_ml:external-validation
+    text: "Check whether the model was evaluated on data from a different source, site, time period, or population, and whether claims of generalization are limited to what was tested."
+    look_in: [methods, results, discussion]
+    default_severity_if_missing: major
+    why: "Internal validation alone overestimates performance in new settings."
+  - id: computational_ml:sample-to-feature-ratio
+    text: "Check the number of samples relative to the number of features or parameters, and whether the sample size per class is sufficient for the model complexity."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "High-dimensional, small-sample settings make overfitting and spurious performance likely."
+  - id: computational_ml:feature-legitimacy
+    text: "Check that input features would be available at prediction time and do not encode the label, site, or a proxy for the outcome."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Proxy or post-outcome features produce performance that cannot be realized in practice."
+  - id: computational_ml:threshold-reporting
+    text: "Check how the decision threshold was chosen and that threshold-dependent metrics (sensitivity, specificity, precision) state the threshold used."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+    why: "Threshold-dependent metrics are uninterpretable without the threshold and how it was chosen."
+  - id: computational_ml:confusion-matrix
+    text: "Check whether confusion matrices or the counts needed to derive them are reported for the test data."
+    look_in: [results, supplement]
+    default_severity_if_missing: minor
+    why: "Counts allow readers to verify derived metrics and compute alternatives."
+  - id: computational_ml:compute-environment
+    text: "Check that hardware, software libraries with versions, and runtime are reported, and whether a container, lockfile, or environment file is provided."
+    look_in: [methods, supplement, declarations]
+    default_severity_if_missing: minor
+    why: "Library versions and hardware nondeterminism can change results."
+  - id: computational_ml:model-availability
+    text: "Check whether trained model weights or a usable model specification and the training and evaluation code are available, with a version or archived identifier."
+    look_in: [declarations]
+    default_severity_if_missing: major
+    why: "Without the model or code, reported performance cannot be independently verified."
+  - id: computational_ml:interpretability-validity
+    text: "When feature importance or explanation methods support scientific claims, check that the method is named, its stability is assessed, and claims are not causal."
+    look_in: [methods, results, discussion]
+    default_severity_if_missing: minor
+    why: "Importance scores are model- and method-dependent and are often over-interpreted."
+deterministic_checks:
+  - percent_from_counts
+  - parts_sum_to_whole
+  - n_flow
+  - cross_mention_equality
+  - confusion_matrix_feasibility
+  - auc_ci_plausibility
+  - ci_contains_estimate
+  - ci_p_coherence
+  - statcheck
+  - multiplicity_count
+  - dangling_crossrefs
+  - decimal_precision
+ontologies: [EDAM, STATO, OBI, IAO, SWO, MLS]
+repository_patterns: [GitHub, GitLab, Zenodo, Software Heritage, Hugging Face, OpenML, Papers with Code, Kaggle, UCI Machine Learning Repository, Code Ocean, PhysioNet]
+rubric_weights:
+  D1_data_availability: 1
+  D2_code_availability: 1.5
+  D3_computational_environment: 1.5
+  D4_method_parameter_completeness: 1.5
+  D5_materials_availability: 0.5
+  D6_analysis_transparency: 1
+  D7_result_verifiability: 1
+  D8_generalizability: 1
+robustness_flags:
+  - "no external validation"
+  - "small test set"
+  - "single dataset"
+  - "single random seed"
+  - "feature selection on full sample"
+  - "subject-level leakage"
+  - "class imbalance"
+  - "no baseline"
+  - "more features than samples"
+  - "test set reused for tuning"
