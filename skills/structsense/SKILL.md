@@ -100,8 +100,10 @@ unless the user explicitly requests a separate framework/model run. The
 tool-backed mapping services may have their own credentials; ask only for the
 specific service key that is actually missing.
 
-Concept mapping is tool-only: trusted ontologies first, then configured
-backends. Never invent an ontology IRI or claim a mapping succeeded without
+Concept mapping is tool-only: trusted ontologies first (exact keys, then semantic
+candidates from the same cached files: BM25 and embeddings, fused, with the SKOS relation
+decided by `scripts/relation_judge.py`; see references/ontology-mapping.md), then configured
+remote backends only for items with no local candidate. Never invent an ontology IRI or claim a mapping succeeded without
 tool evidence. Record mapping provenance, and tell the user when a required
 mapping backend is unavailable rather than silently skipping mapping.
 
