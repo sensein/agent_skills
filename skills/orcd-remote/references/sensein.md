@@ -77,14 +77,16 @@ find "$HF_HOME/hub" -path '*/refs/*' -type f
 **Non-HF weights**: `/orcd/data/satra/002/models/<name>`. Check before
 downloading anything large.
 
-**Tool caches**: `/orcd/data/satra/002/cache/<tool>`, group-writable (create
-once with `mkdir -p` + `chmod 2775`: setgid inherits the group, not
-group-write). Check here before fetching anything a tool caches.
+**Tool caches**: `/orcd/data/satra/002/cache/<tool>`, group-writable. Create
+one once with `mkdir -p /orcd/data/satra/002/cache/<tool> && chmod 2775
+/orcd/data/satra/002/cache/<tool>`. The setgid parent gives it the group; the
+2775 adds group write, which setgid alone does not. Check here before fetching
+anything a tool caches.
 
 | Cache | Tool | Use |
 | --- | --- | --- |
-| `/orcd/data/satra/002/cache/senselab` | senselab | its shared cache; models it pulls via HF follow the rules above |
-| `/orcd/data/satra/002/cache/structsense-ontologies` | structsense | all trusted ontologies, verified, with `ontologies.lock.json` (URL, sha256, version IRI per file), including the BioPortal-only ones no keyless source serves. `export STRUCTSENSE_ONTOLOGY_CACHE=/orcd/data/satra/002/cache/structsense-ontologies` |
+| `/orcd/data/satra/002/cache/senselab` | senselab | intended shared cache, **not yet created**: create it as above on first use; models it pulls via HF follow the rules above |
+| `/orcd/data/satra/002/cache/structsense-ontologies` | structsense | all trusted ontologies, verified, with `ontologies.lock.json` (URL, sha256, version IRI per file), including 13 that no keyless source serves (BioPortal-only, other versions upstream, or unpublished), imported from earlier verified copies. `export STRUCTSENSE_ONTOLOGY_CACHE=/orcd/data/satra/002/cache/structsense-ontologies` |
 
 A new shared cache or dataset gets a row here (and a key in
 `assets/sensein.json`), so every member's agent finds it instead of fetching
