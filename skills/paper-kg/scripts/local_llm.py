@@ -451,12 +451,34 @@ def prompt_text(*names: str) -> str:
     return "\n\n".join((PROMPTS / n).read_text() for n in names)
 
 
+READABLE = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def readable_image(w: Path, p: Path) -> Path:
+    """A PNG copy of a TIFF/GIF/BMP graphic (cached in parsed/figures/), so the model gets a format it reads."""
+    if p.suffix.lower() in READABLE:
+        return p
+    out = w / "parsed" / "figures" / f"{p.name}.png"
+    if not out.exists():
+        from PIL import Image
+
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with Image.open(p) as im:
+            im.convert("RGB").save(out)
+    return out
+
+
 def figure_files(w: Path, limit: int) -> list[Path]:
-    """The image each figure record names (the publisher's graphic when acquired, else the PDF crop)."""
+    """Every image of the paper: each figure's image (the publisher's graphic when acquired, else the PDF crop),
+    then every page of every image supplement (parsed/supplements.json)."""
     comp = read_json(w / "extractions" / "02_components.json", {}) or {}
     figs = [w / f["image_path"] for f in comp.get("figures", []) if f.get("image_path") and (w / f["image_path"]).exists()]
     if not figs:
-        figs = sorted(p for p in (w / "parsed" / "figures").glob("*") if p.suffix.lower() in (".png", ".jpg", ".jpeg"))
+        figs = sorted(p for p in (w / "parsed" / "figures").glob("*") if p.suffix.lower() in READABLE)
+    sup = read_json(w / "parsed" / "supplements.json", {}) or {}
+    figs += [w / pg["path"] for s in sup.get("supplements", []) if s.get("status") == "image"
+             for pg in s.get("pages", []) if (w / pg["path"]).exists()]
+    figs = [readable_image(w, p) for p in dict.fromkeys(figs)]
     if 0 <= limit < len(figs):
         print(f"  pass D: attaching {limit} of {len(figs)} figure images (--figures); the rest are not read in this pass",
               file=sys.stderr)
@@ -734,16 +756,17 @@ def dedup_publication_entities(frag_path: Path, w: Path) -> None:
     tokens) is dropped and every reference is pointed at the front-matter record."""
     frag = read_json(frag_path, {}) or {}
     comp = read_json(w / "extractions" / "02_components.json", {}) or {}
-    orgs = {org_tokens(o.get("name") or o.get("label") or ""): o["id"] for o in comp.get("organizations", [])}
+    orgs = {}
     for o in comp.get("organizations", []):
-        for alt in o.get("alternate_names") or []:
-            orgs.setdefault(org_tokens(alt), o["id"])
+        for nm in [o.get("name") or o.get("label") or ""] + (o.get("alternate_names") or []):
+            if org_tokens(nm):  # an empty token set never matches
+                orgs.setdefault(org_tokens(nm), o["id"])
     fids = {o["funder_id"]: o["id"] for o in comp.get("organizations", []) if o.get("funder_id")}
     awards = {g.get("award_id"): g["id"] for g in comp.get("grants", []) if g.get("award_id")}
     remap = {}
     keep = []
     for o in frag.get("organizations") or []:
-        tgt = fids.get(o.get("funder_id")) or orgs.get(org_tokens(o.get("name") or o.get("label") or ""))
+        tgt = fids.get(o.get("funder_id")) or orgs.get(org_tokens(o.get("name") or o.get("label") or "") or None)
         (remap.__setitem__(o["id"], tgt) if tgt else keep.append(o))
     if "organizations" in frag:
         frag["organizations"] = keep
@@ -760,7 +783,11 @@ def dedup_publication_entities(frag_path: Path, w: Path) -> None:
         if isinstance(x, dict):
             return {k: fix(v) for k, v in x.items()}
         if isinstance(x, list):
-            return list(dict.fromkeys(fix(v) for v in x)) if all(isinstance(v, str) for v in x) else [fix(v) for v in x]
+            out = [fix(v) for v in x]
+            # two references that now name one record collapse; other lists keep their items as they are
+            if any(isinstance(v, str) and v in remap for v in x):
+                out = list(dict.fromkeys(out))
+            return out
         return remap.get(x, x) if isinstance(x, str) else x
 
     write_json(frag_path, fix(frag))
@@ -1058,8 +1085,8 @@ def cmd_requote(a) -> int:
         fx, ab = _requote_chunk(a, runner, w, all_items[start:start + step], used, frags, where, touched,
                                 start // step)
         fixed, absent = fixed + fx, absent + ab
-    for f in touched:
-        write_json(f, frags[f])
+        for f in touched:  # after every request, so a later failure keeps the earlier re-quotes
+            write_json(f, frags[f])
     print(f"requote: {len(all_items)} sent in {-(-len(all_items) // step)} request(s); {fixed} re-quoted; "
           f"{absent} reported as not stated (left dropped)")
     print(f"next: python scripts/run.py verify {w}")

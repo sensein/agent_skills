@@ -248,7 +248,7 @@ def publication_entities(frag: dict, front: dict, kwds: list, ev, jver) -> dict:
         key = None
         for k, o in orgs.items():
             same_id = fid and o.get("funder_id") == fid
-            same_name = role == "funder" and "funder" in o["organization_roles"] and o["_tokens"] == toks
+            same_name = bool(toks) and role == "funder" and "funder" in o["organization_roles"] and o["_tokens"] == toks
             same_text = o["name"] == name or name in o.get("alternate_names", [])
             if same_id or same_name or same_text:
                 key = k
@@ -532,11 +532,16 @@ def main() -> int:
     update_publication(w, jats.get("front") or {}, front_ids)
 
     # ---------- declarations
+    seen_sids: dict[str, int] = {}
     for b in jats.get("blocks", []):
         if b["kind"] == "declaration":
             st = b.get("declaration", "other")
             # id from type + text, not the block number: new blocks elsewhere must not renumber statements
             sid = f"stmt:{st}:{hashlib.sha1(b['text'].encode('utf-8')).hexdigest()[:8]}"
+            # the same declaration printed twice (e.g. in front matter and a back section) stays two statements
+            seen_sids[sid] = seen_sids.get(sid, 0) + 1
+            if seen_sids[sid] > 1:
+                sid = f"{sid}-{seen_sids[sid]}"
             rec = {"id": sid, "label": st.replace("_", " ")[:60], "statement_type": st,
                    "text": b["text"], "extraction_method": "text_stated",
                    "evidence": [ev(b["text"], section=b["section_path"], version=jver)]}
