@@ -130,25 +130,41 @@ class PlanTests(unittest.TestCase):
         self.assertIn('name: "proj"', query)
         self.assertIn('name: "other"', query)
         created = [a["desc"] for a in actions if a["desc"].startswith("Create Project view")]
-        self.assertEqual(created, ["Create Project view 'Space: proj' (TABLE_LAYOUT)",
-                                   "Create Project view 'Space: other' (TABLE_LAYOUT)",
-                                   "Create Project view 'Older' (TABLE_LAYOUT)",
-                                   "Create Project view 'Agent queue' (TABLE_LAYOUT)",
-                                   "Create Project view 'Proposals inbox' (TABLE_LAYOUT)",
+        self.assertEqual(created, ["Create Project view 'Overview' (TABLE_LAYOUT)",
+                                   "Create Project view 'By space' (TABLE_LAYOUT)",
+                                   "Create Project view 'Pull requests' (TABLE_LAYOUT)",
                                    "Create Project view 'My work' (BOARD_LAYOUT)",
-                                   "Create Project view 'Needs triage' (TABLE_LAYOUT)",
-                                   "Create Project view 'Needs triage, 30+ days' (TABLE_LAYOUT)"])
+                                   "Create Project view 'Pick up work' (TABLE_LAYOUT)",
+                                   "Create Project view 'Triage' (TABLE_LAYOUT)",
+                                   "Create Project view 'Proposals' (TABLE_LAYOUT)",
+                                   "Create Project view 'Agent queue' (TABLE_LAYOUT)"])
         filters = {a["desc"].split("'")[1]: a["desc"].split("to: ", 1)[1] for a in actions if a["desc"].startswith("Set the filter")}
-        self.assertEqual(filters["Space: proj"], "spaces:proj last-activity:>=@today-30d")
-        self.assertEqual(filters["Older"], "last-activity:<@today-30d")
+        self.assertEqual(filters, {"Overview": "is:issue is:open last-activity:>=@today-30d", "By space": "is:issue is:open",
+                                   "Pull requests": "is:pr is:open", "My work": "assignee:@me is:open",
+                                   "Pick up work": "is:issue is:open no:assignee status:Ready,Accepted",
+                                   "Triage": "is:issue is:open no:status", "Proposals": "status:Proposed",
+                                   "Agent queue": "status:Ready agent-ready:yes"})
+        shown = {a["desc"].split("'")[1]: a["desc"].split(": ", 1)[1] for a in actions if a["desc"].startswith("Show these fields")}
+        work = "Title, Repository, Spaces, Status, Assignees, Lead, Last activity"
+        self.assertEqual(shown, {"Overview": work, "By space": work,
+                                 "Pull requests": "Title, Repository, Assignees, Reviewers, Linked pull requests, Last activity",
+                                 "Pick up work": "Title, Repository, Lead, Risk, Agent-ready, Target date",
+                                 "Triage": "Title, Repository, Created, Last activity, Assignees",
+                                 "Proposals": "Title, Repository, Lead, Spaces, Created",
+                                 "Agent queue": "Title, Repository, Status, Assignees, Agent-ready, Risk"})
+        step = next(a for a in actions if a["desc"].startswith("Show these fields in view 'Triage'"))
+        query = next(p for p in step["cmd"] if p.startswith("query="))
+        self.assertIn('visibleFieldIds: ["<field id of Title on project 7>", "<field id of Repository on project 7>"', query)
+        self.assertIn("view=<view id of Triage on project 7>", step["cmd"])
         order = [a["desc"] for a in actions if "sync --prune --yes" in a["desc"]]  # backfill before relying on the views
         self.assertEqual(len(order), 1)
-        self.assertIn("'Space: proj'", order[0])
-        self.assertIn("'Older'", order[0])
+        self.assertIn("'Overview'", order[0])
         self.assertNotIn("'Agent queue'", order[0])
-        self.assertEqual(filters["Agent queue"], "status:Ready agent-ready:yes")
-        self.assertEqual(filters["Proposals inbox"], "status:Proposed")
-        self.assertEqual(filters["My work"], "assignee:@me")
+        self.assertFalse(any(a["desc"].startswith("Create Project view 'Space:") for a in actions))  # space_views is off
+        manual = [a["desc"] for a in actions if a["kind"] == "manual"]
+        self.assertTrue(any(d.startswith("Tab order") and "Overview, By space, Pull requests, My work" in d for d in manual))
+        self.assertTrue(any("Item closed" in d and "Pull request merged" in d for d in manual))
+        self.assertTrue(any("Slice by Repository" in d for d in manual))
         # the filter step addresses the view by a placeholder resolved at apply time
         step = next(a for a in actions if a["desc"].startswith("Set the filter of view 'My work'"))
         self.assertIn("view=<view id of My work on project 7>", step["cmd"])
@@ -162,7 +178,7 @@ class PlanTests(unittest.TestCase):
         cfg = config_with_spaces()
         cfg["spaces"]["other"] = {"repos": ["senselab"]}
         views = [{"name": v["name"], "layout": v["layout"], "filter": v["filter"]} for v in colab.desired_views(cfg)]
-        views[0]["filter"] = 'repo:sensein/proj label:"space:proj"'
+        views[1]["filter"] = 'repo:sensein/proj label:"space:proj"'
         fields = [{"name": f["name"], "options": f.get("options", [])} for f in cfg["fields"] if f["name"] != "Spaces"]
         fields.append({"name": "Spaces", "options": ["proj"]})
         snap = snapshot(projects=[{"number": 7, "title": "Lab portfolio"}], project_fields={"7": fields},
@@ -170,8 +186,8 @@ class PlanTests(unittest.TestCase):
         actions = colab.build_plan(cfg, snap)
         fixes = [a for a in actions if a["desc"].startswith("Fix the filter")]
         self.assertEqual(len(fixes), 1)
-        self.assertIn("'Space: proj'", fixes[0]["desc"])
-        self.assertIn("view=<view id of Space: proj on project 7>", fixes[0]["cmd"])
+        self.assertIn("'By space'", fixes[0]["desc"])
+        self.assertIn("view=<view id of By space on project 7>", fixes[0]["cmd"])
         self.assertFalse(any(a["desc"].startswith("Create Project view") for a in actions))
         opts = [a for a in actions if a["desc"].startswith("Set the options of Project field Spaces")]
         self.assertEqual(len(opts), 1)
@@ -3656,7 +3672,15 @@ class ReviewLeftoverTests(unittest.TestCase):
         self.assertIsNotNone(colab.ITEM.match("sensein/proj#1"))
 
 
+def config_space_views() -> dict:
+    cfg = config_with_spaces()
+    cfg["sync"]["space_views"] = True
+    return cfg
+
+
 class StaleViewTests(unittest.TestCase):
+    """With [sync] space_views on: only `Space: <x>` views of spaces no longer in [spaces] are deleted."""
+
     def snap(self, views) -> dict:
         return snapshot(projects=[{"number": 7, "title": "Lab portfolio"}],
                         project_views={"7": [{"name": n, "id": f"PVTV_{i}", "layout": "TABLE_LAYOUT", "filter": f}
@@ -3673,7 +3697,7 @@ class StaleViewTests(unittest.TestCase):
                  ("Space: mine", "spaces:mine status:Ready"),  # a person changed the filter: never touched
                  ("Space: other", ""),                         # no filter: never touched
                  ("Space: PROJ", "spaces:PROJ")]               # same space, other case: still a space
-        actions = colab.build_plan(config_with_spaces(), self.snap(views), today=date(2026, 11, 11))
+        actions = colab.build_plan(config_space_views(), self.snap(views), today=date(2026, 11, 11))
         got = self.deletes(actions)
         self.assertEqual([a["desc"] for a in got], ["Delete Project view '  space:  OLD  ': space 'OLD' is no longer in [spaces]",
                                                     "Delete Project view 'Space: gone': space 'gone' is no longer in [spaces]"])
@@ -3683,12 +3707,12 @@ class StaleViewTests(unittest.TestCase):
     def test_missing_view_id_asks_for_a_fresh_status(self) -> None:
         snap = self.snap([("Space: gone", "spaces:gone")])
         del snap["project_views"]["7"][0]["id"]
-        actions = colab.build_plan(config_with_spaces(), snap, today=date(2026, 11, 11))
+        actions = colab.build_plan(config_space_views(), snap, today=date(2026, 11, 11))
         self.assertEqual(self.deletes(actions), [])
         self.assertTrue(any("id was not observed" in a["desc"] for a in actions))
 
     def test_renamed_space_creates_new_and_deletes_old(self) -> None:
-        cfg = config_with_spaces()
+        cfg = config_space_views()
         cfg["spaces"] = {"project": cfg["spaces"]["proj"]}
         actions = colab.build_plan(cfg, self.snap([("Space: proj", "spaces:proj")]), today=date(2026, 11, 11))
         descs = [a["desc"] for a in actions]
@@ -3699,7 +3723,7 @@ class StaleViewTests(unittest.TestCase):
         import contextlib
         import io
         from unittest import mock
-        actions = colab.build_plan(config_with_spaces(), self.snap([("Space: proj", "spaces:proj"), ("Space: gone", "spaces:gone")]),
+        actions = colab.build_plan(config_space_views(), self.snap([("Space: proj", "spaces:proj"), ("Space: gone", "spaces:gone")]),
                                    today=date(2026, 11, 11))
         ran, sleeps = [], []
         with mock.patch.object(colab, "_project_info", side_effect=AssertionError("no lookup needed")), \
@@ -3725,6 +3749,138 @@ class StaleViewTests(unittest.TestCase):
             snap = colab.observe(config_with_spaces())
         self.assertEqual(snap["project_views"]["7"][0]["id"], "PVTV_x")
 
+
+
+class ViewLayoutTests(unittest.TestCase):
+    """The board's view set: legacy views the plan made are deleted only on an exact name and filter match, the old
+    Proposals inbox is renamed, visible fields are added without dropping a person's, and the README is managed."""
+
+    def snap(self, views, about=None) -> dict:
+        snap = snapshot(projects=[{"number": 7, "title": "Lab portfolio"}],
+                        project_views={"7": [{"id": f"PVTV_{i}", "layout": "TABLE_LAYOUT", **v} for i, v in enumerate(views)]})
+        if about is not None:
+            snap["project_about"] = {"7": about}
+        return snap
+
+    def deletes(self, actions):
+        return [a["desc"] for a in actions if "deleteProjectV2View" in " ".join(a["cmd"] or [])]
+
+    LEGACY = [{"name": "Space: proj", "filter": "spaces:proj last-activity:>=@today-30d"},
+              {"name": "Space: gone", "filter": "spaces:gone"},
+              {"name": "Older", "filter": "last-activity:<@today-30d"},
+              {"name": "Needs triage", "filter": "is:open no:status created:>=@today-30d"},
+              {"name": "Needs triage, 30+ days", "filter": "is:open no:status  created:<@today-30d"},
+              # a person's own or edited views: never touched
+              {"name": "space: proj", "filter": "spaces:proj last-activity:>=@today-30d"},
+              {"name": "Space: mine", "filter": "spaces:mine status:Ready"},
+              {"name": "Space: proj, 60 days", "filter": "spaces:proj last-activity:>=@today-60d"},
+              {"name": "Older", "filter": "last-activity:<@today-60d"},
+              {"name": "Needs triage (mine)", "filter": "is:open no:status created:>=@today-30d"},
+              {"name": "All items", "filter": ""}]
+
+    def test_space_views_off_deletes_only_exact_plan_made_views(self) -> None:
+        views = self.LEGACY[:8] + self.LEGACY[9:]  # names are keys in the plan's view map: one "Older" at a time
+        actions = colab.build_plan(config_with_spaces(), self.snap(views), today=date(2026, 12, 15))
+        self.assertEqual(self.deletes(actions), [
+            "Delete Project view 'Space: gone': space 'gone' is no longer in [spaces]",
+            "Delete Project view 'Needs triage': replaced by 'Triage'",
+            "Delete Project view 'Needs triage, 30+ days': replaced by 'Triage'",
+            "Delete Project view 'Older': [sync] space_views is off",
+            "Delete Project view 'Space: proj': [sync] space_views is off"])
+        edited_older = self.LEGACY[:7] + [self.LEGACY[8]]
+        actions = colab.build_plan(config_with_spaces(), self.snap(edited_older), today=date(2026, 12, 15))
+        self.assertNotIn("Delete Project view 'Older': [sync] space_views is off", self.deletes(actions))
+        self.assertFalse(any(a["desc"].startswith("Create Project view 'Space:") or a["desc"] == "Create Project view 'Older' (TABLE_LAYOUT)"
+                             for a in actions))
+
+    def test_space_views_on_keeps_them_and_still_retires_needs_triage(self) -> None:
+        cfg = config_with_spaces()
+        cfg["sync"]["space_views"] = True
+        actions = colab.build_plan(cfg, self.snap(self.LEGACY[:5]), today=date(2026, 12, 15))
+        self.assertEqual(self.deletes(actions), ["Delete Project view 'Space: gone': space 'gone' is no longer in [spaces]",
+                                                 "Delete Project view 'Needs triage': replaced by 'Triage'",
+                                                 "Delete Project view 'Needs triage, 30+ days': replaced by 'Triage'"])
+        names = [v["name"] for v in colab.desired_views(cfg)]
+        self.assertEqual(names[:8], ["Overview", "By space", "Pull requests", "My work", "Pick up work", "Triage", "Proposals",
+                                     "Agent queue"])
+        self.assertEqual(names[8:], ["Space: proj", "Older"])
+
+    def test_bundled_default_is_off(self) -> None:
+        self.assertIs(CONFIG["sync"]["space_views"], False)
+        self.assertFalse(colab.space_views_on({"sync": {}}))
+
+    def test_proposals_inbox_is_renamed_only_when_the_plan_made_it(self) -> None:
+        actions = colab.build_plan(config_with_spaces(), self.snap([{"name": "Proposals inbox", "filter": "status:Proposed"}]))
+        rename = [a for a in actions if a["desc"].startswith("Rename Project view")]
+        self.assertEqual([a["desc"] for a in rename], ["Rename Project view 'Proposals inbox' to 'Proposals'"])
+        self.assertIn("view=PVTV_0", rename[0]["cmd"])
+        self.assertFalse(any(a["desc"].startswith("Create Project view 'Proposals'") for a in actions))
+        actions = colab.build_plan(config_with_spaces(), self.snap([{"name": "Proposals inbox", "filter": "status:Proposed spaces:proj"}]))
+        self.assertFalse(any(a["desc"].startswith("Rename") for a in actions))
+        self.assertTrue(any(a["desc"] == "Create Project view 'Proposals' (TABLE_LAYOUT)" for a in actions))
+        self.assertFalse(any("Proposals inbox" in a["desc"] for a in actions))  # a person's edit: left alone
+
+    def test_visible_fields_add_what_is_missing_and_keep_a_persons_choice(self) -> None:
+        default = ["Title", "Assignees", "Status", "Linked pull requests", "Sub-issues progress"]
+        q = {"name": "Agent queue", "filter": "status:Ready agent-ready:yes"}
+        actions = colab.build_plan(config_with_spaces(), self.snap([{**q, "fields": default}]))
+        shown = [a["desc"] for a in actions if a["desc"].startswith("Show these fields in view 'Agent queue'")]
+        self.assertEqual(shown, ["Show these fields in view 'Agent queue': Title, Repository, Status, Assignees, Agent-ready, Risk"])
+        actions = colab.build_plan(config_with_spaces(), self.snap([{**q, "fields": ["Title", "KG link", "Status"]}]))
+        shown = [a["desc"] for a in actions if a["desc"].startswith("Show these fields in view 'Agent queue'")]
+        self.assertEqual(shown, ["Show these fields in view 'Agent queue': Title, Repository, Status, Assignees, Agent-ready, Risk, KG link"])
+        arranged = ["Risk", "Title", "Agent-ready", "Repository", "Assignees", "Status", "KG link"]  # all there, another order
+        actions = colab.build_plan(config_with_spaces(), self.snap([{**q, "fields": arranged}]))
+        self.assertFalse(any(a["desc"].startswith("Show these fields in view 'Agent queue'") for a in actions))
+        actions = colab.build_plan(config_with_spaces(), self.snap([q]))  # fields not observed: left as they are
+        self.assertFalse(any(a["desc"].startswith("Show these fields in view 'Agent queue'") for a in actions))
+
+    def test_readme_and_description_are_managed_with_the_org_from_config(self) -> None:
+        cfg = config_with_spaces()
+        cfg["org"]["name"] = "otherlab"
+        actions = colab.build_plan(cfg, self.snap([], about={"short_description": "", "readme": ""}))
+        about = [a for a in actions if a["desc"].startswith("Set the Project's")]
+        self.assertEqual(len(about), 2)
+        self.assertEqual(about[0]["desc"], "Set the Project's short description to: Open work across otherlab spaces. Start at "
+                                           "Overview; use By space to see one area. Updated by the lab-colab skill.")
+        self.assertIn("shortDescription: $text", next(p for p in about[0]["cmd"] if p.startswith("query=")))
+        self.assertIn("project=<project id of 7>", about[0]["cmd"])
+        readme = next(p for p in about[1]["cmd"] if p.startswith("text="))
+        self.assertIn("**Tabs:** Overview (what's live) · By space (pick your area in the side panel) · Pull requests · My work · "
+                      "Pick up work · Triage · Proposals · Agent queue.", readme)
+        self.assertIn("**Status:** Proposed → Accepted → Ready → In progress → Review → Done (Blocked / Parked / Dropped).", readme)
+        self.assertIn("Restricted projects are not on this board.", readme)
+        self.assertNotIn("sensein", " ".join(about[0]["cmd"] + about[1]["cmd"]))
+        short, text = colab.project_about(cfg)
+        actions = colab.build_plan(cfg, self.snap([], about={"short_description": short, "readme": text + "\n"}))
+        self.assertFalse(any(a["desc"].startswith("Set the Project's") for a in actions))
+        actions = colab.build_plan(cfg, self.snap([]))  # not observed (an older snapshot): left alone
+        self.assertFalse(any(a["desc"].startswith("Set the Project's") for a in actions))
+        cfg["org"].update(project_description="Ours.", project_readme="Our own README.")
+        self.assertEqual(colab.project_about(cfg), ("Ours.", "Our own README."))
+
+    def test_observe_reads_visible_fields_and_about(self) -> None:
+        from unittest import mock
+        info = {"id": "PVT", "fields": [], "about": {"short_description": "s", "readme": "r"},
+                "views": [{"id": "V", "name": "Overview", "layout": "TABLE_LAYOUT", "filter": "is:open",
+                           "configuration": {"visibleFields": {"nodes": [{"name": "Title"}, {}, {"name": "Lead"}]}}}]}
+
+        def fake(args):
+            if args[:2] == ["project", "list"]:
+                return {"projects": [{"number": 7, "title": "Lab portfolio"}]}
+            return [] if args[:2] == ["repo", "list"] else None
+        with mock.patch.object(colab, "_gh_json", side_effect=fake), mock.patch.object(colab, "_project_info", return_value=info):
+            snap = colab.observe(config_with_spaces())
+        self.assertEqual(snap["project_views"]["7"][0]["fields"], ["Title", "Lead"])
+        self.assertEqual(snap["project_about"]["7"], {"short_description": "s", "readme": "r"})
+
+    def test_every_placeholder_in_one_part_resolves(self) -> None:
+        from unittest import mock
+        info = {"id": "PVT", "views": [], "fields": [{"id": "F1", "name": "Title"}, {"id": "F2", "name": "Lead"}]}
+        with mock.patch.object(colab, "_project_info", return_value=info) as look:
+            got = colab._resolve_field_id('q=[" <field id of Title on project 7>", "<field id of Lead on project 7>"]', "o")
+        self.assertEqual(got, 'q=[" F1", "F2"]')
+        self.assertEqual(look.call_count, 1)
 
 if __name__ == "__main__":
     unittest.main()

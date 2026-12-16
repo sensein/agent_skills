@@ -68,18 +68,24 @@ derived-from: kg:example-node-1
 - An item belongs to its repo's spaces plus any space named by a `space:<name>` label on the item.
 - Labels are set with `colab.py tag`, which allows only `space:<name>` for a declared space and the `[[labels]]` entries.
 - A space's `repos` are bare names in `[org] name`, or `<owner>/<name>` for external repos the group contributes to (section 1.5).
-- Project view filters cannot OR "repo is X" with "label is Y", so membership is stored in the multi-select **Spaces** field (options = the names in `[spaces]`). Each space gets a view `Space: <name>` filtered on `spaces:<name>` and the working set (below).
-- **The board window.** The board holds items with activity in the last `[sync] board_days` (90): `sync` never adds an item whose own last update is older, even with `--since`, and `sync --prune` archives the ones that age past it (archived, not deleted: Status and Contributions stay, and `sync` unarchives an item when it is active again). Items active in the last `[sync] recent_days` (30) are the working set, shown in the `Space:` views; items active between 30 and 90 days ago are in one "Older" view for all spaces (the Spaces column tells them apart). Views bucket by the **Last activity** date field, which `sync` sets from the issue's or PR's own `updated_at` (a planned stack's Goal: its newest piece's, if later). They cannot use `updated:`: that filter follows the board item's own update time, and every field write bumps it.
-- `colab.py plan` also creates the standing views, and fixes any existing view whose filter differs from the one below. A view's layout is set at creation and not changed afterwards.
-- A view the plan made for a space that is no longer in `[spaces]` is proposed for deletion (`deleteProjectV2View` with the view's observed id, run by `apply --yes`, throttled). It must match both its name, `Space: <x>` after trimming and ignoring case, and its filter, exactly `spaces:<x>` or `spaces:<x> last-activity:>=@today-<n>d`. A renamed space therefore shows a create and a delete. Every other view (All items, Agent queue, Proposals inbox, My work, a `Space:` view whose filter a person changed, or anything a person made) is never touched.
+- Project view filters cannot OR "repo is X" with "label is Y", so membership is stored in the multi-select **Spaces** field (options = the names in `[spaces]`). The By space view shows every open issue; people slice it by Repository in the web UI's side panel. With `[sync] space_views = true` (off by default) each space also gets a view `Space: <name>` filtered on `spaces:<name>` and the working set (below).
+- **The board window.** The board holds items with activity in the last `[sync] board_days` (90): `sync` never adds an item whose own last update is older, even with `--since`, and `sync --prune` archives the ones that age past it (archived, not deleted: Status and Contributions stay, and `sync` unarchives an item when it is active again). Items active in the last `[sync] recent_days` (30) are the working set, shown in Overview (and, with `space_views`, in the `Space:` views, with one "Older" view for items active 30 to 90 days ago). Views bucket by the **Last activity** date field, which `sync` sets from the issue's or PR's own `updated_at` (a planned stack's Goal: its newest piece's, if later). They cannot use `updated:`: that filter follows the board item's own update time, and every field write bumps it.
+- `colab.py plan` creates the views below (`createProjectV2View`, then `updateProjectV2View` for the filter and `visibleFieldIds`), and fixes any existing view whose filter differs. Visible fields are set on a new view; on an existing one only when a listed field is missing, and then GitHub's default columns are replaced while any other field a person added stays. A view's layout is set at creation and not changed afterwards. A "Proposals inbox" view with the filter `status:Proposed` is renamed to Proposals.
+- Deletes (`deleteProjectV2View` with the view's observed id, run by `apply --yes`, throttled) touch only views the plan made, matched on name and exact filter: a `Space: <x>` view (trimmed, any case) of a space no longer in `[spaces]`, with `spaces:<x>` or `spaces:<x> last-activity:>=@today-<n>d`; the two old "Needs triage" views (`is:open no:status created:>=@today-<d>d` and `created:<`, `[sync] triage_stale_days`); and, with `space_views` off, every `Space: <x>` (`spaces:<x>` or `spaces:<x> last-activity:>=@today-<recent_days>d`) and "Older" (`last-activity:<@today-<recent_days>d`). All items, and any view a person made or edited, is never touched.
+- The plan also sets the Project's short description and README (`updateProjectV2`) when they differ: `[org] project_description` and `project_readme`, else the skill's defaults, which take the org from `[org] name` and list the tabs.
+- **Set by hand, once** (GitHub has no API; the plan lists them as `manual` steps whenever it changes views): tab order (new views go at the end, so drag the tabs into the order below and All items last), sort, group-by and slice-by (By space: slice by Repository), Insights charts, and the built-in "Item closed" and "Pull request merged" workflows.
 
-| View | Filter | Layout |
-|---|---|---|
-| `Space: <name>` | `spaces:<name> last-activity:>=@today-30d` (`[sync] recent_days`) | table |
-| Older | `last-activity:<@today-30d` (`[sync] recent_days`) | table |
-| Agent queue | `status:Ready agent-ready:yes` | table |
-| Proposals inbox | `status:Proposed` | table |
-| My work | `assignee:@me` | board |
+| View (tab order) | Filter | Layout | Visible fields |
+|---|---|---|---|
+| Overview | `is:issue is:open last-activity:>=@today-30d` (`[sync] recent_days`) | table | Title, Repository, Spaces, Status, Assignees, Lead, Last activity |
+| By space | `is:issue is:open` | table | as Overview |
+| Pull requests | `is:pr is:open` | table | Title, Repository, Assignees, Reviewers, Linked pull requests, Last activity |
+| My work | `assignee:@me is:open` | board (columns by Status) | |
+| Pick up work | `is:issue is:open no:assignee status:Ready,Accepted` | table | Title, Repository, Lead, Risk, Agent-ready, Target date |
+| Triage | `is:issue is:open no:status` | table | Title, Repository, Created, Last activity, Assignees |
+| Proposals | `status:Proposed` | table | Title, Repository, Lead, Spaces, Created |
+| Agent queue | `status:Ready agent-ready:yes` | table | Title, Repository, Status, Assignees, Agent-ready, Risk |
+| `Space: <name>`, Older (only with `space_views`) | `spaces:<name> last-activity:>=@today-30d`; `last-activity:<@today-30d` | table | |
 
 ### 1.5 External repos in spaces
 
@@ -134,7 +140,7 @@ Planned, once a space's storage is recorded in the config: `ingest` writes deriv
 | Risk | Project field, single select | high, medium, low | Risk level. |
 | Target date | Project field, date | none | Target date. |
 | KG link | Project field, text | none | Knowledge node for the item. |
-| Spaces | Project field, multi-select | one option per space in `[spaces]` | Space membership, kept by members' `colab.py sync` (and the relay, when enabled); drives the `Space: <name>` views. Options are set by `colab.py plan`; values by `sync`. |
+| Spaces | Project field, multi-select | one option per space in `[spaces]` | Space membership, kept by members' `colab.py sync` (and the relay, when enabled); drives the Proposals and By space columns (and the `Space: <name>` views with `[sync] space_views`). Options are set by `colab.py plan`; values by `sync`. |
 | Iteration | Project field, iteration | 2-week cycles | Created by `colab.py plan` through GraphQL: 2-week cycles starting the next Monday, 4 iterations. |
 | Contributions | Project field, text | `login: kinds; ...` | Members' contributions to external items (section 1.5), each member's own written by their `colab.py sync`. |
 | Last activity | Project field, date | none | The issue's or PR's own last update, set by members' `colab.py sync` (and filled in for the whole board by `sync --prune`). Drives the `Space:` and Older views (section 1.4). |
