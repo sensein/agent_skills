@@ -45,12 +45,18 @@ How the cache works:
   - the conversion tool, if one was used, and the fetch time.
 
   Keep a copy of the lockfile with a result. `prefetch --lock <that file>` restores exactly those bytes, or fails.
+  It replaces those files in the cache, so a project that needs its own versions should set its own
+  `STRUCTSENSE_ONTOLOGY_CACHE`.
+- **Integrity.** Pinned files are checked against their sha256. Unpinned files rely on HTTPS (OBO PURLs are
+  fetched over https, but ChEBI's mirror redirects to plain http) and on the declared length. Pin a file
+  (`pin NAME`) when its exact bytes matter.
 - **Lazy.** `concept_mapping index` and `map` fetch only the enabled ontologies (priority.md) that are not
   cached yet. Each download goes to a temp file, then is hashed and moved into place atomically. Concurrent
   runs are serialized per file.
 - **Pins.** A pinned file whose sources have all moved on fails with a message saying so. To take the new
   release, set `STRUCTSENSE_ONTOLOGY_ACCEPT_NEW=1` or pass `--accept-new`; the lockfile then marks the file
-  `matches_pin: false`. A file marked `"pin": "none"` (e.g. `uberon.owl`, `pr.owl`) tracks its source's latest
+  `matches_pin: false`. A strict run, without the variable, fetches the pinned bytes again; `verify` lists such
+  files as "another version than the pin". The same applies when a maintainer bumps a pin. A file marked `"pin": "none"` (e.g. `uberon.owl`, `pr.owl`) tracks its source's latest
   release.
 - **Prefetch** (offline nodes, clusters, CI): `python -m scripts.ontology_cache prefetch --all`, or
   `prefetch cl.owl hp-base.owl`.
