@@ -22,8 +22,6 @@ from __future__ import annotations
 import argparse
 import csv
 import re
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -90,38 +88,52 @@ def parse_cell(text: str) -> list[str]:
     return []
 
 
-def render_region(pdf: Path, page: int, bbox: list[float], out: Path, dpi: int) -> bool:
-    x0, y0, x1, y1 = bbox
-    s = dpi / 72.0
-    out.parent.mkdir(parents=True, exist_ok=True)
-    cmd = ["pdftoppm", "-png", "-r", str(dpi), "-f", str(page), "-l", str(page), "-x", str(int(x0 * s)), "-y", str(int(y0 * s)),
-           "-W", str(max(1, int((x1 - x0) * s))), "-H", str(max(1, int((y1 - y0) * s))), "-singlefile", str(pdf), str(out.with_suffix(""))]
-    if not shutil.which("pdftoppm"):
-        _warn_no_poppler()
+def _render(pdf: Path, page: int, dpi: int, bbox: list[float] | None, out: Path) -> bool:
+    """Render a page (or a PDF-point bbox of it) to PNG with pypdfium2, which pdfplumber already
+    depends on: no system tools needed. Returns False, with one warning, if rendering fails."""
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:  # pragma: no cover - pdfplumber>=0.11 installs it
+        _warn_render("pypdfium2 is not installed (pip install pypdfium2)")
         return False
-    return subprocess.run(cmd, capture_output=True).returncode == 0 and out.exists()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        doc = pdfium.PdfDocument(str(pdf))
+        try:
+            pg = doc[page - 1]
+            img = pg.render(scale=dpi / 72.0).to_pil()
+        finally:
+            doc.close()
+        if bbox is not None:
+            s = dpi / 72.0
+            W, H = img.size  # clip to the page so an over-running bbox is not padded with black
+            x0, y0, x1, y1 = (min(max(int(v * s), 0), lim) for v, lim in zip(bbox, (W, H, W, H)))
+            img = img.crop((x0, y0, max(x0 + 1, x1), max(y0 + 1, y1)))
+        img.save(out, format="PNG")
+        return out.exists()
+    except Exception as e:  # a damaged page must not stop the run; the crop is recorded as missing
+        _warn_render(f"page {page}: {e}")
+        return False
+
+
+def render_region(pdf: Path, page: int, bbox: list[float], out: Path, dpi: int) -> bool:
+    return _render(pdf, page, dpi, bbox, out)
 
 
 _WARNED: list[bool] = []
 
 
-def _warn_no_poppler() -> None:
-    """Without poppler-utils, crops and page renders are skipped (recorded as missing), not fatal."""
+def _warn_render(msg: str) -> None:
+    """A render failure is reported once and the crop is recorded as missing, not fatal."""
     if not _WARNED:
         _WARNED.append(True)
-        print("warning: pdftoppm not found; figure/table crops and page renders skipped (install poppler-utils)",
-              file=sys.stderr)
+        print(f"warning: rendering failed ({msg}); affected figure/table crops and page renders are missing", file=sys.stderr)
 
 
 def render_page(pdf: Path, page: int, out: Path, dpi: int = 110) -> None:
     if out.exists():
         return
-    out.parent.mkdir(parents=True, exist_ok=True)
-    if not shutil.which("pdftoppm"):
-        _warn_no_poppler()
-        return
-    subprocess.run(["pdftoppm", "-png", "-r", str(dpi), "-f", str(page), "-l", str(page), "-singlefile", str(pdf), str(out.with_suffix(""))],
-                   capture_output=True)
+    _render(pdf, page, dpi, None, out)
 
 
 def page_images(pdf: Path) -> dict[int, list[list[float]]]:

@@ -6,9 +6,10 @@ pyyaml>=6.0
 requests>=2.31
 lxml>=5.0
 pdfplumber>=0.11
+pypdfium2>=4.0   # page renders and figure/table crops (also a pdfplumber dependency)
 pypdf>=4.0
 numpy>=1.26
 scipy>=1.11
 # only to regenerate schema/generated/ from schema/paper_kg.yaml
 # linkml>=1.8
-# system tools: poppler-utils (pdftoppm) for figure and table crops
+# no system tools needed; poppler-utils (pdftotext) is an optional fallback text layer

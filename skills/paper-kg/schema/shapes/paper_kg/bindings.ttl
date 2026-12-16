@@ -1,0 +1,23 @@
+# paper-kg's bindings of the reusable core shapes to its own classes.
+# The core shapes already target any subject of pkg:extractionMethod / pkg:hasEvidence and any object of
+# pkg:hasEvidence; these extra targets also catch paper-kg records that lack those properties entirely.
+# Another skill writes its own bindings file the same way, with its own classes.
+@prefix sh:     <http://www.w3.org/ns/shacl#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:    <http://www.w3.org/2002/07/owl#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix pkg:    <https://brainkb.org/paper-kg/> .
+@prefix pkgs:   <https://brainkb.org/paper-kg/shapes/> .
+
+<https://brainkb.org/paper-kg/shapes/paper_kg/bindings> a owl:Ontology ;
+    owl:versionIRI <https://brainkb.org/paper-kg/shapes/paper_kg/bindings/0.2.0> ;
+    owl:versionInfo "0.2.0" ;
+    owl:imports <https://brainkb.org/paper-kg/shapes/core/evidence> , <https://brainkb.org/paper-kg/shapes/core/provenance> ;
+    dcterms:title "paper-kg bindings of the core shapes" ;
+    dcterms:license <https://www.apache.org/licenses/LICENSE-2.0> .
+
+pkgs:EvidencedProvenance sh:targetClass pkg:EvidencedNode .
+pkgs:InferredRationale   sh:targetClass pkg:EvidencedNode .
+pkgs:VerifiedEvidence    sh:targetClass pkg:EvidencedNode .
+pkgs:FigureReadEvidence  sh:targetClass pkg:EvidencedNode .
+pkgs:EvidenceLocates     sh:targetClass pkg:Evidence .

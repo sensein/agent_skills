@@ -8,9 +8,9 @@ import sys
 
 PY = [("rdflib", "graph build, validation, CQs"), ("pyshacl", "SHACL validation"), ("jsonschema", "fragment validation"),
       ("yaml", "profiles and guidelines (pyyaml)"), ("requests", "identifier resolution, acquisition, artifact probes"),
-      ("lxml", "JATS parsing"), ("pdfplumber", "PDF parsing"), ("pypdf", "PDF metadata"), ("numpy", "checks"),
+      ("lxml", "JATS parsing"), ("pdfplumber", "PDF parsing"), ("pypdfium2", "page renders and figure/table crops"), ("pypdf", "PDF metadata"), ("numpy", "checks"),
       ("scipy", "p-value recomputation in checks"), ("linkml", "regenerating schema/generated (optional)")]
-BIN = [("pdftoppm", "figure/table crops and page renders (poppler-utils)"), ("pdftotext", "fallback text layer (optional)")]
+BIN = [("pdftotext", "fallback text layer (optional)")]
 
 
 def _ver(mod: str) -> str:
