@@ -170,7 +170,7 @@ def suggest(ask: dict) -> str:
         lead = f"ask {', '.join(who)} (who work in it) which space it belongs to, then " if who else ""
         return f"{lead}assign it to a space, or add it to [ignored] repos with a reason (a config PR in the meta repo)"
     if kind == "proposed":
-        return "accept or decline it in the Proposals inbox, with a reason when declining"
+        return "accept or decline it in the Proposals view, with a reason when declining"
     if kind == "your_move":
         if age > 30:
             return "close or park it if it's stale, saying why"

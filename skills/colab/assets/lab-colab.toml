@@ -11,6 +11,9 @@ discuss_repo = "lab-colab"       # Discussions live in the meta repo unless spli
 forms_repo = ".github"           # org-wide default issue forms; repos with their own templates keep theirs
 project_title = "Lab portfolio"
 project_number = 0              # 0 = not created yet; the meta repo copy sets the real number
+project_description = ""        # the Project's short description; empty = the skill's default (names [org] name)
+project_readme = ""             # the Project's README (Markdown); empty = the skill's default (tabs, Status, how to add work).
+                                 # plan writes these two only where empty or still the skill's text; a person's edit is kept
 
 # ---------------------------------------------------------------------------
 # Work item types. Each becomes an org-level GitHub issue type plus an issue form.
@@ -142,7 +145,7 @@ color = "5319e7"                 # for space:<name> labels, created on first use
 # MULTI_SELECT and ITERATION through GraphQL (2-week cycles from next Monday, 4 of them).
 # Spaces is multi-select and its options come from [spaces] at plan time: each member's
 # `colab.py sync` keeps the value of the items it touches (repo membership plus space:<name>
-# labels), and every `Space: <name>` view filters on it, because a view filter cannot OR
+# labels), and the views filter on it (Proposals shows it, [sync] space_views makes one per space), because a view filter cannot OR
 # "repo is X" with "label is Y".
 [[fields]]
 name = "Status"
@@ -256,7 +259,7 @@ lab = { members = "org:sensein" }
 [[phases]]
 id = 0
 name = "Foundation"
-gate = "Leak scan finds every seeded case (selftest) and reports 0 findings on the meta repo; every space's repos are covered by the Spaces field and its Space: <name> view, and show the org-wide colab forms or keep their own templates (labels are created on first use, never up front); a member's `colab.py sync` has put the space's items on the board."
+gate = "Leak scan finds every seeded case (selftest) and reports 0 findings on the meta repo; every space's repos are covered by the Spaces field, and show the org-wide colab forms or keep their own templates (labels are created on first use, never up front); a member's `colab.py sync` has put the space's items on the board."
 
 [[phases]]
 id = 1
@@ -315,8 +318,10 @@ lookback_days = 14               # how far back a person's first sync looks (lat
 write_interval_seconds = 1.0     # pause after each Project write
 board_days = 90                  # the board holds items with activity (the issue/PR's own updated_at) in the last N days:
                                  # sync never adds older ones, even with --since; `sync --prune` archives those past it
-recent_days = 30                 # the working set: the Space views show items active in the last N days; items active
-                                 # between recent_days and board_days ago are in the "Older" view (via Last activity)
+recent_days = 30                 # the working set: the Overview view shows open issues active in the last N days (via Last activity)
+space_views = false              # true = also one `Space: <name>` view per space (last recent_days) and an "Older" view (the rest);
+                                 # false = "By space" (slice by Repository in the web UI) replaces them, and plan proposes deleting
+                                 # the ones it made earlier (exact name and filter only)
 external_private = "personal"    # items of non-public external space repos: "personal" = never on the shared Project; each
                                  # member sees theirs live in `next --me` and `inbox` (refs and links only). "board" = add them
                                  # with Spaces only (no Contributions), relying on GitHub hiding a redacted item's field values
