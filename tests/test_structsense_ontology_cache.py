@@ -554,6 +554,27 @@ class ReviewFixTests(Base):
         self.assertIn("| not cached |", (self.tmp / "README.md").read_text())
 
 
+class SharedCacheTests(Base):
+    def test_unwritable_lock_file_gives_a_clear_error(self):
+        if os.geteuid() == 0:
+            self.skipTest("root ignores file modes")
+        self.cache.mkdir()
+        lk = self.cache / ".tiny.owl.lock"
+        lk.write_text("")
+        lk.chmod(0o444)  # as if another member created it without group write
+        with self.assertRaises(oc.OntologyError) as cm:
+            oc.resolve("tiny.owl", manifest=self.manifest, cache=self.cache)
+        self.assertIn("chmod g+w", str(cm.exception))
+
+    def test_group_writable_cache_gets_group_writable_files(self):
+        self.cache.mkdir()
+        self.cache.chmod(0o2775)
+        p = oc.resolve("tiny.owl", manifest=self.manifest, cache=self.cache)
+        self.assertEqual(p.stat().st_mode & 0o777, 0o664)
+        self.assertEqual(oc.lock_path(self.cache).stat().st_mode & 0o777, 0o664)
+        self.assertEqual((self.cache / ".tiny.owl.lock").stat().st_mode & 0o777, 0o664)
+
+
 class SkillSizeTests(unittest.TestCase):
     @staticmethod
     def _size(skip: tuple = ()) -> int:
