@@ -95,7 +95,12 @@ class ClaudeRcPlanTest(unittest.TestCase):
         self._stub("sbatch", '[ "$1" = "--test-only" ] && exit 0; echo SBATCH "$@"')
         self._stub("squeue", "exit 0")
         self._stub("claude", "echo 2.0.0")
-        self._stub("scontrol", 'case "$*" in *reservation*) exit 0 ;; *) echo "PartitionName=$3 MaxTime=$MAXTIME" ;; esac')
+        # A maintenance reservation 60 days out, so the first run isn't cut short by the third-Tuesday fallback
+        # when the suite happens to run in the days before one.
+        self._stub("scontrol", 'case "$*" in *reservation*) echo "ReservationName=maint '
+                               'StartTime=$(date -d "+60 days" +%Y-%m-%dT%H:%M:%S) '
+                               'EndTime=$(date -d "+61 days" +%Y-%m-%dT%H:%M:%S) Nodes=ALL Flags=MAINT,ALL_NODES" ;; '
+                               '*) echo "PartitionName=$3 MaxTime=$MAXTIME" ;; esac')
         env = {**self.env, "HOME": str(home), "RC_DIR": str(Path(self.tmp.name) / "state"), "MAXTIME": "2-00:00:00"}
         env.pop("ANTHROPIC_API_KEY", None)
         return env, home
@@ -131,6 +136,9 @@ class ClaudeRcPlanTest(unittest.TestCase):
 
     def test_start_passes_absolute_paths_to_the_chain(self):
         env, _ = self._start_env()
+        # Pin the plan's clock two weeks before a maintenance day, so the first run is the full MaxTime
+        # whatever today's date (the real deadline, 3 days from now, is always later than this).
+        env["RC_NOW"] = str(epoch("2026-12-01 00:00"))
         work = Path(self.tmp.name) / "work"
         work.mkdir()
         out = self.submit(env, "start", "-p", "long", "-w", "work", "-d", "+3 days", cwd=self.tmp.name)

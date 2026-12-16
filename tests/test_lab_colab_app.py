@@ -1075,7 +1075,7 @@ class MainAppTests(unittest.TestCase):
         self.assertIsNone(seen["gh_token"])  # the token stays in this process: not exported to child processes
         self.assertIsNone(seen["key"])  # the private key is out of the environment before anything runs
         self.assertTrue(str(seen["state_dir"]).startswith(tempfile.gettempdir()))
-        self.assertFalse(git.called)  # a fresh checkout: no git pull with any token
+        self.assertFalse(git.called, git.call_args_list)  # a fresh checkout: no git pull with any token
         self.assertIn('"audit": {}', out.getvalue())
 
     def test_an_operator_bus_still_needs_a_state_dir(self) -> None:
