@@ -3,11 +3,36 @@
   "version": "1.0.0",
   "sources_priority": [
     "trusted",
+    "semantic",
     "local_hybrid",
     "ols",
     "bioportal"
   ],
-  "_sources_priority": "Order in which mapping sources are consulted. An item is sent to the next source only if every earlier one left it unmapped. Default: the trusted ontology files in trusted_ontologes/ first; then the local hybrid mapper if it is running; then OLS through its MCP server (remote.ols_mcp_url, exact label matches only); BioPortal last (needs BIOPORTAL_API_KEY). Allowed: trusted, local_hybrid, ols (MCP), ols_rest (the REST search API), bioportal. Remove a source to disable it.",
+  "_sources_priority": "Order in which mapping sources are consulted. An item is sent to the next source only if every earlier one left it unmapped. Default: the trusted ontology files in trusted_ontologes/ first (exact keys); then `semantic` (exact + BM25 + embedding candidates over the same files, fused; judged by scripts/relation_judge.py, never accepted here; items that get local candidates do not go on to remote APIs unless semantic.remote_after_candidates); then the local hybrid mapper if it is running; then OLS through its MCP server (remote.ols_mcp_url, exact label matches only); BioPortal last (needs BIOPORTAL_API_KEY). Allowed: trusted, semantic, local_hybrid, ols (MCP), ols_rest (the REST search API), bioportal. Remove a source to disable it.",
+  "semantic": {
+    "_comment": "Semantic candidates over the trusted ontologies (scripts/semantic_index.py) and the SKOS relation judge (scripts/relation_judge.py). Everything runs on the cached ontology files; no per-term remote call.",
+    "k": 20,
+    "rrf_k": 60,
+    "context_query": true,
+    "remote_after_candidates": false,
+    "embedding": {
+      "_comment": "backend 'openai' (any /v1/embeddings server; URL from base_url_env or base_url) or 'command' (JSONL {id,text} in, JSONL {id,embedding} out; {input} {output} {model} substituted). Unset: dense retrieval is skipped and said so.",
+      "backend": null,
+      "model": "",
+      "base_url": null,
+      "base_url_env": "STRUCTSENSE_EMBED_URL",
+      "api_key_env": "STRUCTSENSE_EMBED_KEY",
+      "batch_size": 256,
+      "query_prefix": "",
+      "doc_prefix": ""
+    },
+    "judge": {
+      "_comment": "A decision model asked one choice question per (term, candidate); default orcd-llm batch on Clef with option-order averaging. min_probability: null = accept the strongest unflipped relation; set it only from an out-of-sample fit (relation_judge calibrate).",
+      "model": "clef",
+      "command": null,
+      "min_probability": null
+    }
+  },
   "trusted_ontologies": {
     "directory": "trusted_ontologes",
     "_directory": "Relative to the skill root (or absolute). Every file listed below must live here.",

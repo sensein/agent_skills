@@ -278,5 +278,5 @@ def test_ols_mcp_accepts_only_an_exact_label(monkeypatch):
 
 def test_default_cascade_order():
     cfg = json.loads((SKILL / "concept_mapping.json").read_text())
-    assert cfg["sources_priority"] == ["trusted", "local_hybrid", "ols", "bioportal"]
+    assert cfg["sources_priority"] == ["trusted", "semantic", "local_hybrid", "ols", "bioportal"]
     assert cfg["remote"]["ols_mcp_url"] == "https://www.ebi.ac.uk/ols4/api/mcp"
