@@ -108,6 +108,54 @@ class FrontMatterTests(unittest.TestCase):
         self.assertEqual(org_tokens("École Normale"), org_tokens("ecole normale"))
 
 
+COLLAB = """<?xml version="1.0"?>
+<article><front><article-meta>
+ <contrib-group>
+  <contrib contrib-type="author"><name><surname>Ng</surname><given-names>Ida</given-names></name></contrib>
+  <contrib contrib-type="author"><collab>Big Consortium
+   <contrib-group><contrib contrib-type="author"><name><surname>Yu</surname><given-names>Bo</given-names></name></contrib></contrib-group>
+  </collab></contrib>
+ </contrib-group>
+ <aff id="a1">Example Lab, Springfield. <email>lab@example.org</email></aff>
+ <pub-date pub-type="epub"><month>3</month><year>2024</year></pub-date>
+</article-meta></front><body><p>x</p></body></article>"""
+
+
+class ReviewRegressionTests(unittest.TestCase):
+    def test_consortium_members_once_and_emails_dropped(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "c.xml"
+            p.write_text(COLLAB)
+            out = J.parse(p)
+        names = [x["name"] for x in out["front"]["people"]]
+        self.assertEqual(sorted(names), ["Big Consortium", "Bo Yu", "Ida Ng"])
+        self.assertNotIn("example.org", repr(out))
+
+    def test_partial_dates(self):
+        from lxml import etree
+
+        self.assertEqual(J._date(etree.fromstring("<d><month>3</month><year>2024</year></d>")), "2024-03")
+        self.assertEqual(J._date(etree.fromstring("<d><year>2024</year></d>")), "2024")
+
+    def test_non_latin_names_have_tokens_and_do_not_merge(self):
+        a, b = org_tokens("国家自然科学基金委员会"), org_tokens("中国科学院")
+        self.assertTrue(a and b)
+        self.assertNotEqual(a, b)
+        frag = {"people": [], "organizations": [], "grants": [], "keywords": []}
+        front = {"people": [], "affiliations": [], "awards": [
+            {"id": "g1", "award_ids": ["1"], "funders": [{"name": "国家自然科学基金委员会"}], "recipients": []},
+            {"id": "g2", "award_ids": ["2"], "funders": [{"name": "中国科学院"}], "recipients": []}]}
+        ev = lambda quote, **kw: {"quote": quote}  # noqa: E731
+        C.publication_entities(frag, front, [], ev, "dv:jats")
+        self.assertEqual(len([o for o in frag["organizations"] if "funder" in o["organization_roles"]]), 2)
+
+    def test_graphics_follow_jats_hrefs(self):
+        self.assertTrue(A.is_graphic("gr1.jpg", {"gr1"}))
+        self.assertTrue(A.is_graphic("fphys-12-1-g001.jpg", {"fphys-12-1-g001.jpg"}))
+        self.assertFalse(A.is_graphic("mmc1.pdf", {"gr1"}))
+        self.assertTrue(A.is_graphic("pone.1.g001.jpg", set()))
+
+
 class RouteTests(unittest.TestCase):
     def test_plos_file_url(self):
         u = A.plos_file_url("10.1371/journal.pone.0350118", "pone.0350118.s002.docx")

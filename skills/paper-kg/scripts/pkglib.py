@@ -180,6 +180,7 @@ _ORG_STOP = {"de", "du", "des", "la", "le", "les", "pour", "of", "the", "for", "
 
 
 def org_tokens(name: str) -> frozenset:
-    """Accent- and function-word-free name tokens: two spellings of one organization compare equal."""
-    t = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode().lower()
-    return frozenset(x for x in re.findall(r"[a-z0-9]+", t) if x not in _ORG_STOP)
+    """Accent- and function-word-free name tokens: two spellings of one organization compare equal.
+    Any script is kept (a CJK or Cyrillic name has tokens); an empty set never matches anything."""
+    t = "".join(ch for ch in unicodedata.normalize("NFKD", name or "") if not unicodedata.combining(ch)).casefold()
+    return frozenset(x for x in re.findall(r"\w+", t) if x not in _ORG_STOP)

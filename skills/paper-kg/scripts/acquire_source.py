@@ -42,7 +42,27 @@ PLOS_JOURNALS = {"pone": "plosone", "pbio": "plosbiology", "pmed": "plosmedicine
                  "pgen": "plosgenetics", "ppat": "plospathogens", "pntd": "plosntds", "pdig": "digitalhealth",
                  "pgph": "globalpublichealth", "pclm": "climate", "pwat": "water", "pstr": "sustainabilitytransformation",
                  "pmen": "mentalhealth", "pcsy": "complexsystems"}
+# PLOS-style graphic names; used only when there is no JATS to say which files are graphics
 GRAPHIC = re.compile(r"\.(g|t|e|i)\d+[a-z]?\.(jpe?g|png|gif|tiff?)$", re.I)
+
+
+def jats_graphic_hrefs(jats_path: Path | None) -> set[str]:
+    """The files JATS shows as figures, tables, formulas and inline graphics (<graphic>, <inline-graphic>)."""
+    if not jats_path or not jats_path.exists():
+        return set()
+    from lxml import etree
+
+    tree = etree.parse(str(jats_path))
+    x = "{http://www.w3.org/1999/xlink}href"
+    return {g.get(x) for g in tree.iter("graphic", "inline-graphic") if g.get(x)}
+
+
+def is_graphic(name: str, hrefs: set[str]) -> bool:
+    """Publishers name graphics differently (pone.0001.g001.jpg, gr1.jpg, fphys-12-1-g001.jpg, 41_Fig1_HTML.jpg):
+    a package file is a graphic when JATS cites it, with or without its extension."""
+    if hrefs:
+        return name in hrefs or name.rsplit(".", 1)[0] in hrefs
+    return bool(GRAPHIC.search(name))
 
 
 def pmc_cloud_package(f: Fetcher, pmcid: str | None) -> dict:
@@ -239,11 +259,13 @@ def main() -> int:
             "retrieval_route": jats["route"], "sha256": jats["sha256"], "local_path": jats["path"],
             "retrieved_at": now_iso(), "generated_by": "run:acquire"})
     pkg = pmc_cloud_package(f, meta.get("pmcid"))
+    ghrefs: set[str] = set()
     if pkg:
         manifest["pmc_package"] = next(iter(pkg.values()))["package"]
         manifest["graphics"] = []
+        ghrefs = jats_graphic_hrefs(w / jats["path"] if jats else None)
         for name, e in pkg.items():
-            if GRAPHIC.search(name):
+            if is_graphic(name, ghrefs):
                 res = get_checked(f, e["url"], src / "graphics" / name, None, e["md5"])
                 manifest["graphics"].append({"file": name, "url": e["url"], "md5": e["md5"], "route": "pmc_cloud",
                                              "path": str(Path(res.path).relative_to(w)) if res.ok else None,
@@ -270,7 +292,8 @@ def main() -> int:
         named = {Path(c["href"]).name for c in cands if c.get("href")}
         # package files that JATS does not cite as supplementary material are still part of the article
         for name, e in pkg.items():
-            if name not in named and not GRAPHIC.search(name) and not name.startswith(manifest.get("pmc_package", "")):
+            if (name not in named and not is_graphic(name, ghrefs)
+                    and not name.startswith(manifest.get("pmc_package", ""))):
                 cands.append({"label": f"package file {name}", "href": name, "urls": [], "source": "pmc_cloud"})
         for c in cands:
             name = Path(c.get("href") or "").name
@@ -303,7 +326,9 @@ def main() -> int:
                     got = res
                     break
             if got is None and a.proxy and f.proxy_enabled:
-                url = c["urls"][-1] if c.get("source") == "crossref" else c["urls"][0]
+                # the publisher-side URL: never the public package bucket, which needs no proxy
+                pub = [u for u in c["urls"] if not u.startswith(PMC_CLOUD)] or c["urls"]
+                url = pub[-1] if c.get("source") == "crossref" else pub[0]
                 dest = w / "source" / "supplements" / (Path(c["href"]).name if c.get("href") else f"supp_{i}.bin")
                 res = f.get(url, dest=dest, expected=expected, via_proxy=True)
                 tried.append({**res.to_dict(), "route": "institutional_proxy"})

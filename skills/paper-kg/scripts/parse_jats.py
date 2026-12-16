@@ -128,18 +128,21 @@ def _date(d) -> str | None:
         return None
     if m.isdigit() and dd.isdigit():
         return f"{int(y):04d}-{int(m):02d}-{int(dd):02d}"
-    return None
+    if m.isdigit():
+        return f"{int(y):04d}-{int(m):02d}"
+    return f"{int(y):04d}"
 
 
 def _text_no_ids(el) -> str:
-    """Text of an element without <institution-id>/<contrib-id>/<label> children (they are not prose)."""
+    """Text of an element without identifiers, labels, e-mail addresses or a nested member list
+    (<institution-id>, <contrib-id>, <label>, <email>, <contrib-group>): names and addresses only."""
     if el is None:
         return ""
     parts = []
 
     def walk(e):
         tag = e.tag if isinstance(e.tag, str) else ""
-        if tag in ("institution-id", "contrib-id", "label"):
+        if tag in ("institution-id", "contrib-id", "label", "email", "contrib-group"):
             if e.tail:
                 parts.append(e.tail)
             return
@@ -176,7 +179,8 @@ def parse_front(art, meta, add_block) -> dict:
         out["affiliations"].append({"id": rid, "text": t, "ids": ids, "country": country})
     pos = 0
     for cg in meta.iter("contrib-group"):
-        for c in cg.iter("contrib"):
+        # direct children only: a consortium's own member list is a nested contrib-group, visited once by itself
+        for c in cg.findall("contrib"):
             ctype = (c.get("contrib-type") or "author").lower()
             nm = c.find("name")
             given = (nm.findtext("given-names") or "").strip() if nm is not None else ""
