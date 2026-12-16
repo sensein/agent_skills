@@ -694,9 +694,12 @@ def _gh_json(args: list[str]) -> object | None:
 GQL_INFO = (
     "query($org: String!, $n: Int!) { organization(login: $org) { projectV2(number: $n) { id "
     "shortDescription readme "
-    "views(first: 100) { nodes { id name layout filter "
-    "configuration { visibleFields(first: 50) { nodes { ... on ProjectV2FieldCommon { name } } } } } } "
-    "fields(first: 100) { nodes { ... on ProjectV2FieldCommon { id name dataType } "
+    "views(first: 100, orderBy: {field: POSITION, direction: ASC}) { nodes { id name layout filter "
+    "configuration { visibleFields(first: 50) { nodes { ... on ProjectV2FieldCommon { name } } } } "
+    "sortByFields(first: 10) { nodes { direction field { ... on ProjectV2FieldCommon { name } } } } "
+    "groupByFields(first: 5) { nodes { ... on ProjectV2FieldCommon { name } } } "
+    "verticalGroupByFields(first: 5) { nodes { ... on ProjectV2FieldCommon { name } } } } } "
+    "fields(first: 100) { nodes { ... on ProjectV2FieldCommon { id databaseId name dataType } "
     "... on ProjectV2SingleSelectField { options { name } } "
     "... on ProjectV2MultiSelectField { options: multiSelectOptions { name } } } } } } }")
 
@@ -711,6 +714,17 @@ def _project_info(org: str, number: int | str) -> dict | None:
                 "about": {"short_description": node.get("shortDescription") or "", "readme": node.get("readme") or ""}}
     except (TypeError, KeyError):
         return None
+
+
+def _view_layout_settings(v: dict) -> dict:
+    """A view's sort, group-by and board columns (field names), when the read returned them; GitHub sets these only
+    when a view is created."""
+    if not all(k in v for k in ("sortByFields", "groupByFields", "verticalGroupByFields")):
+        return {}
+    names = lambda conn: [n["name"] for n in (conn or {}).get("nodes") or [] if n.get("name")]  # noqa: E731
+    return {"sort": [[(n.get("field") or {}).get("name"), str(n.get("direction") or "").lower()]
+                     for n in (v["sortByFields"] or {}).get("nodes") or [] if (n.get("field") or {}).get("name")],
+            "group": names(v["groupByFields"]), "vgroup": names(v["verticalGroupByFields"])}
 
 
 def observe_marketplace(config: dict, repo_names: set[str]) -> dict:
@@ -788,8 +802,9 @@ def observe(config: dict) -> dict:
             snapshot["project_views"][number] = [
                 {"name": v["name"], "id": v.get("id"), "layout": v.get("layout"), "filter": v.get("filter") or "",
                  **({"fields": [f["name"] for f in v["configuration"]["visibleFields"]["nodes"] if f.get("name")]}
-                    if (v.get("configuration") or {}).get("visibleFields") else {})}
-                for v in info["views"]]
+                    if (v.get("configuration") or {}).get("visibleFields") else {}),
+                 **_view_layout_settings(v)}
+                for v in info["views"]]  # in tab order
             if info.get("about") is not None:
                 snapshot.setdefault("project_about", {})[number] = info["about"]
             continue
@@ -1082,34 +1097,44 @@ VIEW_HINTS = {"Overview": "what's live", "By space": "pick your area in the side
 def space_views_on(config: dict) -> bool:
     """[sync] space_views: also make one `Space: <x>` view per space and the "Older" view (off by default; "By space"
     with the web UI's slice by Repository replaces them)."""
-    return (config.get("sync") or {}).get("space_views", False) is True
+    value = (config.get("sync") or {}).get("space_views", False)
+    if not isinstance(value, bool):
+        raise SystemExit(f"[sync] space_views must be true or false, not {value!r}")
+    return value
 
 
 def desired_views(config: dict) -> list[dict]:
     """The views the Project should have, in tab order: what is live, every open issue (sliced by Repository in the
     web UI), open PRs, the caller's work, the queues. With [sync] space_views also one per space and "Older". A view's
-    `fields` are its visible fields, in order (absent: left as they are)."""
+    `fields` are its visible fields, in order (absent: left as they are); `sort` ([field, asc|desc]), `group` and
+    `vgroup` (a board's columns) are set when the view is created, the only time GitHub takes them; `was` lists the
+    names and filters earlier versions of the plan gave it."""
     import colab_sync as _csy  # noqa: PLC0415
     recent, _board = _csy.window_days(config)
     work = list(WORK_FIELDS)
     views = [
-        {"name": "Overview", "layout": "TABLE_LAYOUT", "filter": f"is:issue is:open {recent_filter(recent)}", "fields": work},
-        {"name": "By space", "layout": "TABLE_LAYOUT", "filter": "is:issue is:open", "fields": work},
+        {"name": "Overview", "layout": "TABLE_LAYOUT", "filter": f"is:issue is:open {recent_filter(recent)}", "fields": work,
+         "sort": [["Last activity", "desc"]], "group": ["Repository"]},
+        {"name": "By space", "layout": "TABLE_LAYOUT", "filter": "is:issue is:open", "fields": work, "group": ["Repository"]},
         {"name": "Pull requests", "layout": "TABLE_LAYOUT", "filter": "is:pr is:open",
-         "fields": ["Title", "Repository", "Assignees", "Reviewers", "Linked pull requests", "Last activity"]},
-        {"name": "My work", "layout": "BOARD_LAYOUT", "filter": "assignee:@me is:open"},  # columns by Status
+         "fields": ["Title", "Repository", "Assignees", "Reviewers", "Linked pull requests", "Last activity"],
+         "sort": [["Last activity", "desc"]]},
+        {"name": "My work", "layout": "BOARD_LAYOUT", "filter": "assignee:@me is:open", "vgroup": ["Status"],
+         "was": {"filters": ["assignee:@me"]}},
         {"name": "Pick up work", "layout": "TABLE_LAYOUT", "filter": "is:issue is:open no:assignee status:Ready,Accepted",
-         "fields": ["Title", "Repository", "Lead", "Risk", "Agent-ready", "Target date"]},
+         "fields": ["Title", "Repository", "Lead", "Risk", "Agent-ready", "Target date"], "group": ["Repository"]},
+        # Triage and Proposals would sort by Created, but the REST API refuses the built-in Created field for sort_by:
+        # a manual step instead.
         {"name": "Triage", "layout": "TABLE_LAYOUT", "filter": "is:issue is:open no:status",
          "fields": ["Title", "Repository", "Created", "Last activity", "Assignees"]},
         {"name": PROPOSALS_VIEW, "layout": "TABLE_LAYOUT", "filter": "status:Proposed",
-         "fields": ["Title", "Repository", "Lead", "Spaces", "Created"]},
+         "fields": ["Title", "Repository", "Lead", "Spaces", "Created"], "was": {"names": [PROPOSALS_OLD]}},
         {"name": "Agent queue", "layout": "TABLE_LAYOUT", "filter": "status:Ready agent-ready:yes",
-         "fields": ["Title", "Repository", "Status", "Assignees", "Agent-ready", "Risk"]},
+         "fields": ["Title", "Repository", "Status", "Assignees", "Agent-ready", "Risk"], "sort": [["Last activity", "desc"]]},
     ]
     if space_views_on(config):
-        views += [{"name": f"{SPACE_VIEW_PREFIX}{n}", "layout": "TABLE_LAYOUT", "filter": space_view_filter(n, recent)}
-                  for n in space_repos(config)]
+        views += [{"name": f"{SPACE_VIEW_PREFIX}{n}", "layout": "TABLE_LAYOUT", "filter": space_view_filter(n, recent),
+                   "was": {"filters": [space_filter(n)]}} for n in space_repos(config)]
         views += [{"name": OLDER_VIEW, "layout": "TABLE_LAYOUT",  # a fixed name: the days live in the filter only
                    "filter": f"{LAST_ACTIVITY_FILTER}:<@today-{recent}d"}]
     return views
@@ -1118,26 +1143,26 @@ def desired_views(config: dict) -> list[dict]:
 def legacy_views(config: dict, views) -> list[dict]:
     """Views an earlier layout of the plan made that this one drops, each with `why`: the two "Needs triage" views
     (now "Triage") and, with [sync] space_views off, every `Space: <x>` and "Older". A view matches only when its
-    name and its filter are both exactly what the plan made (whitespace in the filter aside), so a view a person made
-    or edited never matches."""
-    import colab_status as _cst  # noqa: PLC0415
-    import colab_sync as _csy  # noqa: PLC0415
-    recent, _board = _csy.window_days(config)
-    days = _cst.stale_days(config)
-    want = {"Needs triage": (f"is:open no:status created:>=@today-{days}d", "replaced by 'Triage'"),
-            f"Needs triage, {days}+ days": (f"is:open no:status created:<@today-{days}d", "replaced by 'Triage'")}
+    name and its filter are both exactly what the plan made (whitespace aside, any `@today-<n>d` window, so a changed
+    [sync] recent_days or triage_stale_days still finds them). build_plan also requires the view's other settings to
+    be untouched (`_untouched`) before it deletes one."""
     off = not space_views_on(config)
-    if off:
-        want[OLDER_VIEW] = (f"{LAST_ACTIVITY_FILTER}:<@today-{recent}d", "[sync] space_views is off")
     out = []
     for v in views:
         name = str(v.get("name") or "")
         have = " ".join(str(v.get("filter") or "").split())
-        if name in want and have == want[name][0]:
-            out.append({**v, "why": want[name][1]})
+        triage = re.fullmatch(r"Needs triage, (\d+)\+ days", name)
+        if name == "Needs triage" and re.fullmatch(r"is:open no:status created:>=@today-\d+d", have):
+            out.append({**v, "why": "replaced by 'Triage'"})
+        elif triage and have == f"is:open no:status created:<@today-{triage[1]}d":
+            out.append({**v, "why": "replaced by 'Triage'"})
+        elif off and name == OLDER_VIEW and re.fullmatch(re.escape(LAST_ACTIVITY_FILTER) + r":<@today-\d+d", have):
+            out.append({**v, "why": "[sync] space_views is off"})
         elif off and name.startswith(SPACE_VIEW_PREFIX):
             x = name[len(SPACE_VIEW_PREFIX):]
-            if x and x == x.strip() and have in (space_view_filter(x, recent), space_filter(x)):
+            base = space_filter(x) if x else ""
+            if x and x == x.strip() and (have == base or re.fullmatch(
+                    re.escape(base + " " + LAST_ACTIVITY_FILTER + ":>=@today-") + r"\d+d", have)):
                 out.append({**v, "why": "[sync] space_views is off"})
     return sorted(out, key=lambda v: v["name"])
 
@@ -1177,23 +1202,136 @@ def project_about(config: dict) -> tuple[str, str]:
     return short, readme
 
 
+ABOUT_MARKER = re.compile(r"\n*<!-- lab-colab managed: readme=(?P<readme>\w*) description=(?P<description>\w*) -->\s*\Z")
+
+
+def _text_hash(text) -> str:
+    import hashlib  # noqa: PLC0415
+    return hashlib.sha256(_norm_text(text).encode()).hexdigest()[:16]
+
+
+def plan_about(config: dict, about: dict) -> tuple[dict, list[str]]:
+    """What to write to the Project's short description and README, and notes for text a person changed. The skill
+    writes a field only when it is empty or holds text the skill wrote: the README ends with an HTML comment (GitHub
+    keeps it, and does not render it) carrying hashes of the README body and of the description the skill wrote, so
+    an edit by a person is told apart from the skill's own older text. Returns ({"short_description"?, "readme"?},
+    notes)."""
+    short, body = project_about(config)
+    cur_desc, cur = str(about.get("short_description") or ""), str(about.get("readme") or "")
+    marker = ABOUT_MARKER.search(cur)
+    cur_body = cur[: marker.start()] if marker else cur
+    desc_ours = (not _norm_text(cur_desc) or _norm_text(cur_desc) == _norm_text(short)
+                 or bool(marker and marker["description"] == _text_hash(cur_desc)))
+    readme_ours = (not _norm_text(cur) or _norm_text(cur_body) == _norm_text(body)
+                   or bool(marker and marker["readme"] == _text_hash(cur_body)))
+    out, notes = {}, []
+    if desc_ours and _norm_text(cur_desc) != _norm_text(short):
+        out["short_description"] = short
+    elif not desc_ours:
+        notes.append("The Project's short description was changed by a person, so the plan leaves it; to use the skill's, "
+                     f"clear it or set [org] project_description. The skill's text: {short}")
+    if readme_ours:
+        full = body.rstrip("\n") + "\n\n<!-- lab-colab managed: readme=" + _text_hash(body) + " description=" \
+            + (_text_hash(short) if desc_ours else "") + " -->\n"
+        if _norm_text(cur) != _norm_text(full):
+            out["readme"] = full
+    else:
+        notes.append("The Project's README was changed by a person, so the plan leaves it; to use the skill's, clear it "
+                     "or set [org] project_readme")
+    return out, notes
+
+
 def _norm_text(text) -> str:
     return "\n".join(line.rstrip() for line in str(text or "").replace("\r\n", "\n").strip().split("\n"))
 
 
-def view_manual_steps(config: dict) -> list[dict]:
-    """What a person sets once in the web UI, because GitHub has no API for it."""
-    names = [v["name"] for v in desired_views(config)]
-    return [
-        _action("manual", 0, "Tab order (no API; new views go at the end): drag the Project's tabs into this order once in the "
-                             "web UI: " + ", ".join(names) + "; then All items and any other views last"),
-        _action("manual", 0, "View settings (no API), set once in the web UI and saved: By space: Slice by Repository (side "
-                             "panel); Overview and Pull requests: sort by Last activity, newest first; Triage: sort by Created, "
-                             "oldest first; Pick up work: sort by Target date; My work: columns by Status"),
+def view_manual_steps(blocked: list[str]) -> list[dict]:
+    """What a person sets once in the web UI, because neither GitHub API can: slice-by, the sort on the built-in
+    Created field, Insights, the built-in workflows, and the tab order when a person's view kept a tab in place."""
+    out = [
+        _action("manual", 0, "View settings with no API, set once in the web UI and saved: By space: Slice by Repository "
+                             "(side panel); Triage and Proposals: sort by Created, oldest first"),
         _action("manual", 0, "Optional Insights charts (no API), in the web UI: e.g. open issues by Status, grouped by Spaces"),
         _action("manual", 0, "Project workflows (no API to turn them on): Project settings > Workflows: turn on 'Item closed' and "
                              "'Pull request merged', both setting Status to Done"),
     ]
+    if blocked:
+        out.insert(0, _action("manual", 0, "Tab order: " + ", ".join(f"'{n}'" for n in blocked) + " was changed by a person, so "
+                                           "the plan leaves it where it is (and leaves its filter, fields, sort and grouping); "
+                                           "drag the tabs into the plan's order once in the web UI, or delete that view and "
+                                           "re-plan"))
+    return out
+
+
+def _window_neutral(text) -> str:
+    """A filter with its whitespace squeezed and any `@today-<n>d` window made neutral, so a window change in config
+    still recognizes what the plan made."""
+    return re.sub(r"@today-\d+d", "@today-Nd", " ".join(str(text or "").split()))
+
+
+def _untouched(have: dict, layout: str, fields=None, sort=(), group=(), vgroup=()) -> bool | None:
+    """Whether a view's settings are still what the plan (or GitHub) gave it: its layout; its visible fields GitHub's
+    defaults or exactly `fields`; no sort, group-by or board columns beyond the plan's (a board's default columns are
+    Status). None when the read did not return them (an older snapshot): never taken as untouched."""
+    if any(k not in have for k in ("fields", "sort", "group", "vgroup")) or not have.get("layout"):
+        return None
+    if have["layout"] != layout:
+        return False
+    if list(have["fields"]) not in (list(GITHUB_DEFAULT_FIELDS), list(fields or GITHUB_DEFAULT_FIELDS)):
+        return False
+    columns = [[], list(vgroup)] + ([["Status"]] if layout == "BOARD_LAYOUT" else [])
+    return ([list(x) for x in have["sort"]] in ([], [list(x) for x in sort]) and list(have["group"]) in ([], list(group))
+            and list(have["vgroup"]) in columns)
+
+
+def _adoptable(want: dict, have: dict, fields: list[str]) -> bool | None:
+    """Whether the plan may delete an existing view and create `want` in its place: the plan made it (its name, or an
+    earlier name for it, and its filter, now or earlier, any window) and nobody changed its other settings; or it is
+    an untouched view of that name (no filter, GitHub's default fields, no sort or grouping). None: settings not read."""
+    was = want.get("was") or {}
+    if have["name"] != want["name"] and have["name"] not in was.get("names", []):
+        return False
+    flt = _window_neutral(have.get("filter"))
+    if not flt:
+        return _untouched(have, want["layout"])
+    if flt not in {_window_neutral(f) for f in [want["filter"], *was.get("filters", [])]}:
+        return False
+    return _untouched(have, want["layout"], fields, want.get("sort", ()), want.get("group", ()), want.get("vgroup", ()))
+
+
+def _view_settled(want: dict, have: dict) -> bool:
+    """Whether an observed view already is the wanted one: name, layout and filter, and (when the read returned them)
+    its sort, grouping and board columns. A view read without those is taken as settled, so it is not recreated."""
+    if have["name"] != want["name"] or have.get("layout") not in (None, want["layout"]):
+        return False
+    if " ".join(str(have.get("filter") or "").split()) != want["filter"]:
+        return False
+    if "sort" in have and [list(x) for x in have["sort"]] != [list(x) for x in want.get("sort", [])]:
+        return False
+    columns = [list(want.get("vgroup", []))] + ([["Status"]] if want["layout"] == "BOARD_LAYOUT" and not want.get("vgroup") else [])
+    return have.get("group", want.get("group", [])) == want.get("group", []) and have.get("vgroup", want.get("vgroup", [])) in columns
+
+
+# Built-in fields the REST views API refuses (`unsupported_ids`) in visible_fields, sort_by and group_by; GraphQL's
+# visibleFieldIds takes them, so the field-order step after a create shows them.
+REST_UNSUPPORTED_FIELDS = ("Created", "Updated", "Closed")
+
+
+def _rest_view_create(org: str, number: str, want: dict, fields: list[str]) -> tuple[list[str], str]:
+    """`POST /orgs/{org}/projectsV2/{number}/views`: name, layout, filter, visible fields, sort, group-by and board
+    columns in one call (REST takes field database ids, resolved at apply time)."""
+    dbid = lambda f: f"<field dbid of {f} on project {number}>"  # noqa: E731
+    body = {"name": want["name"], "layout": want["layout"].split("_")[0].lower(), "filter": want["filter"]}
+    rest_fields = [f for f in fields if f not in REST_UNSUPPORTED_FIELDS]
+    if rest_fields:
+        body["visible_fields"] = [dbid(f) for f in rest_fields]
+    if want.get("sort"):
+        body["sort_by"] = [[dbid(f), d] for f, d in want["sort"]]
+    if want.get("group"):
+        body["group_by"] = [dbid(f) for f in want["group"]]
+    if want.get("vgroup"):
+        body["vertical_group_by"] = [dbid(f) for f in want["vgroup"]]
+    return (["gh", "api", "-X", "POST", f"orgs/{org}/projectsV2/{number}/views", "--input", "-"], json.dumps(body))
 
 
 def _field_options(fields: list) -> dict[str, list[str]]:
@@ -1302,100 +1440,136 @@ def build_plan(config: dict, snapshot: dict, today: date | None = None) -> list[
             cmd += ["--single-select-options", ",".join(f["options"])]
         actions.append(_action("gh", 0, f"Create Project field {f['name']}", cmd))
 
-    # Views: created empty, then given their filter and visible fields (create takes neither filter nor tab position).
+    # Views. GitHub appends a new view as the last tab and has no API to move one, and sort, group-by and a board's
+    # columns are set only when a view is created (REST). So the plan keeps a wanted view in place only when it is
+    # already right and in order; otherwise, if the plan made it and nobody changed it (`_adoptable`), a new copy is
+    # created at the end and the old one deleted, and every wanted view after it follows. A view a person made or
+    # edited is never deleted or rewritten. Deletes come last, and apply runs none once an earlier step failed.
     views_known = number in snapshot.get("project_views", {}) or project is None
-    have_views = {v["name"]: v for v in snapshot.get("project_views", {}).get(number, [])}
+    observed = list(snapshot.get("project_views", {}).get(number, []))  # in tab order
+    have_views = {v["name"]: v for v in observed}
     if not views_known:
         actions.append(_action("manual", 0, f"Could not read the views of Project {number}; re-run status before planning views"))
     view_work = False
+    deletes: list[dict] = []
 
     def view_ref(name: str) -> str:
         return f"view=<view id of {name} on project {number}>"
-    old = have_views.get(PROPOSALS_OLD)
-    if views_known and PROPOSALS_VIEW not in have_views and old is not None \
-            and " ".join(str(old.get("filter") or "").split()) == "status:Proposed":
-        actions.append(_action("gh", 0, f"Rename Project view '{PROPOSALS_OLD}' to '{PROPOSALS_VIEW}'",
+
+    def delete(view: dict, why: str) -> None:
+        deletes.append(_action("gh", 0, f"Delete Project view '{view['name']}': {why}",
                                ["gh", "api", "graphql", "-f",
-                                "query=mutation($view: ID!) { updateProjectV2View(input: {viewId: $view, name: "
-                                + json.dumps(PROPOSALS_VIEW) + "}) { projectV2View { id name } } }",
-                                "-f", f"view={old['id']}" if old.get("id") else view_ref(PROPOSALS_OLD)]))
-        have_views[PROPOSALS_VIEW] = {**old, "name": PROPOSALS_VIEW}
-        view_work = True
+                                "query=mutation($view: ID!) { deleteProjectV2View(input: {viewId: $view}) { clientMutationId } }",
+                                "-f", f"view={view['id']}"]))
+
+    def leave(view: dict, what: str) -> None:
+        actions.append(_action("manual", 0, f"View '{view['name']}' {what}"))
+    # Views an earlier layout made, matched on name AND exact filter, and only when their other settings are untouched.
+    doomed = [{**view, "why": f"space '{view['space']}' is no longer in [spaces]"}
+              for view in stale_space_views(observed, spaces)] if views_known and project is not None else []
+    for view in legacy_views(config, observed) if views_known and project is not None else []:
+        if not any(d["name"] == view["name"] for d in doomed):  # a stale space view matches both
+            doomed.append(view)
+    for view in doomed:
+        untouched = _untouched(view, "TABLE_LAYOUT")
+        if untouched is None:
+            leave(view, "looks like one the plan made, but its settings were not read; re-run status")
+        elif not untouched:
+            leave(view, f"has the name and filter the plan gave it, but a person changed its fields, sort, grouping or layout, "
+                        f"so the plan leaves it ({view['why']}); delete it by hand if it is no longer wanted")
+        elif not view.get("id"):
+            leave(view, "looks stale but its id was not observed; re-run status")
+        else:
+            view_work = True
+            delete(view, view["why"])
     can_show = set(BUILTIN_FIELDS) | set(have_fields) | {  # what exists, or what this plan creates (Spaces needs spaces)
         f["name"] for f in config.get("fields", []) if f["type"] != "MULTI_SELECT" or spaces}
+    position = {id(v): i for i, v in enumerate(observed)}
     window_views: list[str] = []
+    blocked: list[str] = []
+    last, appending = -1, False
     for v in desired_views(config) if views_known else []:
-        have = have_views.get(v["name"])
-        set_filter = ["gh", "api", "graphql", "-f",
-                      "query=mutation($view: ID!) { updateProjectV2View(input: {viewId: $view, filter: "
-                      + json.dumps(v["filter"]) + "}) { projectV2View { id filter } } }", "-f", view_ref(v["name"])]
-        if have is None:
-            view_work = True
-            actions.append(_action("gh", 0, f"Create Project view '{v['name']}' ({v['layout']})",
-                                   ["gh", "api", "graphql", "-f",
-                                    "query=mutation($project: ID!) { createProjectV2View(input: {projectId: $project, name: "
-                                    + json.dumps(v["name"]) + f", layout: {v['layout']}" + "}) { projectV2View { id } } }",
-                                    "-f", f"project={pid}"]))
-            actions.append(_action("gh", 0, f"Set the filter of view '{v['name']}' to: {v['filter']}", set_filter))
-        elif " ".join(have.get("filter", "").split()) != v["filter"]:
-            actions.append(_action("gh", 0, f"Fix the filter of view '{v['name']}': '{have.get('filter', '')}' -> '{v['filter']}'", set_filter))
-        else:
-            set_filter = None
-        # Visible fields: set on a new view; on an existing one only when a wanted field is missing. GitHub's own
-        # default columns are replaced; any other field a person added stays, after the wanted ones. Order alone is
-        # left as people arranged it.
+        names = [v["name"], *(v.get("was") or {}).get("names", [])]
+        have = next((have_views[n] for n in names if n in have_views), None)
         wanted = [f for f in v.get("fields") or [] if f in can_show]
-        shown = None if have is None else have.get("fields")
-        if wanted and (have is None or (shown is not None and not set(wanted) <= set(shown))):
-            kept = [] if set(shown or []) <= set(GITHUB_DEFAULT_FIELDS) else shown
-            order = wanted + [f for f in kept if f not in wanted]
-            ids = ", ".join(json.dumps(f"<field id of {f} on project {number}>") for f in order)
-            actions.append(_action("gh", 0, f"Show these fields in view '{v['name']}': {', '.join(order)}",
+        if have is not None and not appending and _view_settled(v, have) and position[id(have)] > last:
+            last = position[id(have)]
+            # Visible fields of a view kept in place: only when a wanted field is missing. GitHub's own default columns
+            # are replaced; any other field a person added stays, after the wanted ones. Order alone is left as is.
+            shown = have.get("fields")
+            if wanted and shown is not None and not set(wanted) <= set(shown):
+                kept = [] if set(shown) <= set(GITHUB_DEFAULT_FIELDS) else shown
+                order = wanted + [f for f in kept if f not in wanted]
+                ids = ", ".join(json.dumps(f"<field id of {f} on project {number}>") for f in order)
+                actions.append(_action("gh", 0, f"Show these fields in view '{v['name']}': {', '.join(order)}",
+                                       ["gh", "api", "graphql", "-f",
+                                        "query=mutation($view: ID!) { updateProjectV2View(input: {viewId: $view, configuration: "
+                                        "{visibleFieldIds: [" + ids + "]}}) { projectV2View { id } } }", "-f", view_ref(v["name"])]))
+            continue
+        if have is not None:
+            ok = _adoptable(v, have, wanted)
+            if ok is None:
+                leave(have, "would be recreated to set its sort, grouping or tab position, but its settings were not read; "
+                            "re-run status")
+                blocked.append(have["name"])
+                continue
+            if not ok and have["name"] == v["name"]:  # a person's view under the wanted name: left exactly as it is
+                leave(have, "has a name the plan uses, but it is not the plan's (a person made or changed it), so the plan "
+                            f"leaves it and makes no '{v['name']}' view; rename or delete it to let the plan make one")
+                blocked.append(have["name"])
+                continue
+            if not ok:
+                have = None  # a person changed the view under its old name: the wanted view is made beside it
+            elif not have.get("id"):
+                leave(have, "needs recreating but its id was not observed; re-run status")
+                blocked.append(have["name"])
+                continue
+        view_work, appending = True, True
+        cmd, body = _rest_view_create(org, number, v, wanted)
+        settings = [f"filter {v['filter']}"]
+        settings += [f"sort by {f} {d}" for f, d in v.get("sort", [])]
+        settings += [f"group by {f}" for f in v.get("group", [])]
+        settings += [f"columns by {f}" for f in v.get("vgroup", [])]
+        actions.append(_action("gh", 0, f"{'Recreate' if have is not None else 'Create'} Project view '{v['name']}' "
+                                        f"({v['layout']}, at the end): {'; '.join(settings)}", cmd, input=body))
+        if wanted:  # REST keeps the fields but not their order, and refuses Created; GraphQL sets both
+            ids = ", ".join(json.dumps(f"<field id of {f} on project {number}>") for f in wanted)
+            actions.append(_action("gh", 0, f"Order the fields of view '{v['name']}': {', '.join(wanted)}",
                                    ["gh", "api", "graphql", "-f",
                                     "query=mutation($view: ID!) { updateProjectV2View(input: {viewId: $view, configuration: "
                                     "{visibleFieldIds: [" + ids + "]}}) { projectV2View { id } } }", "-f", view_ref(v["name"])]))
-        if set_filter and LAST_ACTIVITY_FILTER + ":" in v["filter"]:
+        if have is not None:
+            why = ("its name, filter, sort or grouping differs (GitHub sets sort and grouping only when a view is created)"
+                   if not _view_settled(v, have) else "a view before it is new, and new views go at the end")
+            delete(have, f"the plan made it and nobody changed it; its new copy above keeps the tabs in order, because {why}")
+        if LAST_ACTIVITY_FILTER + ":" in v["filter"] and (have is None or have.get("filter") != v["filter"]):
             window_views.append(v["name"])
+    actions.extend(deletes)
     if window_views:  # these filters read Last activity, which only sync writes: an item without it shows in no view
         actions.append(_action("manual", 0,
                                "After apply has created the Last activity field, run `colab.py sync --prune` (a dry run), then "
                                "`colab.py sync --prune --yes`, before relying on the views " + ", ".join(f"'{n}'" for n in window_views)
                                + ": it fills in Last activity for the whole board and archives items past [sync] board_days; "
                                "until then items without the field show in none of them"))
-    # Deletes: only views the plan itself made, matched on name AND exact filter: `Space: <x>` views of spaces no
-    # longer in [spaces] (trimmed, any case), and views an earlier layout made that this one drops (legacy_views).
-    # Every other view, including any a person made or edited, is never touched.
-    doomed = [{**view, "why": f"space '{view['space']}' is no longer in [spaces]"}
-              for view in stale_space_views(have_views.values(), spaces)] if views_known and project is not None else []
-    for view in legacy_views(config, have_views.values()) if views_known and project is not None else []:
-        if not any(d["name"] == view["name"] for d in doomed):  # a stale space view matches both
-            doomed.append(view)
-    for view in doomed:
-        if not view.get("id"):
-            actions.append(_action("manual", 0, f"View '{view['name']}' looks stale but its id was not observed; re-run status"))
-            continue
-        view_work = True
-        actions.append(_action("gh", 0, f"Delete Project view '{view['name']}': {view['why']}",
-                               ["gh", "api", "graphql", "-f",
-                                "query=mutation($view: ID!) { deleteProjectV2View(input: {viewId: $view}) { clientMutationId } }",
-                                "-f", f"view={view['id']}"]))
-    if view_work:
-        actions += view_manual_steps(config)
-    # The Project's short description and README (updateProjectV2), when observed and different.
+    if view_work or blocked:
+        actions += view_manual_steps(sorted(set(blocked)))
+    # The Project's short description and README (updateProjectV2): written only where empty or still the skill's.
     about = snapshot.get("project_about", {}).get(number) if project is not None else {}
     if about is not None:
-        short, readme = project_about(config)
+        write, notes = plan_about(config, about)
         mutation = ("query=mutation($project: ID!, $text: String!) { updateProjectV2(input: {projectId: $project, "
                     "%s: $text}) { projectV2 { id } } }")
-        if _norm_text(about.get("short_description")) != _norm_text(short):
-            actions.append(_action("gh", 0, f"Set the Project's short description to: {short}",
+        if "short_description" in write:
+            actions.append(_action("gh", 0, f"Set the Project's short description to: {write['short_description']}",
                                    ["gh", "api", "graphql", "-f", mutation % "shortDescription", "-f", f"project={pid}",
-                                    "-f", f"text={short}"]))
-        if _norm_text(about.get("readme")) != _norm_text(readme):
-            actions.append(_action("gh", 0, "Set the Project's README (" + ("replaces the current one" if about.get("readme")
-                                                                            else "it has none") + "):\n" + readme,
+                                    "-f", f"text={write['short_description']}"]))
+        if "readme" in write:
+            actions.append(_action("gh", 0, "Set the Project's README (" + ("replaces the skill's earlier text" if about.get("readme")
+                                                                            else "it has none") + "):\n" + write["readme"],
                                    ["gh", "api", "graphql", "-f", mutation % "readme", "-f", f"project={pid}",
-                                    "-f", f"text={readme}"]))
+                                    "-f", f"text={write['readme']}"]))
+        actions += [_action("manual", 0, n) for n in notes]
+
 
     if not spaces:
         candidates = sorted(n for n in repos if n != meta)
@@ -1778,16 +1952,19 @@ def marketplace_actions(config: dict, snapshot: dict, repos: dict) -> list[dict]
 
 
 FIELD_ID = re.compile(r"<field id of (?P<name>.+?) on project (?P<number>\d+)>")
+FIELD_DBID = re.compile(r'"<field dbid of (?P<name>.+?) on project (?P<number>\d+)>"')  # a JSON string -> the REST integer id
 VIEW_ID = re.compile(r"<view id of (?P<name>.+?) on project (?P<number>\d+)>")
 PROJECT_ID = re.compile(r"<project id of (?P<number>\d+)>")
 
 
 def _resolve_field_id(part: str, org: str | None = None) -> str:
-    """Replace every `<field|view|project id of ...>` placeholder with the real node id, looked up now (one lookup per
-    Project and kind; a view's visible fields name several fields in one query)."""
+    """Replace every `<field|view|project id of ...>` placeholder with the real node id, and every quoted
+    `"<field dbid of ...>"` with the field's REST (database) id as a JSON number, looked up now (one lookup per Project
+    and kind; a view's visible fields name several fields in one query)."""
     looked: dict = {}
     while True:
-        hits = [(m, kind) for pattern, kind in ((FIELD_ID, "field"), (VIEW_ID, "view"), (PROJECT_ID, "project"))
+        hits = [(m, kind) for pattern, kind in ((FIELD_DBID, "dbid"), (FIELD_ID, "field"), (VIEW_ID, "view"),
+                                                (PROJECT_ID, "project"))
                 if (m := pattern.search(part))]
         if not hits:
             return part
@@ -1799,16 +1976,23 @@ def _resolve_field_id(part: str, org: str | None = None) -> str:
             found = looked[("project", m["number"])].get("id")
             label = f"project {m['number']}"
         else:
-            if (kind, m["number"]) not in looked:
+            key = "field" if kind == "dbid" else kind
+            if (key, m["number"]) not in looked:
                 info = _project_info(owner, m["number"])
                 if info is not None:
-                    items = info["fields" if kind == "field" else "views"]
+                    items = info["fields" if key == "field" else "views"]
                 else:  # fields can still come from gh; views cannot
                     items = (_gh_json(["project", "field-list", m["number"], "--owner", owner, "--format", "json"]) or {}).get("fields", []) \
-                        if kind == "field" else []
-                looked[(kind, m["number"])] = items
-            found = next((i["id"] for i in looked[(kind, m["number"])] if i["name"] == m["name"]), None)
-            label = f"{kind} {m['name']!r} on project {m['number']}"
+                        if key == "field" else []
+                looked[(key, m["number"])] = items
+            matches = [i for i in looked[(key, m["number"])] if i["name"] == m["name"]]
+            # views come in tab order, and a recreated view's new copy is the last of its name until the old is deleted
+            item = (matches[-1] if key == "view" else matches[0]) if matches else None
+            if item is None or (kind == "dbid" and not item.get("databaseId")):
+                found = None
+            else:
+                found = str(item["databaseId"]) if kind == "dbid" else item["id"]
+            label = f"{key} {m['name']!r} on project {m['number']}"
         if found is None:
             raise SystemExit(f"{label} not found")
         part = part[: m.start()] + found + part[m.end():]
@@ -1841,8 +2025,13 @@ def apply(actions: list[dict], yes: bool, throttle: float = 1.0, org: str | None
             print(f"{'ok' if ok else 'FAILED: ' + why[:200]:>6}  {a['desc']}")
             time.sleep(throttle)
             continue
+        if failures and any("deleteProjectV2View" in part for part in a["cmd"]):
+            print(f"skip (an earlier step failed; re-plan before deleting): {a['desc']}")
+            continue
         a = {**a, "cmd": [_resolve_field_id(part, org) for part in a["cmd"]]}
         stdin = a.get("input")
+        if stdin is not None and FIELD_DBID.search(stdin):  # a REST body naming fields by their database ids
+            stdin = _resolve_field_id(stdin, org)
         if stdin is not None and TEAM_ID_PLACEHOLDER in stdin:
             team = _gh_json(["api", f"orgs/{org or load_config()['org']['name']}/teams/{OPERATORS_TEAM}"]) or {}
             if not team.get("id"):

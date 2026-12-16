@@ -12,7 +12,8 @@ forms_repo = ".github"           # org-wide default issue forms; repos with thei
 project_title = "Lab portfolio"
 project_number = 0              # 0 = not created yet; the meta repo copy sets the real number
 project_description = ""        # the Project's short description; empty = the skill's default (names [org] name)
-project_readme = ""             # the Project's README (Markdown); empty = the skill's default (tabs, Status, how to add work)
+project_readme = ""             # the Project's README (Markdown); empty = the skill's default (tabs, Status, how to add work).
+                                 # plan writes these two only where empty or still the skill's text; a person's edit is kept
 
 # ---------------------------------------------------------------------------
 # Work item types. Each becomes an org-level GitHub issue type plus an issue form.
