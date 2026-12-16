@@ -189,9 +189,9 @@ class PlanTests(unittest.TestCase):
                         project_views={"7": views})
         actions = colab.build_plan(cfg, snap)
         self.assertFalse(any("Project view" in a["desc"] or "of view" in a["desc"] for a in actions if a["kind"] == "gh"))
-        drag = [a["desc"] for a in actions if a["desc"].startswith("Tab order")]
-        self.assertEqual(len(drag), 1)
-        self.assertIn("'By space' was changed by a person", drag[0])
+        notes = [a["desc"] for a in actions if a["desc"].startswith("View 'By space' has a name the plan uses")]
+        self.assertEqual(len(notes), 1)
+        self.assertFalse(any(a["desc"].startswith("Tab order") for a in actions))  # it is in its place
         opts = [a for a in actions if a["desc"].startswith("Set the options of Project field Spaces")]
         self.assertEqual(len(opts), 1)
         self.assertIn("recomputes", opts[0]["desc"])
@@ -3691,17 +3691,24 @@ def view_or_about(action: dict) -> bool:
     return "ProjectV2View" in cmd or "/views" in cmd or "updateProjectV2(" in cmd
 
 
-def simulate_apply(snap: dict, actions: list[dict], number: str) -> dict:
+def simulate_apply(snap: dict, actions: list[dict], number: str, fail: str | None = None) -> dict:
     """The snapshot a status after `apply --yes` would return: REST creates append views with their settings (field
     names in place of ids; a board's columns default to Status), field steps set the visible fields of the newest view
-    of that name, deletes remove by id, and the description and README take the written text."""
+    of that name, deletes remove by id, and the description and README take the written text. `fail`: the step whose
+    description starts so fails, and apply's rules after a failure hold."""
     import copy
     s = copy.deepcopy(snap)
     views = s["project_views"][number]
+    failed: set = set()
     for a in actions:
         if a["kind"] != "gh" or not view_or_about(a):
             continue
         cmd = " ".join(a["cmd"])
+        if fail and a["desc"].startswith(fail):  # this step fails, as apply would see it
+            failed.add(a.get("view"))
+            continue
+        if (failed and "deleteProjectV2View" in cmd) or (a.get("step") == "fields" and a.get("view") in failed):
+            continue  # apply runs no delete after a failure, and no field step of a failed create
         if a.get("input") and "/views" in cmd:
             body = json.loads(re.sub(r'"<field dbid of (.+?) on project \d+>"', lambda m: json.dumps(m[1]), a["input"]))
             views.append({"name": body["name"], "id": "new-" + body["name"], "layout": body["layout"].upper() + "_LAYOUT",
@@ -3897,24 +3904,69 @@ class ViewLayoutTests(unittest.TestCase):
                 view.pop(k)
         self.assertEqual(self.view_steps(colab.build_plan(cfg, unread)), [])  # not read: never recreated
 
-    def test_changed_grouping_recreates_that_view_and_the_ones_after_it(self) -> None:
+    def test_grouping_read_back_empty_is_not_recreated_and_a_persons_grouping_is_kept(self) -> None:
         cfg = config_with_spaces()
-        views = self.settled(cfg, **{"Pick up work": {"group": []}})  # e.g. a person removed the grouping
-        steps = self.view_steps(colab.build_plan(cfg, self.snap(views)))
-        self.assertEqual([d.split(" (")[0].split(":")[0] for d in steps if not d.startswith("Order")],
-                         ["Recreate Project view 'Pick up work'", "Recreate Project view 'Triage'",
-                          "Recreate Project view 'Proposals'", "Recreate Project view 'Agent queue'",
-                          "Delete Project view 'Pick up work'", "Delete Project view 'Triage'",
-                          "Delete Project view 'Proposals'", "Delete Project view 'Agent queue'"])  # deletes last
+        quiet = self.snap(self.settled(cfg, **{n: {"group": [], "sort": []} for n in ("Overview", "By space", "Pick up work",
+                                                                                     "Pull requests", "Agent queue")}))
+        self.assertEqual(self.view_steps(colab.build_plan(cfg, quiet)), [])  # loop breaker: GitHub may not report it
+        actions = colab.build_plan(cfg, self.snap(self.settled(cfg, **{"Pick up work": {"group": ["Status"]}})))
+        self.assertEqual(self.view_steps(actions), [])  # a person's grouping: never recreated
+        self.assertTrue(any(a["desc"].startswith("View 'Pick up work' has a name the plan uses") for a in actions))
+
+    def test_a_dragged_tab_is_kept_with_only_a_note(self) -> None:
+        cfg = config_with_spaces()
+        views = self.settled(cfg)
+        views.insert(0, views.pop(2))  # a person drags By space to the front
+        actions = colab.build_plan(cfg, self.snap(views))
+        self.assertEqual(self.view_steps(actions), [])
+        notes = [a["desc"] for a in actions if a["kind"] == "manual" and ("View" in a["desc"] or "Tab order" in a["desc"]
+                                                                          or "Insights" in a["desc"] or "Workflows" in a["desc"])]
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith("Tab order: some views are out of the plan's order"))
+
+    def test_a_partial_apply_ends_clean_after_a_re_plan(self) -> None:
+        cfg = config_with_spaces()
+        views = [{"name": "All items", "filter": ""}, {"name": "Agent queue", "filter": "status:Ready agent-ready:yes"},
+                 {"name": "Proposals inbox", "filter": "status:Proposed"},
+                 {"name": "My work", "filter": "assignee:@me", "layout": "BOARD_LAYOUT"}]
+        snap = self.snap(views, about={"short_description": "", "readme": ""})
+        snap["project_fields"] = {"7": [{"name": f["name"], "options": ["proj"] if f["type"] == "MULTI_SELECT" else f.get("options", [])}
+                                        for f in cfg["fields"]]}
+        want = ["All items", "Overview", "By space", "Pull requests", "My work", "Pick up work", "Triage", "Proposals", "Agent queue"]
+        for failing in ("Create Project view 'Triage'", "Recreate Project view 'Agent queue'"):
+            first = simulate_apply(snap, colab.build_plan(cfg, snap), "7", fail=failing)
+            names = [v["name"] for v in first["project_views"]["7"]]
+            self.assertIn("Proposals inbox" if failing.endswith("'Triage'") else "Agent queue", names[:4])  # no delete ran
+            second = simulate_apply(first, colab.build_plan(cfg, first), "7")
+            names = [v["name"] for v in second["project_views"]["7"]]
+            self.assertEqual(len(names), len(set(names)), names)  # no duplicates left
+            self.assertEqual(sorted(names), sorted(want), names)
+            third = colab.build_plan(cfg, second)
+            self.assertEqual([a["desc"] for a in third if a["kind"] == "gh" and view_or_about(a)], [])
+
+    def test_apply_skips_the_field_step_of_a_failed_create(self) -> None:
+        import contextlib
+        import io
+        from unittest import mock
+        cfg = config_with_spaces()
+        steps = [a for a in colab.build_plan(cfg, self.snap([])) if a.get("view") == "Overview"]
+        self.assertEqual([a["step"] for a in steps], ["create", "fields"])
+        ran = []
+        out = io.StringIO()
+        with mock.patch.object(colab, "_project_info", return_value={"id": "P", "views": [], "fields": [
+                {"id": f"F{i}", "databaseId": 100 + i, "name": n} for i, n in enumerate(colab.WORK_FIELDS)]}), \
+                mock.patch.object(colab.subprocess, "run", side_effect=lambda cmd, **kw: ran.append(cmd) or mock.Mock(returncode=1, stderr="no")), \
+                mock.patch("time.sleep"), contextlib.redirect_stdout(out):
+            self.assertEqual(colab.apply(steps, yes=True, org="sensein"), 1)
+        self.assertEqual(len(ran), 1)
+        self.assertIn("skip (its create failed)", out.getvalue())
 
     def test_a_persons_view_is_left_and_the_tabs_need_a_drag(self) -> None:
         cfg = config_with_spaces()
         views = self.settled(cfg, **{"My work": {"filter": "assignee:@me label:urgent"}})
         actions = colab.build_plan(cfg, self.snap(views))
         self.assertEqual(self.view_steps(actions), [])
-        drag = [a["desc"] for a in actions if a["desc"].startswith("Tab order")]
-        self.assertEqual(len(drag), 1)
-        self.assertIn("'My work' was changed by a person", drag[0])
+        self.assertTrue(any(a["desc"].startswith("View 'My work' has a name the plan uses") for a in actions))
         views = [views[0], views[4], views[1], views[2], views[3]]  # All items, My work (edited), Overview, By space, PRs
         steps = self.view_steps(colab.build_plan(cfg, self.snap(views)))
         self.assertFalse(any("'My work'" in d for d in steps))

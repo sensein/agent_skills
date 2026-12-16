@@ -1245,21 +1245,24 @@ def _norm_text(text) -> str:
     return "\n".join(line.rstrip() for line in str(text or "").replace("\r\n", "\n").strip().split("\n"))
 
 
-def view_manual_steps(blocked: list[str]) -> list[dict]:
-    """What a person sets once in the web UI, because neither GitHub API can: slice-by, the sort on the built-in
-    Created field, Insights, the built-in workflows, and the tab order when a person's view kept a tab in place."""
-    out = [
-        _action("manual", 0, "View settings with no API, set once in the web UI and saved: By space: Slice by Repository "
-                             "(side panel); Triage and Proposals: sort by Created, oldest first"),
-        _action("manual", 0, "Optional Insights charts (no API), in the web UI: e.g. open issues by Status, grouped by Spaces"),
-        _action("manual", 0, "Project workflows (no API to turn them on): Project settings > Workflows: turn on 'Item closed' and "
-                             "'Pull request merged', both setting Status to Done"),
-    ]
-    if blocked:
-        out.insert(0, _action("manual", 0, "Tab order: " + ", ".join(f"'{n}'" for n in blocked) + " was changed by a person, so "
-                                           "the plan leaves it where it is (and leaves its filter, fields, sort and grouping); "
-                                           "drag the tabs into the plan's order once in the web UI, or delete that view and "
-                                           "re-plan"))
+def view_manual_steps(names: list[str], tab_note: bool, others: bool) -> list[dict]:
+    """What a person sets once in the web UI, because neither GitHub API can: the tab order when a view stayed out of
+    place (the plan recreates a view for its position only when it is making views anyway, never one that is already
+    right), slice-by, the sort on the built-in Created field, Insights, and the built-in workflows."""
+    out = []
+    if tab_note:
+        out.append(_action("manual", 0, "Tab order: some views are out of the plan's order and the plan does not recreate a view "
+                                        "only to move it (that would undo a person's drag and change its link); if wanted, drag "
+                                        "the tabs once in the web UI into: " + ", ".join(names) + ", with All items and other "
+                                        "views wherever you like"))
+    if others:
+        out += [
+            _action("manual", 0, "View settings with no API, set once in the web UI and saved: By space: Slice by Repository "
+                                 "(side panel); Triage and Proposals: sort by Created, oldest first"),
+            _action("manual", 0, "Optional Insights charts (no API), in the web UI: e.g. open issues by Status, grouped by Spaces"),
+            _action("manual", 0, "Project workflows (no API to turn them on): Project settings > Workflows: turn on 'Item closed' "
+                                 "and 'Pull request merged', both setting Status to Done"),
+        ]
     return out
 
 
@@ -1299,17 +1302,27 @@ def _adoptable(want: dict, have: dict, fields: list[str]) -> bool | None:
     return _untouched(have, want["layout"], fields, want.get("sort", ()), want.get("group", ()), want.get("vgroup", ()))
 
 
-def _view_settled(want: dict, have: dict) -> bool:
-    """Whether an observed view already is the wanted one: name, layout and filter, and (when the read returned them)
-    its sort, grouping and board columns. A view read without those is taken as settled, so it is not recreated."""
+def _view_settled(want: dict, have: dict, fields: list[str] | None = None) -> bool:
+    """Whether an observed view already is the wanted one: its name, layout and filter, and its sort, grouping and
+    board columns where the read returned them. Loop breaker: a setting that reads back empty still counts when the
+    view's visible fields are the plan's (it is the plan's own copy, and GitHub may not report or keep that setting),
+    so a plan never recreates the same view again and again; only a non-empty setting that differs is unsettled."""
     if have["name"] != want["name"] or have.get("layout") not in (None, want["layout"]):
         return False
     if " ".join(str(have.get("filter") or "").split()) != want["filter"]:
         return False
-    if "sort" in have and [list(x) for x in have["sort"]] != [list(x) for x in want.get("sort", [])]:
+    ours = "fields" not in have or list(have["fields"]) == list(fields or GITHUB_DEFAULT_FIELDS)
+    for key in ("sort", "group", "vgroup"):
+        if key not in have:
+            continue
+        got = [[str(x).lower() for x in g] if isinstance(g, (list, tuple)) else g for g in have[key]]
+        exp = [[str(x).lower() for x in g] if isinstance(g, (list, tuple)) else g for g in want.get(key, [])]
+        if key == "vgroup" and want["layout"] == "BOARD_LAYOUT" and not exp:
+            exp = ["Status"]
+        if got == exp or (not got and ours):
+            continue
         return False
-    columns = [list(want.get("vgroup", []))] + ([["Status"]] if want["layout"] == "BOARD_LAYOUT" and not want.get("vgroup") else [])
-    return have.get("group", want.get("group", [])) == want.get("group", []) and have.get("vgroup", want.get("vgroup", [])) in columns
+    return True
 
 
 # Built-in fields the REST views API refuses (`unsupported_ids`) in visible_fields, sort_by and group_by; GraphQL's
@@ -1447,7 +1460,6 @@ def build_plan(config: dict, snapshot: dict, today: date | None = None) -> list[
     # edited is never deleted or rewritten. Deletes come last, and apply runs none once an earlier step failed.
     views_known = number in snapshot.get("project_views", {}) or project is None
     observed = list(snapshot.get("project_views", {}).get(number, []))  # in tab order
-    have_views = {v["name"]: v for v in observed}
     if not views_known:
         actions.append(_action("manual", 0, f"Could not read the views of Project {number}; re-run status before planning views"))
     view_work = False
@@ -1487,16 +1499,22 @@ def build_plan(config: dict, snapshot: dict, today: date | None = None) -> list[
     position = {id(v): i for i, v in enumerate(observed)}
     window_views: list[str] = []
     blocked: list[str] = []
-    last, appending = -1, False
+    out_of_order = False
+    last, created = -1, False
     for v in desired_views(config) if views_known else []:
-        names = [v["name"], *(v.get("was") or {}).get("names", [])]
-        have = next((have_views[n] for n in names if n in have_views), None)
         wanted = [f for f in v.get("fields") or [] if f in can_show]
-        if have is not None and not appending and _view_settled(v, have) and position[id(have)] > last:
-            last = position[id(have)]
+        # Every copy under the view's name or an earlier name (a partial apply can leave an old copy beside a new one).
+        copies = [c for c in observed if c["name"] == v["name"] or c["name"] in (v.get("was") or {}).get("names", [])]
+        settled = [c for c in copies if _view_settled(v, c, wanted)]
+        if settled:
+            keep = settled[-1]  # the newest settled copy: a recreate that went through
+            # Kept in place even when out of order: recreating a settled view would undo a person's drag and break its
+            # URL. The tab order is then a manual step.
+            out_of_order = out_of_order or created or position[id(keep)] < last
+            last = max(last, position[id(keep)])
             # Visible fields of a view kept in place: only when a wanted field is missing. GitHub's own default columns
             # are replaced; any other field a person added stays, after the wanted ones. Order alone is left as is.
-            shown = have.get("fields")
+            shown = keep.get("fields")
             if wanted and shown is not None and not set(wanted) <= set(shown):
                 kept = [] if set(shown) <= set(GITHUB_DEFAULT_FIELDS) else shown
                 order = wanted + [f for f in kept if f not in wanted]
@@ -1504,45 +1522,49 @@ def build_plan(config: dict, snapshot: dict, today: date | None = None) -> list[
                 actions.append(_action("gh", 0, f"Show these fields in view '{v['name']}': {', '.join(order)}",
                                        ["gh", "api", "graphql", "-f",
                                         "query=mutation($view: ID!) { updateProjectV2View(input: {viewId: $view, configuration: "
-                                        "{visibleFieldIds: [" + ids + "]}}) { projectV2View { id } } }", "-f", view_ref(v["name"])]))
+                                        "{visibleFieldIds: [" + ids + "]}}) { projectV2View { id } } }", "-f", view_ref(v["name"])],
+                                       view=v["name"], step="fields"))
+            for other in copies:  # older copies the plan made (a recreate whose delete never ran): removed
+                if other is not keep and _adoptable(v, other, wanted) and other.get("id"):
+                    view_work = True
+                    delete(other, f"an older copy of '{v['name']}' the plan made; the one kept is newer")
             continue
-        if have is not None:
-            ok = _adoptable(v, have, wanted)
-            if ok is None:
-                leave(have, "would be recreated to set its sort, grouping or tab position, but its settings were not read; "
-                            "re-run status")
-                blocked.append(have["name"])
-                continue
-            if not ok and have["name"] == v["name"]:  # a person's view under the wanted name: left exactly as it is
-                leave(have, "has a name the plan uses, but it is not the plan's (a person made or changed it), so the plan "
-                            f"leaves it and makes no '{v['name']}' view; rename or delete it to let the plan make one")
-                blocked.append(have["name"])
-                continue
-            if not ok:
-                have = None  # a person changed the view under its old name: the wanted view is made beside it
-            elif not have.get("id"):
-                leave(have, "needs recreating but its id was not observed; re-run status")
-                blocked.append(have["name"])
-                continue
-        view_work, appending = True, True
+        verdicts = [(c, _adoptable(v, c, wanted)) for c in copies]
+        mine = [c for c, ok in verdicts if ok and c.get("id")]
+        theirs = [c for c, ok in verdicts if ok is False and c["name"] == v["name"]]
+        unknown = [c for c, ok in verdicts if ok is None or (ok and not c.get("id"))]
+        if theirs:  # a person's view under the wanted name: left exactly as it is, and no second view of that name
+            for c in theirs:
+                leave(c, "has a name the plan uses, but it is not the plan's (a person made or changed it), so the plan "
+                         f"leaves it and makes no '{v['name']}' view; rename or delete it to let the plan make one")
+            blocked.append(v["name"])
+            continue
+        if unknown:
+            for c in unknown:
+                leave(c, "would be recreated to set its sort, grouping or tab position, but its settings or id were not read; "
+                         "re-run status")
+            blocked.append(v["name"])
+            continue
+        view_work, created = True, True
         cmd, body = _rest_view_create(org, number, v, wanted)
         settings = [f"filter {v['filter']}"]
         settings += [f"sort by {f} {d}" for f, d in v.get("sort", [])]
         settings += [f"group by {f}" for f in v.get("group", [])]
         settings += [f"columns by {f}" for f in v.get("vgroup", [])]
-        actions.append(_action("gh", 0, f"{'Recreate' if have is not None else 'Create'} Project view '{v['name']}' "
-                                        f"({v['layout']}, at the end): {'; '.join(settings)}", cmd, input=body))
+        actions.append(_action("gh", 0, f"{'Recreate' if mine else 'Create'} Project view '{v['name']}' "
+                                        f"({v['layout']}, at the end): {'; '.join(settings)}", cmd, input=body,
+                               view=v["name"], step="create"))
         if wanted:  # REST keeps the fields but not their order, and refuses Created; GraphQL sets both
             ids = ", ".join(json.dumps(f"<field id of {f} on project {number}>") for f in wanted)
             actions.append(_action("gh", 0, f"Order the fields of view '{v['name']}': {', '.join(wanted)}",
                                    ["gh", "api", "graphql", "-f",
                                     "query=mutation($view: ID!) { updateProjectV2View(input: {viewId: $view, configuration: "
-                                    "{visibleFieldIds: [" + ids + "]}}) { projectV2View { id } } }", "-f", view_ref(v["name"])]))
-        if have is not None:
-            why = ("its name, filter, sort or grouping differs (GitHub sets sort and grouping only when a view is created)"
-                   if not _view_settled(v, have) else "a view before it is new, and new views go at the end")
-            delete(have, f"the plan made it and nobody changed it; its new copy above keeps the tabs in order, because {why}")
-        if LAST_ACTIVITY_FILTER + ":" in v["filter"] and (have is None or have.get("filter") != v["filter"]):
+                                    "{visibleFieldIds: [" + ids + "]}}) { projectV2View { id } } }", "-f", view_ref(v["name"])],
+                                   view=v["name"], step="fields"))
+        for old in mine:
+            delete(old, "the plan made it and nobody changed it; its new copy above has the name, filter, sort or grouping "
+                        "the plan wants (GitHub sets sort and grouping only when a view is created)")
+        if LAST_ACTIVITY_FILTER + ":" in v["filter"] and not any(c.get("filter") == v["filter"] for c in mine):
             window_views.append(v["name"])
     actions.extend(deletes)
     if window_views:  # these filters read Last activity, which only sync writes: an item without it shows in no view
@@ -1551,8 +1573,9 @@ def build_plan(config: dict, snapshot: dict, today: date | None = None) -> list[
                                "`colab.py sync --prune --yes`, before relying on the views " + ", ".join(f"'{n}'" for n in window_views)
                                + ": it fills in Last activity for the whole board and archives items past [sync] board_days; "
                                "until then items without the field show in none of them"))
-    if view_work or blocked:
-        actions += view_manual_steps(sorted(set(blocked)))
+    if view_work or blocked or out_of_order:
+        actions += view_manual_steps([v["name"] for v in desired_views(config)], tab_note=out_of_order,
+                                     others=view_work)
     # The Project's short description and README (updateProjectV2): written only where empty or still the skill's.
     about = snapshot.get("project_about", {}).get(number) if project is not None else {}
     if about is not None:
@@ -2014,6 +2037,7 @@ def apply(actions: list[dict], yes: bool, throttle: float = 1.0, org: str | None
             print(f"  - {a['desc']}")
         return 0
     failures = 0
+    failed_views: set[str] = set()  # views whose create failed: their field step would hit an older copy
     for a in runnable:
         if any("<new project number>" in part for part in a["cmd"]):
             print(f"skip (re-plan after the Project exists): {a['desc']}")
@@ -2024,6 +2048,9 @@ def apply(actions: list[dict], yes: bool, throttle: float = 1.0, org: str | None
             failures += not ok
             print(f"{'ok' if ok else 'FAILED: ' + why[:200]:>6}  {a['desc']}")
             time.sleep(throttle)
+            continue
+        if a.get("step") == "fields" and a.get("view") in failed_views:
+            print(f"skip (its create failed): {a['desc']}")
             continue
         if failures and any("deleteProjectV2View" in part for part in a["cmd"]):
             print(f"skip (an earlier step failed; re-plan before deleting): {a['desc']}")
@@ -2042,6 +2069,8 @@ def apply(actions: list[dict], yes: bool, throttle: float = 1.0, org: str | None
         proc = subprocess.run(a["cmd"], capture_output=True, text=True, **({"input": stdin} if stdin is not None else {}))
         status = "ok" if proc.returncode == 0 else f"FAILED: {proc.stderr.strip()[:200]}"
         failures += proc.returncode != 0
+        if proc.returncode != 0 and a.get("step") == "create":
+            failed_views.add(a["view"])
         print(f"{status:>6}  {a['desc']}")
         time.sleep(throttle)
     return 1 if failures else 0
