@@ -1281,7 +1281,8 @@ def write_readme(lex: Lexicon, readme: Path) -> int:
             f = ontology_cache.cached_path(r["file"]) or f
         mf = ontology_cache.load_manifest().get(r["file"])
         size = (f"{f.stat().st_size / 1e6:.1f} MB" if f.is_file()
-                else f"{mf['size'] / 1e6:.1f} MB (not cached)" if mf else "missing")
+                else f"{mf['size'] / 1e6:.1f} MB (not cached)" if mf and mf.get("size")
+                else "not cached" if mf else "missing")
         own = "; ".join(ns_rows.get(r["name"], [])) or ("OBO prefixes" if r.get("curie prefix") in ("-", "") else "—")
         classes = st.get(r["name"], {}).get("classes")
         lines.append(f"| {r['priority']} | `{r['name']}` | {r['file']} | {size} | {own} | "

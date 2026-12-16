@@ -76,16 +76,20 @@ results distinct; use the mode's synthesis step for cross-paper conclusions.
 
 The ~400 MB of trusted ontology files are **not in this repository** (claude.ai caps a
 plugin at 200 MB, so bundling them kept structsense out of the org plugin marketplace).
-`ontologies.json` lists each file with its asset URL, sha256, size and upstream IRI. The
-first run that needs one downloads it, verifies the sha256 and stores it in a cache shared
-by every run and project:
+`ontologies.json` lists where each file's publisher serves it, for example OBO PURLs, GitHub
+releases, AberOWL and BioPortal (BioPortal only with `BIOPORTAL_API_KEY`). A pinned file also has
+the sha256 its bytes must have. Nothing is hosted in git or as release assets. The first run that
+needs a file fetches it, checks it against the pin, and stores it in a cache shared by every run
+and project. The cache's `ontologies.lock.json` records the URL, sha256 and version IRI of what
+was fetched; keep a copy with your results:
 
 `${STRUCTSENSE_ONTOLOGY_CACHE:-${XDG_CACHE_HOME:-~/.cache}/structsense/ontologies}`
 
 ```bash
 python -m scripts.ontology_cache prefetch --all          # or: prefetch cl.owl hp-base.owl  (offline / cluster use)
-python -m scripts.ontology_cache import-local <dir>      # seed the cache from a trusted_ontologes/ checkout (checksum-verified)
-python -m scripts.ontology_cache list | verify | dir     # state, re-hash, cache location
+python -m scripts.ontology_cache import-local <dir>      # seed the cache from files you have (pins checked)
+python -m scripts.ontology_cache prefetch --lock <lock>  # reproduce: exactly the bytes a lockfile names
+python -m scripts.ontology_cache list | verify | lock | dir   # state, re-hash, lockfile, cache location
 ```
 
 A file in `trusted_ontologes/` still wins over the cache. Offline with a cold cache,
