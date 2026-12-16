@@ -106,8 +106,9 @@ def _render(pdf: Path, page: int, dpi: int, bbox: list[float] | None, out: Path)
             doc.close()
         if bbox is not None:
             s = dpi / 72.0
-            x0, y0, x1, y1 = bbox
-            img = img.crop((int(x0 * s), int(y0 * s), max(int(x0 * s) + 1, int(x1 * s)), max(int(y0 * s) + 1, int(y1 * s))))
+            W, H = img.size  # clip to the page so an over-running bbox is not padded with black
+            x0, y0, x1, y1 = (min(max(int(v * s), 0), lim) for v, lim in zip(bbox, (W, H, W, H)))
+            img = img.crop((x0, y0, max(x0 + 1, x1), max(y0 + 1, y1)))
         img.save(out, format="PNG")
         return out.exists()
     except Exception as e:  # a damaged page must not stop the run; the crop is recorded as missing

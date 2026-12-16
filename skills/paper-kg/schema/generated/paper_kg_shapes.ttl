@@ -5640,3 +5640,9 @@ _:c14n998 rdf:first prov:startedAtTime ;
 _:c14n999 rdf:first pkg:sectionPath ;
 	rdf:rest _:c14n258 .
 
+
+# module header (scripts/gen_artifacts.py)
+<https://brainkb.org/paper-kg/shapes/paper_kg/schema> a <http://www.w3.org/2002/07/owl#Ontology> ;
+    <http://www.w3.org/2002/07/owl#versionIRI> <https://brainkb.org/paper-kg/shapes/paper_kg/schema/0.2.0> ;
+    <http://www.w3.org/2002/07/owl#versionInfo> "0.2.0" ;
+    <http://purl.org/dc/terms/title> "paper-kg closed shapes generated from schema/paper_kg.yaml" .

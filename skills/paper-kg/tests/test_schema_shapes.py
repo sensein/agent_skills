@@ -251,9 +251,7 @@ class TestShapeModules(unittest.TestCase):
         from pkglib import shape_modules
         from rdflib import OWL, Graph, URIRef
 
-        for m in shape_modules():
-            if m.get("generated"):
-                continue
+        for m in shape_modules():  # the generated module too: gen_artifacts.py appends its header
             g = Graph().parse(m["path"], format="turtle")
             self.assertIn((URIRef(m["iri"]), rdflib.RDF.type, OWL.Ontology), g, m["file"])
             self.assertEqual(str(g.value(URIRef(m["iri"]), OWL.versionIRI)), m["version_iri"], m["file"])

@@ -37,7 +37,7 @@ def main() -> int:
         print(f"{q.stem}: {len(rows)} row(s) — {title}")
         for r in rows[: a.show]:
             print("   ", {k: (v[:70] if isinstance(v, str) else v) for k, v in r.items()})
-    write_json(ttl[0].with_suffix(".cqs.json"), out)
+    write_json(ttl[0].with_name(ttl[0].name[: -len(ttl[0].suffix)] + ".cqs.json"), out)
     mark_stage(a.work, "cqs", "done", questions=len(out), empty=[k for k, v in out.items() if not v["n"]])
     return 0
 
