@@ -89,6 +89,17 @@ def _init_console() -> None:
     if QUIET_TEXT_FLAG in sys.argv[1:]:
         sys.argv[1:] = [x for x in sys.argv[1:] if x != QUIET_TEXT_FLAG]
         os.environ[CONFIDENTIAL_ENV] = "1"
+    if confidential():
+        sys.excepthook = _quiet_excepthook
+
+
+def _quiet_excepthook(etype, value, tb) -> None:
+    """In confidential mode an unexpected crash prints where it happened (files, lines, functions) and the
+    exception type, never the exception message or source lines, which can carry paper text."""
+    import traceback
+    frames = [f"  {Path(f.filename).name}:{f.lineno} in {f.name}" for f in traceback.extract_tb(tb)]
+    print("Traceback (confidential mode: messages withheld):\n" + "\n".join(frames) +
+          f"\n{etype.__module__}.{etype.__qualname__}", file=sys.stderr)
 
 
 _init_console()
