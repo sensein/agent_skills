@@ -88,7 +88,8 @@ class UnblockTests(unittest.TestCase):
         draft = {"status": "Ready", "lead": "", "spaces": ["proj"], "contributions": "", "labels": [],
                  "content": {"title": "a draft issue", "body": "```links\ndepends-on: sensein/proj#21\n```"}}
         items = [board(21, "In progress", lead="me"), draft,
-                 board(22, "Ready", body="```links\ndepends-on: kg:concept/x\ndepends-on: sensein/proj#21\n```")]
+                 board(22, "Ready", body="```links\ndepends-on: kg:concept/x\ndepends-on: my_org/repo#3\n"
+                                         "depends-on: a/..#1\ndepends-on: sensein/proj#21\n```")]
         by = {a["item"]: a for a in gather(UnblockGH(), items=items)["asks"]}  # used to raise RepoEntryError
         self.assertEqual((by["proj#21"]["kind"], by["proj#21"]["depended_on_by"]), ("depended_on", ["proj#22"]))
 

@@ -184,7 +184,7 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
            members: set[str] | None = None, budget: Budget | None = None) -> dict:
     """{"asks": [...ranked], "restricted": n, "notes": [...]}. Each ask: kind, item, url, tier, summary, who (the people
     waiting), since (their last move), age_days, holds_up, suggestion, untrusted."""
-    from colab import declared_tiers, field_value, is_external, item_stewards, label_space_tiers, lab_opt_in, parse_links, repo_key  # noqa: PLC0415
+    from colab import declared_tiers, field_value, is_external, item_stewards, label_space_tiers, lab_opt_in, parse_links, repo_key, RepoEntryError  # noqa: PLC0415
     now_t = now_t or datetime.now(timezone.utc)
     budget = budget or Budget(200)
     login = login.lower()
@@ -373,7 +373,10 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
                 if e["edge"] != "depends-on" or e["target"].startswith("kg:"):
                     continue
                 owner_repo, _, num = e["target"].partition("#")
-                tgt = f"{repo_key(owner_repo, org)}#{num}"
+                try:
+                    tgt = f"{repo_key(owner_repo, org)}#{num}"
+                except RepoEntryError:  # free text in a body: a target the repo rules reject is no edge
+                    continue
                 if tgt in mine and str(field_value(it, "Status") or "").strip().lower() not in ("done", "closed"):
                     dependents.setdefault(tgt, []).append(src)
         for tgt, srcs in dependents.items():
