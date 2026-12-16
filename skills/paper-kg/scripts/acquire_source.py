@@ -8,7 +8,12 @@ given, stays the authority for pages and figure regions.
 
 Supplements are discovered from JATS <supplementary-material> and Crossref
 `has-part` / `is-supplemented-by` relations, then fetched open access first,
-then through the proxy if --proxy. Anything not retrieved becomes a
+then through the proxy if --proxy. Open-access routes, in order: the PMC
+Article Datasets package (pmc-oa-opendata, md5-checked), the publisher's file
+URL (PLOS), the PMC / Europe PMC bin/ URLs, the DOI target. The same PMC
+package gives the publisher's figure, table and equation graphics, saved to
+source/graphics/ so figures are read from the image as published rather than
+from a PDF render. The route that worked is recorded per file. Anything not retrieved becomes a
 DeferredItem with a category and an inbox path; a bot challenge or refusal by
 this environment is `network_artifact`, never "unavailable".
 
@@ -19,6 +24,7 @@ Writes source/manifest.json and the fragment extractions/01_sources.json.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -30,6 +36,95 @@ from proxy_fetch import Fetcher, citation_pdf_url, env  # noqa: E402
 
 EXT_TYPES = {".pdf": "application/pdf", ".docx": "docx", ".xlsx": "xlsx", ".zip": "application/zip",
              ".mp4": "video/mp4"}
+PMC_CLOUD = "https://pmc-oa-opendata.s3.amazonaws.com"
+# PLOS DOI journal code -> journals.plos.org path
+PLOS_JOURNALS = {"pone": "plosone", "pbio": "plosbiology", "pmed": "plosmedicine", "pcbi": "ploscompbiol",
+                 "pgen": "plosgenetics", "ppat": "plospathogens", "pntd": "plosntds", "pdig": "digitalhealth",
+                 "pgph": "globalpublichealth", "pclm": "climate", "pwat": "water", "pstr": "sustainabilitytransformation",
+                 "pmen": "mentalhealth", "pcsy": "complexsystems"}
+# PLOS-style graphic names; used only when there is no JATS to say which files are graphics
+GRAPHIC = re.compile(r"\.(g|t|e|i)\d+[a-z]?\.(jpe?g|png|gif|tiff?)$", re.I)
+
+
+def jats_graphic_hrefs(jats_path: Path | None) -> set[str]:
+    """The files JATS shows as figures, tables, formulas and inline graphics (<graphic>, <inline-graphic>)."""
+    if not jats_path or not jats_path.exists():
+        return set()
+    from lxml import etree
+
+    tree = etree.parse(str(jats_path))
+    x = "{http://www.w3.org/1999/xlink}href"
+    return {g.get(x) for g in tree.iter("graphic", "inline-graphic") if g.get(x)}
+
+
+def is_graphic(name: str, hrefs: set[str]) -> bool:
+    """Publishers name graphics differently (pone.0001.g001.jpg, gr1.jpg, fphys-12-1-g001.jpg, 41_Fig1_HTML.jpg):
+    a package file is a graphic when JATS cites it, with or without its extension."""
+    if hrefs:
+        return name in hrefs or name.rsplit(".", 1)[0] in hrefs
+    return bool(GRAPHIC.search(name))
+
+
+def pmc_cloud_package(f: Fetcher, pmcid: str | None) -> dict:
+    """File name -> {url, md5} for the latest version of the PMC open-access package, or {}.
+
+    PMC publishes open-access articles as versioned packages (PMCID.N/) with a
+    JSON index listing every media file and its md5.
+    """
+    if not pmcid:
+        return {}
+    pmcid = pmcid.upper()
+    try:
+        r = f.s.get(f"{PMC_CLOUD}/?list-type=2&prefix={pmcid}.&delimiter=/", timeout=30)
+        versions = sorted({int(m) for m in re.findall(rf"<Prefix>{pmcid}\.(\d+)/</Prefix>", r.text)})
+        if not versions:
+            return {}
+        pre = f"{pmcid}.{versions[-1]}"
+        idx = f.s.get(f"{PMC_CLOUD}/{pre}/{pre}.json", timeout=30).json()
+    except Exception:
+        return {}
+    out = {}
+    for s3 in idx.get("media_urls", []) + [idx.get(k) for k in ("pdf_url", "xml_url")]:
+        if not s3:
+            continue
+        path, _, q = s3.removeprefix("s3://pmc-oa-opendata/").partition("?")
+        md5 = q.removeprefix("md5=") if q.startswith("md5=") else None
+        out[Path(path).name] = {"url": f"{PMC_CLOUD}/{path}", "md5": md5, "package": pre,
+                                "license": idx.get("license_code")}
+    return out
+
+
+def get_checked(f: Fetcher, url: str, dest: Path, expected: str | None, md5: str | None):
+    """Fetch, then check the md5 the package index states; a mismatch is a failed fetch."""
+    res = f.get(url, dest=dest, expected=expected)
+    if res.ok and md5:
+        got = hashlib.md5(dest.read_bytes()).hexdigest()
+        if got != md5:
+            dest.unlink(missing_ok=True)
+            res.ok, res.path, res.failure = False, None, "fetch_failed"
+            res.detail = f"md5 mismatch (index {md5}, got {got})"
+    return res
+
+
+def plos_file_url(doi: str | None, href: str) -> str | None:
+    """PLOS serves supplement N of DOI d at article/file?id=d.sNNN&type=supplementary."""
+    m = re.match(r"10\.1371/journal\.([a-z]+)\.\d+$", doi or "")
+    s = re.search(r"\.(s\d{3})\.[A-Za-z0-9]+$", href)
+    if not (m and s and m.group(1) in PLOS_JOURNALS):
+        return None
+    return f"https://journals.plos.org/{PLOS_JOURNALS[m.group(1)]}/article/file?id={doi}.{s.group(1)}&type=supplementary"
+
+
+def route_of(url: str) -> str:
+    if url.startswith(PMC_CLOUD):
+        return "pmc_cloud"
+    if "journals.plos.org" in url:
+        return "publisher_file"
+    if "/bin/" in url:
+        return "pmc_bin"
+    if "doi.org/" in url:
+        return "doi_target"
+    return "publisher_oa"
 
 
 def fetch_jats(f: Fetcher, meta: dict, src: Path) -> dict | None:
@@ -52,8 +147,8 @@ def fetch_jats(f: Fetcher, meta: dict, src: Path) -> dict | None:
     return None
 
 
-def oa_pdf_candidates(meta: dict) -> list[tuple[str, str]]:
-    out = []
+def oa_pdf_candidates(meta: dict, pkg: dict | None = None) -> list[tuple[str, str]]:
+    out = [("pmc_cloud", e["url"]) for n, e in (pkg or {}).items() if n == f"{e['package']}.pdf"]
     for loc in meta.get("oa_locations", []):
         if loc.get("pdf_url"):
             out.append(("openalex", loc["pdf_url"]))
@@ -65,8 +160,8 @@ def oa_pdf_candidates(meta: dict) -> list[tuple[str, str]]:
     return out
 
 
-def fetch_pdf(f: Fetcher, meta: dict, src: Path, use_proxy: bool, attempts: list) -> dict | None:
-    for route, url in oa_pdf_candidates(meta):
+def fetch_pdf(f: Fetcher, meta: dict, src: Path, use_proxy: bool, attempts: list, pkg: dict | None = None) -> dict | None:
+    for route, url in oa_pdf_candidates(meta, pkg):
         if route == "unpaywall_api":
             r = f.s.get(url, timeout=30)
             if r.status_code != 200:
@@ -163,12 +258,24 @@ def main() -> int:
             "version_type": jats["version_type"], "media_type": "application/xml", "source_url": jats["url"],
             "retrieval_route": jats["route"], "sha256": jats["sha256"], "local_path": jats["path"],
             "retrieved_at": now_iso(), "generated_by": "run:acquire"})
+    pkg = pmc_cloud_package(f, meta.get("pmcid"))
+    ghrefs: set[str] = set()
+    if pkg:
+        manifest["pmc_package"] = next(iter(pkg.values()))["package"]
+        manifest["graphics"] = []
+        ghrefs = jats_graphic_hrefs(w / jats["path"] if jats else None)
+        for name, e in pkg.items():
+            if is_graphic(name, ghrefs):
+                res = get_checked(f, e["url"], src / "graphics" / name, None, e["md5"])
+                manifest["graphics"].append({"file": name, "url": e["url"], "md5": e["md5"], "route": "pmc_cloud",
+                                             "path": str(Path(res.path).relative_to(w)) if res.ok else None,
+                                             "ok": res.ok, **({} if res.ok else {"detail": res.detail})})
     has_user_pdf = bool(meta.get("user_pdf"))
     if not has_user_pdf or a.fetch_oa_pdf or not jats:
-        pdf = fetch_pdf(f, meta, src, a.proxy, attempts)
+        pdf = fetch_pdf(f, meta, src, a.proxy, attempts, pkg)
         if pdf:
             manifest["versions"].append({"kind": "pdf", **pdf})
-            rr = {"openalex": "openalex", "unpaywall": "unpaywall", "arxiv": "arxiv"}.get(pdf["route"], pdf["route"])
+            rr = pdf["route"]
             frag["document_versions"].append({
                 "id": "dv:oa_pdf", "label": f"PDF ({pdf['route']})", "version_of": "pub", "version_type": "accepted_manuscript"
                 if "nihms" in pdf["url"].lower() or "manuscript" in pdf["url"].lower() else "version_of_record",
@@ -182,6 +289,22 @@ def main() -> int:
 
     if not a.no_supplements:
         cands = (jats_supplements(w / jats["path"], meta["pmcid"]) if jats else []) + crossref_supplements(meta)
+        named = {Path(c["href"]).name for c in cands if c.get("href")}
+        # package files that JATS does not cite as supplementary material are still part of the article
+        for name, e in pkg.items():
+            if (name not in named and not is_graphic(name, ghrefs)
+                    and not name.startswith(manifest.get("pmc_package", ""))):
+                cands.append({"label": f"package file {name}", "href": name, "urls": [], "source": "pmc_cloud"})
+        for c in cands:
+            name = Path(c.get("href") or "").name
+            front = []
+            if name in pkg:
+                front.append(pkg[name]["url"])
+                c["md5"] = pkg[name]["md5"]
+            plos = plos_file_url(meta.get("doi"), name) if name else None
+            if plos:
+                front.append(plos)
+            c["urls"] = front + [u for u in c["urls"] if u not in front]
         (w / "source" / "supplements").mkdir(exist_ok=True)
         for i, c in enumerate(cands, 1):
             sid = f"supp:{i}"
@@ -196,26 +319,29 @@ def main() -> int:
             tried = []
             for url in c["urls"]:
                 dest = w / "source" / "supplements" / (Path(c["href"]).name if c.get("href") else f"supp_{i}{ext or '.bin'}")
-                res = f.get(url, dest=dest, expected=expected)
-                tried.append(res.to_dict())
+                md5 = c.get("md5") if url.startswith(PMC_CLOUD) else None
+                res = get_checked(f, url, dest, expected, md5)
+                tried.append({**res.to_dict(), "route": route_of(url)})
                 if res.ok:
                     got = res
                     break
             if got is None and a.proxy and f.proxy_enabled:
-                url = c["urls"][-1] if c.get("source") == "crossref" else c["urls"][0]
+                # the publisher-side URL: never the public package bucket, which needs no proxy
+                pub = [u for u in c["urls"] if not u.startswith(PMC_CLOUD)] or c["urls"]
+                url = pub[-1] if c.get("source") == "crossref" else pub[0]
                 dest = w / "source" / "supplements" / (Path(c["href"]).name if c.get("href") else f"supp_{i}.bin")
                 res = f.get(url, dest=dest, expected=expected, via_proxy=True)
-                tried.append(res.to_dict())
+                tried.append({**res.to_dict(), "route": "institutional_proxy"})
                 got = res if res.ok else None
             final = tried[-1] if tried else {}
             # a Crossref DOI that redirects to a file name tells us the media type
             final_url = final.get("final_url") or ""
-            m = re.search(r"\.(mp4|docx|pdf|xlsx|zip|csv|txt|mov|avi)(\?|$)", final_url)
+            m = re.search(r"\.(mp4|docx|pdf|xlsx|zip|csv|txt|mov|avi|tiff?|jpe?g|png|gif)(\?|$)", final_url)
             media = m.group(1) if m else (ext.lstrip(".") or None)
             manifest["supplements"].append({"id": sid, **c, "attempts": tried, "retrieved": bool(got)})
             rec = {"id": sid, "label": c["label"][:60], "supplement_label": c["label"], "retrieved": bool(got),
                    "generated_by": "run:acquire",
-                   "source_url": final_url or c["urls"][0]}
+                   "source_url": (got.url if got else final_url) or (c["urls"][0] if c["urls"] else "")}
             if c.get("doi"):
                 rec["doi"] = c["doi"]
             if media:
@@ -223,6 +349,8 @@ def main() -> int:
             if got:
                 rec["local_path"] = str(Path(got.path).relative_to(w))
                 rec["access_class"] = "open"
+                rec["retrieval_route"] = tried[-1]["route"]
+                rec["sha256"] = sha256_file(Path(got.path))
             else:
                 cat = final.get("failure") or "fetch_failed"
                 rec["access_class"] = "unknown" if cat == "network_artifact" else ("paywalled" if cat == "paywalled" else "unknown")

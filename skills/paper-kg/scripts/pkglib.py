@@ -174,3 +174,13 @@ def shape_modules(reusable_only: bool = False) -> list[dict]:
         out.append({**m, "path": (SHAPES_DIR / m["file"]).resolve(),
                     "version_iri": f"{m['iri']}/{man['version']}"})
     return out
+
+
+_ORG_STOP = {"de", "du", "des", "la", "le", "les", "pour", "of", "the", "for", "and", "et", "d", "l"}
+
+
+def org_tokens(name: str) -> frozenset:
+    """Accent- and function-word-free name tokens: two spellings of one organization compare equal.
+    Any script is kept (a CJK or Cyrillic name has tokens); an empty set never matches anything."""
+    t = "".join(ch for ch in unicodedata.normalize("NFKD", name or "") if not unicodedata.combining(ch)).casefold()
+    return frozenset(x for x in re.findall(r"\w+", t) if x not in _ORG_STOP)
