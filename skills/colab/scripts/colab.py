@@ -1321,7 +1321,8 @@ def build_plan(config: dict, snapshot: dict, today: date | None = None) -> list[
                                 "-f", f"view={old['id']}" if old.get("id") else view_ref(PROPOSALS_OLD)]))
         have_views[PROPOSALS_VIEW] = {**old, "name": PROPOSALS_VIEW}
         view_work = True
-    can_show = set(BUILTIN_FIELDS) | set(have_fields) | {f["name"] for f in config.get("fields", [])}
+    can_show = set(BUILTIN_FIELDS) | set(have_fields) | {  # what exists, or what this plan creates (Spaces needs spaces)
+        f["name"] for f in config.get("fields", []) if f["type"] != "MULTI_SELECT" or spaces}
     window_views: list[str] = []
     for v in desired_views(config) if views_known else []:
         have = have_views.get(v["name"])
