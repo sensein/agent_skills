@@ -39,6 +39,8 @@ Coverage without a BioPortal key, as checked on 2026-12-15:
 How the cache works:
 - **Location.** `${STRUCTSENSE_ONTOLOGY_CACHE:-${XDG_CACHE_HOME:-~/.cache}/structsense/ontologies}`, shared by
   all runs and projects.
+- **Sensein on ORCD:** the lab cache is `/orcd/data/satra/002/cache/structsense-ontologies` (see the
+  orcd-remote skill's `references/sensein.md`).
 - **A lab-wide cache.** Point `STRUCTSENSE_ONTOLOGY_CACHE` at a group-writable directory so a lab fetches
   each ontology once. Set it up with `chgrp <lab group> DIR; chmod 2775 DIR`. Setgid is required, so new
   files keep the lab group. Do not set the sticky bit: refreshing a file replaces it, and the sticky bit
