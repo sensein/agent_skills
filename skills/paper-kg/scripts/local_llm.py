@@ -48,7 +48,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
-from pkglib import GEN_DIR, now_iso, org_tokens, read_json, write_json  # noqa: E402
+from pkglib import CONFIDENTIAL_ENV, GEN_DIR, now_iso, org_tokens, read_json, redact, write_json  # noqa: E402
 
 PY = sys.executable
 PROMPTS = ROOT / "prompts"
@@ -487,8 +487,10 @@ def figure_files(w: Path, limit: int) -> list[Path]:
 
 
 def validate(frag_path: Path, w: Path) -> list[str]:
+    # the validator's full messages go back to the local model for repair and are never echoed: captured here with
+    # the confidential console switch off for this one child (counts-only output would leave nothing to repair)
     res = subprocess.run([PY, str(HERE / "merge.py"), "--validate-only", str(frag_path), str(w)], capture_output=True,
-                         text=True)
+                         text=True, env={**os.environ, CONFIDENTIAL_ENV: "0"})
     return [ln for ln in res.stdout.splitlines() if ln.startswith(("schema:", "dangling:"))]
 
 
@@ -538,7 +540,7 @@ class Runner:
                 return data, self.backend.provenance(model, out)
             except (LLMError, json.JSONDecodeError) as e:
                 last = e
-                print(f"  {name}: attempt {attempt + 1} failed (...{str(e)[-300:]})", file=sys.stderr)
+                print(f"  {name}: attempt {attempt + 1} failed (...{redact(e)[-300:]})", file=sys.stderr)
         raise LLMError(f"{name}: no valid reply after {self.a.attempts} attempts: {last}")
 
     def fragment(self, w: Path, model: str, base_prompt: str, files: list[Path], schema: dict, name: str,
@@ -937,7 +939,7 @@ def cmd_flow(a) -> int:
                 report[p] = {k: v for k, v in f.result().items() if k != "side"}
             except LLMError as e:
                 report[p] = {"error": str(e)}
-                print(f"pass {p}: {e}", file=sys.stderr)
+                print(f"pass {p}: {redact(e)}", file=sys.stderr)
     report["cross_check"] = cross_check(a, runner, w)
     if "E" in passes or "D" in passes:
         try:
@@ -1378,13 +1380,13 @@ def cmd_assess(a) -> int:
                 write_json(dest, data)
                 print(f"{dest.relative_to(w)}: {len(data.get('requests', []))} request(s)")
         except LLMError as e:
-            print(f"assess {name}: {e}", file=sys.stderr)
+            print(f"assess {name}: {redact(e)}", file=sys.stderr)
             rc = 1
     try:
         if "checklists" in parts:
             assess_checklists(a, runner, w, base, files, todo)
     except LLMError as e:
-        print(f"assess checklists: {e}", file=sys.stderr)
+        print(f"assess checklists: {redact(e)}", file=sys.stderr)
         rc = 1
     # ids the artifact probe owns (nf:no-*) stay the probe's; a model record with the same id is renamed
     # (artifacts/probe.py writes nf:no-* during the audit, which runs after this step)
@@ -1401,14 +1403,14 @@ def cmd_assess(a) -> int:
     try:
         requote_checks(a, runner, w)
     except LLMError as e:
-        print(f"requote checks: {e}", file=sys.stderr)
+        print(f"requote checks: {redact(e)}", file=sys.stderr)
     if "check_requests" in parts:
         try:
             req_schema = next(j[1] for j in jobs if j[0] == "check_requests")
             sig = check_signatures(todo.get("deterministic_checks") or [])
             repair_requests(a, runner, w, base + "\n### Executable checks\n" + sig + "\n", files, req_schema)
         except LLMError as e:
-            print(f"check request repair: {e}", file=sys.stderr)
+            print(f"check request repair: {redact(e)}", file=sys.stderr)
     print(f"next: python scripts/run.py audit {w}")
     return rc
 
@@ -1648,7 +1650,7 @@ def main() -> int:
     try:
         rc = fn(a)
     except LLMError as e:
-        print(f"error: {e}", file=sys.stderr)
+        print(f"error: {redact(e)}", file=sys.stderr)
         rc = 1
     print(f"({a.cmd}: {time.time() - t0:.0f} s)", file=sys.stderr)
     return rc

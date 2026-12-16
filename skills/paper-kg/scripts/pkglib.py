@@ -7,7 +7,9 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import json
+import os
 import re
+import sys
 import unicodedata
 import uuid
 from pathlib import Path
@@ -54,7 +56,9 @@ def mint_shared_iri(kind: str, key: str) -> str:
     return KB_BASE + str(uuid.uuid5(_KB_NS, f"{kind}|{key}"))
 
 
-def paper_id_from(meta: dict) -> str:
+def paper_id_from(meta: dict, pdf_sha256: str | None = None) -> str:
+    """Work-directory name: the first identifier the paper has (PMID, PMCID, DOI, arXiv id); without one, the
+    first 12 hex digits of the supplied PDF's sha256, so two unidentified PDFs never share a directory."""
     if meta.get("pmid"):
         return f"PMID{meta['pmid']}"
     if meta.get("pmcid"):
@@ -63,7 +67,61 @@ def paper_id_from(meta: dict) -> str:
         return "DOI_" + re.sub(r"[^A-Za-z0-9]+", "_", meta["doi"]).strip("_")
     if meta.get("arxiv_id"):
         return "arXiv_" + re.sub(r"[^A-Za-z0-9.]+", "_", meta["arxiv_id"])
-    return re.sub(r"[^A-Za-z0-9]+", "_", (meta.get("title") or "paper")[:60]).strip("_")
+    if pdf_sha256:
+        return f"pdf-{pdf_sha256[:12].lower()}"
+    raise ValueError("no identifier and no PDF: cannot name a work directory")
+
+
+# ---------------------------------------------------------------- confidential console mode
+CONFIDENTIAL_ENV = "PAPERKG_CONFIDENTIAL"
+QUIET_TEXT_FLAG = "--quiet-text"
+
+
+def confidential() -> bool:
+    """True when the console must carry no paper text (PAPERKG_CONFIDENTIAL=1, or --quiet-text on any script)."""
+    return os.environ.get(CONFIDENTIAL_ENV, "").strip().lower() not in ("", "0", "false", "no", "off")
+
+
+def _init_console() -> None:
+    """Every script imports this module, so the switch is read here, once: `--quiet-text` anywhere on the
+    command line is removed before argparse sees it and sets PAPERKG_CONFIDENTIAL=1, which child processes
+    (run.py stages, local_llm.py's verify calls) inherit."""
+    if QUIET_TEXT_FLAG in sys.argv[1:]:
+        sys.argv[1:] = [x for x in sys.argv[1:] if x != QUIET_TEXT_FLAG]
+        os.environ[CONFIDENTIAL_ENV] = "1"
+    if confidential():
+        sys.excepthook = _quiet_excepthook
+
+
+def _quiet_excepthook(etype, value, tb) -> None:
+    """In confidential mode an unexpected crash prints where it happened (files, lines, functions) and the
+    exception type, never the exception message or source lines, which can carry paper text."""
+    import traceback
+    frames = [f"  {Path(f.filename).name}:{f.lineno} in {f.name}" for f in traceback.extract_tb(tb)]
+    print("Traceback (confidential mode: messages withheld):\n" + "\n".join(frames) +
+          f"\n{etype.__module__}.{etype.__qualname__}", file=sys.stderr)
+
+
+_init_console()
+
+
+def say(*text: Any, quiet: str | None = None, file=None) -> None:
+    """Print a console line that may carry paper text (quotes, titles, labels, running heads, values, error
+    messages that embed them). In confidential mode print `quiet` instead (ids, counts and classes only),
+    or nothing. The full text always stays in the report files under the work directory."""
+    out = file or sys.stdout
+    if confidential():
+        if quiet is not None:
+            print(quiet, file=out)
+        return
+    print(*text, file=out)
+
+
+def redact(x: Any) -> str:
+    """str(x) normally; in confidential mode only an exception's class name (its message may quote the paper)."""
+    if not confidential():
+        return str(x)
+    return type(x).__name__ if isinstance(x, BaseException) else "[text withheld: confidential mode]"
 
 
 # ---------------------------------------------------------------- text

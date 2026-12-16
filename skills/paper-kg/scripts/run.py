@@ -9,6 +9,9 @@
     python scripts/status.py WORK              # what is done and what to do next
 
 Any failing stage stops the run with its exit code; earlier outputs stay in place.
+
+Confidential paper: add --quiet-text (or set PAPERKG_CONFIDENTIAL=1). Every stage then prints ids, counts and
+classes only, never quotes, titles, running heads, labels or values; the text stays in the work directory's reports.
 """
 from __future__ import annotations
 
@@ -20,6 +23,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PY = sys.executable
+sys.path.insert(0, str(HERE))
+import pkglib  # noqa: E402,F401  (reads --quiet-text / PAPERKG_CONFIDENTIAL; the stages inherit the switch)
 
 STAGES = {
     "acquire": ["acquire_source.py", "{w}"],

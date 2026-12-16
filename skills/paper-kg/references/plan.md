@@ -253,10 +253,10 @@ Hand-checked gold sets are not used, and agreement between models is not validat
 
 ### 3.8 orcd-llm `ask --json-schema`
 
-It is needed for qwen4's nested-schema passes: `ask` on main cannot take a schema, and the servers
-sit behind a Unix-socket tunnel. `batch --verb extract|decide` on main already constrain their own
-chat-model answers, so the Clairic and Clef steps do not need it. It goes in as its own small PR
-(branch `ask-json-schema`, with tests).
+It is needed for qwen4's nested-schema passes, since the servers sit behind a Unix-socket tunnel.
+It is now merged on orcd-llm main; `python scripts/local_llm.py check` reports whether a checkout
+has it. `batch --verb extract|decide` already constrain their own chat-model answers, so the
+Clairic and Clef steps do not need it.
 
 ## 4. Order of work
 

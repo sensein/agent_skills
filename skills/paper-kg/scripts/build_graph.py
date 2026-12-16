@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import GEN_DIR, SKILL_VERSION, mint_iri, read_json, shape_modules, write_json, now_iso  # noqa: E402
+from pkglib import GEN_DIR, SKILL_VERSION, mint_iri, read_json, say, shape_modules, write_json, now_iso  # noqa: E402
 from merge import load_kg_inputs  # noqa: E402
 
 try:
@@ -282,7 +282,8 @@ def main() -> int:
     try:
         rep = build(kg, stem, a.allow_dangling)
     except BuildError as e:
-        print(f"BUILD FAILED\n{e}", file=sys.stderr)
+        say(f"BUILD FAILED\n{e}", quiet=f"BUILD FAILED ({len(str(e).splitlines())} problem line(s); text withheld: "
+            "confidential mode)", file=sys.stderr)
         return 1
     print(f"built {out_path(stem, '.ttl')}: {rep['triples']} triples, {rep['nodes']} nodes")
     return 0

@@ -182,7 +182,9 @@ def main() -> int:
     weights = {d: float((todo.get("rubric_weights") or {}).get(d, 1)) for d in DIMS}
     review = read_json(w / "checks" / "_rubric.json", {}) or {}
     sugg = suggest(kg)
-    known = {r["id"] for slot, recs in kg.items() if isinstance(recs, list) for r in recs if isinstance(r, dict) and r.get("id")}
+    # singular slots count too: `publication` ("pub") is the basis of a dimension whose rule found nothing
+    known = {r["id"] for slot, recs in kg.items() for r in (recs if isinstance(recs, list) else [recs])
+             if isinstance(r, dict) and r.get("id")}
     problems, scores, table = [], [], []
     for d in DIMS:
         s = dict(sugg[d])

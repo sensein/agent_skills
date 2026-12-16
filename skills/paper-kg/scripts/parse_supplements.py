@@ -30,7 +30,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import mark_stage, normalize_text, now_iso, read_json, write_json  # noqa: E402
+from pkglib import mark_stage, normalize_text, now_iso, read_json, say, write_json  # noqa: E402
 
 MEDIA = {"mp4", "mov", "avi", "mkv", "wav", "mp3", "zip", "gz", "tar"}
 IMAGES = {"png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "webp"}
@@ -201,7 +201,7 @@ def main() -> int:
                images=sum(1 for x in summary if x["status"] == "image"),
                not_machine_readable=sum(1 for x in summary if x["status"] == "not_machine_readable"))
     for x in summary:
-        print(" ", x)
+        say(" ", x, quiet=f"  {x['id']}: {x['status']}")
     return 0
 
 
