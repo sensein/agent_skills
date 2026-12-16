@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import mark_stage, now_iso, read_json, write_json  # noqa: E402
+from pkglib import mark_stage, now_iso, read_json, say, write_json  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 
@@ -73,10 +73,11 @@ def main() -> int:
                 r["notes"] = (r.get("notes", "") + f" | inbox reprocessed {now_iso()}: {len(moved)} file(s)").strip(" |")
         write_json(srcp, frag)
     mark_stage(w, "inbox", "done", moved=len(moved), unmatched=len(unmatched))
-    for m in moved:
-        print("  moved", m)
+    for m in moved:  # file names can carry a title
+        say("  moved", m)
     for u in unmatched:
-        print("  unmatched (rename it to the reprocess_path file name):", u)
+        say("  unmatched (rename it to the reprocess_path file name):", u)
+    say(quiet=f"  moved {len(moved)}; unmatched {len(unmatched)} (file names withheld: confidential mode)")
     if moved and not a.no_rerun:
         for script in ("parse_supplements.py", "merge.py", "verify_quotes.py"):
             rc = subprocess.call([sys.executable, str(HERE / script), str(w)])

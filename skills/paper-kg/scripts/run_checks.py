@@ -51,7 +51,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from checks import stats_core as sc  # noqa: E402
 from merge import container_classes  # noqa: E402
-from pkglib import mark_stage, now_iso, numbers_in, read_json, write_json  # noqa: E402
+from pkglib import mark_stage, now_iso, numbers_in, read_json, say, write_json  # noqa: E402
 
 RUN = "run:checks"
 SCRIPT = "scripts/checks/stats_core.py"
@@ -730,7 +730,7 @@ def main() -> int:
     print(json.dumps({k: report[k] for k in ("findings_emitted", "failed", "not_checkable", "requests", "dropped_without_concerns")}))
     print("by check:", json.dumps(summary))
     for r in rejected:
-        print("rejected request", r["id"], "-", r["reason"])
+        say("rejected request", r["id"], "-", r["reason"], quiet=f"rejected request {r['id']}")
     return 0
 
 

@@ -1,4 +1,4 @@
-# paper-kg runtime (Python >= 3.10)
+# paper-kg runtime (Python >= 3.11)
 rdflib>=7.0
 pyshacl>=0.26
 jsonschema>=4.0

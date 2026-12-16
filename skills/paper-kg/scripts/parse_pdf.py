@@ -20,7 +20,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import NORMALIZATION, mark_stage, normalize_text, now_iso, read_json, write_json  # noqa: E402
+from pkglib import NORMALIZATION, mark_stage, normalize_text, now_iso, read_json, say, write_json  # noqa: E402
 
 CAPTION_RE = re.compile(r"^(fig\.?|figure|table|supplementary (fig\.?|figure|table))\s*[A-Z]?\d+[a-z]?\b", re.I)
 HEADING_RE = re.compile(r"^((\d+(\.\d+)*\.?)|([IVX]+\.)|([A-H]\.))\s+[A-Z][A-Za-z]")
@@ -213,7 +213,8 @@ def main() -> int:
     mark_stage(a.work, "parse_pdf", "done", blocks=len(out["blocks"]))
     print(f"{out['n_pages']} pages, {len(out['blocks'])} blocks {dict(kinds)}; removed {sum(out['removed_repeated_lines'].values())} repeated lines:")
     for t, c in list(out["removed_repeated_lines"].items())[:6]:
-        print(f"   {c}x {t}")
+        say(f"   {c}x {t}")  # running heads: usually the paper's short title
+    say(quiet="   (text withheld: confidential mode; see parsed/pdf_blocks.json)")
     return 0
 
 

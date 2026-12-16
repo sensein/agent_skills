@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from merge import container_classes, load_kg_inputs, merge_fragments, schema_errors  # noqa: E402
-from pkglib import mark_stage, now_iso, read_json, write_json  # noqa: E402
+from pkglib import mark_stage, now_iso, read_json, say, write_json  # noqa: E402
 
 RUN = "run:review"
 
@@ -167,9 +167,10 @@ def main() -> int:
     print("review:", json.dumps(counts))
     for e in log:
         if e["status"] == "refused":
-            print(f"  refused op {e['i']} {e['op']} {e['target']}: {e['reason']}")
-    for e in errs:
-        print("  schema:", e)
+            say(f"  refused op {e['i']} {e['op']} {e['target']}: {e['reason']}",
+                quiet=f"  refused op {e['i']} {e['op']} {e['target']}")
+    for e in errs:  # jsonschema messages embed the offending value
+        say("  schema:", e, quiet=f"  schema: at /{e.split(': ', 1)[0]} (message withheld: confidential mode)")
     return 1 if errs else 0
 
 

@@ -9,6 +9,8 @@ paper-kg retrieves only what the user may lawfully read, in this order:
    `--fetch-oa-pdf`.
 3. **Institutional proxy (opt-in, `--proxy`).** The publisher PDF and supplements through the
    user's own EZproxy session, when the user has access through their institution.
+   The publisher-PDF route through the proxy does not work yet (the landing page is never read, so
+   the PDF is always deferred); supplements through the proxy do work.
 4. **Otherwise, defer.** The item becomes a `DeferredItem` with a category (`paywalled`,
    `no_oa_location`, `fetch_failed`, `network_artifact`, `not_found`, ...), the reason, and a
    `reprocess_path` under `inbox/`. When the user supplies the file, run
