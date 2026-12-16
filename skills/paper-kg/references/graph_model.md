@@ -95,6 +95,35 @@ Every fragment declares one `ExtractionRun` (`prov:Activity`) associated with an
 (JATS, user PDF, supplements) are linked to the publication with `pkg:versionOf`. Review
 operations are a separate run whose overlay records keep the earlier value in `skos:note`.
 
+## Publication entities
+
+The front matter is read by code, not by a model (`extraction_method: document_metadata`, each
+record quoting its own front-matter block):
+
+| class | from JATS | identifiers |
+|---|---|---|
+| `pkg:Person` (schema:Person) | `<contrib>`: authors and editors, author position, CRediT roles, corresponding, equal contribution | ORCID (`https://orcid.org/...`); e-mail addresses are never kept |
+| `pkg:Organization` (schema:Organization) | `<aff>` (role `affiliation`), `<funding-source>` (role `funder`); pass A adds ethics bodies, repositories and sites named only in statements | Funder Registry `https://doi.org/10.13039/N`, ROR |
+| `pkg:Grant` | `<award-group>`: award id, funders, recipients | award id |
+| `pkg:Keyword` | `<kwd-group>`; MeSH and publisher subjects | source (`author_keyword`, `mesh`, `publisher_subject`) |
+
+The publication also gets dates (received, accepted, published), article type, subjects,
+copyright, related articles, `author_records` and `editors`. Funders spelled two ways in one
+paper are one organization (same funder id, or the same name tokens ignoring accents and
+function words). An organization or grant pass A writes that matches a front-matter record is
+merged into it. Statement ids are `stmt:<type>:<sha1(text)[:8]>`, so they stay stable when blocks
+are added before them.
+
+## Images and supplements
+
+`acquire_source.py` takes the PMC open-access package (`pmc-oa-opendata`, md5-checked) when the
+paper has one: every supplement and the publisher's figure, table and equation graphics
+(`source/graphics/`). A figure's or table's `image_path` is then the image as published; the
+PDF crop is the fallback. Supplement routes are recorded per file (`retrieval_route`:
+`pmc_cloud`, `publisher_file`, `pmc_bin`, `doi_target`, `institutional_proxy`). Image
+supplements (TIFF, GIF and the like) are converted to PNG pages (`derived_path`) so that a
+vision model can read them; `local_path` stays the file as published.
+
 ## Evidence
 
 Each `EvidencedNode` has `extraction_method` (`text_stated`, `table_cell`, `caption_stated`,

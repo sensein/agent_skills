@@ -372,6 +372,79 @@
     skos:notation "approx" .
 <https://brainkb.org/paper-kg/vocab/Comparator> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/Comparator_approx> .
 
+<https://brainkb.org/paper-kg/vocab/CreditRole> a skos:ConceptScheme ; skos:prefLabel "CreditRole"@en ; skos:definition "CRediT contributor roles (NISO Z39.104-2022)."@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/CreditRole> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_conceptualization> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "conceptualization"@en ;
+    skos:notation "conceptualization" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_conceptualization> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_data_curation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "data curation"@en ;
+    skos:notation "data_curation" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_data_curation> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_formal_analysis> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "formal analysis"@en ;
+    skos:notation "formal_analysis" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_formal_analysis> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_funding_acquisition> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "funding acquisition"@en ;
+    skos:notation "funding_acquisition" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_funding_acquisition> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_investigation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "investigation"@en ;
+    skos:notation "investigation" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_investigation> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_methodology> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "methodology"@en ;
+    skos:notation "methodology" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_methodology> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_project_administration> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "project administration"@en ;
+    skos:notation "project_administration" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_project_administration> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_resources> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "resources"@en ;
+    skos:notation "resources" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_resources> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_software> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "software"@en ;
+    skos:notation "software" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_software> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_supervision> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "supervision"@en ;
+    skos:notation "supervision" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_supervision> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_validation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "validation"@en ;
+    skos:notation "validation" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_validation> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_visualization> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "visualization"@en ;
+    skos:notation "visualization" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_visualization> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_writing_original_draft> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "writing original draft"@en ;
+    skos:notation "writing_original_draft" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_writing_original_draft> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_writing_review_editing> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "writing review editing"@en ;
+    skos:notation "writing_review_editing" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_writing_review_editing> .
+
 <https://brainkb.org/paper-kg/vocab/CriterionKind> a skos:ConceptScheme ; skos:prefLabel "CriterionKind"@en .
 <https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/CriterionKind> .
 <https://brainkb.org/paper-kg/vocab/CriterionKind_inclusion> a skos:Concept ;
@@ -577,6 +650,12 @@
     skos:notation "external_metadata" ;
     skos:definition "From Crossref, OpenAlex, PubMed, PMC, a repository API or another external source."@en .
 <https://brainkb.org/paper-kg/vocab/ExtractionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ExtractionMethod_external_metadata> .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod_document_metadata> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ExtractionMethod> ;
+    skos:prefLabel "document metadata"@en ;
+    skos:notation "document_metadata" ;
+    skos:definition "From the source document's structured metadata (e.g. JATS front-matter tags), quoted from the document's text."@en .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ExtractionMethod_document_metadata> .
 
 <https://brainkb.org/paper-kg/vocab/FindingSource> a skos:ConceptScheme ; skos:prefLabel "FindingSource"@en .
 <https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/FindingSource> .
@@ -750,6 +829,25 @@
     skos:definition "Implied by the analyses; requires rationale."@en .
 <https://brainkb.org/paper-kg/vocab/HypothesisStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/HypothesisStatus_implied> .
 
+<https://brainkb.org/paper-kg/vocab/KeywordSource> a skos:ConceptScheme ; skos:prefLabel "KeywordSource"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/KeywordSource> .
+<https://brainkb.org/paper-kg/vocab/KeywordSource_author_keyword> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/KeywordSource> ;
+    skos:prefLabel "author keyword"@en ;
+    skos:notation "author_keyword" .
+<https://brainkb.org/paper-kg/vocab/KeywordSource> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/KeywordSource_author_keyword> .
+<https://brainkb.org/paper-kg/vocab/KeywordSource_mesh> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/KeywordSource> ;
+    skos:prefLabel "mesh"@en ;
+    skos:notation "mesh" ;
+    skos:definition "MeSH heading assigned by PubMed."@en .
+<https://brainkb.org/paper-kg/vocab/KeywordSource> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/KeywordSource_mesh> .
+<https://brainkb.org/paper-kg/vocab/KeywordSource_publisher_subject> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/KeywordSource> ;
+    skos:prefLabel "publisher subject"@en ;
+    skos:notation "publisher_subject" .
+<https://brainkb.org/paper-kg/vocab/KeywordSource> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/KeywordSource_publisher_subject> .
+
 <https://brainkb.org/paper-kg/vocab/LinkRelation> a skos:ConceptScheme ; skos:prefLabel "LinkRelation"@en .
 <https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/LinkRelation> .
 <https://brainkb.org/paper-kg/vocab/LinkRelation_supports> a skos:Concept ;
@@ -856,6 +954,44 @@
     skos:notation "other" .
 <https://brainkb.org/paper-kg/vocab/MaterialType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/MaterialType_other> .
 
+<https://brainkb.org/paper-kg/vocab/OrganizationRole> a skos:ConceptScheme ; skos:prefLabel "OrganizationRole"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/OrganizationRole> .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole_affiliation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/OrganizationRole> ;
+    skos:prefLabel "affiliation"@en ;
+    skos:notation "affiliation" .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/OrganizationRole_affiliation> .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole_funder> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/OrganizationRole> ;
+    skos:prefLabel "funder"@en ;
+    skos:notation "funder" .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/OrganizationRole_funder> .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole_ethics_body> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/OrganizationRole> ;
+    skos:prefLabel "ethics body"@en ;
+    skos:notation "ethics_body" .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/OrganizationRole_ethics_body> .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole_repository> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/OrganizationRole> ;
+    skos:prefLabel "repository"@en ;
+    skos:notation "repository" .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/OrganizationRole_repository> .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole_site> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/OrganizationRole> ;
+    skos:prefLabel "site"@en ;
+    skos:notation "site" .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/OrganizationRole_site> .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole_publisher> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/OrganizationRole> ;
+    skos:prefLabel "publisher"@en ;
+    skos:notation "publisher" .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/OrganizationRole_publisher> .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole_other> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/OrganizationRole> ;
+    skos:prefLabel "other"@en ;
+    skos:notation "other" .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/OrganizationRole_other> .
+
 <https://brainkb.org/paper-kg/vocab/ParameterStatus> a skos:ConceptScheme ; skos:prefLabel "ParameterStatus"@en .
 <https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/ParameterStatus> .
 <https://brainkb.org/paper-kg/vocab/ParameterStatus_stated> a skos:Concept ;
@@ -891,6 +1027,29 @@
     skos:notation "not_reported" ;
     skos:definition "Expected for this method but never named in the paper or its supplements (a reporting gap; give a rationale)."@en .
 <https://brainkb.org/paper-kg/vocab/ParameterStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ParameterStatus_not_reported> .
+
+<https://brainkb.org/paper-kg/vocab/PersonRole> a skos:ConceptScheme ; skos:prefLabel "PersonRole"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/PersonRole> .
+<https://brainkb.org/paper-kg/vocab/PersonRole_author> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PersonRole> ;
+    skos:prefLabel "author"@en ;
+    skos:notation "author" .
+<https://brainkb.org/paper-kg/vocab/PersonRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PersonRole_author> .
+<https://brainkb.org/paper-kg/vocab/PersonRole_editor> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PersonRole> ;
+    skos:prefLabel "editor"@en ;
+    skos:notation "editor" .
+<https://brainkb.org/paper-kg/vocab/PersonRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PersonRole_editor> .
+<https://brainkb.org/paper-kg/vocab/PersonRole_reviewer> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PersonRole> ;
+    skos:prefLabel "reviewer"@en ;
+    skos:notation "reviewer" .
+<https://brainkb.org/paper-kg/vocab/PersonRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PersonRole_reviewer> .
+<https://brainkb.org/paper-kg/vocab/PersonRole_other> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PersonRole> ;
+    skos:prefLabel "other"@en ;
+    skos:notation "other" .
+<https://brainkb.org/paper-kg/vocab/PersonRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PersonRole_other> .
 
 <https://brainkb.org/paper-kg/vocab/PlotType> a skos:ConceptScheme ; skos:prefLabel "PlotType"@en .
 <https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/PlotType> .
@@ -1042,6 +1201,30 @@
     skos:prefLabel "europepmc jats"@en ;
     skos:notation "europepmc_jats" .
 <https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_europepmc_jats> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_pmc_cloud> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "pmc cloud"@en ;
+    skos:notation "pmc_cloud" ;
+    skos:definition "PMC Article Datasets open-access package (pmc-oa-opendata S3), md5-checked"@en .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_pmc_cloud> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_pmc_bin> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "pmc bin"@en ;
+    skos:notation "pmc_bin" ;
+    skos:definition "PMC or Europe PMC article bin/ file URL"@en .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_pmc_bin> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_publisher_file> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "publisher file"@en ;
+    skos:notation "publisher_file" ;
+    skos:definition "publisher's stated file URL for a supplement (e.g. PLOS article/file)"@en .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_publisher_file> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_doi_target> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "doi target"@en ;
+    skos:notation "doi_target" ;
+    skos:definition "the file a supplement DOI resolves to"@en .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_doi_target> .
 <https://brainkb.org/paper-kg/vocab/RetrievalRoute_publisher_oa> a skos:Concept ;
     skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
     skos:prefLabel "publisher oa"@en ;
@@ -1209,6 +1392,18 @@
     skos:notation "footnote" ;
     skos:definition "Table or page footnote, including author notes."@en .
 <https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_footnote> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_front_matter> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "front matter"@en ;
+    skos:notation "front_matter" ;
+    skos:definition "Authors, affiliations, history, permissions and other article metadata."@en .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_front_matter> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_peer_review> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "peer review"@en ;
+    skos:notation "peer_review" ;
+    skos:definition "Published peer-review history (JATS sub-article)."@en .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_peer_review> .
 <https://brainkb.org/paper-kg/vocab/SectionRole_other> a skos:Concept ;
     skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
     skos:prefLabel "other"@en ;

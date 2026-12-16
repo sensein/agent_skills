@@ -781,6 +781,27 @@
             "title": "Computation",
             "type": "object"
         },
+        "CreditRole": {
+            "description": "CRediT contributor roles (NISO Z39.104-2022).",
+            "enum": [
+                "conceptualization",
+                "data_curation",
+                "formal_analysis",
+                "funding_acquisition",
+                "investigation",
+                "methodology",
+                "project_administration",
+                "resources",
+                "software",
+                "supervision",
+                "validation",
+                "visualization",
+                "writing_original_draft",
+                "writing_review_editing"
+            ],
+            "title": "CreditRole",
+            "type": "string"
+        },
         "CriterionKind": {
             "description": "",
             "enum": [
@@ -1588,7 +1609,8 @@
                 "equation",
                 "computed",
                 "inferred",
-                "external_metadata"
+                "external_metadata",
+                "document_metadata"
             ],
             "title": "ExtractionMethod",
             "type": "string"
@@ -1727,6 +1749,7 @@
                     "type": "string"
                 },
                 "image_path": {
+                    "description": "the image a person or model reads: the publisher's graphic when the package has it, else a PDF render",
                     "type": [
                         "string",
                         "null"
@@ -2083,6 +2106,108 @@
             "title": "FindingType",
             "type": "string"
         },
+        "Grant": {
+            "additionalProperties": false,
+            "description": "An award named by the publication, with its funder(s) and recipients.",
+            "properties": {
+                "award_id": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "award_recipients": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "funders": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "identifiers": {
+                    "description": "Typed ids: RRID:..., IRB:..., NCT..., grant:...",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Grant",
+            "type": "object"
+        },
         "Group": {
             "additionalProperties": false,
             "description": "",
@@ -2394,6 +2519,82 @@
                 "implied"
             ],
             "title": "HypothesisStatus",
+            "type": "string"
+        },
+        "Keyword": {
+            "additionalProperties": false,
+            "description": "A keyword or subject term attached to the publication.",
+            "properties": {
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "identifiers": {
+                    "description": "Typed ids: RRID:..., IRB:..., NCT..., grant:...",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "keyword_source": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/KeywordSource"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "name": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "Keyword",
+            "type": "object"
+        },
+        "KeywordSource": {
+            "description": "",
+            "enum": [
+                "author_keyword",
+                "mesh",
+                "publisher_subject"
+            ],
+            "title": "KeywordSource",
             "type": "string"
         },
         "Limitation": {
@@ -2762,6 +2963,145 @@
             "title": "Node",
             "type": "object"
         },
+        "Organization": {
+            "additionalProperties": false,
+            "description": "An organization named by the publication: an affiliation, funder, ethics body, repository, site or publisher. Spellings of one organization are merged under its Funder Registry or ROR id when one is printed or resolved, else by normalized name; other spellings go to alternate_names.",
+            "properties": {
+                "alternate_names": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "country": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "funder_id": {
+                    "description": "Crossref Funder Registry DOI as an https://doi.org/10.13039/<digits> IRI.",
+                    "format": "uri",
+                    "pattern": "^https://doi.org/10.13039/\\d+$",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "identifiers": {
+                    "description": "Typed ids: RRID:..., IRB:..., NCT..., grant:...",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "name": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "organization_roles": {
+                    "items": {
+                        "$ref": "#/$defs/OrganizationRole"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "ror": {
+                    "format": "uri",
+                    "pattern": "^https://ror.org/0[a-z0-9]{8}$",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Organization",
+            "type": "object"
+        },
+        "OrganizationRole": {
+            "description": "",
+            "enum": [
+                "affiliation",
+                "funder",
+                "ethics_body",
+                "repository",
+                "site",
+                "publisher",
+                "other"
+            ],
+            "title": "OrganizationRole",
+            "type": "string"
+        },
         "PaperKG": {
             "additionalProperties": false,
             "description": "Container for one paper's graph. It is a JSON envelope only; build_graph.py does not emit a node for it.",
@@ -2892,6 +3232,15 @@
                         "null"
                     ]
                 },
+                "grants": {
+                    "items": {
+                        "$ref": "#/$defs/Grant"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
                 "groups": {
                     "items": {
                         "$ref": "#/$defs/Group"
@@ -2904,6 +3253,15 @@
                 "hypotheses": {
                     "items": {
                         "$ref": "#/$defs/Hypothesis"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "keywords": {
+                    "items": {
+                        "$ref": "#/$defs/Keyword"
                     },
                     "type": [
                         "array",
@@ -2937,6 +3295,15 @@
                         "null"
                     ]
                 },
+                "organizations": {
+                    "items": {
+                        "$ref": "#/$defs/Organization"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
                 "paper_id": {
                     "description": "PMID<digits>, PMC<digits>, DOI_<sanitized doi>, arXiv_<id> or a slug.",
                     "type": "string"
@@ -2944,6 +3311,15 @@
                 "parameters": {
                     "items": {
                         "$ref": "#/$defs/Parameter"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "people": {
+                    "items": {
+                        "$ref": "#/$defs/Person"
                     },
                     "type": [
                         "array",
@@ -3230,6 +3606,157 @@
                 "not_reported"
             ],
             "title": "ParameterStatus",
+            "type": "string"
+        },
+        "Person": {
+            "additionalProperties": false,
+            "description": "A person named by the publication: an author or editor. Identifiers (ORCID) are written only as printed in the source or returned by a lookup tool.",
+            "properties": {
+                "affiliations": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "author_position": {
+                    "minimum": 1,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "corresponding": {
+                    "type": [
+                        "boolean",
+                        "null"
+                    ]
+                },
+                "credit_roles": {
+                    "items": {
+                        "$ref": "#/$defs/CreditRole"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "equal_contribution": {
+                    "type": [
+                        "boolean",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "family_name": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "given_name": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "name": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "orcid": {
+                    "format": "uri",
+                    "pattern": "^https://orcid.org/\\d{4}-\\d{4}-\\d{4}-\\d{3}[0-9X]$",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "person_roles": {
+                    "items": {
+                        "$ref": "#/$defs/PersonRole"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Person",
+            "type": "object"
+        },
+        "PersonRole": {
+            "description": "",
+            "enum": [
+                "author",
+                "editor",
+                "reviewer",
+                "other"
+            ],
+            "title": "PersonRole",
             "type": "string"
         },
         "PlotType": {
@@ -3529,9 +4056,33 @@
             "additionalProperties": false,
             "description": "",
             "properties": {
+                "accepted_date": {
+                    "format": "date",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "article_type": {
+                    "description": "As declared by the publisher, e.g. research-article.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
                 "arxiv_id": {
                     "type": [
                         "string",
+                        "null"
+                    ]
+                },
+                "author_records": {
+                    "description": "Authors as Person records, in printed order (see author_position).",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
                         "null"
                     ]
                 },
@@ -3542,6 +4093,18 @@
                     },
                     "type": [
                         "array",
+                        "null"
+                    ]
+                },
+                "copyright_holder": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "copyright_statement": {
+                    "type": [
+                        "string",
                         "null"
                     ]
                 },
@@ -3567,6 +4130,24 @@
                         "null"
                     ]
                 },
+                "editors": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "funded_by": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
                 "generated_by": {
                     "type": [
                         "string",
@@ -3586,6 +4167,15 @@
                 "journal": {
                     "type": [
                         "string",
+                        "null"
+                    ]
+                },
+                "keywords_of": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
                         "null"
                     ]
                 },
@@ -3632,9 +4222,43 @@
                         "null"
                     ]
                 },
+                "published_date": {
+                    "format": "date",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
                 "publisher": {
                     "type": [
                         "string",
+                        "null"
+                    ]
+                },
+                "received_date": {
+                    "format": "date",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "related_articles": {
+                    "description": "type|identifier, e.g. correction-forward|10.x/y",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "subjects": {
+                    "description": "Subject headings declared by the publisher.",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
                         "null"
                     ]
                 },
@@ -4130,6 +4754,10 @@
                 "user_supplied",
                 "pmc_jats",
                 "europepmc_jats",
+                "pmc_cloud",
+                "pmc_bin",
+                "publisher_file",
+                "doi_target",
                 "publisher_oa",
                 "unpaywall",
                 "openalex",
@@ -4450,6 +5078,8 @@
                 "supplement",
                 "caption",
                 "footnote",
+                "front_matter",
+                "peer_review",
                 "other"
             ],
             "title": "SectionRole",
@@ -4623,6 +5253,24 @@
                     "description": "Short name (<= 60 chars), never prose.",
                     "type": [
                         "string",
+                        "null"
+                    ]
+                },
+                "mentions_grants": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "mentions_organizations": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
                         "null"
                     ]
                 },
@@ -5084,6 +5732,13 @@
                         "null"
                     ]
                 },
+                "derived_path": {
+                    "description": "a converted copy for reading (e.g. a TIFF supplement as PNG); local_path stays the file as published",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
                 "description": {
                     "type": [
                         "string",
@@ -5150,9 +5805,25 @@
                         "null"
                     ]
                 },
+                "retrieval_route": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/RetrievalRoute"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
                 "retrieved": {
                     "type": [
                         "boolean",
+                        "null"
+                    ]
+                },
+                "sha256": {
+                    "type": [
+                        "string",
                         "null"
                     ]
                 },
@@ -5246,6 +5917,13 @@
                 "id": {
                     "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
                     "type": "string"
+                },
+                "image_path": {
+                    "description": "the image a person or model reads: the publisher's graphic when the package has it, else a PDF render",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "in_supplement": {
                     "type": [
@@ -5691,6 +6369,15 @@
                 "null"
             ]
         },
+        "grants": {
+            "items": {
+                "$ref": "#/$defs/Grant"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
         "groups": {
             "items": {
                 "$ref": "#/$defs/Group"
@@ -5703,6 +6390,15 @@
         "hypotheses": {
             "items": {
                 "$ref": "#/$defs/Hypothesis"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "keywords": {
+            "items": {
+                "$ref": "#/$defs/Keyword"
             },
             "type": [
                 "array",
@@ -5736,6 +6432,15 @@
                 "null"
             ]
         },
+        "organizations": {
+            "items": {
+                "$ref": "#/$defs/Organization"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
         "paper_id": {
             "description": "PMID<digits>, PMC<digits>, DOI_<sanitized doi>, arXiv_<id> or a slug.",
             "type": "string"
@@ -5743,6 +6448,15 @@
         "parameters": {
             "items": {
                 "$ref": "#/$defs/Parameter"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "people": {
+            "items": {
+                "$ref": "#/$defs/Person"
             },
             "type": [
                 "array",

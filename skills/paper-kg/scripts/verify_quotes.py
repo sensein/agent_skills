@@ -301,7 +301,7 @@ def main() -> int:
     total_ev = sum(stats[k] for k in ("verified_exact", "verified_normalized", "cell_verified", "unverified", "visual_transcription", "region_only", "empty"))
     rep = {"at": now_iso(), "normalization": NORMALIZATION, "evidence": dict(stats), "evidence_total": total_ev,
            "dropped_records": len(dropped), "dropped_by_class": dict(by_class), "dropped": dropped,
-           "references_removed": cleaned, "notes": notes[:500]}
+           "references_removed": cleaned, "notes": notes}
     write_json(w / "extractions" / "verification_report.json", rep)
     mark_stage(w, "verify", "done", dropped=len(dropped), unverified=stats["unverified"])
     print(f"evidence: {dict(stats)}")
@@ -310,6 +310,9 @@ def main() -> int:
         print(f"  - {d['class']} {d['id']}: {d['reason']}")
     for n in notes[:15]:
         print("  note:", n)
+    if len(dropped) > 25 or len(notes) > 15:
+        print(f"  (console shows the first 25 dropped / 15 notes; all {len(dropped)} / {len(notes)} are in "
+              "extractions/verification_report.json)")
     return 0
 
 

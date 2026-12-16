@@ -10,7 +10,10 @@ quotes against the supplement's own text):
   docx         paragraphs and table rows from word/document.xml  supp:1:b12 / supp:1:t2r4
   xlsx         shared strings + sheet rows                      supp:1:s1r7
   csv/tsv/txt  rows / paragraphs
-  media (mp4, mov, avi, wav, images) and archives: not parsed; recorded in
+  images       png/jpg kept as is; tif/tiff/gif/bmp/webp converted to PNG under
+               parsed/supplements/ (the supplement's derived_path); recorded as
+               status "image" so the figure-reading pass reads every image supplement
+  media (mp4, mov, avi, wav) and archives: not parsed; recorded in
   parsed/supplements.json as not_machine_readable so the report can say so.
 
 Idempotent: earlier supplement blocks are replaced. Also appends a "Supplement" section to
@@ -29,7 +32,29 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pkglib import mark_stage, normalize_text, now_iso, read_json, write_json  # noqa: E402
 
-MEDIA = {"mp4", "mov", "avi", "mkv", "wav", "mp3", "png", "jpg", "jpeg", "tif", "tiff", "gif", "zip", "gz", "tar"}
+MEDIA = {"mp4", "mov", "avi", "mkv", "wav", "mp3", "zip", "gz", "tar"}
+IMAGES = {"png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "webp"}
+
+
+def image_for_reading(w: Path, sid: str, path: Path) -> tuple[Path, list[dict]]:
+    """A PNG/JPEG a vision model can read; multi-page TIFFs give one PNG per page."""
+    from PIL import Image
+
+    ext = path.suffix.lower().lstrip(".")
+    if ext in ("png", "jpg", "jpeg"):
+        with Image.open(path) as im:
+            return path, [{"page": 1, "path": str(path.relative_to(w)), "size": list(im.size)}]
+    out_dir = w / "parsed" / "supplements"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pages = []
+    with Image.open(path) as im:
+        for i in range(getattr(im, "n_frames", 1)):
+            im.seek(i)
+            fr = im.convert("RGB") if im.mode not in ("RGB", "L") else im.copy()
+            dest = out_dir / f"{sid.replace(':', '_')}{'' if i == 0 else f'_p{i + 1}'}.png"
+            fr.save(dest)
+            pages.append({"page": i + 1, "path": str(dest.relative_to(w)), "size": list(fr.size)})
+    return w / pages[0]["path"], pages
 W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
@@ -138,6 +163,13 @@ def main() -> int:
         path = w / lp
         ext = path.suffix.lower().lstrip(".")
         try:
+            if ext in IMAGES:
+                first, pages = image_for_reading(w, s["id"], path)
+                if first != path:
+                    s["derived_path"] = str(first.relative_to(w))
+                summary.append({"id": s["id"], "status": "image", "media_type": ext, "pages": pages,
+                                "note": "read by the figure pass; captions come from the paper's supplementary-material text"})
+                continue
             if ext in MEDIA:
                 summary.append({"id": s["id"], "status": "not_machine_readable", "media_type": ext,
                                 "note": "media file; describe it only from captions or the paper's text"})
@@ -157,6 +189,8 @@ def main() -> int:
         doc["versions"] = sorted(set(doc.get("versions", [])) | {b["version"] for b in added})
     write_json(w / "parsed" / "document.json", doc)
     write_json(w / "parsed" / "supplements.json", {"at": now_iso(), "supplements": summary})
+    if any(s.get("derived_path") for s in src.get("supplements", [])):
+        write_json(w / "extractions" / "01_sources.json", src)
     ft = w / "parsed" / "fulltext.md"
     if ft.exists():
         text = ft.read_text().split("\n## Supplements (parsed)\n")[0]
@@ -164,6 +198,7 @@ def main() -> int:
             text += "\n## Supplements (parsed)\n\n" + "\n".join(f"[{b['block_id']} | {b['kind']}] {b['text']}" for b in added) + "\n"
         ft.write_text(text)
     mark_stage(w, "supplements", "done", parsed=sum(1 for x in summary if x["status"] == "parsed"),
+               images=sum(1 for x in summary if x["status"] == "image"),
                not_machine_readable=sum(1 for x in summary if x["status"] == "not_machine_readable"))
     for x in summary:
         print(" ", x)
