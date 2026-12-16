@@ -11,27 +11,62 @@ acquisition log: source, submission, release, outcome) and this README.
 
 ## Getting the files (cache)
 
-[`../ontologies.json`](../ontologies.json) lists every file: name, asset URL
-(`https://github.com/sensein/agent_skills/releases/download/structsense-ontologies-v1/<file>`),
-sha256, size and, where known, the upstream IRI. Several files are subsets upstream does not
-publish (e.g. `adar-sub1.owl`, `doid-sub675.owl`), so the release assets are the source of truth.
+The files come from their publishers. They are not stored in git or as GitHub release assets, because a
+growing list of ontologies does not belong in version control. [`../ontologies.json`](../ontologies.json)
+lists, for every file, where its publisher serves it, and for a pinned file the sha256 its bytes must have.
+Sources are tried in order:
 
-- Cache directory: `${STRUCTSENSE_ONTOLOGY_CACHE:-${XDG_CACHE_HOME:-~/.cache}/structsense/ontologies}`,
-  shared by all runs and projects.
-- **Lazy**: `concept_mapping index` / `map` download only the enabled ontologies
-  (priority.md) that are not cached yet. Each download goes to a temp file, is
-  checked against the sha256, then atomically moved into place; concurrent runs are
-  serialised per file, so one downloads and the rest reuse it.
-- **Prefetch** (offline nodes, clusters, CI): `python -m scripts.ontology_cache prefetch --all`
-  or `prefetch cl.owl hp-base.owl`.
-- **Seed from files you already have**: `python -m scripts.ontology_cache import-local <dir>`
-  copies the files of an old checkout's `trusted_ontologes/` into the cache after verifying each sha256
-  (mismatching files are reported and skipped). This is how a cache is filled before the release assets exist.
-- `python -m scripts.ontology_cache list | verify | dir | path <file>` show state, re-hash the cache, print its location or one file's path.
-- A file placed in this directory (or in the `directory` set in `concept_mapping.json`) takes precedence over the cache.
-- Offline with a cold cache, the ontology is skipped with a warning, as a missing file always was, and the message names `import-local`.
-- Maintainers: `python -m scripts.ontology_cache build-manifest <dir>` regenerates `ontologies.json`;
-  `scripts/publish_ontologies.sh` (owner-run) creates the release and uploads the assets.
+| kind | what | needs |
+|---|---|---|
+| `obo_purl` | OBO Foundry PURL: a versioned release path for a pinned file, the latest otherwise | nothing |
+| `github_release` / `github_raw` | the publisher's own GitHub release, or a file at a pinned commit or tag | nothing |
+| `aberowl` | AberOWL's keyless mirror of BioPortal-hosted ontologies | nothing; `convert: robot` entries need ROBOT |
+| `url` | another publisher URL (neuinfo.org, w3id.org, ...) | nothing |
+| `bioportal` | the BioPortal submission | `BIOPORTAL_API_KEY` (sent as a header, never stored) |
+| `linkml` | OWL generated from a LinkML schema at a pinned commit (the BICAN `cell_taxonomy` model) | LinkML `gen-owl` |
+
+Coverage without a BioPortal key, as checked on 2026-12-15:
+- **97 of the 111 earlier files** have a keyless source that serves the pinned bytes, or does after the
+  recorded ROBOT 1.9.10 conversion (18 of them).
+- **`cell_taxonomy.ttl` is generated.** It comes from the BICAN model at its pinned commit.
+- **Five are other versions.** NPDX, EPIO, PROMOT, HNS and NEUDIGS are served only at another version.
+  BioPortal comes first for them, and the keyless copy is used only with `STRUCTSENSE_ONTOLOGY_ACCEPT_NEW=1`.
+- **Five are only on BioPortal:** COGMEMO, ECDO, LDA, MHIO and ONL-TASKS.
+- **The three basal-ganglia taxonomies have no published copy.** `Human_BG.ttl`, `Macaque_BG.ttl` and
+  `Marmoset_BG.ttl` are bkbit output. They can be regenerated from the HMBA final-release h5ad, or loaded with
+  `import-local`. They are not enabled.
+
+How the cache works:
+- **Location.** `${STRUCTSENSE_ONTOLOGY_CACHE:-${XDG_CACHE_HOME:-~/.cache}/structsense/ontologies}`, shared by
+  all runs and projects.
+- **Lockfile.** `ontologies.lock.json` in the cache records, per file:
+  - the URL the file came from;
+  - its sha256 and size, and its version IRI;
+  - the conversion tool, if one was used, and the fetch time.
+
+  Keep a copy of the lockfile with a result. `prefetch --lock <that file>` restores exactly those bytes, or fails.
+- **Lazy.** `concept_mapping index` and `map` fetch only the enabled ontologies (priority.md) that are not
+  cached yet. Each download goes to a temp file, then is hashed and moved into place atomically. Concurrent
+  runs are serialized per file.
+- **Pins.** A pinned file whose sources have all moved on fails with a message saying so. To take the new
+  release, set `STRUCTSENSE_ONTOLOGY_ACCEPT_NEW=1` or pass `--accept-new`; the lockfile then marks the file
+  `matches_pin: false`. A file marked `"pin": "none"` (e.g. `uberon.owl`, `pr.owl`) tracks its source's latest
+  release.
+- **Prefetch** (offline nodes, clusters, CI): `python -m scripts.ontology_cache prefetch --all`, or
+  `prefetch cl.owl hp-base.owl`.
+- **Seed from files you already have:** `python -m scripts.ontology_cache import-local <dir>`.
+  - A pinned file is copied only when its sha256 matches; an unpinned one is copied as is.
+  - Either way, the import is recorded in the lockfile.
+  - This is also how the BioPortal-only files get into a cache without a key.
+- **Inspect:** `python -m scripts.ontology_cache list | verify | lock | dir | path <file>`.
+- **Precedence.** A file placed in this directory, or in the `directory` set in `concept_mapping.json`, takes
+  precedence over the cache.
+- **Offline with a cold cache.** The ontology is skipped with a warning that names `import-local`.
+- **Maintainers:**
+  - `discover` lists active OBO Foundry ontologies that are not in the manifest; `discover --ols` lists OLS4's.
+  - `discover --add ID [--product FILE]` adds one, unpinned.
+  - `pin NAME` pins a file at the bytes its lockfile records.
+  - Add a priority.md row to use a new file.
 
 ## How structsense uses them
 
