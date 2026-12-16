@@ -48,7 +48,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
-from pkglib import GEN_DIR, now_iso, read_json, write_json  # noqa: E402
+from pkglib import GEN_DIR, now_iso, org_tokens, read_json, write_json  # noqa: E402
 
 PY = sys.executable
 PROMPTS = ROOT / "prompts"
@@ -57,7 +57,8 @@ DEFS = SCHEMA["$defs"]
 
 # pass -> (fragment stem, top-level keys it writes, extra prompt files)
 PASSES = {
-    "A": ("10_design", ["study_designs", "populations", "eligibility_criteria", "groups", "sample_sets", "statements"], []),
+    "A": ("10_design", ["study_designs", "populations", "eligibility_criteria", "groups", "sample_sets", "statements",
+                                 "organizations", "grants"], []),
     "B": ("20_methods", ["materials", "variables", "process_steps", "parameters", "software", "datasets"], []),
     "C": ("30_analyses", ["analyses"], []),
     "D": ("40_results", ["results"], ["read_figure.md"]),
@@ -66,7 +67,7 @@ PASSES = {
 # record types every empirical paper has at least one of (an empty pass is a failed read, not a finding)
 NONEMPTY = {"A": ["study_designs", "sample_sets"], "B": ["variables", "process_steps"], "C": ["analyses"],
             "D": ["results"], "E": ["claims"]}
-OWNERS = {"A": ["grp:", "ss:", "pop:", "crit:", "sd:"], "B": ["mat:", "var:", "step:", "par:", "sw:", "ds:"],
+OWNERS = {"A": ["grp:", "ss:", "pop:", "crit:", "sd:", "org:a", "grant:a"], "B": ["mat:", "var:", "step:", "par:", "sw:", "ds:"],
           "C": ["an:"], "D": ["R", "sv:"], "E": ["RQ", "H", "C", "L", "link:"]}
 PLAN_KEYS = ["groups", "sample_sets", "variables", "process_steps", "analyses", "hypotheses", "research_questions"]
 # Retry schedule after a failed or unparseable reply: a little more temperature each time breaks repetition
@@ -450,9 +451,39 @@ def prompt_text(*names: str) -> str:
     return "\n\n".join((PROMPTS / n).read_text() for n in names)
 
 
+READABLE = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def readable_image(w: Path, p: Path) -> Path:
+    """A PNG copy of a TIFF/GIF/BMP graphic (cached in parsed/figures/), so the model gets a format it reads."""
+    if p.suffix.lower() in READABLE:
+        return p
+    out = w / "parsed" / "figures" / f"{p.name}.png"
+    if not out.exists():
+        from PIL import Image
+
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with Image.open(p) as im:
+            im.convert("RGB").save(out)
+    return out
+
+
 def figure_files(w: Path, limit: int) -> list[Path]:
-    figs = sorted(p for p in (w / "parsed" / "figures").glob("*") if p.suffix.lower() in (".png", ".jpg", ".jpeg"))
-    return figs[:limit]
+    """Every image of the paper: each figure's image (the publisher's graphic when acquired, else the PDF crop),
+    then every page of every image supplement (parsed/supplements.json)."""
+    comp = read_json(w / "extractions" / "02_components.json", {}) or {}
+    figs = [w / f["image_path"] for f in comp.get("figures", []) if f.get("image_path") and (w / f["image_path"]).exists()]
+    if not figs:
+        figs = sorted(p for p in (w / "parsed" / "figures").glob("*") if p.suffix.lower() in READABLE)
+    sup = read_json(w / "parsed" / "supplements.json", {}) or {}
+    figs += [w / pg["path"] for s in sup.get("supplements", []) if s.get("status") == "image"
+             for pg in s.get("pages", []) if (w / pg["path"]).exists()]
+    figs = [readable_image(w, p) for p in dict.fromkeys(figs)]
+    if 0 <= limit < len(figs):
+        print(f"  pass D: attaching {limit} of {len(figs)} figure images (--figures); the rest are not read in this pass",
+              file=sys.stderr)
+        return figs[:limit]
+    return figs
 
 
 def validate(frag_path: Path, w: Path) -> list[str]:
@@ -720,6 +751,49 @@ def pending_split(data: dict):
     return pend
 
 
+def dedup_publication_entities(frag_path: Path, w: Path) -> None:
+    """An organization or grant pass A wrote that the front matter already has (same funder id, award id or name
+    tokens) is dropped and every reference is pointed at the front-matter record."""
+    frag = read_json(frag_path, {}) or {}
+    comp = read_json(w / "extractions" / "02_components.json", {}) or {}
+    orgs = {}
+    for o in comp.get("organizations", []):
+        for nm in [o.get("name") or o.get("label") or ""] + (o.get("alternate_names") or []):
+            if org_tokens(nm):  # an empty token set never matches
+                orgs.setdefault(org_tokens(nm), o["id"])
+    fids = {o["funder_id"]: o["id"] for o in comp.get("organizations", []) if o.get("funder_id")}
+    awards = {g.get("award_id"): g["id"] for g in comp.get("grants", []) if g.get("award_id")}
+    remap = {}
+    keep = []
+    for o in frag.get("organizations") or []:
+        tgt = fids.get(o.get("funder_id")) or orgs.get(org_tokens(o.get("name") or o.get("label") or "") or None)
+        (remap.__setitem__(o["id"], tgt) if tgt else keep.append(o))
+    if "organizations" in frag:
+        frag["organizations"] = keep
+    keep = []
+    for g in frag.get("grants") or []:
+        tgt = awards.get(g.get("award_id"))
+        (remap.__setitem__(g["id"], tgt) if tgt else keep.append(g))
+    if "grants" in frag:
+        frag["grants"] = keep
+    if not remap:
+        return
+
+    def fix(x):
+        if isinstance(x, dict):
+            return {k: fix(v) for k, v in x.items()}
+        if isinstance(x, list):
+            out = [fix(v) for v in x]
+            # two references that now name one record collapse; other lists keep their items as they are
+            if any(isinstance(v, str) and v in remap for v in x):
+                out = list(dict.fromkeys(out))
+            return out
+        return remap.get(x, x) if isinstance(x, str) else x
+
+    write_json(frag_path, fix(frag))
+    print(f"  pass A: {len(remap)} organization/grant record(s) matched the front matter and were merged: {remap}")
+
+
 def run_pass(a, runner: Runner, w: Path, p: str, plan: dict) -> dict:
     stem, keys, extra = PASSES[p]
     others = {q: OWNERS[q] for q in OWNERS if q != p}
@@ -761,6 +835,8 @@ def run_pass(a, runner: Runner, w: Path, p: str, plan: dict) -> dict:
     res = runner.fragment(w, a.chat, prompt, files, schema, f"pass_{p}", w / "extractions" / f"{stem}.json",
                           f"run:local-flow-{p}", f"extract pass {p} ({a.chat})", "extract",
                           split=pending_split if p == "E" else None)
+    if p == "A":
+        dedup_publication_entities(w / "extractions" / f"{stem}.json", w)
     if p == "E":
         write_json(w / "extractions" / "_pending_links.json", res["side"] or [])
         print(f"extractions/_pending_links.json: {len(res['side'] or [])} pending link(s)")
@@ -778,7 +854,7 @@ def resolve_links(a, runner: Runner, w: Path) -> dict | None:
         return None
     rids = [r["id"] for r in results if r.get("id")]
     brief = [{"id": r.get("id"), "label": r.get("label"), "statement": r.get("statement_text") or r.get("description"),
-              "values": [v.get("raw_text") for v in (r.get("values") or [])][:6], "reported_in": r.get("reported_in")}
+              "values": [v.get("raw_text") for v in (r.get("values") or [])], "reported_in": r.get("reported_in")}
              for r in results]
     rel = ["supports", "partially_supports", "contradicts", "does_not_address"]
     schema = {"type": "object", "additionalProperties": False, "required": ["entries"], "properties": {"entries": {
@@ -991,16 +1067,33 @@ def cmd_requote(a) -> int:
     if not todo:
         print("requote: no dropped records from model fragments")
         return 0
-    items = []
-    for d in todo[: a.limit]:
+    all_items = []
+    for d in todo:
         f, k, i = where[d["id"]]
         r = frags[f][k][i]
-        items.append({"id": d["id"], "reason": d.get("reason"), "class": d.get("class"),
+        all_items.append({"id": d["id"], "reason": d.get("reason"), "class": d.get("class"),
                       "record": {kk: r.get(kk) for kk in ("label", "statement_text", "description", "values", "value",
                                                          "evidence") if r.get(kk) is not None}})
     ev_schema = copy.deepcopy(DEFS["Evidence"])
     used: set[str] = set()
     _refs(ev_schema, used)
+    step = max(1, a.limit)
+    fixed = absent = 0
+    touched = set()
+    # every dropped record is re-read: --limit sets how many go in one request, not how many are tried
+    for start in range(0, len(all_items), step):
+        fx, ab = _requote_chunk(a, runner, w, all_items[start:start + step], used, frags, where, touched,
+                                start // step)
+        fixed, absent = fixed + fx, absent + ab
+        for f in touched:  # after every request, so a later failure keeps the earlier re-quotes
+            write_json(f, frags[f])
+    print(f"requote: {len(all_items)} sent in {-(-len(all_items) // step)} request(s); {fixed} re-quoted; "
+          f"{absent} reported as not stated (left dropped)")
+    print(f"next: python scripts/run.py verify {w}")
+    return 0
+
+
+def _requote_chunk(a, runner, w, items, used, frags, where, touched, n) -> tuple[int, int]:
     schema = _strip({"type": "object", "additionalProperties": False, "required": ["records"], "properties": {
         "records": {"type": "array", "minItems": len(items), "maxItems": len(items),
                     "items": {"type": "object", "additionalProperties": False,
@@ -1015,9 +1108,9 @@ def cmd_requote(a) -> int:
               "numbers) in the source. For each, find the passage in the attached full text that states it and copy "
               "the EXACT words (with the number). If the paper does not state it, return evidence null. Never "
               "paraphrase, never adjust the record to fit a quote.\n\n```json\n" + json.dumps(items, ensure_ascii=False) + "\n```")
-    data, _ = runner.ask(a.chat, prompt, [w / "parsed" / "fulltext.md"], schema, "requote", w / "llm" / "requote.raw.json")
+    data, _ = runner.ask(a.chat, prompt, [w / "parsed" / "fulltext.md"], schema, f"requote{n or ''}",
+                         w / "llm" / f"requote{'' if not n else f'.{n}'}.raw.json")
     fixed = absent = 0
-    touched = set()
     for rec in data.get("records", []):
         if rec.get("id") not in where:
             continue
@@ -1030,11 +1123,7 @@ def cmd_requote(a) -> int:
             touched.add(f)
         else:
             absent += 1
-    for f in touched:
-        write_json(f, frags[f])
-    print(f"requote: {len(items)} sent; {fixed} re-quoted; {absent} reported as not stated (left dropped)")
-    print(f"next: python scripts/run.py verify {w}")
-    return 0
+    return fixed, absent
 
 
 # ---------------------------------------------------------------- SystemOne cross-checks (Clef / Clairic)
@@ -1095,7 +1184,7 @@ def s1_records(w: Path) -> tuple[list[dict], dict]:
         rs = [results[r] for r in links_by_claim.get(cid, [])]
         state = (f"CLAIM ({c.get('claim_location')}): {c.get('statement_text')}\nQUOTE: {q(c)}\n\nRESULTS LINKED AS "
                  "SUPPORT:\n" + ("\n".join(f"- {r.get('label')}: {r.get('description') or ''} "
-                                            f"{[v.get('raw_text') for v in (r.get('values') or [])][:6]} QUOTE: {q(r)}"
+                                            f"{[v.get('raw_text') for v in (r.get('values') or [])]} QUOTE: {q(r)}"
                                             for r in rs) or "(none)"))
         qs = {k: v for k, v in strength_q.items() if k != "support" or rs}
         recs.append({"id": f"claim:{cid}", "state": state, "questions": qs})
@@ -1111,7 +1200,7 @@ def s1_records(w: Path) -> tuple[list[dict], dict]:
         if not (c and r):
             continue
         state = (f"CLAIM: {c.get('statement_text')}\nCLAIM QUOTE: {q(c)}\n\nRESULT: {r.get('label')}: "
-                 f"{r.get('description') or ''} {[v.get('raw_text') for v in (r.get('values') or [])][:8]}\n"
+                 f"{r.get('description') or ''} {[v.get('raw_text') for v in (r.get('values') or [])]}\n"
                  f"RESULT QUOTE: {q(r)}")
         recs.append({"id": f"link:{l['id']}", "state": state, "questions": {"relation": {
             "type": "choice", "instructions": "What does the result say about the claim?", "criteria": rel}}})
@@ -1531,10 +1620,11 @@ def main() -> int:
     fl.add_argument("--passes", default="A,B,C,D,E")
     fl.add_argument("--replan", action="store_true", help="rewrite extractions/_idplan.json")
     fl.add_argument("--concurrency", type=int, default=3, help="passes in flight (the server runs <= 4 at once)")
-    fl.add_argument("--figures", type=int, default=16, help="pass D: attach up to N figure images (0: none)")
+    fl.add_argument("--figures", type=int, default=-1,
+                    help="pass D: attach figure images (-1: every figure; N: the first N, logged; 0: none)")
     common(sub.add_parser("links"))
     rq = common(sub.add_parser("requote"))
-    rq.add_argument("--limit", type=int, default=80)
+    rq.add_argument("--limit", type=int, default=80, help="dropped records per request; all are re-read")
     rq.add_argument("--checks", action="store_true", help="re-quote the audit files (checks/) instead")
     s1 = sub.add_parser("s1check")
     s1.add_argument("work", type=Path)

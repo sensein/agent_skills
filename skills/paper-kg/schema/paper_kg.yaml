@@ -72,6 +72,10 @@ classes:
       references: {range: Reference, multivalued: true, inlined_as_list: true}
       supplements: {range: SupplementItem, multivalued: true, inlined_as_list: true}
       statements: {range: Statement, multivalued: true, inlined_as_list: true}
+      people: {range: Person, multivalued: true, inlined_as_list: true}
+      organizations: {range: Organization, multivalued: true, inlined_as_list: true}
+      grants: {range: Grant, multivalued: true, inlined_as_list: true}
+      keywords: {range: Keyword, multivalued: true, inlined_as_list: true}
       research_questions: {range: ResearchQuestion, multivalued: true, inlined_as_list: true}
       hypotheses: {range: Hypothesis, multivalued: true, inlined_as_list: true}
       study_designs: {range: StudyDesign, multivalued: true, inlined_as_list: true}
@@ -133,7 +137,9 @@ classes:
     class_uri: fabio:ResearchPaper
     slots: [title, doi, pmid, pmcid, arxiv_id, journal, year, volume, issue,
             pages, authors, license, oa_status, publisher, crossref_relations,
-            update_notices, generated_by]
+            update_notices, author_records, editors, keywords_of, received_date,
+            accepted_date, published_date, copyright_statement, copyright_holder,
+            article_type, subjects, related_articles, funded_by, generated_by]
 
   DocumentVersion:
     is_a: Node
@@ -160,7 +166,7 @@ classes:
   Table:
     is_a: EvidencedNode
     class_uri: doco:Table
-    slots: [table_label, caption, page, csv_path, n_rows, n_cols, table_notes,
+    slots: [table_label, caption, page, csv_path, image_path, n_rows, n_cols, table_notes,
             cells, extraction_routes, in_supplement]
 
   TableCell:
@@ -184,7 +190,7 @@ classes:
     is_a: Node
     class_uri: fabio:SupplementaryInformationFile
     slots: [supplement_label, doi, source_url, media_type, access_class,
-            retrieved, local_path, child_paper_id, referenced_in, evidence,
+            retrieved, local_path, retrieval_route, sha256, derived_path, child_paper_id, referenced_in, evidence,
             generated_by]
 
   Statement:
@@ -194,7 +200,44 @@ classes:
       A declaration section of the paper: funding, ethics approval, consent,
       competing interests, data/code availability, preregistration, author
       contributions.
-    slots: [statement_type, text, identifiers]
+    slots: [statement_type, text, identifiers, mentions_grants, mentions_organizations]
+
+  # ------------------------------------------------- people, organizations, grants
+  Person:
+    is_a: EvidencedNode
+    class_uri: pkg:Person
+    exact_mappings: [schema:Person]
+    description: >-
+      A person named by the publication: an author or editor. Identifiers (ORCID) are
+      written only as printed in the source or returned by a lookup tool.
+    slots: [name, given_name, family_name, orcid, affiliations, person_roles,
+            credit_roles, author_position, corresponding, equal_contribution]
+
+  Organization:
+    is_a: EvidencedNode
+    class_uri: pkg:Organization
+    exact_mappings: [schema:Organization]
+    description: >-
+      An organization named by the publication: an affiliation, funder, ethics body,
+      repository, site or publisher. Spellings of one organization are merged under
+      its Funder Registry or ROR id when one is printed or resolved, else by
+      normalized name; other spellings go to alternate_names.
+    slots: [name, alternate_names, ror, funder_id, organization_roles, country,
+            identifiers]
+
+  Grant:
+    is_a: EvidencedNode
+    class_uri: pkg:Grant
+    exact_mappings: [schema:Grant]
+    description: An award named by the publication, with its funder(s) and recipients.
+    slots: [award_id, funders, award_recipients, identifiers]
+
+  Keyword:
+    is_a: Node
+    class_uri: pkg:Keyword
+    close_mappings: [schema:DefinedTerm]
+    description: A keyword or subject term attached to the publication.
+    slots: [name, keyword_source, identifiers, generated_by]
 
   # ------------------------------------------------------- experimental flow
   ResearchQuestion:
@@ -424,6 +467,38 @@ slots:
   publisher: {slot_uri: dcterms:publisher}
   crossref_relations: {slot_uri: pkg:crossrefRelation, multivalued: true, description: "type|identifier, e.g. has-part|10.x/y.mm1"}
   update_notices: {slot_uri: pkg:updateNotice, multivalued: true, description: "Errata, corrections, retractions, expressions of concern."}
+  author_records: {slot_uri: pkg:hasAuthor, range: Person, multivalued: true, description: "Authors as Person records, in printed order (see author_position)."}
+  editors: {slot_uri: pkg:hasEditor, range: Person, multivalued: true}
+  keywords_of: {slot_uri: pkg:hasKeyword, range: Keyword, multivalued: true}
+  received_date: {slot_uri: pkg:receivedDate, range: date}
+  accepted_date: {slot_uri: pkg:acceptedDate, range: date}
+  published_date: {slot_uri: pkg:publishedDate, range: date}
+  copyright_statement: {slot_uri: dcterms:rights}
+  copyright_holder: {slot_uri: pkg:copyrightHolder}
+  article_type: {slot_uri: pkg:articleType, description: "As declared by the publisher, e.g. research-article."}
+  subjects: {slot_uri: dcterms:subject, multivalued: true, description: Subject headings declared by the publisher.}
+  related_articles: {slot_uri: pkg:relatedArticle, multivalued: true, description: "type|identifier, e.g. correction-forward|10.x/y"}
+  funded_by: {slot_uri: pkg:fundedBy, range: Grant, multivalued: true}
+  mentions_grants: {slot_uri: pkg:mentionsGrant, range: Grant, multivalued: true}
+  mentions_organizations: {slot_uri: pkg:mentionsOrganization, range: Organization, multivalued: true}
+  given_name: {slot_uri: schema:givenName}
+  family_name: {slot_uri: schema:familyName}
+  orcid: {slot_uri: pkg:orcid, range: uri, pattern: "^https://orcid.org/\\d{4}-\\d{4}-\\d{4}-\\d{3}[0-9X]$"}
+  affiliations: {slot_uri: pkg:affiliation, range: Organization, multivalued: true}
+  person_roles: {slot_uri: pkg:personRole, range: PersonRole, multivalued: true}
+  credit_roles: {slot_uri: pkg:creditRole, range: CreditRole, multivalued: true}
+  author_position: {slot_uri: pkg:authorPosition, range: integer, minimum_value: 1}
+  corresponding: {slot_uri: pkg:corresponding, range: boolean}
+  equal_contribution: {slot_uri: pkg:equalContribution, range: boolean}
+  alternate_names: {slot_uri: schema:alternateName, multivalued: true}
+  ror: {slot_uri: pkg:ror, range: uri, pattern: "^https://ror.org/0[a-z0-9]{8}$"}
+  funder_id: {slot_uri: pkg:funderId, range: uri, description: "Crossref Funder Registry DOI as an https://doi.org/10.13039/<digits> IRI.", pattern: "^https://doi.org/10.13039/\\d+$"}
+  organization_roles: {slot_uri: pkg:organizationRole, range: OrganizationRole, multivalued: true}
+  country: {slot_uri: schema:addressCountry}
+  award_id: {slot_uri: pkg:awardId}
+  funders: {slot_uri: pkg:funder, range: Organization, multivalued: true}
+  award_recipients: {slot_uri: pkg:awardRecipient, range: Person, multivalued: true}
+  keyword_source: {slot_uri: pkg:keywordSource, range: KeywordSource}
   version_type: {slot_uri: pkg:versionType, range: VersionType}
   media_type: {slot_uri: dcterms:format}
   source_url: {slot_uri: schema:url, range: uri}
@@ -440,7 +515,8 @@ slots:
   parent_section: {slot_uri: pkg:parentSection, range: Section}
   figure_label: {slot_uri: pkg:figureLabel}
   caption: {slot_uri: pkg:caption}
-  image_path: {slot_uri: pkg:imagePath}
+  image_path: {slot_uri: pkg:imagePath, description: "the image a person or model reads: the publisher's graphic when the package has it, else a PDF render"}
+  derived_path: {slot_uri: pkg:derivedPath, description: "a converted copy for reading (e.g. a TIFF supplement as PNG); local_path stays the file as published"}
   panels: {slot_uri: pkg:hasPanel, range: FigurePanel, multivalued: true, inlined_as_list: true}
   in_supplement: {slot_uri: pkg:inSupplement, range: SupplementItem}
   panel_label: {slot_uri: pkg:panelLabel}
@@ -648,6 +724,7 @@ enums:
       computed: {description: Computed by a script from stated values.}
       inferred: {description: Inferred by the extractor; requires rationale and supporting quotes.}
       external_metadata: {description: "From Crossref, OpenAlex, PubMed, PMC, a repository API or another external source."}
+      document_metadata: {description: "From the source document's structured metadata (e.g. JATS front-matter tags), quoted from the document's text."}
   VerificationStatus:
     permissible_values:
       verified_exact: {description: Quote is a literal substring of the source text.}
@@ -668,6 +745,10 @@ enums:
       user_supplied: {}
       pmc_jats: {}
       europepmc_jats: {}
+      pmc_cloud: {description: "PMC Article Datasets open-access package (pmc-oa-opendata S3), md5-checked"}
+      pmc_bin: {description: "PMC or Europe PMC article bin/ file URL"}
+      publisher_file: {description: "publisher's stated file URL for a supplement (e.g. PLOS article/file)"}
+      doi_target: {description: "the file a supplement DOI resolves to"}
       publisher_oa: {}
       unpaywall: {}
       openalex: {}
@@ -694,6 +775,8 @@ enums:
       supplement: {}
       caption: {}
       footnote: {description: "Table or page footnote, including author notes."}
+      front_matter: {description: "Authors, affiliations, history, permissions and other article metadata."}
+      peer_review: {description: Published peer-review history (JATS sub-article).}
       other: {}
   PlotType:
     permissible_values:
@@ -1010,6 +1093,43 @@ enums:
       D6_analysis_transparency: {}
       D7_result_verifiability: {}
       D8_generalizability: {}
+  PersonRole:
+    permissible_values:
+      author: {}
+      editor: {}
+      reviewer: {}
+      other: {}
+  CreditRole:
+    description: CRediT contributor roles (NISO Z39.104-2022).
+    permissible_values:
+      conceptualization: {}
+      data_curation: {}
+      formal_analysis: {}
+      funding_acquisition: {}
+      investigation: {}
+      methodology: {}
+      project_administration: {}
+      resources: {}
+      software: {}
+      supervision: {}
+      validation: {}
+      visualization: {}
+      writing_original_draft: {}
+      writing_review_editing: {}
+  OrganizationRole:
+    permissible_values:
+      affiliation: {}
+      funder: {}
+      ethics_body: {}
+      repository: {}
+      site: {}
+      publisher: {}
+      other: {}
+  KeywordSource:
+    permissible_values:
+      author_keyword: {}
+      mesh: {description: MeSH heading assigned by PubMed.}
+      publisher_subject: {}
   AgentKind:
     permissible_values:
       software: {}

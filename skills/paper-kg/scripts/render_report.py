@@ -113,6 +113,8 @@ def main() -> int:
                        0 if any(f.get("finding_status") == "confirmed" for f in fs) else 1)
     if groups:
         L += ["Most consequential items:", ""]
+        if len(groups) > 12:
+            L += [f"(the {12} most consequential of {len(groups)} items; every finding is listed under Findings below)", ""]
         for fs in sorted(groups.values(), key=rank)[:12]:
             f = fs[0]
             title = f.get("check_id") if len(fs) > 1 else (f.get("title") or f.get("label"))
@@ -173,6 +175,12 @@ def main() -> int:
             arrow = "-.->" if rel in ("partially_supports",) else ("--x" if rel == "contradicts" else "-->")
             edges.append(f"  {re.sub(r'[^A-Za-z0-9_]', '_', s)} {arrow}|{rel}| {re.sub(r'[^A-Za-z0-9_]', '_', o)}")
     if nodes:
+        shown = {k: len(kg.get(k, [])) for k in ("hypotheses", "study_designs", "analyses", "results", "claims")}
+        cap = {"hypotheses": 12, "study_designs": 2, "analyses": 20, "results": 30, "claims": 20}
+        over = [f"{min(n, cap[k])} of {n} {k.replace('_', ' ')}" for k, n in shown.items() if n > cap[k]]
+        if over:
+            L += [f"The diagram is kept readable: it shows {', '.join(over)}. Every node is in the graph and the "
+                  "viewer (report/viewer.html).", ""]
         L += ["```mermaid", "flowchart LR"] + list(dict.fromkeys(nodes)) + list(dict.fromkeys(edges)) + ["```", ""]
     if kg.get("hypotheses"):
         L += ["| hypothesis | kind | tested by | results | status in paper's results |", "|---|---|---|---|---|"]
@@ -203,7 +211,7 @@ def main() -> int:
               f"- Concerns: {', '.join(lab(c) for c in f.get('concerns', []))}"]
         if f.get("rationale"):
             L.append(f"- Observation: {esc(f['rationale'])}")
-        for e in (f.get("evidence") or [])[:3]:
+        for e in (f.get("evidence") or []):
             if e.get("quote"):
                 loc = ", ".join(x for x in (f"p. {e['page']}" if e.get("page") else "", e.get("section_path", ""), e.get("table", ""), e.get("figure", "")) if x)
                 L.append(f"- Evidence: “{esc(e['quote'], 300)}”" + (f" ({loc})" if loc else ""))

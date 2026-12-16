@@ -65,6 +65,7 @@ def sec_title(sec) -> str:
 
 
 ROLE_PATTERNS = [
+    ("peer_review", r"^peer review$"),
     ("introduction", r"introduc|background"), ("methods", r"method|material|data collection|procedure|participant|experiment|stimul|design|analysis approach"),
     ("results", r"result|finding"), ("discussion", r"discussion"), ("conclusion", r"conclu"),
     ("limitations", r"limitation"), ("acknowledgements", r"acknowledg"),
@@ -72,6 +73,8 @@ ROLE_PATTERNS = [
 
 
 def role_for(path: list[str], sec_type: str | None) -> str:
+    if path and path[0] == "Peer review":
+        return "peer_review"
     st = (sec_type or "").lower()
     for role in ("methods", "results", "discussion", "conclusion", "introduction"):
         if role[:5] in st:
@@ -112,6 +115,155 @@ def table_grid(tw) -> dict:
     return {"n_rows": n_rows, "n_cols": n_cols, "cells": cells}
 
 
+CREDIT = re.compile(r"credit\.niso\.org/contributor-roles/([a-z-]+)", re.I)
+DATA_META = re.compile(r"data.?availability", re.I)
+
+
+def _date(d) -> str | None:
+    """ISO date (or year-month, year) from a JATS <date>/<pub-date>."""
+    if d is None:
+        return None
+    y, m, dd = (d.findtext("year") or "").strip(), (d.findtext("month") or "").strip(), (d.findtext("day") or "").strip()
+    if not y.isdigit():
+        return None
+    if m.isdigit() and dd.isdigit():
+        return f"{int(y):04d}-{int(m):02d}-{int(dd):02d}"
+    if m.isdigit():
+        return f"{int(y):04d}-{int(m):02d}"
+    return f"{int(y):04d}"
+
+
+def _text_no_ids(el) -> str:
+    """Text of an element without identifiers, labels, e-mail addresses or a nested member list
+    (<institution-id>, <contrib-id>, <label>, <email>, <contrib-group>): names and addresses only."""
+    if el is None:
+        return ""
+    parts = []
+
+    def walk(e):
+        tag = e.tag if isinstance(e.tag, str) else ""
+        if tag in ("institution-id", "contrib-id", "label", "email", "contrib-group"):
+            if e.tail:
+                parts.append(e.tail)
+            return
+        if e.text:
+            parts.append(e.text)
+        for c in e:
+            walk(c)
+        if e is not el and e.tail:
+            parts.append(e.tail)
+
+    walk(el)
+    return re.sub(r"\s+", " ", "".join(parts)).strip()
+
+
+def parse_front(art, meta, add_block) -> dict:
+    """Publication entities from JATS front matter: people (authors, editors) with ORCID, CRediT
+    roles, affiliations, corresponding and equal-contribution flags; affiliations; awards with
+    their funders (Funder Registry ids as printed); history and publication dates; permissions;
+    article type, subjects, related articles; custom-meta data availability. Each name, affiliation,
+    funder and award also becomes a front_matter block so its quote can be verified.
+    E-mail addresses are not kept."""
+    out = {"people": [], "affiliations": [], "awards": [], "funding_statement": None, "dates": {},
+           "permissions": {}, "article_type": art.get("article-type"), "subjects": [], "related_articles": [],
+           "custom_meta": []}
+    if meta is None:
+        return out
+    corresp_ids = {c.get("id") for c in meta.iter("corresp") if c.get("id")}
+    for aff in meta.iter("aff"):
+        t = _text_no_ids(aff)
+        rid = aff.get("id")
+        ids = {(i.get("institution-id-type") or "id"): (i.text or "").strip() for i in aff.iter("institution-id")}
+        country = (aff.findtext(".//country") or "").strip() or None
+        add_block(t, "front_matter", ["Front matter", "Affiliations"], "front_matter", {"aff_id": rid})
+        out["affiliations"].append({"id": rid, "text": t, "ids": ids, "country": country})
+    pos = 0
+    for cg in meta.iter("contrib-group"):
+        # direct children only: a consortium's own member list is a nested contrib-group, visited once by itself
+        for c in cg.findall("contrib"):
+            ctype = (c.get("contrib-type") or "author").lower()
+            nm = c.find("name")
+            given = (nm.findtext("given-names") or "").strip() if nm is not None else ""
+            family = (nm.findtext("surname") or "").strip() if nm is not None else ""
+            full = " ".join(x for x in (given, family) if x) or _text_no_ids(c.find("string-name")) or _text_no_ids(c.find("collab"))
+            if not full:
+                continue
+            orcid = next(((i.text or "").strip() for i in c.iter("contrib-id")
+                          if (i.get("contrib-id-type") or "").lower() == "orcid"), None)
+            if orcid:
+                m = re.search(r"(\d{4}-\d{4}-\d{4}-\d{3}[0-9X])", orcid)
+                orcid = f"https://orcid.org/{m.group(1)}" if m else None
+            roles = []
+            for r in c.iter("role"):
+                m = CREDIT.search(r.get("content-type") or "") or CREDIT.search(r.get("vocab-term-identifier") or "")
+                if m:
+                    roles.append(m.group(1).replace("-", "_").lower())
+            xr = [(x.get("ref-type"), x.get("rid")) for x in c.iter("xref")]
+            corresponding = c.get("corresp") == "yes" or any(t == "corresp" or (rid or "") in corresp_ids for t, rid in xr)
+            equal = c.get("equal-contrib") == "yes"
+            if ctype == "author":
+                pos += 1
+            add_block(full, "front_matter", ["Front matter", "Authors" if ctype == "author" else "Contributors"], "front_matter",
+                      {"contrib_type": ctype})
+            out["people"].append({"name": full, "given": given or None, "family": family or None, "type": ctype,
+                                  "position": pos if ctype == "author" else None, "orcid": orcid, "credit": roles,
+                                  "aff_ids": [rid for t, rid in xr if t == "aff" and rid], "corresponding": corresponding,
+                                  "equal_contribution": equal})
+    for fg in meta.iter("funding-group"):
+        for ag in fg.iter("award-group"):
+            funders = []
+            for fs in ag.iter("funding-source"):
+                name = _text_no_ids(fs)
+                fid = next(((i.text or "").strip() for i in fs.iter("institution-id")
+                            if (i.get("institution-id-type") or "").lower() in ("funder-id", "fundref", "doi")), None)
+                if fid:
+                    m = re.search(r"10\.13039/(\d+)", fid)
+                    fid = f"https://doi.org/10.13039/{m.group(1)}" if m else None
+                if name:
+                    add_block(name, "front_matter", ["Front matter", "Funding"], "front_matter", {"award_group": ag.get("id")})
+                    funders.append({"name": name, "funder_id": fid})
+            awards = [(a.text or "").strip() for a in ag.iter("award-id") if (a.text or "").strip()]
+            for aw in awards:
+                add_block(aw, "front_matter", ["Front matter", "Funding"], "front_matter", {"award_group": ag.get("id")})
+            recips = [_text_no_ids(r) for r in ag.iter("principal-award-recipient")]
+            out["awards"].append({"id": ag.get("id"), "funders": funders, "award_ids": awards, "recipients": [r for r in recips if r]})
+        fsn = fg.find("funding-statement")
+        if fsn is not None:
+            out["funding_statement"] = itertext(fsn)
+    hist = meta.find("history")
+    for d in (hist.iter("date") if hist is not None else []):
+        if d.get("date-type") in ("received", "accepted", "rev-recd", "rev-request"):
+            out["dates"][d.get("date-type")] = _date(d)
+    for d in meta.iter("pub-date"):
+        typ = d.get("pub-type") or d.get("date-type") or ""
+        if typ in ("epub", "ppub", "pub", "epub-ppub") and _date(d) and "published" not in out["dates"]:
+            out["dates"]["published"] = _date(d)
+    perm = meta.find("permissions")
+    if perm is not None:
+        cs = (perm.findtext("copyright-statement") or "").strip()
+        out["permissions"] = {"statement": cs or None, "holder": (perm.findtext("copyright-holder") or "").strip() or None,
+                              "year": (perm.findtext("copyright-year") or "").strip() or None}
+        if cs:
+            add_block(cs, "front_matter", ["Front matter", "Permissions"], "front_matter")
+    for sg in meta.iter("subj-group"):
+        if (sg.get("subj-group-type") or "").lower() == "heading":
+            continue
+        for sj in sg.findall("subject"):
+            t = (sj.text or "").strip()
+            if t and t not in out["subjects"]:
+                out["subjects"].append(t)
+    for ra in art.iter("related-article"):
+        href = ra.get(XLINK) or ""
+        out["related_articles"].append(f"{ra.get('related-article-type') or 'related'}|{href}".rstrip("|"))
+    for cm in meta.iter("custom-meta"):
+        name = (cm.findtext("meta-name") or "").strip()
+        val = itertext(cm.find("meta-value")) if cm.find("meta-value") is not None else ""
+        if DATA_META.search(name) and val:
+            add_block(val, "declaration", ["Data Availability"], "declarations", {"declaration": "data_availability"})
+            out["custom_meta"].append({"name": name, "value": val})
+    return out
+
+
 def parse(path: Path, version_id: str = "dv:jats") -> dict:
     from lxml import etree
 
@@ -143,12 +295,16 @@ def parse(path: Path, version_id: str = "dv:jats") -> dict:
     # funding / author notes in front matter
     if meta is not None:
         for fg in meta.iter("funding-group"):
-            add_block(itertext(fg), "declaration", ["Funding"], "declarations", {"declaration": "funding"})
+            fsn = fg.find("funding-statement")
+            add_block(itertext(fsn) if fsn is not None else _text_no_ids(fg), "declaration", ["Funding"], "declarations",
+                      {"declaration": "funding"})
         for an in meta.iter("author-notes"):
             for fn in an.iter("fn"):
                 t = itertext(fn)
                 kind = "competing_interests" if re.search(r"conflict|competing|disclos", t, re.I) else "other"
                 add_block(t, "declaration", ["Author notes"], "declarations", {"declaration": kind})
+
+    front = parse_front(art, meta, add_block)
 
     def walk_sec(sec, path_):
         p2 = path_ + [sec_title(sec)]
@@ -172,6 +328,21 @@ def parse(path: Path, version_id: str = "dv:jats") -> dict:
                 take_table(child, p2)
             elif tag == "disp-quote":
                 add_block(itertext(child), "paragraph", p2, role)
+            elif tag in ("boxed-text",):
+                walk_sec(child, p2)
+            elif tag == "def-list":
+                for di in child.iter("def-item"):
+                    add_block(itertext(di), "list_item", p2, role)
+            elif tag == "fig-group":
+                for f in child.iter("fig"):
+                    take_fig(f, p2)
+            elif tag == "table-wrap-group":
+                for tw in child.iter("table-wrap"):
+                    take_table(tw, p2)
+            elif tag in ("title", "label", "sec-meta"):
+                pass
+            elif tag:
+                add_block(itertext(child), "paragraph", p2, role, {"jats_element": tag})
 
     def take_formula(df, path_, role):
         lab = (df.findtext("label") or "").strip()
@@ -216,10 +387,27 @@ def parse(path: Path, version_id: str = "dv:jats") -> dict:
                 walk_sec(child, [])
             elif tag == "p":
                 add_block(itertext(child), "paragraph", ["Body"], "other")
+                for df in child.iter("disp-formula"):
+                    take_formula(df, ["Body"], "other")
             elif tag == "fig":
                 take_fig(child, ["Body"])
             elif tag == "table-wrap":
                 take_table(child, ["Body"])
+            elif tag == "fig-group":
+                for f in child.iter("fig"):
+                    take_fig(f, ["Body"])
+            elif tag == "table-wrap-group":
+                for tw in child.iter("table-wrap"):
+                    take_table(tw, ["Body"])
+            elif tag == "disp-formula":
+                take_formula(child, ["Body"], "other")
+            elif tag == "list":
+                for li in child.iter("list-item"):
+                    add_block(itertext(li), "list_item", ["Body"], "other")
+            elif tag == "boxed-text":
+                walk_sec(child, ["Body"])
+            elif tag:
+                add_block(itertext(child), "paragraph", ["Body"], "other", {"jats_element": tag})
     # floats-group (PMC puts figures/tables here for manuscripts)
     for fg in art.iter("floats-group"):
         for child in fg:
@@ -266,6 +454,15 @@ def parse(path: Path, version_id: str = "dv:jats") -> dict:
                          "title": itertext(cit.find("article-title")) if cit is not None and cit.find("article-title") is not None else None,
                          "year": (cit.findtext("year") if cit is not None else None)})
             add_block(raw, "reference", ["References"], "references", {"ref_label": (ref.findtext("label") or "").strip(), "ref_id": ref.get("id")})
+    for sub in art.findall("sub-article"):
+        st = sub.get("article-type") or "sub-article"
+        sb = sub.find("body")
+        for child in (sb if sb is not None else []):
+            tag = child.tag if isinstance(child.tag, str) else ""
+            if tag == "sec":
+                walk_sec(child, ["Peer review", st])
+            elif tag:
+                add_block(itertext(child), "paragraph", ["Peer review", st], "peer_review")
     for sm in art.iter("supplementary-material"):
         hrefs = [m.get(XLINK) for m in sm.iter("media") if m.get(XLINK)]
         supps.append({"id": sm.get("id"), "label": (sm.findtext("label") or "").strip(),
@@ -278,10 +475,10 @@ def parse(path: Path, version_id: str = "dv:jats") -> dict:
             while p is not None and p.tag not in ("p", "td", "caption", "li"):
                 p = p.getparent()
             ctx = itertext(p) if p is not None else ""
-            cites.append({"rid": xr.get("rid"), "printed": (xr.text or "").strip(), "context": ctx[:600]})
+            cites.append({"rid": xr.get("rid"), "printed": (xr.text or "").strip(), "context": ctx})
     return {"version": version_id, "source": str(path), "title": title, "blocks": blocks, "figures": figures,
             "tables": tables, "equations": equations, "references": refs, "supplements": supps,
-            "citations": cites, "footnotes": footnotes, "keywords": kwds, "parsed_at": now_iso()}
+            "citations": cites, "footnotes": footnotes, "keywords": kwds, "front": front, "parsed_at": now_iso()}
 
 
 def main() -> int:
