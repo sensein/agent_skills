@@ -9,14 +9,16 @@ existing work directory (resume). The steps, each skipped when already done:
 
     ingest     run.py ingest (acquire, parse, components, detect)            new input only
     classify   local_llm.py classify -> extractions/profile.json (confirmed)
-    flow       local_llm.py flow (id plan + passes A-E + links); a pass that fails is rerun on the next call
+    flow       local_llm.py flow (id plan + passes A-E + links); done only when every pass is recorded done
+               with its fragment written; a flow that wrote no pass fails (exit 1) and reruns on the next call
     verify     run.py verify (merge, verify quotes, sentence coverage)
     gap        local_llm.py gap on uncited Methods sentences, then run.py verify   (skipped when none)
     requote    local_llm.py requote, then run.py verify
     s1check    local_llm.py s1check (orcd backend with a decider model only)
     assess     local_llm.py assess
-    audit      run.py audit (exit 3 = report written, graph does not conform: the run goes on)
-    entities   entity-layer hook: runs scripts/entities.py WORK when that script exists, else skipped
+    audit      run.py audit (exit 3 = graph does not conform, 4 = another advisory stage failed: the run goes on)
+    entities   entity layer, when scripts/entities.py exists: `entities.py run WORK --chat CHAT [--decider D]`
+               with the backend flags (a script without the `run` subcommand gets `entities.py WORK`)
     review     local_llm.py review (the review model; the chat model as a declared self-review if none)
     final      run.py audit, then a summary
 
@@ -62,7 +64,8 @@ MODEL_ENV = {"chat": "PAPERKG_CHAT_MODEL", "review": "PAPERKG_REVIEW_MODEL", "de
 STEPS = ["ingest", "classify", "flow", "verify", "gap", "requote", "s1check", "assess", "audit", "entities", "review",
          "final"]
 SHARED = ["ingest", "classify"]  # done once when --repeat N > 1
-NONCONFORMING = 3
+NONCONFORMING = 3  # run.py audit: report written, the graph does not conform
+ADVISORY_FAILED = 4  # run.py audit: report written, another advisory stage (coverage, cqs, entities...) failed
 STATE_FILE = "runner.json"
 
 
@@ -162,6 +165,21 @@ def incomplete_passes(w: Path) -> list[str]:
     return list(fl.get("incomplete_passes") or [])
 
 
+def pass_fragment(p: str) -> str:
+    from local_llm import PASSES  # the pass -> fragment table has one home
+    return f"{PASSES[p][0]}.json"
+
+
+def flow_outcome(w: Path, passes: list[str]) -> tuple[list[str], list[str]]:
+    """(passes recorded done whose fragment exists, passes not done): a pass counts only when state.json's
+    flow.passes says done AND its fragment is on disk. A flow that stopped before any pass (no model server, a
+    failed id plan, a crash) has every requested pass in the second list."""
+    rec = (load_state(w).get("stages", {}).get("flow", {}) or {}).get("passes", {}) or {}
+    done = [p for p in passes if (rec.get(p) or {}).get("status") == "done"
+            and (w / "extractions" / pass_fragment(p)).is_file()]
+    return done, [p for p in passes if p not in done]
+
+
 def uncited_methods(w: Path) -> int:
     cov = load_state(w).get("stages", {}).get("coverage", {}) or {}
     return int(cov.get("uncited_methods") or 0)
@@ -196,6 +214,23 @@ class Pipeline:
             raise StepFailed(step, rc)
         return rc
 
+    def entities_argv(self, w: Path) -> list[str] | None:
+        """Adapter for the entity layer (scripts/entities.py, a separate change): its CLI is
+        `entities.py run WORK --chat M [--decider D]` plus the same backend flags as local_llm.py. An older
+        script without the `run` subcommand gets the bare `entities.py WORK`. None when not installed."""
+        hook = HERE / "entities.py"
+        if not hook.is_file():
+            return None
+        text = hook.read_text(errors="replace")
+        if re.search(r"""add_parser\(\s*["']run["']""", text):
+            argv = self.script("entities.py", "run", str(w), "--chat", self.models["chat"])
+            if self.models.get("decider") and "--decider" in text:
+                argv += ["--decider", self.models["decider"]]
+            if "--backend" in text:
+                argv += self.llm
+            return argv
+        return self.script("entities.py", str(w))
+
     def ingest(self, kind: str, ident: str) -> Path:
         if not self.a.out:
             raise SystemExit("run: give --out ROOT for a new paper (the work directory is created under it)")
@@ -220,13 +255,17 @@ class Pipeline:
             self.call(step, self.local("classify", w, chat=m["chat"]))
             return "done"
         if step == "flow":
-            again = incomplete_passes(w)  # a pass that failed before: rerun only those
-            passes = ",".join(again) if again else a.passes
-            rc = self.execute(self.local("flow", w, "--passes", passes, chat=m["chat"]))
-            if incomplete_passes(w):
+            wanted = [x.strip().upper() for x in a.passes.split(",") if x.strip()]
+            # passes already done (with their fragment) from an earlier call are kept; the rest run
+            passes = flow_outcome(w, wanted)[1] or wanted
+            rc = self.execute(self.local("flow", w, "--passes", ",".join(passes), chat=m["chat"]))
+            done, missing = flow_outcome(w, passes)
+            if not done:  # nothing written: the model server is down, the id plan failed, or the script crashed
+                raise StepFailed(step, rc or 1, f"no pass recorded done with its fragment ({','.join(missing)})")
+            if missing:
                 return "partial"
             if rc:
-                print(f"  flow: exit {rc} with every pass written (validation problems: merge reports them)")
+                print(f"  flow: exit {rc} with every requested pass written (merge reports validation problems)")
             return "done"
         if step == "verify":
             self.call(step, self.script("run.py", "verify", str(w)))
@@ -252,16 +291,18 @@ class Pipeline:
             self.call(step, self.local("assess", w, chat=m["chat"]))
             return "done"
         if step in ("audit", "final"):
-            rc = self.call(step, self.script("run.py", "audit", str(w)), ok=(0, NONCONFORMING))
+            rc = self.call(step, self.script("run.py", "audit", str(w)), ok=(0, NONCONFORMING, ADVISORY_FAILED))
             if rc == NONCONFORMING:
                 print(f"  {step}: report written; the graph does not conform (see report section 9)")
+            elif rc == ADVISORY_FAILED:
+                print(f"  {step}: report written; an advisory stage failed or crashed (status.py names it)")
             return "done"
         if step == "entities":
-            hook = HERE / "entities.py"
-            if not hook.is_file():
+            argv = self.entities_argv(w)
+            if argv is None:
                 print("  entities skipped: no entity layer installed (scripts/entities.py)")
                 return "skipped"
-            self.call(step, self.script("entities.py", str(w)))
+            self.call(step, argv)
             return "done"
         if step == "review":
             judge = m.get("review")
@@ -318,7 +359,11 @@ def summary(w: Path) -> dict:
     val = state.get("validate", {}) or {}
     cov = state.get("coverage", {}) or {}
     fcsv = w / "report" / "findings.csv"
-    findings = max(0, len(fcsv.read_text().splitlines()) - 1) if fcsv.is_file() else None
+    findings = None
+    if fcsv.is_file():
+        import csv
+        with fcsv.open(newline="", encoding="utf-8") as fh:
+            findings = max(0, sum(1 for _ in csv.reader(fh)) - 1)  # quoted fields may span lines
     return {"work": str(w), "records": sum(counts.values()), "by_type": counts, "claims_by_origin": origins,
             "methods_cited": cov.get("methods_cited"), "conforms": val.get("conforms"),
             "violations": val.get("violations"), "incomplete_passes": incomplete_passes(w), "findings": findings,
@@ -342,7 +387,8 @@ def print_summary(s: dict) -> None:
 # ---------------------------------------------------------------- repeat
 
 
-KEEP_FOR_REPEAT = ["source", "parsed", "inbox", "state.json"]
+KEEP_FOR_REPEAT = ["source", "parsed", "inbox"]
+INGEST_STAGES = {"acquire", "parse_pdf", "parse_jats", "segment", "components", "supplements", "detect", "classify"}
 KEEP_EXTRACTIONS = ["00_metadata.json", "01_sources.json", "02_components.json", "profile.json"]
 
 
@@ -357,6 +403,12 @@ def clone_for_repeat(base: Path, r: int) -> Path:
             shutil.copytree(p, dst / name)
         elif p.is_file():
             shutil.copy2(p, dst / name)
+    # a clean start: only the ingest-time stages of state.json; flow, merge, verify, coverage, validate and report
+    # belong to the base's own extraction and must not make a clone skip (or partly rerun) its passes
+    state = load_state(base)
+    write_json(dst / "state.json", {**{k: v for k, v in state.items() if k != "stages"},
+                                    "stages": {k: v for k, v in (state.get("stages") or {}).items()
+                                               if k in INGEST_STAGES}})
     (dst / "extractions").mkdir()
     for name in KEEP_EXTRACTIONS:
         if (base / "extractions" / name).is_file():
@@ -383,7 +435,8 @@ def cmd_run(a, execute=None) -> int:
         if root and root.is_dir():
             for d in root.iterdir():
                 meta = read_json(d / "source" / "metadata.json", {}) if d.is_dir() else {}
-                if meta and str(ident) in {str(meta.get(k)) for k in ("pmid", "doi", "pmcid", "arxiv", "pdf_path")}:
+                ids = {str(meta.get(k)) for k in ("pmid", "pmcid", "arxiv", "pdf_path")}
+                if meta and (str(ident) in ids or (kind == "doi" and str(ident).lower() == str(meta.get("doi")).lower())):
                     w = d
                     break
         if w is None:

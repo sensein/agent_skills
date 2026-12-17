@@ -96,6 +96,15 @@ pkgs:ThisStudyClaimLinked a sh:NodeShape ;
             }
         }""" ] .
 
+# I23. Every claim's origin is classified ("unknown" marks a claim from a fragment older than claim_origin).
+pkgs:ClaimOriginClassified a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+    sh:targetClass mp:Claim ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I23: claim_origin is unknown (a fragment from before claim origin): run local_llm.py origin WORK or rerun pass E." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+        sh:select """SELECT $this WHERE { $this pkg:claimOrigin pkgv:ClaimOrigin_unknown }""" ] .
+
 # I22. A claim attributed to earlier work names the cited reference, or says why it cannot.
 pkgs:LiteratureClaimCited a sh:NodeShape ;
     rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;

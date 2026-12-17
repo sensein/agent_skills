@@ -491,7 +491,8 @@
    "mixed": "https://brainkb.org/paper-kg/vocab/ClaimOrigin_mixed",
    "prior_literature": "https://brainkb.org/paper-kg/vocab/ClaimOrigin_prior_literature",
    "speculative": "https://brainkb.org/paper-kg/vocab/ClaimOrigin_speculative",
-   "this_study": "https://brainkb.org/paper-kg/vocab/ClaimOrigin_this_study"
+   "this_study": "https://brainkb.org/paper-kg/vocab/ClaimOrigin_this_study",
+   "unknown": "https://brainkb.org/paper-kg/vocab/ClaimOrigin_unknown"
   },
   "ClaimStrength": {
    "associational": "https://brainkb.org/paper-kg/vocab/ClaimStrength_associational",

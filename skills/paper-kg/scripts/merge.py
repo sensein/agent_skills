@@ -19,7 +19,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pkglib import GEN_DIR, now_iso, read_json, say, write_json  # noqa: E402
-from claim_refs import link_claim_references  # noqa: E402
 
 SKIP = {"merged.json", "verified.json", "verification_report.json", "merge_report.json",
         "profile.json", "profile.detected.json", "quantity_index.json"}
@@ -64,6 +63,15 @@ def json_validator():
     return cls(schema)
 
 
+def quiet_schema(e: str) -> str:
+    """The console form of a schema error in confidential mode: the path only (jsonschema messages embed values),
+    plus a fixed hint when the error is about claim_origin (the hint holds no paper text)."""
+    where = e.split(": ", 1)[0]
+    if "claim_origin" in e:
+        return f"schema: at /{where}: {ORIGIN_HINT}"
+    return f"schema: at /{where} (message withheld: confidential mode)"
+
+
 def schema_errors(doc: dict, limit: int = 200) -> list[str]:
     v = json_validator()
     errs = []
@@ -73,6 +81,22 @@ def schema_errors(doc: dict, limit: int = 200) -> list[str]:
         if len(errs) >= limit:
             break
     return errs
+
+
+ORIGIN_HINT = ("claims need claim_origin: run `local_llm.py origin WORK` (classifies only the claims missing it) "
+               "or rerun pass E")
+
+
+def fill_unknown_origin(kg: dict) -> list[str]:
+    """A claim without claim_origin comes from a fragment written before the slot existed: it is set to "unknown"
+    so the old work still merges, and shape I23 reports every such claim until it is classified."""
+    ids = []
+    for c in kg.get("claims", []) or []:
+        if isinstance(c, dict) and not c.get("claim_origin"):
+            c["claim_origin"] = "unknown"
+            ids.append(str(c.get("id")))
+    return [f"claims: {len(ids)} claim(s) without claim_origin set to unknown ({', '.join(ids[:10])}"
+            f"{', ...' if len(ids) > 10 else ''}); {ORIGIN_HINT}"] if ids else []
 
 
 def default_run(name: str, stage: str) -> dict:
@@ -369,7 +393,7 @@ def main() -> int:
         pending = [d for d in dang if d.split(": ")[-1].strip("'") in planned]
         missing = [d for d in dang if d not in pending]
         for e in errs:  # jsonschema messages embed the offending value (a label, a quote)
-            say("schema:", e, quiet=f"schema: at /{e.split(': ', 1)[0]} (message withheld: confidential mode)")
+            say("schema:", e, quiet=quiet_schema(e))
         for d in missing:
             print("dangling:", d)
         for lp in labels:
@@ -380,19 +404,19 @@ def main() -> int:
     meta = read_json(a.work / "source" / "metadata.json", {})
     frags = load_fragments(a.work)
     kg, problems = merge_fragments(frags, meta.get("paper_id") or a.work.name)
-    cited = link_claim_references(kg, read_json(a.work / "parsed" / "document.json", {}))
+    problems += fill_unknown_origin(kg)
     errs = schema_errors(kg)
     dangling = dangling_refs(kg)
     write_json(a.work / "extractions" / "merged.json", kg)
     counts = {k: len(v) for k, v in kg.items() if isinstance(v, list)}
     problems += [f"label: {lp}" for lp in label_problems(kg)]
     rep = {"fragments": [f for f, _ in frags], "counts": counts, "merge_problems": problems,
-           "schema_errors": errs, "dangling_refs": dangling, "claims_linked_to_references": cited, "at": now_iso()}
+           "schema_errors": errs, "dangling_refs": dangling, "at": now_iso()}
     write_json(a.work / "extractions" / "merge_report.json", rep)
     print(json.dumps({"counts": counts, "merge_problems": len(problems), "schema_errors": len(errs),
                       "dangling_refs": len(dangling)}, indent=1))
     for e in (problems + errs + dangling)[:40]:
-        say("  -", e, quiet=f"  - at /{e.split(': ', 1)[0]} (message withheld: confidential mode)" if e in errs else f"  - {e}")
+        say("  -", e, quiet=("  - " + quiet_schema(e)) if e in errs else f"  - {e}")
     return 1 if (errs or dangling) else 0
 
 

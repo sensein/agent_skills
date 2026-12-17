@@ -75,14 +75,19 @@ plan WORK` shows the state without running anything.
 - **Backends**: `orcd` (default; the orcd-llm client, data stays on the cluster) and `remote`
   (`--remote-api anthropic`, the Anthropic Messages API through the official SDK with structured
   JSON output; or `--remote-api openai` with `--base-url` for an OpenAI-compatible endpoint). The
-  same pass code runs over either: only `local_llm.py`'s backend class differs.
+  same pass code runs over either: only `local_llm.py`'s backend class differs. Called directly,
+  `local_llm.py --backend openai` counts as remote unless its endpoint is loopback, a private
+  address, a cluster node or a host in `PAPERKG_LOCAL_LLM_HOSTS`.
+- **Work from before claim origin**: merging it sets each claim's origin to `unknown` (shape I23
+  reports them); `python scripts/local_llm.py origin WORK --chat MODEL` classifies only those
+  claims, then rerun `run.py verify`.
 - **Confidential papers**: with `--confidential` or `PAPERKG_CONFIDENTIAL=1` the console carries
   counts and ids only, and the remote backend is refused: it would send an unpublished or
   restricted manuscript to a third party whose retention and use terms the data owner may not have
   accepted. `--allow-remote-confidential` overrides this only when the data owner has approved that
   provider for that manuscript; the override is recorded in `runner.json`.
-- `--repeat N` ingests and classifies once, runs the rest in `WORK.r1` ... `WORK.rN`, and compares
-  them (next section).
+- `--repeat N` ingests and classifies once, runs the rest in `WORK.r1` ... `WORK.rN` (each starts
+  from the ingest-time state only), and compares them (next section).
 
 Report the summary's counts and the report path to the user; do not open the work files.
 

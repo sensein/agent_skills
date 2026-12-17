@@ -122,8 +122,8 @@ the quote "twenty-five participants". The other printed forms it accepts are lis
   them. A `this_study` or `mixed` claim gets a result→claim (or analysis→claim) link (SHACL I21). A
   `prior_literature` or `mixed` claim lists the references whose markers are in its quoted sentence
   in `cites_references` (reference ids from `02_components.json`); leave it empty when you are not
-  sure: `merge.py` reads numbered and author-year markers in the quoted sentence and fills it. A
-  literature claim with no marker needs a `rationale` (I22).
+  sure: the verifier reads the markers in the verified sentence, and drops a listed reference no
+  marker there confirms. A literature claim with no marker needs a `rationale` (I22).
 
 ## Then
 

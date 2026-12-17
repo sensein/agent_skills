@@ -60,6 +60,9 @@ PY = sys.executable
 PROMPTS = ROOT / "prompts"
 SCHEMA = read_json(GEN_DIR / "paper_kg.schema.json")
 DEFS = SCHEMA["$defs"]
+# "unknown" marks an unclassified claim from an old fragment (merge.py); a model never chooses it
+if "unknown" in (DEFS.get("ClaimOrigin") or {}).get("enum", []):
+    DEFS["ClaimOrigin"]["enum"].remove("unknown")
 
 # pass -> (fragment stem, top-level keys it writes, extra prompt files)
 PASSES = {
@@ -391,6 +394,9 @@ class AnthropicBackend(Backend):
                                                               "data": base64.standard_b64encode(f.read_bytes()).decode()}})
             elif suf in TEXT_TYPES:
                 blocks.append({"type": "text", "text": f"===== {f.name} =====\n{f.read_text(errors='replace')}"})
+            else:  # the file name is ours (fulltext.md, figure crops), never paper text
+                print(f"  anthropic: input {f.name} not sent (type {suf or 'none'} is not image, PDF or text)",
+                      file=sys.stderr)
         if blocks:
             blocks[-1]["cache_control"] = {"type": "ephemeral"}
         blocks.append({"type": "text", "text": prompt})
@@ -411,8 +417,10 @@ class AnthropicBackend(Backend):
             with self.client.messages.stream(**kw) as stream:
                 msg = stream.get_final_message()
         except sdk.BadRequestError as e:
-            raise LLMError(f"anthropic: request rejected ({e.status_code}); check the model name and that it supports "
-                           "structured outputs")
+            body = e.body if isinstance(getattr(e, "body", None), dict) else {}
+            err = body.get("error") if isinstance(body.get("error"), dict) else {}
+            raise LLMError(f"anthropic: request rejected ({e.status_code}, {err.get('type') or 'no error type'}); e.g. "
+                           "an unknown model, a prompt too long for it, or a schema structured outputs do not accept")
         except sdk.APIStatusError as e:
             raise LLMError(f"anthropic: API error {e.status_code}")
         except sdk.APIConnectionError as e:
@@ -442,6 +450,38 @@ class AnthropicBackend(Backend):
 
 REMOTE_BACKENDS = {"anthropic"}
 ALLOW_REMOTE_ENV = "PAPERKG_ALLOW_REMOTE_CONFIDENTIAL"
+LOCAL_HOSTS_ENV = "PAPERKG_LOCAL_LLM_HOSTS"  # extra hosts (or ".domain" suffixes) that count as on-cluster
+
+
+def endpoint_is_local(url: str | None) -> bool:
+    """Whether an OpenAI-compatible endpoint keeps the manuscript on this machine or cluster: a loopback or
+    private-network address, a bare cluster node name (node1234), or a host listed in $PAPERKG_LOCAL_LLM_HOSTS
+    (comma-separated names, or suffixes starting with "."). Anything else is a remote provider."""
+    import ipaddress
+    from urllib.parse import urlparse
+    host = (urlparse(url or "").hostname or "").lower()
+    if not host:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_loopback or ip.is_private
+    except ValueError:
+        pass
+    if re.fullmatch(r"node\d+", host):
+        return True
+    for h in (x.strip().lower() for x in os.environ.get(LOCAL_HOSTS_ENV, "").split(",") if x.strip()):
+        if host == h.lstrip(".") or (h.startswith(".") and host.endswith(h)):
+            return True
+    return False
+
+
+def is_remote(a) -> bool:
+    kind = backend_kind(a)
+    if kind == "openai":
+        return not endpoint_is_local(a.base_url or os.environ.get("PAPER_KG_LLM_BASE_URL"))
+    return kind in REMOTE_BACKENDS
 
 
 def remote_allowed() -> bool:
@@ -486,8 +526,10 @@ def resolve_model(a) -> None:
 
 def make_backend(a) -> Backend:
     kind = backend_kind(a)
-    if kind in REMOTE_BACKENDS and not remote_allowed():
-        raise SystemExit(f"{kind} backend refused in confidential mode: it sends the manuscript to an external API. "
+    if is_remote(a) and not remote_allowed():
+        raise SystemExit(f"{kind} backend refused in confidential mode: it sends the manuscript to an external API "
+                         f"(an openai endpoint counts as local only on loopback, a private address, a cluster node or "
+                         f"a host in ${LOCAL_HOSTS_ENV}). "
                          f"Use the orcd backend, or set {ALLOW_REMOTE_ENV}=1 if the data owner has agreed to that "
                          "provider's terms for this manuscript.")
     if kind == "anthropic":
@@ -1671,6 +1713,67 @@ def top(probs) -> tuple[str | None, float | None]:
     return None, None
 
 
+ORIGIN_PROMPT = """## Your task: classify each claim's origin
+
+Each item is a claim from a paper with the sentence(s) it was quoted from. Decide whose finding the claim states,
+from the sentence itself (its verbs, "we found" versus "has been shown", its citation markers), not from where it
+sits in the paper:
+
+- this_study: a finding of this paper's own data or analysis ("we found", "our results show")
+- prior_literature: a finding attributed to earlier work, usually with a citation ("has been shown [12]")
+- mixed: one sentence comparing or combining this study's finding with cited work ("consistent with [12], we found")
+- speculative: a conjecture, interpretation, implication or proposal that no data here or cited tests
+
+Return every id once, with a one-sentence rationale naming the words that decided it.
+"""
+
+
+def cmd_origin(a) -> int:
+    """Migration for work extracted before claim_origin existed: classify only the claims that lack it (or are
+    "unknown"), from each claim's text and quotes, and write the value into the fragment that holds the claim.
+    Nothing is re-extracted. Run run.py verify afterwards."""
+    w = a.work
+    where = {}
+    frags = {}
+    for f in sorted((w / "extractions").glob("[1-5]*.json")):
+        d = read_json(f, {}) or {}
+        for i, c in enumerate(d.get("claims") or []):
+            if isinstance(c, dict) and c.get("id") and c.get("claim_origin") in (None, "", "unknown"):
+                where[c["id"]] = (f, i)
+                frags[f] = d
+    if not where:
+        print("origin: every claim has a claim_origin")
+        return 0
+    runner = Runner(a, make_backend(a))
+    origins = enum_values("ClaimOrigin")
+    ids = list(where)
+    done = 0
+    for k in range(0, len(ids), a.chunk):
+        chunk = ids[k:k + a.chunk]
+        items = []
+        for cid in chunk:
+            f, i = where[cid]
+            c = frags[f]["claims"][i]
+            items.append({"id": cid, "statement": c.get("statement_text") or c.get("label"),
+                          "quotes": [e.get("quote") for e in c.get("evidence") or [] if isinstance(e, dict) and e.get("quote")]})
+        schema = {"type": "object", "required": ["claims"], "properties": {"claims": {"type": "array", "items": {
+            "type": "object", "required": ["id", "claim_origin", "rationale"], "properties": {
+                "id": {"type": "string", "enum": chunk}, "claim_origin": {"type": "string", "enum": origins},
+                "rationale": {"type": "string"}}}}}}
+        prompt = ORIGIN_PROMPT + "\n## Claims\n\n```json\n" + json.dumps(items, ensure_ascii=False, indent=1) + "\n```\n"
+        data, _ = runner.ask(a.chat, prompt, [], schema, "origin", w / "llm" / f"origin.{k // a.chunk + 1}.raw.json")
+        for r in data.get("claims") or []:
+            if isinstance(r, dict) and r.get("id") in where and r.get("claim_origin") in origins:
+                f, i = where.pop(r["id"])
+                frags[f]["claims"][i]["claim_origin"] = r["claim_origin"]
+                done += 1
+    for f, d in frags.items():
+        write_json(f, d)
+    print(f"origin: {done} claim(s) classified; {len(where)} left without one (merge sets them to unknown, I23)")
+    print(f"next: python scripts/run.py verify {w}")
+    return 0 if not where else 1
+
+
 def cmd_s1check(a) -> int:
     """Cross-check the model's labels with SystemOne decision models (independent, probability-scored):
     claim strength and hedging against the wording, claim support against linked results (the
@@ -2059,6 +2162,8 @@ def main() -> int:
     rq = common(sub.add_parser("requote"))
     rq.add_argument("--limit", type=int, default=80, help="dropped records per request; all are re-read")
     rq.add_argument("--checks", action="store_true", help="re-quote the audit files (checks/) instead")
+    og = common(sub.add_parser("origin"))
+    og.add_argument("--chunk", type=int, default=60, help="claims per request")
     s1 = sub.add_parser("s1check")
     s1.add_argument("work", type=Path)
     s1.add_argument("--decider", default="clef-flash", help="SystemOne decision model(s): one name, or a cascade "
@@ -2077,7 +2182,7 @@ def main() -> int:
         (a.work / "llm").mkdir(exist_ok=True)
         os.chmod(a.work / "llm", 0o700)
     fn = {"check": cmd_check, "classify": cmd_classify, "flow": cmd_flow, "gap": cmd_gap, "links": cmd_links, "requote": cmd_requote,
-          "s1check": cmd_s1check, "assess": cmd_assess, "review": cmd_review}[a.cmd]
+          "s1check": cmd_s1check, "origin": cmd_origin, "assess": cmd_assess, "review": cmd_review}[a.cmd]
     t0 = time.time()
     try:
         rc = fn(a)
