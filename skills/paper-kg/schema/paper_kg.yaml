@@ -287,7 +287,7 @@ classes:
   Material:
     is_a: EvidencedNode
     class_uri: pkg:Material
-    slots: [material_type, name, version, identifiers, access_class, source_url]
+    slots: [material_type, name, version, identifiers, access_class, source_url, part_of]
 
   Variable:
     is_a: EvidencedNode
@@ -607,6 +607,14 @@ slots:
   outputs: {slot_uri: pkg:hasOutput, range: Node, multivalued: true}
   uses_software: {slot_uri: pkg:usesSoftware, range: Software, multivalued: true}
   uses_materials: {slot_uri: pkg:usesMaterial, range: Material, multivalued: true}
+  part_of:
+    slot_uri: pkg:partOf
+    range: Material
+    multivalued: true
+    description: >-
+      The material (apparatus, enclosure, device) this one is mounted on, housed in or a component of, as the
+      paper states it (a speaker mounted in a booth; a booth inside a sound-attenuating chamber). The arrangement
+      itself (opposite walls, height) goes in description with the stating sentence as evidence. Acyclic (I20).
   has_parameters: {slot_uri: pkg:hasParameter, range: Parameter, multivalued: true}
   precedes: {slot_uri: pkg:precedes, range: Node, multivalued: true}
   implements_equations: {slot_uri: pkg:implementsEquation, range: Equation, multivalued: true}

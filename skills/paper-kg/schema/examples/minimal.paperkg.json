@@ -37,7 +37,7 @@
    "evidence": [{"quote": "compared using Welch's t-test", "page": 2, "verification": "verified_exact"}]}
  ],
  "results": [
-  {"id": "R1", "label": "treated taller", "statement_text": "Treated seedlings were taller than controls.", "produced_by": ["an:ttest"], "sample_set": "ss:main", "reported_in": ["fig1"], "extraction_method": "text_stated", "generated_by": "run:extract",
+  {"id": "R1", "label": "treated taller", "statement_text": "Treated seedlings were taller than controls.", "produced_by": ["an:ttest"], "sample_set": ["ss:main"], "reported_in": ["fig1"], "extraction_method": "text_stated", "generated_by": "run:extract",
    "evidence": [{"quote": "treated seedlings were taller (t(37.2) = 2.10, p = .043)", "page": 3, "verification": "verified_exact"}],
    "values": [
     {"statistic_kind": "test_statistic", "value": 2.10, "df": "37.2", "comparator": "eq", "raw_text": "t(37.2) = 2.10", "extraction_method": "text_stated", "evidence": [{"quote": "t(37.2) = 2.10", "page": 3, "verification": "verified_exact"}]},

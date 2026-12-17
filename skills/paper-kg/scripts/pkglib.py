@@ -301,6 +301,25 @@ def mark_stage(w: Path, stage: str, status: str, **info: Any) -> None:
     write_json(w / "state.json", st)
 
 
+FLOW_PASS_STEMS = {"A": "10_design", "B": "20_methods", "C": "30_analyses", "D": "40_results", "E": "50_argument"}
+
+
+def mark_pass(w: Path, p: str, status: str, **info: Any) -> None:
+    """Record one flow pass's outcome under stages.flow.passes (done, failed or blocked), keeping the others, so a
+    rerun of one pass updates only its entry. The flow stage is done only when every recorded pass is done."""
+    st = load_state(w)
+    flow = st.setdefault("stages", {}).setdefault("flow", {})
+    passes = flow.setdefault("passes", {})
+    passes[p] = {"status": status, "at": now_iso(), **info}
+    bad = sorted(k for k, v in passes.items() if v.get("status") != "done")
+    flow.update(status="failed" if bad else "done", at=now_iso())
+    if bad:
+        flow["incomplete_passes"] = bad
+    else:
+        flow.pop("incomplete_passes", None)
+    write_json(w / "state.json", st)
+
+
 def iter_records(kg: dict) -> Iterable[tuple[str, dict]]:
     """Yield (container_key, record) for every top-level list in a PaperKG dict."""
     for key, val in kg.items():
@@ -321,6 +340,17 @@ def http_session():
 
 
 # ---------------------------------------------------------------- SHACL shape modules
+def shacl_rule_of(r: dict) -> str:
+    """Group key for one SHACL result: the invariant's id ("I3") when the message starts with one, else the
+    constraint component and the property path's local name (closed-shape and cardinality violations from the
+    generated shapes). Never a literal value, so it is safe on the console."""
+    m = re.match(r"\s*([A-Z]{1,3}\d+[a-z]?):", r.get("message") or "")
+    if m:
+        return m.group(1)
+    path = (r.get("path") or "").rsplit("/", 1)[-1].rsplit("#", 1)[-1]
+    return f"{r.get('component') or 'constraint'}{' on ' + path if path else ''}"
+
+
 def shape_modules(reusable_only: bool = False) -> list[dict]:
     """The shape modules from schema/shapes/manifest.json, in load order, each with its
     absolute `path` and `version_iri` (module IRI + '/' + manifest version)."""
