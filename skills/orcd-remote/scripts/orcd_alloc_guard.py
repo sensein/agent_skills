@@ -15,8 +15,10 @@ Verifies, from inside the job, that it is confined to the GPUs Slurm allocated:
 2. no process outside this job is using a visible GPU (or, with MIG, the allocated instance: processes on
    other tenants' instances of the same physical GPU are expected and allowed);
 3. the process cgroup names this job and, where cgroup information exists, device confinement is in effect.
-   Where a cgroup namespace hides the path (``/proc/self/cgroup`` reads ``0::/``), the job is accepted only
-   when ``nvidia-smi -L``, ``CUDA_VISIBLE_DEVICES`` and the allocation agree on the count and check 2 passes.
+   The path is the v1 ``devices`` controller's where one exists (hybrid hosts list it beside a unified ``0::``
+   line that holds no controllers), else the unified one. Where that path is still ``/`` (a cgroup namespace
+   on a pure v2 host, or no devices confinement), the job is accepted only when ``nvidia-smi -L``,
+   ``CUDA_VISIBLE_DEVICES`` and the allocation agree on the count and check 2 passes.
    The verdict names the route taken: ``cgroup`` or ``namespace-fallback``.
 
 On any mismatch it prints what it saw and exits 1, so the job stops instead of
@@ -167,7 +169,7 @@ def pid_in_job(cgroup_text, job_id):
 
 
 def cgroup_hidden(path):
-    """True when a cgroup path is a namespace root (``/``), which hides the job's own path."""
+    """True when the cgroup path is ``/``: a namespace root hides the job's own path, or nothing confines it."""
     return path == "/"
 
 
