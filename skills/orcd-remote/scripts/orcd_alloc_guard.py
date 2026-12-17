@@ -14,7 +14,10 @@ Verifies, from inside the job, that it is confined to the GPUs Slurm allocated:
    the allocated MIG instance, not the physical GPU;
 2. no process outside this job is using a visible GPU (or, with MIG, the allocated instance: processes on
    other tenants' instances of the same physical GPU are expected and allowed);
-3. where cgroup information exists, device confinement is in effect.
+3. the process cgroup names this job and, where cgroup information exists, device confinement is in effect.
+   Where a cgroup namespace hides the path (``/proc/self/cgroup`` reads ``0::/``), the job is accepted only
+   when ``nvidia-smi -L``, ``CUDA_VISIBLE_DEVICES`` and the allocation agree on the count and check 2 passes.
+   The verdict names the route taken: ``cgroup`` or ``namespace-fallback``.
 
 On any mismatch it prints what it saw and exits 1, so the job stops instead of
 running on GPUs it was not granted. Stdlib only and Python 3.6 compatible (the system python3 on compute nodes);
@@ -156,6 +159,16 @@ def pid_in_job(cgroup_text, job_id):
     return bool(job_id) and re.search(rf"job_{re.escape(job_id)}(?!\d)", cgroup_text) is not None
 
 
+def cgroup_hidden(path):
+    """True when a cgroup path is a namespace root (``/``), which hides the job's own path."""
+    return path == "/"
+
+
+def cgroup_route(path):
+    """``namespace-fallback`` when the cgroup path is hidden, else ``cgroup``."""
+    return "namespace-fallback" if cgroup_hidden(path) else "cgroup"
+
+
 def check(alloc, alloc_src, visible_env, smi, apps, foreign_pids, cgroup_path, job_id, devices_list,
           mig_table=None, cvd_text=None):
     """Return a list of problems; empty means the job sees only its allocation."""
@@ -186,7 +199,13 @@ def check(alloc, alloc_src, visible_env, smi, apps, foreign_pids, cgroup_path, j
         for a in apps:
             if a["pid"] in foreign_pids and (not visible_uuids or a["gpu"] in visible_uuids):
                 problems.append(f"GPU {a['gpu']} is in use by pid {a['pid']} ({a['name']}), not part of this job")
-    if job_id and cgroup_path and f"job_{job_id}" not in cgroup_path:
+    if job_id and cgroup_hidden(cgroup_path):
+        n_smi = None if smi is None else len(smi)
+        if alloc is None or not n_smi == visible_env == alloc:
+            problems.append(f"process cgroup {cgroup_path!r} hides job_{job_id} (cgroup namespace) and the "
+                            f"namespace fallback needs nvidia-smi -L ({n_smi}), CUDA_VISIBLE_DEVICES "
+                            f"({visible_env}) and the allocation ({alloc}) to agree")
+    elif job_id and cgroup_path and f"job_{job_id}" not in cgroup_path:
         problems.append(f"process cgroup {cgroup_path!r} does not contain job_{job_id}")
     if confinement(devices_list, smi, alloc) == "open":
         problems.append("no cgroup level restricts devices (all read a *:* rwm) and more GPUs are visible "
@@ -239,17 +258,19 @@ def main():
                      foreign_pids=foreign, cgroup_path=cg_path, job_id=job_id, devices_list=devices,
                      mig_table=mig_table, cvd_text=env.get("CUDA_VISIBLE_DEVICES"))
     node = env.get("SLURMD_NODENAME", os.uname()[1])
+    evidence = (f"route {cgroup_route(cg_path)}: cgroup={cg_path!r}; nvidia-smi -L = {smi}; "
+                f"CUDA_VISIBLE_DEVICES={env.get('CUDA_VISIBLE_DEVICES')!r}; allocated {alloc} ({src}); "
+                f"GPU processes {sorted(foreign)} foreign of {len(apps)}")
     if problems:
         print(f"orcd_alloc_guard: FAIL on {node} job {job_id or '?'}", file=sys.stderr)
         for p in problems:
             print(f"  - {p}", file=sys.stderr)
-        print(f"  saw: nvidia-smi -L = {smi}; CUDA_VISIBLE_DEVICES={env.get('CUDA_VISIBLE_DEVICES')!r}; "
-              f"SLURM_GPUS_ON_NODE={env.get('SLURM_GPUS_ON_NODE')!r}; SLURM_JOB_GPUS={env.get('SLURM_JOB_GPUS')!r}; "
-              f"cgroup={cg_path!r}", file=sys.stderr)
+        print(f"  saw: {evidence}; SLURM_GPUS_ON_NODE={env.get('SLURM_GPUS_ON_NODE')!r}; "
+              f"SLURM_JOB_GPUS={env.get('SLURM_JOB_GPUS')!r}", file=sys.stderr)
         print("orcd_alloc_guard: refusing to run outside the allocation", file=sys.stderr)
         return 1
     print(f"orcd_alloc_guard: ok on {node} job {job_id}: {alloc} GPU(s), confinement "
-          f"{confinement(devices, smi, alloc)}")
+          f"{confinement(devices, smi, alloc)}; {evidence}")
     return 0
 
 
