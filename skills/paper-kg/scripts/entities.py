@@ -804,12 +804,13 @@ def cmd_ground(w: Path, decider=None, offline: bool = False, structsense_dir: Pa
                 accept(e, c, c["relation"], "tool_rule", None)
     cache = d / "model_decisions.json"
     recorder = None
+    agent = FileDecider(d / "decisions.json") if (d / "decisions.json").exists() else None
     if decider is None:  # no model now: the agent's answers first, then the recorded model decisions (by term)
-        files = [x for x in (FileDecider(d / "decisions.json") if (d / "decisions.json").exists() else None,
-                             FileDecider(cache, keep_method=True) if cache.exists() else None) if x is not None]
+        files = [x for x in (agent, FileDecider(cache, keep_method=True) if cache.exists() else None) if x is not None]
         decider = files[0] if len(files) == 1 else (Escalating(files[0], files[1]) if files else None)
-    else:
-        decider = recorder = Recording(decider)
+    else:  # the agent's answers take precedence here too; the model is asked only what they leave open
+        recorder = Recording(decider)
+        decider = Escalating(agent, recorder) if agent is not None else recorder
     dec = apply_decisions(ents, types, decider, d / "decision_requests.json")
     if recorder is not None:
         recorder.save(cache)
@@ -846,8 +847,8 @@ def cmd_ground(w: Path, decider=None, offline: bool = False, structsense_dir: Pa
               "offline_reason": "confidential" if conf_offline else ("requested" if offline else None),
               "registry_network_failures": reg.failures, "registry_down": reg.down,
               "type_check": ("same chat model that extracted the mentions (a self-check, not independent)"
-                             if isinstance(getattr(decider, "inner", decider), ChatDecider)
-                             and getattr(getattr(decider, "inner", decider), "method", "") == "chat_escalation" else
+                             if isinstance(getattr(recorder, "inner", None), ChatDecider)
+                             and getattr(recorder.inner, "method", "") == "chat_escalation" else
                              "decision model" if recorder is not None
                              else "agent decisions / recorded model decisions" if decider is not None else "none"),
               "unavailable_grounders": dict(Counter(u for e in ents for u in e["unavailable"])),

@@ -164,13 +164,51 @@ class ClaimRefsTest(unittest.TestCase):
         import parse_jats
         p = etree.fromstring('<p>See  earlier <italic>work</italic> <xref ref-type="bibr" rid="r1">1</xref> here</p>')
         xr = p.find("xref")
-        off = len(parse_jats.itertext(p, stop_at=xr))
-        self.assertEqual(parse_jats.itertext(p)[off:off + 1], "1")
+        off = claim_refs.norm_offset(parse_jats.itertext(p, stop_at=xr))
+        self.assertEqual(claim_refs.norm(parse_jats.itertext(p))[off:off + 1], "1")
+
+    def test_jats_offset_survives_nfkc_expansion_entfollow(self):
+        from lxml import etree
+        import parse_jats
+        xml = ('<p>The \ufb01rst \ufb01ndings\u2026 were con\ufb01rmed\u2026 in \ufb01ve labs\u2026 '
+               'Earlier work found faster responses <xref ref-type="bibr" rid="r12">12</xref>.</p>')
+        p = etree.fromstring(xml)
+        text = parse_jats.itertext(p)
+        off = claim_refs.norm_offset(parse_jats.itertext(p, stop_at=p.find("xref")))
+        jats = {"references": [{"id": f"r{i}", "label": str(i)} for i in range(1, 13)],
+                "citations": [{"rid": "r12", "printed": "12", "context": text, "offset": off}]}
+        kg = self.kg(n_refs=12)
+        self.link(kg, claim_refs.norm(text), style=False, jats=jats)
+        self.assertEqual(self.cites(kg), ["ref12"])
+        jats["citations"][0]["offset"] = off + 3  # no tolerance: a wrong offset links nothing
+        kg = self.kg(n_refs=12)
+        self.link(kg, claim_refs.norm(text), style=False, jats=jats)
+        self.assertIsNone(self.cites(kg))
+
+    def test_bracket_rule_both_directions_entfollow(self):
+        keep = {"Earlier work found higher depression scores [8, 9].": ["ref8", "ref9"],
+                "Earlier work found normative values [12] were usable.": ["ref12"],
+                "Earlier work found cortisol levels [5] rise with stress.": ["ref5"],
+                "Earlier work found sleep stages [3] were scored manually.": ["ref3"],
+                "Earlier work found the Likert scales [4] were translated.": ["ref4"],
+                "Earlier work found a previous study [6] and data from [7].": ["ref6", "ref7"],
+                "Earlier work found the effect [12, 4].": ["ref12", "ref4"]}
+        drop = {"Earlier work found scores were [2, 5] in earlier work [8].": ["ref8"],
+                "Earlier work found mean = [2, 5].": None,
+                "Earlier work found faster responses, F[1, 3] = 4.2.": None,
+                "Earlier work found ages [8–11] years.": None,
+                "Earlier work found the effect in Figure [2] and Table [3].": None,
+                "Earlier work found the effect [12, 40].": None}  # 40 is not a reference number
+        for text, want in {**keep, **drop}.items():
+            kg = self.kg(quote="Earlier work found", n_refs=12)
+            self.link(kg, text)
+            got = self.cites(kg)
+            self.assertEqual(sorted(got) if got else got, sorted(want) if want else want, text)
 
     def test_plain_bracketed_lists_are_not_citations_followup_low(self):
         cases = {"Earlier work found scores were [2, 5] in earlier work [8].": ["ref8"],
                  "Earlier work found faster responses in panels [2, 3].": None,
-                 "Earlier work found faster responses [5, 2].": None,  # not ascending
+                 "Earlier work found faster responses [5, 2].": ["ref2", "ref5"],  # unsorted, all references
                  "Earlier work found faster responses, x = [2, 5].": None,
                  "Earlier work found faster responses [2, 5].": ["ref2", "ref5"]}
         for text, want in cases.items():
