@@ -26,11 +26,17 @@ done and what comes next.
 |---|---|---|---|
 | 1 ingest | script | `python scripts/run.py ingest --pdf PAPER.pdf --out ROOT` (or `--doi/--pmid/--pmcid/--arxiv`; add `--proxy` for the institutional route, see [`references/access.md`](references/access.md)) | `WORK/`: metadata, JATS/PDF, parsed blocks, figure and table crops, references, links, `extractions/0*.json`, draft profile |
 | 2 classify | model | [`prompts/classify_study.md`](prompts/classify_study.md): confirm profiles and design types in `extractions/profile.json` | confirmed profile |
-| 3 flow | model (5 parallel subagents) | Read [`prompts/extraction_contract.md`](prompts/extraction_contract.md), then [`prompts/extract_flow.md`](prompts/extract_flow.md) (step 0: id plan, then passes A–E), with [`prompts/read_figure.md`](prompts/read_figure.md) and [`prompts/transcribe_table.md`](prompts/transcribe_table.md) | `extractions/10…50_*.json`, `checks/table_transcriptions.json` |
-| 4 verify | script | `python scripts/run.py verify WORK`: merges fragments, then drops any record whose quote or number is not in the source | `extractions/verified.json` + report |
+| 3 flow | model (5 parallel subagents, or one agent in sequence) | Read [`prompts/extraction_contract.md`](prompts/extraction_contract.md), then [`prompts/extract_flow.md`](prompts/extract_flow.md) (step 0: id plan, then passes A–E), with [`prompts/read_figure.md`](prompts/read_figure.md) and [`prompts/transcribe_table.md`](prompts/transcribe_table.md) | `extractions/10…50_*.json`, `checks/table_transcriptions.json` |
+| 4 verify | script | `python scripts/run.py verify WORK`: merges fragments, drops any record whose quote or number is not in the source, and measures sentence coverage | `extractions/verified.json` + report, `checks/coverage_report.json`, `checks/_uncited_methods.json` |
+| 4b gap | model | [`prompts/extract_gaps.md`](prompts/extract_gaps.md): extract what the uncited Methods sentences state (apparatus arrangement, durations, monitoring, dependent measures), then `run.py verify WORK` again | `extractions/25_gap.json` |
 | 5 audit inputs | model | [`prompts/assess_gaps.md`](prompts/assess_gaps.md): check requests, checklist assessments, judgment findings, negative facts | `checks/check_requests.json`, `checklists.json`, `judgment.json` |
-| 6 audit | script | `python scripts/run.py audit WORK`: selects checklists, runs deterministic checks and the table comparison, probes artifacts, scores the rubric, verifies the quotes in audit files, builds and validates the graph, runs CQs, writes the report | `checks/*.json`, `graph/`, `report/` |
+| 6 audit | script | `python scripts/run.py audit WORK`: selects checklists, runs deterministic checks and the table comparison, probes artifacts, scores the rubric, verifies the quotes in audit files, builds and validates the graph, runs CQs, writes the report. The report is always written; if the graph does not conform it says so (violations by rule) and `audit` exits 3 | `checks/*.json`, `graph/`, `report/` |
 | 7 review | model (separate agent) | [`prompts/judge_review.md`](prompts/judge_review.md), then `run.py audit WORK` again | `checks/_review.json` → overlay `checks/zz_review.json` |
+
+A flow pass that fails or is blocked (a content filter, a lost context) is recorded with
+`python scripts/status.py WORK --pass D blocked --reason "..."`; the other passes go on, `status.py`
+names the pass as the next step, and the report lists it as a coverage gap. Pass D owns figure
+panels and table transcriptions.
 
 **Local models instead of the host agent.** Steps 2, 3, 5 and 7 can run on a local open-model
 server (MIT ORCD through orcd-llm, or any OpenAI-compatible vLLM/SGLang endpoint) with
@@ -46,6 +52,21 @@ fragments yourself.
 
 When the user later supplies files you could not retrieve (supplements, a version-of-record
 PDF), put them in `WORK/inbox/` and run `python scripts/reprocess_inbox.py WORK`.
+
+## Running a paper several times
+
+Extraction is stochastic: two runs of the same paper differ. To see how much, run the paper into
+separate roots (e.g. `ROOT/run1`, `ROOT/run2`, `ROOT/run3`, with the same or different models) and
+compare them:
+
+`python scripts/compare_runs.py ROOT/run1/PAPER ROOT/run2/PAPER ROOT/run3/PAPER [--json OUT]`
+
+It prints counts per record type, rubric totals, SHACL conformance, sentence coverage per run and
+how many Methods sentences every run left uncited, and run-to-run agreement (records match when
+their evidence spans overlap; F1 per type, within and across run groups). It prints aggregates
+only, so it is safe on a confidential paper. **Agreement is consistency, not correctness**: runs
+can agree on the same mistake, and a record only one run found can be the right one. Use it to find
+unstable record types and systematic gaps, and check correctness against the paper.
 
 ## Invariants (do not trade these for coverage)
 
@@ -82,6 +103,8 @@ person's check.
 | profiles and reporting guidelines | `references/profiles/`, `references/guidelines/` (see its README) |
 | local models (orcd-llm, vLLM) | [`references/local_models.md`](references/local_models.md), `scripts/local_llm.py` |
 | deterministic checks | `scripts/checks/stats_core.py` (each returns formula, expected, observed, tolerance) |
+| how printed numbers are matched | [`references/graph_model.md`](references/graph_model.md) ("Numbers in quotes") |
+| sentence coverage, run comparison | `scripts/coverage.py`, `scripts/compare_runs.py` |
 | competency questions | `cqs/*.rq`, run by `scripts/run_cqs.py` |
 
 ## Optional hand-offs
@@ -92,5 +115,5 @@ person's check.
 
 ## Tests
 
-`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes`
+`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes tests.test_refinements`
 (includes a lint that fails if paper-specific words enter the core).
