@@ -54,7 +54,7 @@ def main() -> int:
     per_file: dict[str, dict] = {}
     unverified: list[dict] = []
     for p in sorted((w / "checks").glob("*.json")):
-        if p.name.startswith("_") or p.name in SCRIPT_OUTPUTS:
+        if p.name.startswith("_") or p.name in SCRIPT_OUTPUTS or p.name.endswith("_report.json"):
             continue
         frag = read_json(p)
         if not isinstance(frag, dict):

@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pkglib import http_session, mark_stage, now_iso, read_json, say, write_json  # noqa: E402
+from pkglib import http_session, mark_stage, normalize_text, now_iso, read_json, say, write_json  # noqa: E402
 
 RUN = "run:artifacts"
 KIND = {"github": "code_repository", "gitlab": "code_repository", "huggingface": "model_weights",
@@ -267,8 +267,19 @@ def main() -> int:
     sources = sorted({b.get("version") for b in blocks.values() if b.get("version")})
     body = [b for b in blocks.values() if b.get("kind") != "reference"]
     hits = [b for b in body if AVAIL_RE.search(b["text"])]
+    # a phrase already held by a Statement is not "unextracted": the same block, or the same words in another
+    # version (the PDF copy of a statement the JATS front matter already gave)
+    st_blocks = {e.get("block_id") for s_ in stmts for e in (s_.get("evidence") or []) if isinstance(e, dict)}
+    st_texts = [normalize_text(x) for s_ in stmts for x in [s_.get("statement_text") or ""] +
+                [e.get("quote") or "" for e in (s_.get("evidence") or []) if isinstance(e, dict)] if x]
+    report["already_extracted_statements"] = 0
     for b in hits:
         m = AVAIL_RE.search(b["text"])
+        window = normalize_text(b["text"][max(0, m.start() - 30): m.end() + 30])
+        btext = normalize_text(b["text"])
+        if b["block_id"] in st_blocks or any(window in t or (len(t) > 40 and t[:60] in btext) for t in st_texts):
+            report["already_extracted_statements"] += 1
+            continue
         report["unextracted_statements"].append({"block_id": b["block_id"], "match": m.group(0),
                                                  "context": b["text"][max(0, m.start() - 100): m.end() + 100]})
     kinds_linked = {ln["kind"] for ln in links}

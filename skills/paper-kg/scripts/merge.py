@@ -98,6 +98,52 @@ def fill_inlined(rec: dict, cls: str, run_id: str | None) -> None:
             fill_inlined(v, child, v.get("generated_by") or run_id)
 
 
+# slots where a later declaration of the same record never conflicts: the first value is kept
+KEEP_FIRST = {"generated_by", "label", "confidence", "extraction_method", "notes"}
+
+
+def additive_merge(prev: dict, rec: dict, cls: str) -> dict | None:
+    """The merge rule for a record declared again in a later fragment (e.g. a figure re-declared to add panels, a
+    step re-declared to attach a parameter): slots the first declaration lacks are added, list slots are unioned
+    (inlined objects appended with fresh ids, references deduplicated), and equal or keep-first slots
+    (KEEP_FIRST) stay. Returns the merged record, or None when a scalar slot holds a different value (a real
+    conflict: the later record is kept and the conflict reported, unless the fragment says `_overlay`)."""
+    out = dict(prev)
+    rid = prev.get("id")
+    for k, v in rec.items():
+        if k == "id" or k not in out:
+            if k != "id":
+                out[k] = v
+            continue
+        pv = out[k]
+        if pv == v or k in KEEP_FIRST:
+            continue
+        if isinstance(pv, list) and isinstance(v, list):
+            meta = RDFMAP["slots"].get(cls, {}).get(k) or {}
+            merged = list(pv)
+            if meta.get("kind") == "inlined":
+                known = {x.get("id") for x in merged if isinstance(x, dict)}
+                strip = lambda x: {kk: vv for kk, vv in x.items() if kk not in ("id", "generated_by")}  # noqa: E731
+                seen = [strip(x) for x in merged if isinstance(x, dict)]
+                for x in v:
+                    if not isinstance(x, dict):
+                        continue
+                    auto = str(x.get("id", "")).startswith(f"{rid}/{k}/")
+                    if (x.get("id") in known and not auto) or strip(x) in seen:
+                        continue
+                    x = dict(x)
+                    if auto or not x.get("id"):
+                        x["id"] = f"{rid}/{k}/{len(merged)}"
+                    merged.append(x)
+                    seen.append(strip(x))
+            else:
+                merged += [x for x in v if x not in merged]
+            out[k] = merged
+            continue
+        return None
+    return out
+
+
 def merge_fragments(frags: list[tuple[str, dict]], paper_id: str) -> tuple[dict, list[str]]:
     cc = container_classes()
     out: dict = {"schema_version": "0.1.0", "paper_id": paper_id}
@@ -136,7 +182,13 @@ def merge_fragments(frags: list[tuple[str, dict]], paper_id: str) -> tuple[dict,
                 if rid in seen:
                     pf, prev = seen[rid]
                     if prev != rec and not overlay:
-                        problems.append(f"duplicate id {rid!r} in {pf} and {fname} with different content (later kept)")
+                        merged = additive_merge(prev, rec, cls)
+                        if merged is not None:
+                            rec = merged
+                        else:
+                            problems.append(f"duplicate id {rid!r} in {pf} and {fname} with different content (later "
+                                            "kept; a later declaration may only add slots or list items, or set "
+                                            "_overlay to replace)")
                     if key in ("publication", "reproducibility"):
                         out[key] = rec
                     else:
@@ -183,6 +235,28 @@ def scrub(kg: dict, dropped: set[str]) -> None:
     for k in ("evidence_links", "findings"):
         if not kg[k]:
             del kg[k]
+
+
+MAX_LABEL = 60  # I11 (schema/shapes/paper_kg/naming.ttl); checked here so a fragment fails before the graph does
+
+
+def label_problems(kg: dict) -> list[str]:
+    """Records (at any depth) whose label is longer than the I11 limit; ids and lengths only."""
+    out = []
+
+    def walk(x):
+        if isinstance(x, dict):
+            lab = x.get("label")
+            if isinstance(lab, str) and len(lab) > MAX_LABEL:
+                out.append(f"{x.get('id', '?')}: label is {len(lab)} characters (max {MAX_LABEL}; a label is a name, "
+                           "put prose in statement_text, description or rationale)")
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk({k: v for k, v in kg.items() if k not in ("extraction_runs", "agents")})
+    return out
 
 
 def dangling_refs(kg: dict, known: set[str] | None = None) -> list[str]:
@@ -270,6 +344,7 @@ def main() -> int:
         frag = read_json(a.validate_only)
         kg, _ = merge_fragments([(str(a.validate_only), json.loads(json.dumps(frag)))], frag.get("paper_id") or "fragment")
         errs = schema_errors(kg)
+        labels = label_problems(kg)
         # references resolve against every other fragment of the paper; ids reserved in
         # extractions/_idplan.json for passes still running are reported as pending, not errors
         work = a.work or next((p for p in a.validate_only.resolve().parents if (p / "extractions").is_dir()), None)
@@ -296,9 +371,11 @@ def main() -> int:
             say("schema:", e, quiet=f"schema: at /{e.split(': ', 1)[0]} (message withheld: confidential mode)")
         for d in missing:
             print("dangling:", d)
-        print(f"{len(errs)} schema error(s); {len(missing)} unresolved reference(s); "
+        for lp in labels:
+            print("label:", lp)
+        print(f"{len(errs)} schema error(s); {len(missing)} unresolved reference(s); {len(labels)} label(s) too long; "
               f"{len(pending)} reference(s) to planned ids not yet written (pending)")
-        return 1 if (errs or missing) else 0
+        return 1 if (errs or missing or labels) else 0
     meta = read_json(a.work / "source" / "metadata.json", {})
     frags = load_fragments(a.work)
     kg, problems = merge_fragments(frags, meta.get("paper_id") or a.work.name)
@@ -306,6 +383,7 @@ def main() -> int:
     dangling = dangling_refs(kg)
     write_json(a.work / "extractions" / "merged.json", kg)
     counts = {k: len(v) for k, v in kg.items() if isinstance(v, list)}
+    problems += [f"label: {lp}" for lp in label_problems(kg)]
     rep = {"fragments": [f for f, _ in frags], "counts": counts, "merge_problems": problems,
            "schema_errors": errs, "dangling_refs": dangling, "at": now_iso()}
     write_json(a.work / "extractions" / "merge_report.json", rep)

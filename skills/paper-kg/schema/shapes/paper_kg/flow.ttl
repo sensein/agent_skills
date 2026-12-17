@@ -66,3 +66,12 @@ pkgs:ResultLinked a sh:NodeShape ;
     sh:targetClass pkg:Result ;
     sh:or ( [ sh:path pkg:producedBy ; sh:minCount 1 ] [ sh:path pkg:rationale ; sh:minCount 1 ] ) ;
     sh:message "I7: a Result needs producedBy (its analysis) or a rationale explaining why no analysis is described." .
+
+# I20. Apparatus containment is a hierarchy: a material is never part of itself, directly or through a cycle.
+pkgs:MaterialPartOfAcyclic a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+    sh:targetSubjectsOf pkg:partOf ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I20: a material is part of itself (directly or through a cycle of partOf)." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+        sh:select """SELECT $this WHERE { $this pkg:partOf+ $this . }""" ] .

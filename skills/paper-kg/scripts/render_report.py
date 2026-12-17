@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from merge import load_kg_inputs  # noqa: E402
-from pkglib import SKILL_VERSION, mark_stage, now_iso, read_json  # noqa: E402
+from pkglib import SKILL_VERSION, load_state, mark_stage, now_iso, read_json, shacl_rule_of  # noqa: E402
 
 SEV_ORDER = {"critical": 0, "major": 1, "minor": 2, "info": 3}
 STATUS_ORDER = {"confirmed": 0, "candidate": 1, "not_checkable": 2, "refuted": 3}
@@ -58,6 +58,11 @@ def main() -> int:
     val = read_json(w / "graph" / f"{pid}.validation.json", {}) or {}
     build = read_json(w / "graph" / f"{pid}.build.json", {}) or {}
     profile = read_json(w / "extractions" / "profile.json", {}) or {}
+    cov = read_json(w / "checks" / "coverage_report.json", {}) or {}
+    stages = load_state(w).get("stages", {})
+    flow_passes = (stages.get("flow") or {}).get("passes") or {}
+    gaps_passes = {p: v for p, v in flow_passes.items() if isinstance(v, dict) and v.get("status") in ("failed", "blocked")}
+    nonconform = bool(val) and val.get("conforms") is False
 
     def lab(i):
         r = by_id.get(i)
@@ -102,7 +107,19 @@ def main() -> int:
           f"{sum(1 for f in findings if f.get('finding_status') == 'not_checkable')} not checkable.",
           f"- Deterministic checks: {n_run} run, {n_fail} failed arithmetically"
           f"{f' ({n_fail_rev} of those moved to candidate or refuted on review)' if n_fail_rev else ''}.",
-          f"- Reproducibility rubric: {rs.get('weighted_total', 'n/a')} / {rs.get('max_total', 'n/a')} (weighted; details in section 7).", ""]
+          f"- Reproducibility rubric: {rs.get('weighted_total', 'n/a')} / {rs.get('max_total', 'n/a')} (weighted; details in section 7)."]
+    if cov.get("methods", {}).get("sentences"):
+        m = cov["methods"]
+        L.append(f"- Methods coverage: {m['cited']} of {m['sentences']} Methods sentences ({m['pct']}%) are cited by a "
+                 f"record; {m['uncited']} are not (section 2).")
+    if gaps_passes:
+        L.append(f"- **Extraction incomplete**: pass(es) {', '.join(sorted(gaps_passes))} "
+                 f"{'/'.join(sorted({v['status'] for v in gaps_passes.values()}))}; their records are missing (section 8).")
+    if nonconform:
+        L.append(f"- **Graph does not conform**: {val.get('violations', '?')} SHACL violation(s), "
+                 f"{len(val.get('graph_errors') or [])} graph error(s) (section 9). The report is generated anyway; "
+                 "records named there need fixing before the graph is used.")
+    L.append("")
     top = [f for f in findings if f.get("finding_status") in ("confirmed", "candidate") and f.get("severity") in ("critical", "major")]
     # one line per issue: findings of the same deterministic check are one item with a count
     groups: dict[str, list[dict]] = {}
@@ -134,6 +151,18 @@ def main() -> int:
     if vrep:
         L += ["", f"Quote verification: {json.dumps(vrep.get('evidence', vrep.get('stats', {})))}; "
                   f"records dropped for unverifiable quotes or numbers: {vrep.get('dropped_total', len(vrep.get('dropped', [])) if isinstance(vrep.get('dropped'), list) else vrep.get('dropped', 0))}."]
+    if cov.get("sections"):
+        m = cov.get("methods", {})
+        L += ["", f"Sentence coverage (a sentence is cited when a record's evidence overlaps it): Methods "
+                  f"{m.get('cited')}/{m.get('sentences')} ({m.get('pct')}%), all sections {cov['total']['cited']}/"
+                  f"{cov['total']['sentences']} ({cov['total']['pct']}%).", "",
+              "| section | sentences | cited | % |", "|---|---:|---:|---:|"]
+        for name, st in sorted(cov["sections"].items(), key=lambda kv: -kv[1]["sentences"]):
+            L.append(f"| {esc(name, 60)}{' (methods)' if st.get('methods') else ''} | {st['sentences']} | {st['cited']} | "
+                     f"{st['pct'] if st['pct'] is not None else '-'} |")
+        if m.get("uncited"):
+            L += ["", f"{m['uncited']} Methods sentence(s) are cited by no record (block id and character span in "
+                      "`checks/_uncited_methods.json`); a gap extraction pass can target them (SKILL.md, coverage)."]
     sup = kg.get("supplements", [])
     if sup:
         got = [s for s in sup if s.get("retrieved") or s.get("local_path")]
@@ -303,6 +332,13 @@ def main() -> int:
     nc = [f for f in findings if f.get("finding_status") == "not_checkable"]
     if nc:
         L += [f"{len(nc)} check(s) could not be evaluated (missing inputs); listed in section 4 as not checkable.", ""]
+    if gaps_passes:
+        L += ["Extraction passes that did not finish (their record types are missing or incomplete):", "",
+              "| pass | status | reason | to recover |", "|---|---|---|---|"]
+        for p_, v in sorted(gaps_passes.items()):
+            L.append(f"| {p_} | {v.get('status')} | {esc(v.get('reason') or v.get('error_class') or '', 120)} | "
+                     f"`{v.get('recover') or 'rerun the pass'}` |")
+        L.append("")
     if rlog.get("coverage_gaps"):
         L += ["Extraction coverage gaps noted by the reviewer:", ""] + [f"- {g.get('section')}: {esc(g.get('missing'))}" for g in rlog["coverage_gaps"]] + [""]
     L += ["Not attempted by design: re-running the authors' analysis, contacting authors, and judging scientific novelty.", ""]
@@ -317,6 +353,23 @@ def main() -> int:
     if rlog:
         L.append(f"- Review: {json.dumps(rlog.get('counts', {}))}.")
     L.append("")
+    if nonconform:
+        L += ["### Graph does not conform", "",
+              "SHACL validation found the violations below. Per the invariants, the fix is in the data (a record that "
+              "is wrong or unsupported), never in the shapes. Every result is in "
+              f"`graph/{pid}.validation.json`.", "", "| rule | violations | example message |", "|---|---:|---|"]
+        by_rule = val.get("violations_by_rule") or {}
+        examples = {}
+        for r in val.get("results") or []:
+            if r.get("severity") == "Violation":
+                examples.setdefault(shacl_rule_of(r), r.get("message") or r.get("component"))
+        if not by_rule:  # a validation file from before violations_by_rule existed
+            by_rule = {k: v for k, v in (val.get("violation_summary") or {}).items()}
+        for rule, n in by_rule.items():
+            L.append(f"| {esc(rule, 80)} | {n} | {esc(examples.get(rule, ''), 160)} |")
+        for e in val.get("graph_errors") or []:
+            L.append(f"| graph check | 1 | {esc(e, 160)} |")
+        L.append("")
 
     out = w / "report"
     out.mkdir(parents=True, exist_ok=True)
@@ -330,7 +383,7 @@ def main() -> int:
             wr.writerow([f["id"], f.get("severity"), f.get("finding_status"), f.get("finding_type"), f.get("generated_by_kind"),
                          f.get("title") or f.get("label"), ";".join(f.get("concerns", [])), ev, c.get("expected", ""),
                          c.get("observed", ""), f.get("constructive_suggestion", "")])
-    mark_stage(w, "report", "done", findings=len(findings), open=len(active))
+    mark_stage(w, "report", "done", findings=len(findings), open=len(active), graph_conforms=not nonconform)
     print(f"wrote {out / 'report.md'} ({len(L)} lines) and findings.csv ({len(findings) + len(passes)} rows)")
     return 0
 
