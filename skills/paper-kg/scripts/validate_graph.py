@@ -29,7 +29,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import GEN_DIR, confidential, now_iso, shape_modules, write_json  # noqa: E402
+from pkglib import GEN_DIR, confidential, mark_stage, now_iso, shacl_rule_of as rule_of, shape_modules, write_json  # noqa: E402
 
 try:
     import pyshacl
@@ -140,12 +140,15 @@ def validate(ttl: Path, ols: bool = False, shapes: Path | None = None) -> dict:
     if ols:
         errors += check_ols(data, warnings)
     by_msg = defaultdict(int)
+    by_rule = defaultdict(int)
     for r in results:
         if r["severity"] == "Violation":
             by_msg[(r["message"] or r["component"])[:160]] += 1
+            by_rule[rule_of(r)] += 1
     rep = {"file": str(ttl), "triples": len(data), "shacl_conforms": conforms,
            "violations": sum(1 for r in results if r["severity"] == "Violation"),
            "violation_summary": dict(sorted(by_msg.items(), key=lambda kv: -kv[1])),
+           "violations_by_rule": dict(sorted(by_rule.items(), key=lambda kv: -kv[1])),
            "results": results[:500], "graph_errors": errors, "graph_warnings": warnings,
            "conforms": conforms and not errors, "validated_at": now_iso(),
            "shapes": str(shapes) if shapes else [m["version_iri"] for m in shape_modules()]}
@@ -159,6 +162,7 @@ def main() -> int:
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--shapes", type=Path, help="validate against this shapes file instead of the skill's modules")
     a = ap.parse_args()
+    work = a.ttl if a.ttl.is_dir() else None
     if a.ttl.is_dir():  # a paper work directory: validate its graph
         cands = [t for t in sorted((a.ttl / "graph").glob("*.ttl")) if not t.name.endswith(".shapes.ttl")]
         if not cands:
@@ -170,6 +174,10 @@ def main() -> int:
         return 2
     rep = validate(a.ttl, a.check_ols, a.shapes)
     write_json(a.ttl.with_name(a.ttl.name[: -len(a.ttl.suffix)] + ".validation.json"), rep)
+    if work is not None and not a.shapes:
+        mark_stage(work, "validate", "done" if rep["conforms"] else "failed", conforms=rep["conforms"],
+                   violations=rep["violations"], graph_errors=len(rep["graph_errors"]),
+                   by_rule=rep["violations_by_rule"])
     print(f"{a.ttl}: {rep['triples']} triples; SHACL conforms={rep['shacl_conforms']} "
           f"({rep['violations']} violations); graph errors={len(rep['graph_errors'])}")
     if not a.quiet and not confidential():  # SHACL messages can embed literal values

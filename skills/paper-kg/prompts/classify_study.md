@@ -21,6 +21,12 @@ Input: `extractions/profile.json` (draft from `select_checklists.py detect`), `p
  "candidates": [...keep as detected...]}
 ```
 
+   Profiles you considered and rejected may be recorded, with a reason (and a quote if one helps), in
+   `rejected_profiles`: `[{"profile": "signal_timeseries", "reason": "no time series is acquired",
+   "quote": "<verbatim, optional>"}]`. It is kept in `profile.json` for the reader; scripts ignore it,
+   and only `profiles` selects checklists. Do not put rejected profiles in `rationale`, which is
+   one entry per *chosen* design type and profile.
+
 5. Run `python scripts/select_checklists.py select WORK` and also write a `study_designs`
    record (fragment `extractions/10_design.json`) with the same design types, setting,
    `n_sites`, `randomized`/`blinded`/`preregistration`/`prospective` (TriState; use

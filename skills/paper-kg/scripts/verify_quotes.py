@@ -34,8 +34,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import (_DASHES, GEN_DIR, NORMALIZATION, NUM_RE, mark_stage, normalize_loose, normalize_text,  # noqa: E402
-                    now_iso, read_json, say, write_json)
+from pkglib import (GEN_DIR, NORMALIZATION, mark_stage, normalize_loose, normalize_text, now_iso,  # noqa: E402
+                    number_tokens, read_json, say, write_json)
 
 RDFMAP = read_json(GEN_DIR / "rdf_map.json")
 TEXTUAL = {"text_stated", "table_cell", "caption_stated"}
@@ -100,31 +100,18 @@ class Corpus:
         return None
 
 
-def number_tokens(text: str) -> list[tuple[float, bool]]:
-    """Whole numeric tokens of a text (dashes folded to '-', thousands commas removed), each with whether a
-    percent sign or the word 'percent' follows it."""
-    t = (text or "").translate(_DASHES)
-    out = []
-    for m in NUM_RE.finditer(t):
-        try:
-            x = float(m.group(0).replace(",", ""))
-        except ValueError:
-            continue
-        tail = t[m.end():m.end() + 9].lstrip().lower()
-        out.append((x, tail.startswith("%") or tail.startswith("percent")))
-    return out
-
-
 def num_matches(value: float, texts: list[str]) -> bool:
     """The number must be one whole token of the text, equal to it: 12.4 does not match "12", 3 does not match
-    "300", 0.4 does not match "Figure 0". The one conversion accepted is a proportion recorded for a printed
-    percentage (0.45 for "45%")."""
+    "300", 0.4 does not match "Figure 0". Accepted readings: a proportion recorded for a printed percentage (0.45
+    for "45%"), a number written as words (17 for "seventeen"), scientific forms ("1.2 × 10−5"), the decimal
+    middle dot ("2·5") and, for a lone "d,dd", the decimal-comma reading (pkglib.number_tokens has the rules)."""
     if value is None:
         return True
-    for x, pct in (tok for t in texts for tok in number_tokens(t)):
-        for target in ((value, value * 100) if pct else (value,)):
-            if math.isclose(target, x, rel_tol=1e-9, abs_tol=1e-12):
-                return True
+    for tok in (tok for t in texts for tok in number_tokens(t)):
+        for x in (tok.value,) + tuple(tok.alts):
+            for target in ((value, value * 100) if tok.pct else (value,)):
+                if math.isclose(target, x, rel_tol=1e-9, abs_tol=1e-12):
+                    return True
     return False
 
 

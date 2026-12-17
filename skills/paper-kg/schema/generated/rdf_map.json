@@ -3576,6 +3576,14 @@
     "uri": "http://www.w3.org/2004/02/skos/core#note",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
    },
+   "part_of": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "Material",
+    "uri": "https://brainkb.org/paper-kg/partOf",
+    "xsd": null
+   },
    "rationale": {
     "identifier": false,
     "kind": "literal",

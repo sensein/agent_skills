@@ -8,7 +8,12 @@
     python scripts/run.py stage NAME WORK      # one stage (see STAGES)
     python scripts/status.py WORK              # what is done and what to do next
 
-Any failing stage stops the run with its exit code; earlier outputs stay in place.
+A failing blocking stage stops the run with its exit code; earlier outputs stay in place. Advisory stages
+(coverage, quotes, validate, cqs) never stop it: the report is always rendered, with a "graph does not conform"
+section when SHACL validation fails, and `audit` then exits 3 so a caller still sees the non-conformance
+(status.py shows it too). Any other advisory failure, or a crash of an advisory stage (validate included), exits 4;
+a crash is recorded as failed for this run (an earlier run's result, and a stale graph/*.validation.json, are
+cleared) and the report says the stage did not run.
 
 Confidential paper: add --quiet-text (or set PAPERKG_CONFIDENTIAL=1). Every stage then prints ids, counts and
 classes only, never quotes, titles, running heads, labels or values; the text stays in the work directory's reports.
@@ -47,11 +52,17 @@ STAGES = {
     "build": ["build_graph.py", "{w}"],
     "validate": ["validate_graph.py", "{w}"],
     "cqs": ["run_cqs.py", "{w}"],
+    "coverage": ["coverage.py", "{w}"],
     "report": ["render_report.py", "{w}"],
 }
 INGEST = ["acquire", "parse_pdf", "parse_jats", "segment", "components", "supplements", "merge", "verify", "detect"]
-VERIFY = ["merge", "verify"]
-AUDIT = ["select", "tables", "checks", "artifacts", "rubric", "review", "quotes", "build", "validate", "cqs", "report"]
+VERIFY = ["merge", "verify", "coverage"]
+AUDIT = ["select", "tables", "checks", "artifacts", "rubric", "review", "quotes", "coverage", "build", "validate", "cqs",
+         "report"]
+# stages whose failure is information for the report, not a reason to withhold it
+ADVISORY = {"coverage", "quotes", "validate", "cqs"}
+NONCONFORMING = 3  # audit exit code: report written, but the graph does not conform (SHACL)
+ADVISORY_FAILED = 4  # audit exit code: report written, the graph conforms, another advisory stage failed or crashed
 
 
 def run_stage(name: str, w: Path, extra: list[str] | None = None) -> int:
@@ -121,13 +132,33 @@ def main() -> int:
     w = a.work
     if a.cmd == "stage":
         return run_stage(a.name, w, a.extra)
+    from pkglib import load_state, mark_stage, now_iso  # noqa: E402
+    advisory_failed = []
     for s in (VERIFY if a.cmd == "verify" else AUDIT):
+        started = now_iso()
         rc = run_stage(s, w)
+        if rc and s in ADVISORY:
+            advisory_failed.append(s)
+            st = load_state(w).get("stages", {}).get(s, {})
+            if st.get("status") != "failed" or str(st.get("at", "")) < started:
+                # crashed before recording this run's result: whatever is recorded (or on disk) is stale
+                mark_stage(w, s, "failed", exit_code=rc, crashed=True,
+                           reason="stage exited without recording a result for this run")
+                if s == "validate":
+                    for f in (w / "graph").glob("*.validation.json"):
+                        f.unlink()
+            print(f"[{s}] exit {rc}: advisory, the run goes on (see status.py)")
+            continue
         if rc:
             return rc
     from status import next_step  # noqa: E402  (state-aware: skips steps already done)
-    from pkglib import load_state  # noqa: E402
     print(f"next: {next_step(w, load_state(w))}")
+    if advisory_failed:
+        print(f"advisory stage(s) not clean: {', '.join(advisory_failed)}")
+        if a.cmd != "audit":
+            return 0
+        val = load_state(w).get("stages", {}).get("validate", {})
+        return NONCONFORMING if "validate" in advisory_failed and val.get("conforms") is False else ADVISORY_FAILED
     return 0
 
 
