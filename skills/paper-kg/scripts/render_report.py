@@ -26,6 +26,19 @@ SEV_ORDER = {"critical": 0, "major": 1, "minor": 2, "info": 3}
 STATUS_ORDER = {"confirmed": 0, "candidate": 1, "not_checkable": 2, "refuted": 3}
 
 
+
+ORIGIN_NAMES = {"this_study": "this study", "prior_literature": "earlier work", "mixed": "mixed",
+                "speculative": "speculative"}
+
+
+def origin_counts(claims: list) -> str:
+    c = Counter(x.get("claim_origin") for x in claims if isinstance(x, dict))
+    parts = [f"{c[k]} {v}" for k, v in ORIGIN_NAMES.items() if c[k]]
+    missing = sum(n for k, n in c.items() if k not in ORIGIN_NAMES)
+    if missing:
+        parts.append(f"{missing} without origin")
+    return f" ({', '.join(parts)})" if parts else ""
+
 def esc(s, n: int | None = None) -> str:
     s = re.sub(r"\s+", " ", str(s or "")).strip()
     if n and len(s) > n:
@@ -105,7 +118,8 @@ def main() -> int:
     n_fail_rev = sum(1 for f in det if f.get("finding_status") in ("candidate", "refuted"))
     L += ["## 1. Summary", "",
           f"- Experimental flow: {len(kg.get('research_questions', []))} research questions, {len(kg.get('hypotheses', []))} hypotheses, "
-          f"{len(kg.get('analyses', []))} analyses, {len(kg.get('results', []))} results, {len(kg.get('claims', []))} claims, "
+          f"{len(kg.get('analyses', []))} analyses, {len(kg.get('results', []))} results, {len(kg.get('claims', []))} claims"
+          f"{origin_counts(kg.get('claims', []))}, "
           f"{len(kg.get('limitations', []))} author-stated limitations.",
           f"- Open findings: {len(active)} ({', '.join(f'{sev[k]} {k}' for k in SEV_ORDER if sev[k]) or 'none'}); "
           f"{sum(1 for f in findings if f.get('finding_status') == 'refuted')} refuted on review; "
@@ -230,12 +244,31 @@ def main() -> int:
                      f"{h.get('hypothesis_kind', '')} | {', '.join(lab(t) for t in tests) or '—'} | {res_txt} | {verdict} |")
         L.append("")
     if kg.get("claims"):
-        L += ["| claim | location | strength | supported by |", "|---|---|---|---|"]
-        for c in kg["claims"]:
-            sup_ = [l for l in links if l.get("link_object") == c["id"] and l.get("link_relation") in ("supports", "partially_supports", "contradicts")]
-            L.append(f"| {esc(c.get('statement_text'), 160)} | {c.get('claim_location', '')} | {c.get('claim_strength', '')}{' (hedged)' if c.get('hedged') else ''} | "
-                     f"{', '.join(lab(l['link_subject']) + ' (' + l['link_relation'] + ')' for l in sup_) or '**none linked**'} |")
-        L.append("")
+        # claims by origin: this study's own findings are judged against its results; claims about earlier work
+        # against the references they cite (the section a claim sits in is a hint, not the rule)
+        groups = [("this_study", "Claims about this study's findings", "supported by"),
+                  ("mixed", "Claims combining this study with cited work", "supported by / cites"),
+                  ("prior_literature", "Claims attributed to earlier work", "cites"),
+                  ("speculative", "Conjectures, implications and proposals", "supported by / cites"),
+                  (None, "Claims without an origin", "supported by / cites")]
+        known = {g for g, *_ in groups if g}
+        for origin, title, col in groups:
+            rows = [c for c in kg["claims"] if (c.get("claim_origin") if c.get("claim_origin") in known else None) == origin]
+            if not rows:
+                continue
+            L += [f"**{title}** ({len(rows)})", "", f"| claim | location | strength | {col} |", "|---|---|---|---|"]
+            for c in rows:
+                sup_ = [l for l in links if l.get("link_object") == c["id"] and l.get("link_relation") in ("supports", "partially_supports", "contradicts")]
+                support = ", ".join(lab(l["link_subject"]) + " (" + l["link_relation"] + ")" for l in sup_)
+                cites = ", ".join(lab(r) for r in c.get("cites_references") or [])
+                if origin == "this_study":
+                    cell = support or "**none linked**"
+                elif origin == "prior_literature":
+                    cell = cites or ("no citation marker (rationale given)" if c.get("rationale") else "**no reference**")
+                else:
+                    cell = "; ".join(x for x in (support, ("cites " + cites) if cites else "") if x) or "—"
+                L.append(f"| {esc(c.get('statement_text'), 160)} | {c.get('claim_location', '')} | {c.get('claim_strength', '')}{' (hedged)' if c.get('hedged') else ''} | {cell} |")
+            L.append("")
 
     # 4 findings
     L += ["## 4. Findings", "", "Ordered by status (open items first) and severity. Each item lists the records it concerns, "

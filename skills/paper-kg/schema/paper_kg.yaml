@@ -343,7 +343,7 @@ classes:
   Claim:
     is_a: EvidencedNode
     class_uri: mp:Claim
-    slots: [statement_text, claim_strength, claim_location, hedged, scope]
+    slots: [statement_text, claim_origin, claim_strength, claim_location, hedged, scope, cites_references]
 
   Limitation:
     is_a: EvidencedNode
@@ -656,6 +656,24 @@ slots:
   # argument
   claim_strength: {slot_uri: pkg:claimStrength, range: ClaimStrength}
   claim_location: {slot_uri: pkg:claimLocation, range: SectionRole}
+  claim_origin:
+    slot_uri: pkg:claimOrigin
+    range: ClaimOrigin
+    required: true
+    description: >-
+      Whose finding the claim states: this paper's own data or analysis, earlier work the paper
+      cites, both, or a conjecture or proposal. Decided from the sentence (its verbs, "we found"
+      versus "has been shown", its citation markers), not from the section it is in. this_study
+      claims link to the Result or Analysis behind them (I21); prior_literature claims cite a
+      Reference or say why not in a rationale (I22).
+  cites_references:
+    slot_uri: pkg:citesReference
+    range: Reference
+    multivalued: true
+    description: >-
+      References cited inside the claim's own verified evidence span (its citation markers). Set by
+      verify_quotes.py from the markers in the citation syntax the paper uses; a reference no marker
+      confirms is removed; never inferred from topic.
   hedged: {slot_uri: pkg:hedged, range: boolean}
   scope: {slot_uri: pkg:scope}
   author_stated: {slot_uri: pkg:authorStated, range: boolean}
@@ -844,6 +862,13 @@ enums:
       author_contributions: {}
       acknowledgements: {}
       other: {}
+  ClaimOrigin:
+    permissible_values:
+      this_study: {description: "A finding of this paper's own data or analysis (\"we found\", \"our results show\")."}
+      prior_literature: {description: "A finding attributed to earlier work, usually with a citation (\"has been shown [12]\")."}
+      mixed: {description: "One sentence that compares or combines this study's finding with cited work (\"consistent with [12], we found\")."}
+      speculative: {description: "A conjecture, interpretation, implication or proposal for future work that no data here or cited tests."}
+      unknown: {description: "Not classified yet: set by merge.py for a claim from a fragment written before claim_origin existed. Never chosen by an extractor; shape I23 reports it until `local_llm.py origin` (or a rerun of pass E) classifies the claim."}
   HypothesisStatus:
     permissible_values:
       stated: {description: Explicitly stated as a hypothesis or aim.}

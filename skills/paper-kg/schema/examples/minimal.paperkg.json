@@ -46,7 +46,7 @@
    ]}
  ],
  "claims": [
-  {"id": "C1", "label": "nitrogen improves growth", "statement_text": "Nitrogen supplementation improves early growth.", "claim_strength": "causal", "claim_location": "abstract", "extraction_method": "text_stated", "generated_by": "run:extract",
+  {"id": "C1", "label": "nitrogen improves growth", "statement_text": "Nitrogen supplementation improves early growth.", "claim_origin": "this_study", "claim_strength": "causal", "claim_location": "abstract", "extraction_method": "text_stated", "generated_by": "run:extract",
    "evidence": [{"quote": "nitrogen supplementation improves early growth", "page": 1, "verification": "verified_exact"}]}
  ],
  "evidence_links": [
