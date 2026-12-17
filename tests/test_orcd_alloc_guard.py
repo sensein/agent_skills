@@ -63,15 +63,20 @@ class GuardParsingTests(unittest.TestCase):
         hybrid_systemd = "7:devices:/slurm/uid_1/job_5/step_0\n0::/system.slice/slurmd.service\n"
         self.assertEqual(guard.parse_cgroup_path(hybrid_systemd), "/slurm/uid_1/job_5/step_0")
 
-    def test_cgroup_path_hybrid_unconfined_still_fails(self) -> None:
+    def test_cgroup_path_hybrid_unconfined_needs_the_count_fallback(self) -> None:
+        # No v1 devices confinement (devices:/) on a hybrid host: the path reads "/" and only the count
+        # fallback can accept the job; seeing more GPUs than allocated still fails.
         path = guard.parse_cgroup_path("7:devices:/\n0::/\n")
         self.assertEqual(path, "/")
-        problems = run_check(alloc=1, visible_env=1, smi=guard.parse_smi_list(SMI_2.splitlines()[0] + "\n"),
-                             cgroup_path=path, job_id="5")
-        self.assertTrue(any("does not contain job_5" in p for p in problems))
+        self.assertEqual(guard.cgroup_route(path), "namespace-fallback")
+        one = guard.parse_smi_list(SMI_2.splitlines()[0] + "\n")
+        self.assertEqual(run_check(alloc=1, visible_env=1, smi=one, cgroup_path=path, job_id="5"), [])
+        problems = run_check(alloc=1, visible_env=1, smi=guard.parse_smi_list(SMI_2), cgroup_path=path, job_id="5")
+        self.assertTrue(problems)
 
     def test_cgroup_path_hybrid_confined_passes_check(self) -> None:
         path = guard.parse_cgroup_path("7:devices:/slurm/uid_1/job_5/step_batch/task_0\n0::/\n")
+        self.assertEqual(guard.cgroup_route(path), "cgroup")
         problems = run_check(alloc=1, visible_env=1, smi=guard.parse_smi_list(SMI_2.splitlines()[0] + "\n"),
                              cgroup_path=path, job_id="5")
         self.assertEqual(problems, [])
