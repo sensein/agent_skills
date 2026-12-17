@@ -487,6 +487,13 @@
    "uses_data_from": "https://brainkb.org/paper-kg/vocab/CitationIntent_uses_data_from",
    "uses_method_in": "https://brainkb.org/paper-kg/vocab/CitationIntent_uses_method_in"
   },
+  "ClaimOrigin": {
+   "mixed": "https://brainkb.org/paper-kg/vocab/ClaimOrigin_mixed",
+   "prior_literature": "https://brainkb.org/paper-kg/vocab/ClaimOrigin_prior_literature",
+   "speculative": "https://brainkb.org/paper-kg/vocab/ClaimOrigin_speculative",
+   "this_study": "https://brainkb.org/paper-kg/vocab/ClaimOrigin_this_study",
+   "unknown": "https://brainkb.org/paper-kg/vocab/ClaimOrigin_unknown"
+  },
   "ClaimStrength": {
    "associational": "https://brainkb.org/paper-kg/vocab/ClaimStrength_associational",
    "causal": "https://brainkb.org/paper-kg/vocab/ClaimStrength_causal",
@@ -1392,12 +1399,28 @@
    }
   },
   "Claim": {
+   "cites_references": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "Reference",
+    "uri": "https://brainkb.org/paper-kg/citesReference",
+    "xsd": null
+   },
    "claim_location": {
     "identifier": false,
     "kind": "enum",
     "multivalued": false,
     "range": "SectionRole",
     "uri": "https://brainkb.org/paper-kg/claimLocation",
+    "xsd": null
+   },
+   "claim_origin": {
+    "identifier": false,
+    "kind": "enum",
+    "multivalued": false,
+    "range": "ClaimOrigin",
+    "uri": "https://brainkb.org/paper-kg/claimOrigin",
     "xsd": null
    },
    "claim_strength": {

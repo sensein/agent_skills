@@ -53,6 +53,44 @@ fragments yourself.
 When the user later supplies files you could not retrieve (supplements, a version-of-record
 PDF), put them in `WORK/inbox/` and run `python scripts/reprocess_inbox.py WORK`.
 
+## Running the whole pipeline in one command
+
+When the user asks for a full run (a PMID, DOI or PDF, on ORCD or through a hosted API), call the
+runner instead of stepping through the stages yourself:
+
+`python scripts/paperkg.py run INPUT --models CHAT [--backend orcd|remote] [--out ROOT] [--repeat N]`
+
+INPUT is a PMID, PMCID, DOI, arXiv id, PDF path or an existing work directory. It runs ingest,
+classify, the flow passes, verify, the gap pass on uncited Methods sentences, requote, s1check
+(orcd with a decider model), assess, audit, the entity-layer hook (skipped until that layer is
+installed), the independent review and a final audit, then prints a summary of counts. Each step is
+recorded in `WORK/runner.json`; the same command resumes at the first unfinished step after a
+failure, and a flow pass that failed is retried alone on the next call. `python scripts/paperkg.py
+plan WORK` shows the state without running anything.
+
+- **Models are always named**, never defaulted: `--models CHAT` or
+  `--models chat=...,review=...,decider=...`, else `PAPERKG_CHAT_MODEL`, `PAPERKG_REVIEW_MODEL`,
+  `PAPERKG_DECIDER_MODEL`. Without a chat model the runner stops. Without a review model the chat
+  model reviews its own extraction, declared as a self-review.
+- **Backends**: `orcd` (default; the orcd-llm client, data stays on the cluster) and `remote`
+  (`--remote-api anthropic`, the Anthropic Messages API through the official SDK with structured
+  JSON output; or `--remote-api openai` with `--base-url` for an OpenAI-compatible endpoint). The
+  same pass code runs over either: only `local_llm.py`'s backend class differs. Called directly,
+  `local_llm.py --backend openai` counts as remote unless its endpoint is loopback, a private
+  address, a cluster node or a host in `PAPERKG_LOCAL_LLM_HOSTS`.
+- **Work from before claim origin**: merging it sets each claim's origin to `unknown` (shape I23
+  reports them); `python scripts/local_llm.py origin WORK --chat MODEL` classifies only those
+  claims, then rerun `run.py verify`.
+- **Confidential papers**: with `--confidential` or `PAPERKG_CONFIDENTIAL=1` the console carries
+  counts and ids only, and the remote backend is refused: it would send an unpublished or
+  restricted manuscript to a third party whose retention and use terms the data owner may not have
+  accepted. `--allow-remote-confidential` overrides this only when the data owner has approved that
+  provider for that manuscript; the override is recorded in `runner.json`.
+- `--repeat N` ingests and classifies once, runs the rest in `WORK.r1` ... `WORK.rN` (each starts
+  from the ingest-time state only), and compares them (next section).
+
+Report the summary's counts and the report path to the user; do not open the work files.
+
 ## Running a paper several times
 
 Extraction is stochastic: two runs of the same paper differ. To see how much, run the paper into
@@ -63,7 +101,8 @@ compare them:
 
 It prints counts per record type, rubric totals, SHACL conformance, sentence coverage per run and
 how many Methods sentences every run left uncited, and run-to-run agreement (records match when
-their evidence spans overlap; F1 per type, within and across run groups). It prints aggregates
+their evidence spans overlap; F1 per type, within and across run groups; claims also per
+`claim_origin`, with the share of matched claims given the same origin). It prints aggregates
 only, so it is safe on a confidential paper. **Agreement is consistency, not correctness**: runs
 can agree on the same mistake, and a record only one run found can be the right one. Use it to find
 unstable record types and systematic gaps, and check correctness against the paper.
@@ -105,6 +144,8 @@ person's check.
 | deterministic checks | `scripts/checks/stats_core.py` (each returns formula, expected, observed, tolerance) |
 | how printed numbers are matched | [`references/graph_model.md`](references/graph_model.md) ("Numbers in quotes") |
 | sentence coverage, run comparison | `scripts/coverage.py`, `scripts/compare_runs.py` |
+| one-command run, resume, backends | `scripts/paperkg.py` (state in `WORK/runner.json`) |
+| claim origin and cited references | [`references/graph_model.md`](references/graph_model.md) ("Claim origin"), `scripts/claim_refs.py` |
 | competency questions | `cqs/*.rq`, run by `scripts/run_cqs.py` |
 
 ## Optional hand-offs
@@ -115,5 +156,5 @@ person's check.
 
 ## Tests
 
-`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes tests.test_refinements`
+`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes tests.test_refinements tests.test_runner`
 (includes a lint that fails if paper-specific words enter the core).

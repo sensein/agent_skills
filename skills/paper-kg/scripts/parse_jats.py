@@ -449,7 +449,9 @@ def parse(path: Path, version_id: str = "dv:jats") -> dict:
                 cit = ref.find("citation")
             raw = itertext(cit) if cit is not None else itertext(ref)
             ids = {pid.get("pub-id-type"): (pid.text or "").strip() for pid in ref.iter("pub-id")}
+            fa = next((n.findtext("surname") for n in (cit.iter("name") if cit is not None else []) if n.findtext("surname")), None)
             refs.append({"id": ref.get("id"), "label": (ref.findtext("label") or "").strip(), "raw": raw,
+                         "first_author": (fa or "").strip() or None,
                          "doi": ids.get("doi"), "pmid": ids.get("pmid"), "pmcid": ids.get("pmcid"),
                          "title": itertext(cit.find("article-title")) if cit is not None and cit.find("article-title") is not None else None,
                          "year": (cit.findtext("year") if cit is not None else None)})

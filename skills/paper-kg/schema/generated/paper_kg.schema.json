@@ -580,6 +580,16 @@
             "additionalProperties": false,
             "description": "",
             "properties": {
+                "cites_references": {
+                    "description": "References cited inside the claim's own verified evidence span (its citation markers). Set by verify_quotes.py from the markers in the citation syntax the paper uses; a reference no marker confirms is removed; never inferred from topic.",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
                 "claim_location": {
                     "anyOf": [
                         {
@@ -589,6 +599,10 @@
                             "type": "null"
                         }
                     ]
+                },
+                "claim_origin": {
+                    "$ref": "#/$defs/ClaimOrigin",
+                    "description": "Whose finding the claim states: this paper's own data or analysis, earlier work the paper cites, both, or a conjecture or proposal. Decided from the sentence (its verbs, \"we found\" versus \"has been shown\", its citation markers), not from the section it is in. this_study claims link to the Result or Analysis behind them (I21); prior_literature claims cite a Reference or say why not in a rationale (I22)."
                 },
                 "claim_strength": {
                     "anyOf": [
@@ -676,11 +690,24 @@
                 }
             },
             "required": [
+                "claim_origin",
                 "extraction_method",
                 "id"
             ],
             "title": "Claim",
             "type": "object"
+        },
+        "ClaimOrigin": {
+            "description": "",
+            "enum": [
+                "this_study",
+                "prior_literature",
+                "mixed",
+                "speculative",
+                "unknown"
+            ],
+            "title": "ClaimOrigin",
+            "type": "string"
         },
         "ClaimStrength": {
             "description": "",

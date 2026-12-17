@@ -34,6 +34,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from claim_refs import link_claim_references  # noqa: E402
 from pkglib import (GEN_DIR, NORMALIZATION, mark_stage, normalize_loose, normalize_text, now_iso,  # noqa: E402
                     number_tokens, read_json, say, write_json)
 
@@ -299,16 +300,22 @@ def main() -> int:
     for l in links:
         if l not in out["evidence_links"]:
             dropped.append({"id": l.get("id"), "class": "EvidenceLink", "reason": "endpoint dropped"})
+    # citation links of literature claims, read only from the spans verified above (claim_refs.py)
+    cite_links = link_claim_references(out, read_json(w / "parsed" / "document.json", {"blocks": []}),
+                                       read_json(w / "parsed" / "jats.json", None))
     write_json(w / "extractions" / "verified.json", out)
     by_class = Counter(d["class"] for d in dropped)
     total_ev = sum(stats[k] for k in ("verified_exact", "verified_normalized", "cell_verified", "unverified", "visual_transcription", "region_only", "empty"))
     rep = {"at": now_iso(), "normalization": NORMALIZATION, "evidence": dict(stats), "evidence_total": total_ev,
            "dropped_records": len(dropped), "dropped_by_class": dict(by_class), "dropped": dropped,
-           "references_removed": cleaned, "notes": notes}
+           "references_removed": cleaned, "citation_links": cite_links, "notes": notes}
     write_json(w / "extractions" / "verification_report.json", rep)
     mark_stage(w, "verify", "done", dropped=len(dropped), unverified=stats["unverified"])
     print(f"evidence: {dict(stats)}")
     print(f"dropped {len(dropped)} record(s) {dict(by_class)}; references removed: {len(cleaned)}")
+    print(f"citation links ({cite_links['mode']}): {cite_links['claims_linked']} literature claim(s) linked to {cite_links['links']} "
+          f"reference(s); {len(cite_links['unconfirmed_removed'])} extractor link(s) no marker in the verified span confirms "
+          "were removed (such a claim needs a rationale, I22)")
     for d in dropped[:25]:
         say(f"  - {d['class']} {d['id']}: {d['reason']}",
             quiet=f"  - {d['class']} {d['id']}: {re.sub(r'=[^ ]+', '=<value>', d['reason'])}")

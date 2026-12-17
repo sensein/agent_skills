@@ -159,6 +159,35 @@ A device or fixture is a `Material`. `part_of` names the material it is mounted 
 distance) goes in `description` with the stating sentence as evidence, and any number in it is a
 `Parameter` of the step that uses the apparatus.
 
+## Claim origin
+
+Every `Claim` has a required `claim_origin`: `this_study` (a finding of the paper's own data or
+analysis), `prior_literature` (a finding attributed to earlier work), `mixed` (one sentence
+comparing or combining the two) or `speculative` (a conjecture, implication or proposal no data
+tests). It is read from the sentence (its verbs and citation markers); the section is a hint only.
+The two main kinds are judged differently, so the report lists them in separate tables:
+
+- `this_study` and `mixed` claims need an `EvidenceLink` to a `Result` or `Analysis` (shape I21);
+  `s1check` asks whether the linked results support them.
+- `prior_literature` and `mixed` claims list the cited `Reference` records in `cites_references`
+  (`pkg:citesReference`), or carry a `rationale` saying why there is none (I22). The links are
+  set by `verify_quotes.py` after the quotes are located (`scripts/claim_refs.py`), from the
+  sentence around each *verified* quote in the block the verifier found it in, and only in the
+  citation syntax the paper uses: JATS `<xref ref-type="bibr">` elements when present
+  (authoritative); otherwise bracket markers (`[3]`, `[4-6]`) when the paper prints them as its
+  style, and author-year markers (`(Lee and Park, 2020)`, `Lee et al. (2020)`) matched by the whole
+  first-author surname and year. Parenthesized numbers, statistics (`F(1, 32)`), ranges with a unit
+  (`[18-65] years`) and markers with a number that is not a reference are never read, and a range
+  is never cut to its endpoints. A reference the extractor listed that no marker confirms is
+  removed (counted in `verification_report.json` under `citation_links`), so a wrong link cannot
+  satisfy I22: when unsure, the link is left out and the claim needs a rationale.
+- `unknown` marks a claim from a fragment written before `claim_origin` existed: `merge.py` sets it
+  so old work still merges, shape I23 reports each such claim, and `local_llm.py origin WORK`
+  classifies only those claims (a small model pass over each claim's text and quotes; nothing is
+  re-extracted). Extractors never choose `unknown`.
+
+`compare_runs.py` reports agreement per origin.
+
 ## Outputs per paper
 
 `graph/<paper_id>.ttl`, `.jsonld`, `.paperkg.json` (the merged, validated JSON),
