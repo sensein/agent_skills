@@ -1,0 +1,7 @@
+interface:
+  display_name: "git2kg Research Code KG"
+  short_description: "Catalogue and monitor GitHub research code as a BrainKB Resource Ontology knowledge graph"
+  default_prompt: "Use $git2kg to find neuroscience repositories on GitHub, read and classify each one, link the datasets its code uses and its dependencies, and keep a provenance-rich BrainKB Resource Ontology (BKR) knowledge graph in Turtle that I can refresh over time."
+
+policy:
+  allow_implicit_invocation: true
