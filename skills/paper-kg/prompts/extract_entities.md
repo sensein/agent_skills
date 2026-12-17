@@ -92,10 +92,14 @@ If there are requests, answer each one in `entities/decisions.json`:
 ```json
 {"match:ent:organism:rat": {"answer": "c1", "term": "http://purl.obolibrary.org/obo/NCBITaxon_10116",
                             "reason": "NCBITaxon 'Rattus norvegicus' is the lab rat"},
+ "match:ent:statistical_method:d-prime": {"answer": "none",
+                            "rejected": ["<every IRI in the request's candidates>"], "reason": "..."},
  "rel:ent:organism:rat": {"answer": "exact", "term": "http://purl.obolibrary.org/obo/NCBITaxon_10116",
                           "reason": "..."}}
 ```
 
+- For `answer: "none"`, list every candidate IRI of the request in `rejected`. A rejection covers only
+  those candidates: when a new candidate appears, the request comes back.
 - `answer` is one option key of the request. `term` is copied from the request: the chosen
   candidate's IRI from its `candidates` map (match requests), or its `term` (relation requests).
   Candidate keys can change between runs; an answer whose term is missing or no longer a candidate
