@@ -43,7 +43,7 @@ final message so the coordinator can reconcile). After all passes, `merge.py` mu
 | B materials & methods | `extractions/20_methods.json` | `materials` (stimuli, instruments, devices, questionnaires, pretrained models, reagents; apparatus arrangement: a device housed in or mounted on another names it in `part_of`, and the arrangement itself, such as opposite walls or a height, goes in `description` with its sentence as evidence), `variables`, `process_steps` (ordered with `order` and `precedes`), `parameters` (every number that configures a step: thresholds, windows, rates, cutoffs, hyperparameters, seeds; `parameter_status: stated_without_value` when a parameter is named but not given), `software` (name, version only if printed), `datasets` |
 | C analyses | `extractions/30_analyses.json` | `analyses` (test/model, software function as printed, `applied_to` sample sets, variables, covariates, `multiplicity_correction` as stated or absent, `validation_scheme`, `has_parameters`) |
 | D results | `extractions/40_results.json` | `results` with `values` (StatisticValue: kind, value, comparator, CI, df, unit, groups, raw_text) from text, tables (`table_cell`) and figures (`figure_read`, see `read_figure.md`); `produced_by` the analysis; `sample_set`; `reported_in` figure/table ids |
-| E argument | `extractions/50_argument.json` | `research_questions`, `hypotheses` (stated vs implied; confirmatory vs exploratory; predicted direction), `claims` (abstract, results, discussion, conclusion separately; `claim_strength`; `hedged`), `limitations` (author-stated), `evidence_links` (result→claim supports/partially_supports/contradicts/does_not_address; claim→hypothesis addresses; analysis→hypothesis tests; limitation→claim qualifies), each link with a rationale |
+| E argument | `extractions/50_argument.json` | `research_questions`, `hypotheses` (stated vs implied; confirmatory vs exploratory; predicted direction), `claims` (abstract, results, discussion, conclusion separately; `claim_origin`; `claim_strength`; `hedged`; `cites_references`), `limitations` (author-stated), `evidence_links` (result→claim supports/partially_supports/contradicts/does_not_address; claim→hypothesis addresses; analysis→hypothesis tests; limitation→claim qualifies), each link with a rationale |
 
 ### One agent, in sequence
 
@@ -112,6 +112,18 @@ the quote "twenty-five participants". The other printed forms it accepts are lis
   uncited ones for a gap pass (`prompts/extract_gaps.md`).
 - Claims are split so that each has one strength. "X is independent of Y and improves Z" is
   two claims.
+- Every claim has a `claim_origin`, read from the sentence itself, not from its section:
+  `this_study` ("we found", "our results show", a number from this paper's results),
+  `prior_literature` ("has been shown", "previous studies reported", a citation marker carrying the
+  finding), `mixed` (one sentence comparing or combining the two: "consistent with [12], we
+  found"; split it into two claims when the parts can stand alone), `speculative` (a conjecture,
+  implication or proposal that no data here or cited tests). Introduction claims are mostly
+  `prior_literature` and Results claims mostly `this_study`, but a Discussion sentence can be any of
+  them. A `this_study` or `mixed` claim gets a result→claim (or analysis→claim) link (SHACL I21). A
+  `prior_literature` or `mixed` claim lists the references whose markers are in its quoted sentence
+  in `cites_references` (reference ids from `02_components.json`); leave it empty when you are not
+  sure: `merge.py` reads numbered and author-year markers in the quoted sentence and fills it. A
+  literature claim with no marker needs a `rationale` (I22).
 
 ## Then
 

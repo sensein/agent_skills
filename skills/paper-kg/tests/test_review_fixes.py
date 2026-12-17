@@ -64,7 +64,7 @@ def paper_pages(tag: str = "") -> list[list[str]]:
 
 
 def claim(cid: str, quote: str, **kw) -> dict:
-    return {"id": cid, "label": cid, "statement_text": "a claim", "extraction_method": "text_stated",
+    return {"id": cid, "label": cid, "statement_text": "a claim", "claim_origin": "speculative", "extraction_method": "text_stated",
             "evidence": [{"quote": quote, **kw}]}
 
 

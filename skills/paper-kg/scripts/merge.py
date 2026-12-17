@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pkglib import GEN_DIR, now_iso, read_json, say, write_json  # noqa: E402
+from claim_refs import link_claim_references  # noqa: E402
 
 SKIP = {"merged.json", "verified.json", "verification_report.json", "merge_report.json",
         "profile.json", "profile.detected.json", "quantity_index.json"}
@@ -379,13 +380,14 @@ def main() -> int:
     meta = read_json(a.work / "source" / "metadata.json", {})
     frags = load_fragments(a.work)
     kg, problems = merge_fragments(frags, meta.get("paper_id") or a.work.name)
+    cited = link_claim_references(kg, read_json(a.work / "parsed" / "document.json", {}))
     errs = schema_errors(kg)
     dangling = dangling_refs(kg)
     write_json(a.work / "extractions" / "merged.json", kg)
     counts = {k: len(v) for k, v in kg.items() if isinstance(v, list)}
     problems += [f"label: {lp}" for lp in label_problems(kg)]
     rep = {"fragments": [f for f, _ in frags], "counts": counts, "merge_problems": problems,
-           "schema_errors": errs, "dangling_refs": dangling, "at": now_iso()}
+           "schema_errors": errs, "dangling_refs": dangling, "claims_linked_to_references": cited, "at": now_iso()}
     write_json(a.work / "extractions" / "merge_report.json", rep)
     print(json.dumps({"counts": counts, "merge_problems": len(problems), "schema_errors": len(errs),
                       "dangling_refs": len(dangling)}, indent=1))

@@ -159,6 +159,24 @@ A device or fixture is a `Material`. `part_of` names the material it is mounted 
 distance) goes in `description` with the stating sentence as evidence, and any number in it is a
 `Parameter` of the step that uses the apparatus.
 
+## Claim origin
+
+Every `Claim` has a required `claim_origin`: `this_study` (a finding of the paper's own data or
+analysis), `prior_literature` (a finding attributed to earlier work), `mixed` (one sentence
+comparing or combining the two) or `speculative` (a conjecture, implication or proposal no data
+tests). It is read from the sentence (its verbs and citation markers); the section is a hint only.
+The two main kinds are judged differently, so the report lists them in separate tables:
+
+- `this_study` and `mixed` claims need an `EvidenceLink` to a `Result` or `Analysis` (shape I21);
+  `s1check` asks whether the linked results support them.
+- `prior_literature` and `mixed` claims list the cited `Reference` records in `cites_references`
+  (`pkg:citesReference`), or carry a `rationale` saying why there is none (I22). `merge.py` fills an
+  empty `cites_references` from the numbered (`[3]`, `[4-6]`) and author-year (`(Lee and Park,
+  2020)`) markers in the sentence of the claim's quote, linking only unique matches
+  (`scripts/claim_refs.py`); it never links by topic.
+
+`compare_runs.py` reports agreement per origin.
+
 ## Outputs per paper
 
 `graph/<paper_id>.ttl`, `.jsonld`, `.paperkg.json` (the merged, validated JSON),

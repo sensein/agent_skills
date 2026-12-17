@@ -211,7 +211,7 @@ class S1Test(unittest.TestCase):
     def test_records_and_missed_claim_candidates(self):
         w = workdir()
         (w / "extractions" / "verified.json").write_text(json.dumps({
-            "claims": [{"id": "C1", "statement_text": "X improves Y", "claim_strength": "causal", "hedged": False,
+            "claims": [{"id": "C1", "statement_text": "X improves Y", "claim_origin": "this_study", "claim_strength": "causal", "hedged": False,
                         "claim_location": "abstract", "evidence": [{"quote": "We show that X improves Y."}]}],
             "results": [{"id": "R1", "label": "r", "values": [{"raw_text": "p < .01"}], "evidence": [{"quote": "q"}]}],
             "evidence_links": [{"id": "link:1", "link_subject": "R1", "link_object": "C1",
@@ -227,7 +227,7 @@ class S1Test(unittest.TestCase):
         self.assertEqual(len(cands), 1)  # the covered sentence is not a candidate
         self.assertIn("may", cands[0]["hedge_words"])
         claim = next(r for r in recs if r["id"] == "claim:C1")
-        self.assertEqual(set(claim["questions"]), {"strength", "hedged", "support"})
+        self.assertEqual(set(claim["questions"]), {"strength", "hedged", "support", "origin"})
         self.assertEqual(set(claim["questions"]["strength"]["criteria"]), set(L.enum_values("ClaimStrength")))
 
     def test_answer_shapes_from_systemone(self):

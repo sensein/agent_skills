@@ -13,6 +13,9 @@ Backends
           decisions; clairic, clairic-flash for typed extraction). Path: --orcd-llm or $ORCD_LLM.
   openai  any OpenAI-compatible server with structured outputs (vLLM, SGLang): --base-url or
           $PAPER_KG_LLM_BASE_URL, key in $PAPER_KG_LLM_API_KEY. Chat steps only.
+  anthropic  the Anthropic Messages API (remote) through the official SDK, structured JSON output.
+          The model must be named (--chat or $PAPERKG_CHAT_MODEL); refused in confidential mode
+          unless $PAPERKG_ALLOW_REMOTE_CONFIDENTIAL=1. Chat steps only.
 
 Steps (each writes the files the matching prompt describes; run `status.py WORK` between them)
     python scripts/local_llm.py check                         # backend reachable, servers running
@@ -51,7 +54,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
-from pkglib import CONFIDENTIAL_ENV, GEN_DIR, mark_pass, now_iso, org_tokens, read_json, redact, write_json  # noqa: E402
+from pkglib import CONFIDENTIAL_ENV, GEN_DIR, confidential, mark_pass, now_iso, org_tokens, read_json, redact, write_json  # noqa: E402
 
 PY = sys.executable
 PROMPTS = ROOT / "prompts"
@@ -317,6 +320,135 @@ class OpenAIBackend(Backend):
         return getattr(self, "_prov", {})
 
 
+# JSON Schema keywords structured outputs do not accept; the driver's own validator (merge.py) still checks them
+_UNSUPPORTED = {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength", "maxLength",
+                "pattern", "minItems", "maxItems", "uniqueItems", "format", "title", "default", "examples"}
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+               ".webp": "image/webp"}
+TEXT_TYPES = (".md", ".txt", ".json", ".jsonl", ".csv", ".tsv")
+
+
+def strict_schema(schema):
+    """The schema as structured outputs take it: unsupported keywords dropped, every object closed. None when an
+    object must stay open (additionalProperties true): such a reply is asked for as plain JSON and validated."""
+    if isinstance(schema, list):
+        out = [strict_schema(x) for x in schema]
+        return None if any(x is None for x, y in zip(out, schema) if isinstance(y, (dict, list))) else out
+    if not isinstance(schema, dict):
+        return schema
+    out = {}
+    for k, v in schema.items():
+        if k in _UNSUPPORTED:
+            continue
+        if k in ("properties", "$defs", "definitions"):
+            sub = {kk: strict_schema(vv) for kk, vv in v.items()}
+            if any(x is None for x in sub.values()):
+                return None
+            out[k] = sub
+        elif isinstance(v, (dict, list)) and k != "enum" and k != "required" and k != "const":
+            sub = strict_schema(v)
+            if sub is None:
+                return None
+            out[k] = sub
+        else:
+            out[k] = v
+    if out.get("type") == "object" or "properties" in out:
+        if out.get("additionalProperties") not in (None, False):
+            return None
+        out["additionalProperties"] = False
+    return out
+
+
+class AnthropicBackend(Backend):
+    """The Anthropic Messages API (official `anthropic` SDK) with structured JSON output.
+
+    Credentials come from the SDK's own resolution (ANTHROPIC_API_KEY, or a signed-in profile); ANTHROPIC_BASE_URL
+    is honored by the SDK. The model is whatever --chat / $PAPERKG_CHAT_MODEL names: this driver has no default.
+    Text inputs (fulltext.md, JSON) go in as text, figure images as image blocks, PDFs as document blocks; the
+    files come first and are marked for prompt caching, so the passes over one paper reuse them. Sampling
+    temperature is not sent (current models reject it): a retry re-asks with the same settings."""
+    name = "anthropic"
+
+    def __init__(self):
+        try:
+            import anthropic
+        except ImportError:
+            raise SystemExit("anthropic backend: the `anthropic` package is not installed (pip install anthropic)")
+        self.sdk = anthropic
+        self.client = anthropic.Anthropic()
+        self._prov = {}
+
+    def content(self, prompt: str, files: list[Path]) -> list[dict]:
+        import base64
+        blocks = []
+        for f in files:
+            suf = f.suffix.lower()
+            if suf in IMAGE_TYPES:
+                blocks.append({"type": "image", "source": {"type": "base64", "media_type": IMAGE_TYPES[suf],
+                                                           "data": base64.standard_b64encode(f.read_bytes()).decode()}})
+            elif suf == ".pdf":
+                blocks.append({"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
+                                                              "data": base64.standard_b64encode(f.read_bytes()).decode()}})
+            elif suf in TEXT_TYPES:
+                blocks.append({"type": "text", "text": f"===== {f.name} =====\n{f.read_text(errors='replace')}"})
+        if blocks:
+            blocks[-1]["cache_control"] = {"type": "ephemeral"}
+        blocks.append({"type": "text", "text": prompt})
+        return blocks
+
+    def chat_json(self, model, prompt, files, schema, schema_name, out, max_tokens, temperature, think):
+        sdk = self.sdk
+        strict = strict_schema(schema)
+        text = prompt if strict is not None else (prompt + "\n\nReply with one JSON object only, matching this "
+                                                  "JSON Schema:\n```json\n" + json.dumps(schema) + "\n```")
+        kw = {"model": model, "max_tokens": max_tokens,
+              "messages": [{"role": "user", "content": self.content(text, files)}]}
+        if strict is not None:
+            kw["output_config"] = {"format": {"type": "json_schema", "schema": strict}}
+        if think:
+            kw["thinking"] = {"type": "adaptive"}
+        try:
+            with self.client.messages.stream(**kw) as stream:
+                msg = stream.get_final_message()
+        except sdk.BadRequestError as e:
+            raise LLMError(f"anthropic: request rejected ({e.status_code}); check the model name and that it supports "
+                           "structured outputs")
+        except sdk.APIStatusError as e:
+            raise LLMError(f"anthropic: API error {e.status_code}")
+        except sdk.APIConnectionError as e:
+            raise LLMError(f"anthropic: connection failed ({e.__class__.__name__})")
+        if msg.stop_reason == "refusal":
+            raise LLMError("anthropic: the model declined the request (stop_reason refusal)")
+        if msg.stop_reason == "max_tokens":
+            raise LLMError("reply ended at max_tokens (raise --max-tokens?)")
+        reply = next((b.text for b in msg.content if getattr(b, "type", "") == "text"), "")
+        reply = re.sub(r"^```(?:json)?\s*|\s*```$", "", reply.strip())
+        try:
+            data = json.loads(reply)
+        except json.JSONDecodeError:
+            raise LLMError("reply is not JSON")
+        out.write_text(json.dumps(data, indent=1, ensure_ascii=False))
+        os.chmod(out, 0o600)
+        usage = getattr(msg, "usage", None)
+        self._prov = {"backend": "anthropic", "model": model, "server_model": getattr(msg, "model", None),
+                      "date": now_iso(), "structured_output": strict is not None,
+                      "usage": {k: getattr(usage, k, None) for k in ("input_tokens", "output_tokens",
+                                                                     "cache_read_input_tokens")} if usage else None}
+        return data
+
+    def provenance(self, model, out):
+        return self._prov
+
+
+REMOTE_BACKENDS = {"anthropic"}
+ALLOW_REMOTE_ENV = "PAPERKG_ALLOW_REMOTE_CONFIDENTIAL"
+
+
+def remote_allowed() -> bool:
+    """A remote API sends the manuscript off the machine. In confidential mode that needs an explicit override."""
+    return not confidential() or os.environ.get(ALLOW_REMOTE_ENV, "").strip().lower() in ("1", "true", "yes")
+
+
 def ground(schema: dict, w: Path) -> dict:
     """Evidence pointers may only name this paper's document versions, tables and figures: the prompts' examples
     (dv:user_pdf, table1) are otherwise copied verbatim."""
@@ -334,9 +466,32 @@ def ground(schema: dict, w: Path) -> dict:
     return schema
 
 
-def make_backend(a) -> Backend:
-    kind = a.backend or ("openai" if (a.base_url or os.environ.get("PAPER_KG_LLM_BASE_URL")) and not
+def backend_kind(a) -> str:
+    return a.backend or ("openai" if (a.base_url or os.environ.get("PAPER_KG_LLM_BASE_URL")) and not
                          (a.orcd_llm or os.environ.get("ORCD_LLM")) else "orcd")
+
+
+def resolve_model(a) -> None:
+    """--chat, else $PAPERKG_REVIEW_MODEL (review) / $PAPERKG_CHAT_MODEL, else the orcd-llm alias default for the
+    local backends. A remote backend has no default: the model is always named by the caller."""
+    if not hasattr(a, "chat") or a.chat:
+        return
+    env = "PAPERKG_REVIEW_MODEL" if a.cmd == "review" else "PAPERKG_CHAT_MODEL"
+    a.chat = os.environ.get(env) or None
+    if a.chat is None and backend_kind(a) not in REMOTE_BACKENDS:
+        a.chat = a.local_default
+    if not a.chat:
+        raise SystemExit(f"{a.cmd}: no model named: give --chat MODEL or set ${env}")
+
+
+def make_backend(a) -> Backend:
+    kind = backend_kind(a)
+    if kind in REMOTE_BACKENDS and not remote_allowed():
+        raise SystemExit(f"{kind} backend refused in confidential mode: it sends the manuscript to an external API. "
+                         f"Use the orcd backend, or set {ALLOW_REMOTE_ENV}=1 if the data owner has agreed to that "
+                         "provider's terms for this manuscript.")
+    if kind == "anthropic":
+        return AnthropicBackend()
     return OrcdBackend(a.orcd_llm) if kind == "orcd" else OpenAIBackend(a.base_url)
 
 
@@ -597,6 +752,17 @@ def cmd_check(a) -> int:
         help_ = b.run("ask", "-h", check=False).stdout
         if "--json-schema" not in help_:
             print("this orcd_llm.py has no `ask --json-schema`; update the orcd-llm checkout")
+            return 1
+    elif isinstance(b, AnthropicBackend):
+        model = os.environ.get("PAPERKG_CHAT_MODEL")
+        if not model:
+            print("anthropic: SDK importable; set PAPERKG_CHAT_MODEL (or pass --chat to each step) to check a model")
+            return 0
+        try:
+            m = b.client.models.retrieve(model)
+            print(f"anthropic: model {m.id} available")
+        except (b.sdk.APIStatusError, b.sdk.APIConnectionError) as e:
+            print(f"anthropic: cannot retrieve model {model}: {e.__class__.__name__}")
             return 1
     else:
         try:
@@ -1421,6 +1587,12 @@ def s1_records(w: Path) -> tuple[list[dict], dict]:
                     "criteria": {"supported": "the results back the claim as worded",
                                  "weak": "the results back a narrower or more hedged version of the claim",
                                  "unsupported": "no listed result backs the claim"}},
+        "origin": {"type": "choice", "instructions": "Whose finding does the quoted sentence state? Judge the "
+                   "sentence's own wording and citation markers, not the section it is in.",
+                   "criteria": {"this_study": "a finding of this paper's own data or analysis (we found, our results)",
+                                "prior_literature": "a finding attributed to earlier work, usually with a citation",
+                                "mixed": "compares or combines this paper's finding with cited work",
+                                "speculative": "a conjecture, implication or proposal that no data here tests"}},
     }
     links_by_claim: dict[str, list[str]] = {}
     for l in kg.get("evidence_links", []):
@@ -1433,10 +1605,12 @@ def s1_records(w: Path) -> tuple[list[dict], dict]:
                  "SUPPORT:\n" + ("\n".join(f"- {r.get('label')}: {r.get('description') or ''} "
                                             f"{[v.get('raw_text') for v in (r.get('values') or [])]} QUOTE: {q(r)}"
                                             for r in rs) or "(none)"))
-        qs = {k: v for k, v in strength_q.items() if k != "support" or rs}
+        # support against this paper's results is asked only of claims about this paper's findings
+        own = c.get("claim_origin") in (None, "this_study", "mixed")
+        qs = {k: v for k, v in strength_q.items() if k != "support" or (rs and own)}
         recs.append({"id": f"claim:{cid}", "state": state, "questions": qs})
         meta[f"claim:{cid}"] = {"claim": cid, "strength": c.get("claim_strength"), "hedged": c.get("hedged"),
-                                "n_results": len(rs)}
+                                "origin": c.get("claim_origin"), "n_results": len(rs)}
     # result -> claim links: SciFact-style relation, with the paper-kg label set
     rel = {"supports": "the result shows what the claim says", "partially_supports":
            "the result shows part of the claim, or a narrower version of it",
@@ -1525,7 +1699,8 @@ def cmd_s1check(a) -> int:
             got[str(r.get("id"))] = r
         except json.JSONDecodeError:
             continue
-    flags = {"claim_strength": [], "hedged": [], "claim_support": [], "link_relation": [], "missed_claims": [],
+    flags = {"claim_strength": [], "hedged": [], "claim_origin": [], "claim_support": [], "link_relation": [],
+             "missed_claims": [],
              "needs_review": [], "errors": []}
     for rid, m in meta.items():
         r = got.get(rid)
@@ -1543,6 +1718,9 @@ def cmd_s1check(a) -> int:
             ph = ph.get("true") if isinstance(ph, dict) else ph
             if isinstance(ph, (int, float)) and m["hedged"] is not None and (ph >= 0.5) != bool(m["hedged"]):
                 flags["hedged"].append({"claim": m["claim"], "extracted": m["hedged"], "p_hedged": ph})
+            k, p = top(p_of(ans, "origin"))
+            if k and m["origin"] and k != m["origin"]:
+                flags["claim_origin"].append({"claim": m["claim"], "extracted": m["origin"], "s1": k, "p": p})
             k, p = top(p_of(ans, "support"))
             if k in ("weak", "unsupported"):
                 flags["claim_support"].append({"claim": m["claim"], "s1": k, "p": p, "n_results": m["n_results"]})
@@ -1585,7 +1763,7 @@ def cmd_assess(a) -> int:
     s1 = read_json(w / "checks" / "_s1_checks.json")
     if s1:
         base += "\n### checks/_s1_checks.json (SystemOne disagreements; candidates only)\n```json\n" + \
-                json.dumps({k: s1[k] for k in ("claim_support", "claim_strength", "hedged")}, ensure_ascii=False) + "\n```\n"
+                json.dumps({k: s1.get(k, []) for k in ("claim_support", "claim_strength", "hedged", "claim_origin")}, ensure_ascii=False) + "\n```\n"
     files = [w / "parsed" / "fulltext.md"]
     req_item = {"type": "object", "additionalProperties": True,
                 "required": ["id", "check", "args", "concerns", "title", "finding_type", "severity_if_failed", "rationale"],
@@ -1844,16 +2022,20 @@ def cmd_review(a) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--backend", choices=["orcd", "openai"], help="default: orcd if ORCD_LLM/--orcd-llm is set, "
-                    "else openai if a base URL is set")
+    ap.add_argument("--backend", choices=["orcd", "openai", "anthropic"],
+                    help="default: orcd if ORCD_LLM/--orcd-llm is set, else openai if a base URL is set. anthropic: "
+                         "the Anthropic Messages API (remote; refused in confidential mode without "
+                         "PAPERKG_ALLOW_REMOTE_CONFIDENTIAL=1; the model must be named)")
     ap.add_argument("--orcd-llm", help="path to orcd_llm.py (default $ORCD_LLM)")
     ap.add_argument("--base-url", help="OpenAI-compatible base URL ending in /v1 (default $PAPER_KG_LLM_BASE_URL)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check")
 
-    def common(sp, chat_default="qwen4"):
+    def common(sp, chat_default="qwen4", env="PAPERKG_CHAT_MODEL"):
         sp.add_argument("work", type=Path)
-        sp.add_argument("--chat", default=chat_default, help=f"chat model (default {chat_default})")
+        sp.add_argument("--chat", default=None, help=f"chat model (default ${env}, else {chat_default} on the orcd "
+                        "and openai backends; required for anthropic)")
+        sp.set_defaults(local_default=chat_default)
         sp.add_argument("--max-tokens", type=int, default=32768, help="reply tokens per request")
         sp.add_argument("--attempts", type=int, default=3, help="tries per request (temperature rises on retries)")
         sp.add_argument("--repair", type=int, default=2, help="repair rounds fed with the validator's errors")
@@ -1885,10 +2067,11 @@ def main() -> int:
     asx = common(sub.add_parser("assess"))
     asx.add_argument("--chunk", type=int, default=40, help="checklist items per request")
     asx.add_argument("--parts", default="check_requests,checklists,judgment", help="which files to write")
-    rv = common(sub.add_parser("review"), chat_default="gemma4")
+    rv = common(sub.add_parser("review"), chat_default="gemma4", env="PAPERKG_REVIEW_MODEL")
     rv.add_argument("--same-model", action="store_true", help="allow the extraction model as its own judge")
     a = ap.parse_args()
     a.think = not getattr(a, "no_think", False)
+    resolve_model(a)
     if getattr(a, "work", None) is not None:
         a.work = a.work.resolve()
         (a.work / "llm").mkdir(exist_ok=True)

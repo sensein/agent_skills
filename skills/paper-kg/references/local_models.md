@@ -20,6 +20,14 @@ Use it when:
 |---|---|---|
 | `orcd` (default when `ORCD_LLM` or `--orcd-llm` is set) | MIT ORCD/Engaging through the [orcd-llm](https://github.com/sensein/orcd-llm) client: chat models (`qwen4`, `gemma4`, `qwen3.8`) and SystemOne models (`clef-flash`, `clef` for decisions) | all |
 | `openai` (`--base-url` or `PAPER_KG_LLM_BASE_URL`; key in `PAPER_KG_LLM_API_KEY`) | any OpenAI-compatible server with `response_format: json_schema` (vLLM, SGLang) | chat steps only (no `s1check`) |
+| `anthropic` (remote) | the Anthropic Messages API through the official `anthropic` SDK, with structured JSON output (`output_config.format`); credentials from the SDK's own resolution | chat steps only (no `s1check`); refused in confidential mode unless `PAPERKG_ALLOW_REMOTE_CONFIDENTIAL=1` |
+
+The model is `--chat`, else `PAPERKG_CHAT_MODEL` (`PAPERKG_REVIEW_MODEL` for `review`). The remote
+backend has no default model and stops when none is named. It sends text inputs as text, figure
+images as image blocks and PDFs as document blocks, marks the shared inputs for prompt caching,
+drops schema keywords structured outputs do not accept (the validator still checks them), and asks
+for plain JSON when a schema has an open object. `scripts/paperkg.py` drives every step over
+either backend (SKILL.md, "Running the whole pipeline in one command").
 
 The orcd backend needs an orcd-llm checkout that has `ask --json-schema`. Check with
 `python scripts/local_llm.py check`. Bring servers up with orcd-llm (`orcd_llm.py up qwen4`,
