@@ -38,7 +38,8 @@ that may resolve it. Read the paper and write `entities/types.json`:
    "quote": "<verbatim text from the paper>", "block_id": "jats:b23"}]}
 ```
 
-- Keep a seed type only if the paper has entities of it; drop the rest.
+- Decide every seed type: list it only if the paper has entities of it (the scripted `entities.py plan` asks the model
+  for a present/absent decision with a reason for each seed).
 - Propose an open type (`origin: proposed`) when the paper's entities fit no seed type. It needs a
   snake_case `name`, a `description`, a `justification`, and a verbatim `quote` with its
   `block_id` showing such an entity; a proposed type whose quote does not verify is dropped.
