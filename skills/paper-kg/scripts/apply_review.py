@@ -30,6 +30,9 @@ from pkglib import mark_stage, now_iso, read_json, say, write_json  # noqa: E402
 RUN = "run:review"
 
 
+MAX_LABEL = 60  # shapes/paper_kg/naming.ttl, I11
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("work", type=Path)
@@ -75,6 +78,9 @@ def main() -> int:
                 r["generated_by"] = RUN
                 if not r.get("id") or r["id"] in index:
                     raise ValueError("add_finding needs a new, unique id")
+                if len(str(r.get("label") or "")) > MAX_LABEL:
+                    raise ValueError(f"label longer than {MAX_LABEL} characters (I11): a label is a name; put the "
+                                     "sentence in title or rationale")
                 added.append(r)
                 entry["status"] = "applied"
             elif kind == "drop":
@@ -129,6 +135,8 @@ def main() -> int:
                         raise ValueError("correct needs a slot other than id/generated_by")
                     if not op.get("note"):
                         raise ValueError("correct needs a note")
+                    if slot == "label" and len(str(op.get("value") or "")) > MAX_LABEL:
+                        raise ValueError(f"label longer than {MAX_LABEL} characters (I11)")
                     old = r.get(slot)
                     r[slot] = op.get("value")
                     if op.get("evidence"):

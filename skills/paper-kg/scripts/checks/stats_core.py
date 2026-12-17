@@ -43,6 +43,7 @@ __all__ = [
     "differential_exclusion",
     "group_balance_categorical",
     "group_balance_continuous",
+    "t_from_summary",
     "multiplicity_count",
     "decimal_precision",
     "log_ratio_worked_example",
@@ -1027,6 +1028,81 @@ def group_balance_continuous(mean1: float, sd1: float, n1: int, mean2: float, sd
                        formula, "alpha 0.05", inputs,
                        "" if passed else "groups imbalanced: potential confounder")
 
+
+
+def t_from_summary(mean1: float | str, spread1: float | str, n1: int, mean2: float | str, spread2: float | str,
+                   n2: int, reported_t_text: str, spread_kind: str = "sem",
+                   df_text: str | None = None) -> CheckResult:
+    """Recompute an independent-samples t from two groups' mean +/- SEM (or SD) and n; compare with the reported t.
+
+    sd = sem*sqrt(n) when spread_kind is 'sem'. Welch: t = (m1-m2)/sqrt(s1^2/n1+s2^2/n2); pooled (Student):
+    t = (m1-m2)/(sp*sqrt(1/n1+1/n2)), sp^2 = ((n1-1)s1^2+(n2-1)s2^2)/(n1+n2-2). Every printed number is taken at
+    its rounding interval, so the recomputed t is a range; the check passes when |reported t| (at its own rounding)
+    meets the Welch or the pooled range. A printed df (df_text) narrows the variant: n1+n2-2 is pooled.
+    """
+    formula = ("Welch t = (m1-m2)/sqrt(s1^2/n1+s2^2/n2); pooled t = (m1-m2)/(sp*sqrt(1/n1+1/n2)); "
+               "sd = sem*sqrt(n) for SEM")
+    inputs = {"mean1": mean1, "spread1": spread1, "n1": n1, "mean2": mean2, "spread2": spread2, "n2": n2,
+              "reported_t": reported_t_text, "spread_kind": spread_kind, "df": df_text}
+    kind = str(spread_kind).lower()
+    if kind not in ("sem", "se", "sd"):
+        return _na("n/a", str(reported_t_text), formula, inputs, "spread_kind must be 'sem' or 'sd'")
+    try:
+        n1, n2 = int(n1), int(n2)
+        ivs = [_interval_any(x)[1:] for x in (mean1, spread1, mean2, spread2)]
+        _, tlo, thi = _interval_any(reported_t_text)
+    except (ValueError, TypeError):
+        return _na("n/a", str(reported_t_text), formula, inputs, "inputs are not numbers")
+    if n1 < 2 or n2 < 2:
+        return _na("n/a", str(reported_t_text), formula, inputs, "need n >= 2 in both groups")
+    (m1l, m1h), (s1l, s1h), (m2l, m2h), (s2l, s2h) = ivs
+    s1l, s2l = max(s1l, 0.0), max(s2l, 0.0)
+
+    def sds(a, b):
+        return (a * math.sqrt(n1), b * math.sqrt(n2)) if kind in ("sem", "se") else (a, b)
+
+    welch, pooled, wdf = [], [], []
+    for m1 in (m1l, m1h):
+        for m2 in (m2l, m2h):
+            for a in (s1l, s1h):
+                for b in (s2l, s2h):
+                    sd1, sd2 = sds(a, b)
+                    va, vb = sd1 * sd1 / n1, sd2 * sd2 / n2
+                    if va + vb <= 0:
+                        continue
+                    welch.append(abs(m1 - m2) / math.sqrt(va + vb))
+                    sp2 = ((n1 - 1) * sd1 * sd1 + (n2 - 1) * sd2 * sd2) / (n1 + n2 - 2)
+                    pooled.append(abs(m1 - m2) / math.sqrt(sp2 * (1 / n1 + 1 / n2)))
+                    wdf.append((va + vb) ** 2 / ((va * va / (n1 - 1) if va else 0) + (vb * vb / (n2 - 1) if vb else 0)))
+    if not welch:
+        return _na("n/a", str(reported_t_text), formula, inputs, "both spreads are zero")
+    # the mean difference can cross zero inside the rounding box: |t| can then be 0
+    lo_w, hi_w = (0.0 if (m1l - m2h) * (m1h - m2l) <= 0 else min(welch)), max(welch)
+    lo_p, hi_p = (0.0 if (m1l - m2h) * (m1h - m2l) <= 0 else min(pooled)), max(pooled)
+    rlo, rhi = sorted((abs(tlo), abs(thi))) if tlo * thi > 0 else (0.0, max(abs(tlo), abs(thi)))
+    variants = {"welch": (lo_w, hi_w), "pooled": (lo_p, hi_p)}
+    note = ""
+    if df_text is not None:
+        try:
+            df = parse_number(df_text)[0]
+        except ValueError:
+            df = None
+        if df is not None and abs(df - (n1 + n2 - 2)) < 0.5:
+            variants = {"pooled": (lo_p, hi_p)}
+            note = f"df {df:g} = n1+n2-2: pooled t"
+        elif df is not None and min(wdf) - 0.5 <= df <= max(wdf) + 0.5:
+            variants = {"welch": (lo_w, hi_w)}
+            note = f"df {df:g} within the Welch df range [{min(wdf):.1f}, {max(wdf):.1f}]"
+        elif df is not None:
+            note = (f"printed df {df:g} matches neither n1+n2-2 = {n1 + n2 - 2} nor the Welch df "
+                    f"[{min(wdf):.1f}, {max(wdf):.1f}]: different n or a paired/repeated-measures test?")
+    hits = [k for k, (lo, hi) in variants.items() if lo - _EPS <= rhi and rlo <= hi + _EPS]
+    exp = "; ".join(f"{k} |t| in [{lo:.3f}, {hi:.3f}]" for k, (lo, hi) in variants.items())
+    inputs.update({"welch_range": [lo_w, hi_w], "pooled_range": [lo_p, hi_p], "welch_df_range": [min(wdf), max(wdf)]})
+    if hits:
+        note = (note + "; " if note else "") + f"consistent with the {' and '.join(hits)} t"
+    return CheckResult(bool(hits), exp, f"|t| = {reported_t_text}", formula,
+                       "rounding intervals of every printed mean, spread and t", inputs, note)
 
 # --------------------------------------------------------------------------- #
 # 16-18. Multiplicity, precision, worked examples

@@ -4,9 +4,13 @@ Open each `parsed/figures/<fig>.png` (and the page render in `parsed/pages/` whe
 unclear) with your image-reading tool. Read the caption first: it defines panels, symbols,
 error bars and significance glyphs.
 
-Record per figure (`extractions/45_figures.json`, key `figures` is already populated by
-`02_components.json`; add `panels` by re-declaring the figure with the same id **only** in a
-separate update fragment, or put panel-level content in `results`):
+Pass D owns this step. Record per figure in `extractions/45_figures.json`. The `figures` records
+already exist (from `02_components.json`); to add `panels`, re-declare each figure in
+`45_figures.json` with the same `id` and the `panels` list (copy the figure's other slots or leave
+them out). **Merge rule:** a later declaration of a record may add slots the first one lacks and
+items to list slots (panels are appended), but may not change a value already set; such a change is
+reported as a conflict. Set `"_overlay": true` at the top of the fragment only when you mean to
+replace records wholesale (the review overlay does this). Panel-level numbers go in `results`.
 
 1. **Panels** (`FigurePanel`): label, `plot_type`, `x_axis`/`y_axis` as "label [unit] (min–max)",
    `series` (legend entries), `reading_tiers` used (a list).
@@ -23,7 +27,14 @@ separate update fragment, or put panel-level content in `results`):
 4. **Tier 3, digitized values** (`digitized_value`): only for simple axis-aligned plots. Calibrate
    on two labeled ticks, state the calibration in `rationale`, and give `value_low`/`value_high`
    at least ±2% of the axis range (wider when markers are large or overlap). Never treat a
-   digitized value as exact; checks use it with tolerance only.
+   digitized value as exact; checks use it with tolerance only (`same_quantity_equal` compares
+   the `value_low`–`value_high` band, never a printed number).
+   **Quote of a digitized value:** the evidence `quote` is the axis title or legend entry that
+   names the quantity (e.g. "Hit rate (%)"), or no quote at all (figure region only:
+   `{"figure": "fig3", "page": 6}`); **never a tick label**. `raw_text` describes the reading
+   ("read off the y axis, calibrated on ticks 0 and 100"), not a number printed on the axis. The
+   checks ignore a digitized value's quote and raw_text when locating numbers, so a tick label
+   can never stand in for a reading.
 5. **Inferences** (`extraction_method: inferred`): conclusions that need reasoning across panels
    (e.g. "differences appear only at scales above 5"), with a rationale and the figure evidence.
 

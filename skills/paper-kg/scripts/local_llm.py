@@ -18,7 +18,10 @@ Steps (each writes the files the matching prompt describes; run `status.py WORK`
     python scripts/local_llm.py check                         # backend reachable, servers running
     python scripts/local_llm.py classify WORK                 # prompts/classify_study.md -> profile.json
     python scripts/local_llm.py flow WORK [--passes A,B,C,D,E] # step 0 id plan + passes A-E (+ links)
+    python scripts/local_llm.py flow WORK --passes D          # rerun one failed pass (status.py names it)
     python scripts/local_llm.py links WORK                    # re-resolve extractions/_pending_links.json
+    python scripts/run.py verify WORK                         # merge, verify quotes, sentence coverage
+    python scripts/local_llm.py gap WORK                      # prompts/extract_gaps.md on uncited Methods sentences
     python scripts/run.py verify WORK
     python scripts/local_llm.py requote WORK                  # re-extract quotes of dropped records
     python scripts/local_llm.py s1check WORK                  # SystemOne cross-checks -> checks/_s1_checks.json
@@ -48,7 +51,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
-from pkglib import CONFIDENTIAL_ENV, GEN_DIR, now_iso, org_tokens, read_json, redact, write_json  # noqa: E402
+from pkglib import CONFIDENTIAL_ENV, GEN_DIR, mark_pass, now_iso, org_tokens, read_json, redact, write_json  # noqa: E402
 
 PY = sys.executable
 PROMPTS = ROOT / "prompts"
@@ -491,7 +494,7 @@ def validate(frag_path: Path, w: Path) -> list[str]:
     # the confidential console switch off for this one child (counts-only output would leave nothing to repair)
     res = subprocess.run([PY, str(HERE / "merge.py"), "--validate-only", str(frag_path), str(w)], capture_output=True,
                          text=True, env={**os.environ, CONFIDENTIAL_ENV: "0"})
-    return [ln for ln in res.stdout.splitlines() if ln.startswith(("schema:", "dangling:"))]
+    return [ln for ln in res.stdout.splitlines() if ln.startswith(("schema:", "dangling:", "label:"))]
 
 
 def contract_problems(frag: dict) -> list[str]:
@@ -796,7 +799,10 @@ def dedup_publication_entities(frag_path: Path, w: Path) -> None:
     print(f"  pass A: {len(remap)} organization/grant record(s) matched the front matter and were merged: {remap}")
 
 
-def run_pass(a, runner: Runner, w: Path, p: str, plan: dict) -> dict:
+def run_pass(a, runner: Runner, w: Path, p: str, plan: dict, scope: str = "", part: int = 0,
+             figures: list[Path] | None = None) -> dict:
+    """One flow pass. With `part` (split retry), the reply covers only `scope` and goes to llm/<stem>.part<k>.json;
+    split_pass combines the parts into the fragment."""
     stem, keys, extra = PASSES[p]
     others = {q: OWNERS[q] for q in OWNERS if q != p}
     extra_props = None
@@ -829,20 +835,193 @@ def run_pass(a, runner: Runner, w: Path, p: str, plan: dict) -> dict:
               + ("Result ids do not exist yet: write every result->claim link as a pending_links entry; write "
                  "claim->hypothesis, analysis->hypothesis and limitation->claim links as evidence_links.\n" if p == "E" else "")
               + "\n## Id plan (extractions/_idplan.json)\n```json\n" + json.dumps(plan, ensure_ascii=False) + "\n```\n"
-              "\n## Existing ids\n" + existing_ids(w))
+              "\n## Existing ids\n" + existing_ids(w) + (f"\n\n## Scope of this request\n\n{scope}\n" if scope else ""))
     files = [w / "parsed" / "fulltext.md"]
     if p == "D" and a.figures:
-        files += figure_files(w, a.figures)
-    PASS_INPUTS[p] = (prompt, files, schema)
-    res = runner.fragment(w, a.chat, prompt, files, schema, f"pass_{p}", w / "extractions" / f"{stem}.json",
+        files += figure_files(w, a.figures) if figures is None else figures
+    if not part:
+        PASS_INPUTS[p] = (prompt, files, schema)
+    dest = w / "extractions" / f"{stem}.json" if not part else w / "llm" / f"{stem}.part{part}.json"
+    res = runner.fragment(w, a.chat, prompt, files, schema, f"pass_{p}" + (f"_part{part}" if part else ""), dest,
                           f"run:local-flow-{p}", f"extract pass {p} ({a.chat})", "extract",
                           split=pending_split if p == "E" else None)
+    if part:
+        return res
+    if p == "B":
+        fill_parameter_numbers(dest)
     if p == "A":
         dedup_publication_entities(w / "extractions" / f"{stem}.json", w)
     if p == "E":
         write_json(w / "extractions" / "_pending_links.json", res["side"] or [])
         print(f"extractions/_pending_links.json: {len(res['side'] or [])} pending link(s)")
     return res
+
+
+def section_parts(w: Path, k: int) -> list[list[str]]:
+    """The paper's top-level sections, in order, cut into k contiguous groups of similar text length."""
+    from coverage import body_blocks
+    doc = read_json(w / "parsed" / "document.json", {}) or {}
+    sizes: dict[str, int] = {}
+    for b in body_blocks(doc):
+        sec = (b.get("section_path") or "?").split(" > ")[0]
+        sizes[sec] = sizes.get(sec, 0) + len(b.get("text", ""))
+    names = list(sizes)
+    if len(names) < 2 or k < 2:
+        return [names]
+    total, parts, cur, acc = sum(sizes.values()), [], [], 0
+    for n in names:
+        cur.append(n)
+        acc += sizes[n]
+        if acc >= total * (len(parts) + 1) / k and len(parts) < k - 1:
+            parts.append(cur)
+            cur = []
+    if cur:
+        parts.append(cur)
+    return [x for x in parts if x]
+
+
+def rename_ids(frag: dict, mapping: dict[str, str]):
+    """Rename record ids and every exact reference to them inside one part."""
+    if not mapping:
+        return frag
+
+    def fix(x):
+        if isinstance(x, dict):
+            return {k: fix(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [fix(v) for v in x]
+        return mapping.get(x, x) if isinstance(x, str) else x
+    return fix(frag)
+
+
+def combine_parts(parts: list[dict], planned: set[str], conflicts: list[str] | None = None) -> dict:
+    """Concatenate part fragments. A planned id two parts both define is one record, combined by merge.py's
+    additive rule (missing slots added, lists unioned, inlined objects appended); a scalar slot the parts disagree
+    on keeps the first value and is reported in `conflicts`. Any other repeated id is renamed `<id>-p<k>` in the
+    later part (with the references inside that part)."""
+    from merge import additive_merge, container_classes
+    classes = container_classes()
+    out: dict = {}
+    where: dict[str, tuple[str, int]] = {}
+    for k, frag in enumerate(parts, 1):
+        ids = record_ids(frag)
+        clash = {i: f"{i}-p{k}" for i in ids if i in where and i not in planned}
+        frag = rename_ids(frag, clash)
+        for key, val in frag.items():
+            if key in ("extraction_runs", "agents") or not isinstance(val, list):
+                out.setdefault(key, val)
+                continue
+            for rec in val:
+                rid = rec.get("id") if isinstance(rec, dict) else None
+                if rid and rid in where:
+                    pkey, idx = where[rid]
+                    prev = out[pkey][idx]
+                    # scalar slots the parts disagree on (label included): the first value is kept, and it is said
+                    diff = sorted(kk for kk, vv in rec.items() if kk in prev and prev[kk] != vv and kk not in
+                                  ("generated_by", "confidence", "notes") and not isinstance(vv, (list, dict)))
+                    if diff and conflicts is not None:
+                        conflicts.append(f"{rid}: part {k} disagrees on {', '.join(diff)} (kept the first part's value)")
+                    merged = additive_merge(prev, {kk: vv for kk, vv in rec.items() if kk not in diff},
+                                            classes.get(pkey, "")) or prev
+                    out[pkey][idx] = merged
+                    continue
+                out.setdefault(key, []).append(rec)
+                if rid:
+                    where[rid] = (key, len(out[key]) - 1)
+    return out
+
+
+def split_pass(a, runner: Runner, w: Path, p: str, plan: dict, k: int) -> dict:
+    """Retry a pass that failed whole as k smaller requests: each covers a contiguous group of sections (and, for
+    pass D, a share of the figure images), so each reply is shorter. The parts are combined, written as the pass
+    fragment and validated like any other."""
+    groups = section_parts(w, k)
+    if len(groups) < 2:
+        raise LLMError(f"pass {p}: cannot split (fewer than two sections)")
+    figs = figure_files(w, a.figures) if p == "D" and a.figures else []
+    parts, sides = [], []
+    for i, secs in enumerate(groups, 1):
+        share = figs[(i - 1) * len(figs) // len(groups): i * len(figs) // len(groups)]
+        scope = (f"Part {i} of {len(groups)}. Extract only records whose evidence is in these sections: "
+                 f"{json.dumps(secs, ensure_ascii=False)}. Other requests cover the other sections; still use the "
+                 "planned ids for records the id plan names.")
+        res = run_pass(a, runner, w, p, plan, scope=scope, part=i, figures=share)
+        parts.append(read_json(Path(res["fragment"]), {}) or {})
+        sides += res.get("side") or []
+    planned = {i for kk, v in plan.items() if kk != "owners" and isinstance(v, dict) for i in v}
+    stem = PASSES[p][0]
+    dest = w / "extractions" / f"{stem}.json"
+    conflicts: list[str] = []
+    frag = combine_parts(parts, planned, conflicts)
+    write_json(dest, frag)
+    if conflicts:
+        write_json(w / "llm" / f"{stem}.part_conflicts.json", conflicts)
+        print(f"  pass {p}: {len(conflicts)} record(s) the parts disagree on (ids in llm/{stem}.part_conflicts.json)",
+              file=sys.stderr)
+    if p == "B":
+        fill_parameter_numbers(dest)
+    if p == "A":
+        dedup_publication_entities(dest, w)
+    if p == "E":
+        write_json(w / "extractions" / "_pending_links.json", sides)
+    errs = validate(dest, w) + contract_problems(frag)
+    n = sum(len(v) for kk, v in frag.items() if isinstance(v, list) and kk not in ("extraction_runs", "agents"))
+    print(f"{dest.relative_to(w)}: {n} record(s) from {len(groups)} parts; {len(errs)} validation problem(s) left")
+    return {"fragment": str(dest), "records": n, "problems": len(errs), "split": len(groups),
+            "part_conflicts": len(conflicts)}
+
+
+# ---------------------------------------------------------------- deterministic parameter values
+# one number, an optional qualifier, and at most ONE unit token (no spaces inside: "Hz", "mg/kg", "°C", "%",
+# "weeks", "µm"); anything after the unit ("Hz high-pass filter", "mg/kg i.p.", "weeks old mice") makes the
+# value text not parseable, and it stays text only
+_PARAM_RE = re.compile(r"^\s*(?P<q>(?:approximately|approx\.?|about|around|roughly|~|≈|ca\.)\s*)?"
+                       r"(?P<num>[-−]?\d+(?:[.·]\d+)?|[-−]?\.\d+)\s*"
+                       r"(?P<unit>%|°\s?[CF]|(?:[µμ°]|[^\W\d_])(?:[^\W\d_]|[µμ/·^²³⁻¹-]){0,11})?\s*\.?\s*$")
+
+
+def parse_value_text(text: str) -> tuple[float, str | None] | None:
+    """(number, unit) when the printed value is one number with an optional qualifier ("approximately") and an
+    optional single unit token ("6 weeks", "60 dB", "0.5 s", "10%", "10 mg/kg"); None for anything else (ranges,
+    lists, several numbers, words only, or prose after the unit). Nothing is guessed: the text must hold exactly
+    one number."""
+    if not isinstance(text, str):
+        return None
+    m = _PARAM_RE.match(text)
+    if not m or len(re.findall(r"\d+(?:[.·]\d+)?", text)) != 1:
+        return None
+    unit = (m["unit"] or "").replace(" ", "") or None
+    if unit and (unit.lower() in {"and", "or", "to", "per", "each", "every", "of", "times", "x"} or unit.endswith(("-", "/"))):
+        return None
+    return float(m["num"].replace("−", "-").replace("·", ".")), unit
+
+
+def fill_parameter_numbers(frag_path: Path) -> int:
+    """Parameters written by a local model often carry only value_text. Where value_text holds exactly one number
+    (parse_value_text) and that number is also in the record's own evidence quote, set numeric_value (and unit
+    when unset). value_text stays verbatim; a value not in the quote is left alone, since verify_quotes.py would
+    drop the record for it."""
+    from verify_quotes import num_matches
+    frag = read_json(frag_path, {}) or {}
+    n = 0
+    for par in frag.get("parameters") or []:
+        if not isinstance(par, dict) or par.get("numeric_value") is not None:
+            continue
+        got = parse_value_text(par.get("value_text"))
+        if not got:
+            continue
+        val, unit = got
+        quotes = [e.get("quote") or "" for e in par.get("evidence") or [] if isinstance(e, dict)]
+        if not num_matches(val, quotes):
+            continue
+        par["numeric_value"] = int(val) if val.is_integer() else val
+        if unit and not par.get("unit"):
+            par["unit"] = unit
+        n += 1
+    if n:
+        write_json(frag_path, frag)
+        print(f"  {frag_path.name}: numeric_value parsed from value_text for {n} parameter(s)")
+    return n
 
 
 def resolve_links(a, runner: Runner, w: Path) -> dict | None:
@@ -938,8 +1117,21 @@ def cmd_flow(a) -> int:
             try:
                 report[p] = {k: v for k, v in f.result().items() if k != "side"}
             except LLMError as e:
-                report[p] = {"error": str(e)}
                 print(f"pass {p}: {redact(e)}", file=sys.stderr)
+                report[p] = {"error": redact(e)}
+                if getattr(a, "split_retry", 0) > 1:
+                    print(f"pass {p}: retrying as {a.split_retry} smaller requests (by section)", file=sys.stderr)
+                    try:
+                        report[p] = split_pass(a, runner, w, p, plan, a.split_retry)
+                    except LLMError as e2:
+                        report[p] = {"error": redact(e2)}
+                        print(f"pass {p} (split): {redact(e2)}", file=sys.stderr)
+            if report[p].get("error"):
+                mark_pass(w, p, "failed", error_class="LLMError", reason=report[p]["error"][-300:],
+                          recover=f"python scripts/local_llm.py flow {w} --passes {p}")
+            else:
+                mark_pass(w, p, "done", records=report[p].get("records"), problems=report[p].get("problems"),
+                          **({"split": report[p]["split"]} if report[p].get("split") else {}))
     report["cross_check"] = cross_check(a, runner, w)
     if "E" in passes or "D" in passes:
         try:
@@ -950,9 +1142,62 @@ def cmd_flow(a) -> int:
             report["links"] = {"error": str(e)}
     write_json(w / "llm" / "flow_report.json", {"at": now_iso(), "model": a.chat, "passes": report})
     bad = [p for p, r in report.items() if r.get("error") or r.get("problems")]
+    failed = [p for p in passes if report.get(p, {}).get("error")]
     print(f"flow: {len(report)} step(s); with errors or validation problems: {bad or 'none'}")
+    if failed:
+        print(f"FAILED pass(es) {','.join(failed)}: their records are missing (recorded in state.json; status.py and "
+              f"the report show it). Rerun: python scripts/local_llm.py flow {w} --passes {','.join(failed)}")
     print(f"next: python scripts/run.py verify {w}  then  python scripts/local_llm.py requote {w}")
     return 1 if bad else 0
+
+
+GAP_KEYS = ["materials", "variables", "process_steps", "parameters", "software", "datasets", "populations",
+            "eligibility_criteria", "statements"]
+GAP_PREFIXES = ["mat:g", "var:g", "step:g", "par:g", "sw:g", "ds:g", "pop:g", "crit:g", "stmt:g"]
+
+
+def cmd_gap(a) -> int:
+    """prompts/extract_gaps.md on a local model: only the Methods sentences no record cites
+    (checks/_uncited_methods.json, from coverage.py) are sent, in chunks; the reply is extractions/25_gap.json."""
+    w = a.work
+    if not (w / "checks" / "_uncited_methods.json").exists():
+        subprocess.run([PY, str(HERE / "coverage.py"), str(w)], capture_output=True, text=True)
+    todo = (read_json(w / "checks" / "_uncited_methods.json", {}) or {}).get("sentences") or []
+    if not todo:
+        print("gap: no uncited Methods sentences (run.py verify writes checks/_uncited_methods.json)")
+        return 0
+    runner = Runner(a, make_backend(a))
+    kg = read_json(w / "extractions" / "verified.json", {}) or {}
+    have = "\n".join(f"- {k}: " + "; ".join(f"{r['id']} = {(r.get('label') or '')[:50]}" for r in kg.get(k) or []
+                                         if isinstance(r, dict) and r.get("id"))
+                     for k in GAP_KEYS + ["groups", "sample_sets", "analyses"] if kg.get(k))
+    schema = sub_schema(GAP_KEYS)
+    quoted(schema)
+    parts, sides = [], []
+    size = max(1, a.chunk)
+    for i in range(0, len(todo), size):
+        chunk = [{"block_id": t["block_id"], "section": t.get("section_path"), "sentence": t["text"]}
+                 for t in todo[i:i + size]]
+        prompt = (prompt_text("extraction_contract.md", "extract_gaps.md") + "\n\n" + LOCAL_RULES +
+                  f"\n## Your task: gap extraction -> extractions/25_gap.json\n\nNew ids use these prefixes: "
+                  f"{GAP_PREFIXES} (number them from {i + 1}). Quotes are copied from the sentences below, which are "
+                  "the whole input; cite each sentence's block_id. Every key is required: give [] when the "
+                  "sentences state no record of that kind.\n\n## Existing records (refer to them by id)\n" + have +
+                  "\n\n## Uncited Methods sentences\n```json\n" + json.dumps(chunk, ensure_ascii=False) + "\n```\n")
+        k = i // size + 1
+        res = runner.fragment(w, a.chat, prompt, [], schema, f"gap_{k}", w / "llm" / f"25_gap.part{k}.json",
+                              "run:local-gap", f"gap extraction ({a.chat})", "extract")
+        parts.append(read_json(Path(res["fragment"]), {}) or {})
+    dest = w / "extractions" / "25_gap.json"
+    frag = combine_parts(parts, set())
+    write_json(dest, frag)
+    fill_parameter_numbers(dest)
+    errs = validate(dest, w)
+    n = sum(len(v) for kk, v in frag.items() if isinstance(v, list) and kk not in ("extraction_runs", "agents"))
+    print(f"{dest.relative_to(w)}: {n} record(s) from {len(todo)} uncited Methods sentence(s); {len(errs)} validation "
+          "problem(s)")
+    print(f"next: python scripts/run.py verify {w}  (coverage is recomputed)")
+    return 1 if errs else 0
 
 
 def cmd_links(a) -> int:
@@ -1624,7 +1869,11 @@ def main() -> int:
     fl.add_argument("--concurrency", type=int, default=3, help="passes in flight (the server runs <= 4 at once)")
     fl.add_argument("--figures", type=int, default=-1,
                     help="pass D: attach figure images (-1: every figure; N: the first N, logged; 0: none)")
+    fl.add_argument("--split-retry", type=int, default=2,
+                    help="a pass that fails after --attempts is retried as N smaller requests by section (0: off)")
     common(sub.add_parser("links"))
+    gp = common(sub.add_parser("gap"))
+    gp.add_argument("--chunk", type=int, default=25, help="uncited sentences per request")
     rq = common(sub.add_parser("requote"))
     rq.add_argument("--limit", type=int, default=80, help="dropped records per request; all are re-read")
     rq.add_argument("--checks", action="store_true", help="re-quote the audit files (checks/) instead")
@@ -1644,7 +1893,7 @@ def main() -> int:
         a.work = a.work.resolve()
         (a.work / "llm").mkdir(exist_ok=True)
         os.chmod(a.work / "llm", 0o700)
-    fn = {"check": cmd_check, "classify": cmd_classify, "flow": cmd_flow, "links": cmd_links, "requote": cmd_requote,
+    fn = {"check": cmd_check, "classify": cmd_classify, "flow": cmd_flow, "gap": cmd_gap, "links": cmd_links, "requote": cmd_requote,
           "s1check": cmd_s1check, "assess": cmd_assess, "review": cmd_review}[a.cmd]
     t0 = time.time()
     try:

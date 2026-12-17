@@ -51,7 +51,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from checks import stats_core as sc  # noqa: E402
 from merge import container_classes  # noqa: E402
-from pkglib import mark_stage, now_iso, numbers_in, read_json, say, write_json  # noqa: E402
+from pkglib import mark_stage, now_iso, number_tokens, numbers_in, read_json, say, write_json  # noqa: E402
 
 RUN = "run:checks"
 SCRIPT = "scripts/checks/stats_core.py"
@@ -74,6 +74,7 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "differential_exclusion": ("methodological_gap", "major"),
     "group_balance_categorical": ("methodological_gap", "minor"),
     "group_balance_continuous": ("methodological_gap", "minor"),
+    "t_from_summary": ("statistical_concern", "major"),
     "multiplicity_count": ("statistical_concern", "minor"),
     "decimal_precision": ("reporting_omission", "info"),
     "log_ratio_worked_example": ("arithmetic_error", "minor"),
@@ -87,6 +88,8 @@ DEFAULT_SUGGESTION = {
     "percent_from_counts": "Recompute the percentage from the count and denominator and correct the printed value, "
                            "or state the denominator if it differs (e.g. after exclusions).",
     "statcheck": "Report the exact test statistic, degrees of freedom and p-value from the analysis output.",
+    "t_from_summary": "Report the test variant (Welch or pooled), the df and the per-group n used, and check the t "
+                      "against the group means and spreads.",
     "ci_contains_estimate": "Check the estimate and interval bounds against the analysis output.",
     "crossref_target_exists": "Correct the cross-reference or add the referenced item.",
     "float_numbering": "Renumber the floats so that they are contiguous and cited in order.",
@@ -206,8 +209,12 @@ class KGIndex:
         out: list[str] = []
 
         def take(r: dict, depth: int = 0):
+            digitized = r.get("reading_tier") == "digitized_value"
             for k, v in r.items():
                 if k in ("id", "generated_by", "label") or k.endswith("_path"):
+                    continue
+                # a digitized reading is not printed: its quote and raw_text (often a tick label) locate nothing
+                if digitized and k in ("evidence", "raw_text", "value"):
                     continue
                 if k == "evidence":
                     for e in v or []:
@@ -235,16 +242,14 @@ class KGIndex:
 
 
 def located(value: float, texts: list[str]) -> bool:
+    """`value` is printed in one of `texts`, exactly at the printed precision (an input more or less precise than the
+    printed number was not read from the paper: 1.32 is not located by "1"); a proportion matches a printed percent
+    ("0.45" and "45%"). Number words count ("seven of the 40 tests"), so a count the paper writes only in words can
+    feed a check."""
     for t in texts:
-        for s in numbers_in(t):
-            try:
-                x = float(s)
-            except ValueError:
-                continue
-            dec = len(s.split(".")[1]) if "." in s else 0
-            tol = 0.5 * 10 ** (-dec) + 1e-12
-            for target in (value, value * 100, value / 100):
-                if abs(target - x) <= tol or math.isclose(target, x, rel_tol=1e-9):
+        for tok in number_tokens(t):
+            for target in ((value, value * 100) if tok.pct else (value,)):
+                if math.isclose(target, tok.value, rel_tol=1e-9, abs_tol=1e-12):
                     return True
     return False
 
@@ -363,7 +368,61 @@ def text_blocks(doc: dict) -> list[dict]:
     return [b for b in use if (b.get("section_role") or "other") in BODY_ROLES and b.get("kind") != "reference"]
 
 
+ONE_SIDED = re.compile(r"\b(?:one|single|1)[- ](?:tailed|sided)\b|\bdirectional (?:test|hypothes)", re.I)
+TWO_SIDED = re.compile(r"\b(?:two|2)[- ](?:tailed|sided)\b", re.I)
+
+
+def sides_in(text: str) -> set[str]:
+    t = clean(text)
+    return ({"one"} if ONE_SIDED.search(t) else set()) | ({"two"} if TWO_SIDED.search(t) else set())
+
+
+def declared_sidedness(blocks: list[dict]) -> tuple[str | None, list[str]]:
+    """What the Methods declare about test sidedness: 'one', 'two', 'mixed' or None, with the declaring blocks.
+    Only Methods blocks count: an introduction or discussion sentence about other work declares nothing here."""
+    found: dict[str, list[str]] = defaultdict(list)
+    for b in blocks:
+        if b.get("section_role") != "methods" and not re.search(r"method|statistic|analys",
+                                                                (b.get("section_path") or "").split(" > ")[0], re.I):
+            continue
+        for side in sides_in(b.get("text", "")):
+            found[side].append(b["block_id"])
+    if len(found) == 2:
+        return "mixed", found["one"] + found["two"]
+    if found:
+        side = next(iter(found))
+        return side, found[side]
+    return None, []
+
+
+def sentence_at(text: str, i: int) -> str:
+    """The sentence of `text` that contains offset i (split after . ? ! followed by space and a capital)."""
+    start = 0
+    for m in re.finditer(r"(?<=[.?!])\s+(?=[A-Z])", text):
+        if m.start() >= i:
+            return text[start:m.start()]
+        start = m.end()
+    return text[start:]
+
+
+def sided_statcheck(test, stat, df1, df2, ptxt, stat_text, sentence_sides: set[str], methods: tuple) -> dict:
+    """statcheck with the sidedness stated for THIS test: its own sentence decides ("a one-tailed t test, t(20) =
+    1.80, p = .04"). Otherwise the test is checked two-sided; when only a one-sided p explains the printed p and the
+    Methods declare one-tailed (or both) tests, the result is not checkable rather than a failure or a pass."""
+    one = len(sentence_sides) == 1 and "one" in sentence_sides and test.lower() in ("t", "z", "r")
+    res = sc.statcheck(test, stat, df1, df2, ptxt, two_sided=not one, stat_text=stat_text).to_dict()
+    side, where = methods
+    if one:
+        res["note"] = (res.get("note") + "; " if res.get("note") else "") + "one-sided p, as stated in the test's sentence"
+    elif res["passed"] is False and side in ("one", "mixed") and "one-sided" in (res.get("note") or ""):
+        res["passed"] = None
+        res["note"] += ("; the Methods declare one-tailed tests and this test's sentence does not state its sidedness "
+                        f"({', '.join(where[:3])}): not checkable")
+    return res
+
+
 def auto_text_checks(blocks: list[dict], sec_ids: dict, em: Emitter) -> None:
+    paper_side = declared_sidedness(blocks)
     for b in blocks:
         t = clean(b["text"])
         sec = sec_ids.get(b.get("section_path") or "")
@@ -378,7 +437,8 @@ def auto_text_checks(blocks: list[dict], sec_ids: dict, em: Emitter) -> None:
                 except ValueError:
                     continue
                 ptxt = g["cmp"] + g["p"]
-                res = sc.statcheck(test, stat, df1, df2, ptxt, stat_text=g["stat"]).to_dict()
+                res = sided_statcheck(test, stat, df1, df2, ptxt, g["stat"], sides_in(sentence_at(t, m.start())),
+                                      paper_side)
                 em.add("statcheck", res, concerns, f"{test} statistic vs reported p", [text_ev(b, m.start(), m.end())])
         for rx in (PCT_A, PCT_B):
             for m in rx.finditer(t):
@@ -588,6 +648,32 @@ def auto_crossref_checks(blocks: list[dict], kg: KGIndex, sec_ids: dict, em: Emi
             em.counts[f"mention_{kind}"]["seen"] += 1
 
 
+def value_interval(rec: dict) -> tuple[float, float] | None:
+    """The values a StatisticValue allows. value_low/value_high when both are given (a printed range, or for a
+    digitized reading its uncertainty); a digitized value without bounds is not comparable; otherwise the rounding
+    interval of the printed text (raw_text, else value). A digitized value's raw_text or quote may be a tick label,
+    never its reading, so it is not used."""
+    lo, hi = rec.get("value_low"), rec.get("value_high")
+    if isinstance(lo, (int, float)) and isinstance(hi, (int, float)) and not isinstance(lo, bool):
+        return (min(lo, hi), max(lo, hi))
+    if rec.get("reading_tier") == "digitized_value":
+        return None
+    v = rec.get("raw_text") if rec.get("reading_tier") != "digitized_value" else None
+    v = v if v is not None else rec.get("value")
+    if v is None:
+        return None
+    try:
+        return sc.rounding_interval(clean(str(v)))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def describe_value(rec: dict) -> str:
+    if rec.get("value_low") is not None and rec.get("value_high") is not None:
+        return f"{rec.get('value', '')} [{rec['value_low']}, {rec['value_high']}]".strip()
+    return str(rec.get("raw_text") or rec.get("value"))
+
+
 def auto_record_checks(kg: KGIndex, em: Emitter) -> None:
     seen_pairs = set()
     for rid, (cls, rec) in list(kg.records.items()):
@@ -603,18 +689,17 @@ def auto_record_checks(kg: KGIndex, em: Emitter) -> None:
                 continue
             seen_pairs.add(key)
             orec = kg.records[other][1]
-            a, b = rec.get("raw_text") or rec.get("value"), orec.get("raw_text") or orec.get("value")
-            if a is None or b is None:
+            ia, ib = value_interval(rec), value_interval(orec)
+            if ia is None or ib is None:
+                em.counts["same_quantity_equal"]["no_comparable_value"] += 1
                 continue
-            try:
-                ia = sc.rounding_interval(clean(str(a)))
-                ib = sc.rounding_interval(clean(str(b)))
-            except Exception:  # noqa: BLE001
-                continue
+            a, b = describe_value(rec), describe_value(orec)
             ok = ia[0] <= ib[1] and ib[0] <= ia[1]
-            res = {"passed": ok, "expected": f"overlapping rounding intervals {ia}", "observed": f"{ib}",
-                   "formula": "rounding_interval(a) intersects rounding_interval(b)", "tolerance": "printed precision",
-                   "inputs": {"a": str(a), "b": str(b), "a_id": rid, "b_id": other},
+            res = {"passed": ok, "expected": f"overlapping intervals {ia}", "observed": f"{ib}",
+                   "formula": "interval(a) intersects interval(b); interval = [value_low, value_high] when given "
+                              "(a printed range or a digitization uncertainty), else the printed value's rounding interval",
+                   "tolerance": "printed precision or stated bounds",
+                   "inputs": {"a": a, "b": b, "a_id": rid, "b_id": other},
                    "note": "" if ok else "the same quantity is reported with different values in two places"}
             em.add("same_quantity_equal", res, [rid, other], f"{rec.get('label', rid)} vs {orec.get('label', other)}",
                    (rec.get("evidence") or []) + (orec.get("evidence") or []))
@@ -664,11 +749,21 @@ def run_requests(reqs: list[dict], kg: KGIndex, em: Emitter) -> list[dict]:
         unknown = [k for k in args if k not in sig.parameters]
         if unknown:
             problems.append(f"unknown argument(s) for {name}: {unknown}")
+        required = [p.name for p in sig.parameters.values() if p.default is inspect.Parameter.empty
+                    and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)]
+        absent = [k for k in required if k not in args]
+        if absent:
+            problems.append(f"missing required argument(s) for {name}: {absent} (signature {name}{sig}; give null for "
+                            "a value the test does not have, e.g. df2 for a t test)")
         if problems:
             rejected.append({"id": rid, "reason": "; ".join(problems)})
             continue
         try:
             res = fn(**args).to_dict()
+        except (TypeError, ValueError, ArithmeticError) as ex:
+            # wrong argument types or values: a request problem, reported without the check's internals
+            rejected.append({"id": rid, "reason": f"arguments do not fit {name}{sig}: {type(ex).__name__}"})
+            continue
         except Exception as ex:  # noqa: BLE001
             rejected.append({"id": rid, "reason": f"check raised {type(ex).__name__}: {ex}"})
             continue

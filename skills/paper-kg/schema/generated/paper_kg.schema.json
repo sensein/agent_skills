@@ -2790,6 +2790,16 @@
                         "null"
                     ]
                 },
+                "part_of": {
+                    "description": "The material (apparatus, enclosure, device) this one is mounted on, housed in or a component of, as the paper states it (a sensor mounted on a housing; a housing inside a shielded enclosure). The arrangement itself (opposite walls, height) goes in description with the stating sentence as evidence. Acyclic (I20).",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
                 "rationale": {
                     "description": "Required when extraction_method is inferred or computed.",
                     "type": [

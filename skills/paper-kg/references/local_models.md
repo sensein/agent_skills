@@ -33,7 +33,8 @@ export PAPERKG_CONFIDENTIAL=1                                   # confidential p
 python scripts/run.py ingest --pmcid PMC... --out ROOT          # scripts, as before
 python scripts/local_llm.py classify WORK                       # profile.json + checklist selection
 python scripts/local_llm.py flow WORK                           # id plan, passes A-E, cross-check, links
-python scripts/run.py verify WORK
+python scripts/run.py verify WORK                               # merge, verify, sentence coverage
+python scripts/local_llm.py gap WORK && python scripts/run.py verify WORK   # uncited Methods sentences only
 python scripts/local_llm.py requote WORK && python scripts/run.py verify WORK
 python scripts/local_llm.py s1check WORK                        # SystemOne cross-checks (clef-flash)
 python scripts/local_llm.py assess WORK                         # check requests, checklists, judgment
@@ -50,6 +51,16 @@ environment (or pass `--quiet-text` to `run.py` or to any script) before the fir
 script then prints only ids, counts and classes, and the text stays in the report files under
 `WORK/`. With that set, the host agent can run the whole sequence without reading the paper or the
 outputs (see the data rule in the orcd-llm skill).
+
+## When a pass fails
+
+A pass that has no valid reply after `--attempts` is retried as `--split-retry` (default 2) smaller
+requests, each covering a contiguous group of sections (and, for pass D, a share of the figure
+images); the parts are combined into the pass's fragment. A pass that still fails is recorded in
+`state.json` (`stages.flow.passes.<P>`), so `status.py` names it as the next step, `run.py audit`
+lists it in the report as a coverage gap, and `flow --passes D` reruns only that pass (the other
+fragments stay). Parameters whose `value_text` holds exactly one number that is also in their quote
+get `numeric_value` and `unit` filled deterministically (`value_text` stays verbatim).
 
 ## What makes a local model usable here
 
@@ -85,8 +96,8 @@ Each item was a failure seen on a real paper before it was a rule.
 
 ## Provenance
 
-Each fragment's `agents` record names the model: `name` is the repository (for example
-`Qwen/Qwen4-35B-A3B-FP8`), `version` its pinned revision, `notes` the image and engine, from the
+Each fragment's `agents` record names the model: `name` is the repository the orcd-llm registry
+resolves the alias to, `version` its pinned revision, `notes` the image and engine, from the
 `ask --provenance` file orcd-llm writes beside each reply. Raw replies stay in `WORK/llm/` (0700).
 Nothing is guessed: with the openai backend only the served model name is recorded.
 
@@ -108,8 +119,8 @@ hand-labelled items, do not guess it.
 
 ## Measured on one open-access paper (2026-12-15)
 
-PLOS ONE 2026, a speech-based classifier study (JATS + PDF, 2 tables, 52 references); qwen4
-(Qwen4-35B-A3B FP8, one H100) for extraction and assessment, gemma4 (one A100) for review,
+PLOS ONE 2026, a speech-based classifier study (JATS + PDF, 2 tables, 52 references); the qwen4
+alias (as resolved by the orcd-llm registry at the time; one H100) for extraction and assessment, gemma4 (one A100) for review,
 clef-flash for s1check. The final full run:
 
 | step | result | time |

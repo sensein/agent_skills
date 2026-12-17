@@ -3,7 +3,7 @@
 Read `prompts/extraction_contract.md` first. Work from `parsed/fulltext.md` (block ids, pages,
 section paths, JATS table grids) and the figure/table images in `parsed/figures/` and
 `parsed/tables/`. Run the five passes below as **parallel subagents** when you can; each writes
-its own fragment. Give each subagent this file, the contract, the paper's work directory and
+its own fragment (a single agent runs them in sequence: see "One agent, in sequence" below). Give each subagent this file, the contract, the paper's work directory and
 the list of local ids already used (figures, tables, references, equations, document versions)
 plus the id prefixes assigned to the other passes, so ids never collide.
 
@@ -22,9 +22,15 @@ the coordinator reads the abstract, methods and results once and writes
  "analyses": {"an:groupdiff": "...", "an:classifier": "..."},
  "hypotheses": {"H1": "...", "H2": "..."},
  "research_questions": {"RQ1": "..."},
- "owners": {"A": ["grp:", "ss:", "pop:", "crit:", "sd:"], "B": ["mat:", "var:", "step:", "par:", "sw:", "ds:"],
+ "owners": {"A": ["grp:", "ss:", "pop:", "crit:", "sd:", "stmt:a", "org:a", "grant:a"],
+            "B": ["mat:", "var:", "step:", "par:", "sw:", "ds:"],
             "C": ["an:"], "D": ["R", "sv:"], "E": ["RQ", "H", "C", "L", "link:"]}}
 ```
+
+Ids that pass A mints for records the front matter lacks are numbered in its own space: statements
+`stmt:a1`, `stmt:a2`, …, organizations `org:a1`, …, grants `grant:a1`, … (front-matter records from
+`02_components.json` keep their ids: `stmt:…`, `org:1`, `grant:…`; the `a` keeps the two apart).
+They need no entry in the id plan unless another pass refers to them.
 
 Every pass uses the planned ids when it refers to another pass's records, defines only the
 records whose prefix it owns, and may add new ids with its own prefixes (listing them in its
@@ -34,10 +40,27 @@ final message so the coordinator can reconcile). After all passes, `merge.py` mu
 | pass | fragment | records |
 |---|---|---|
 | A design & sample | `extractions/10_design.json` | `study_designs`, `populations`, `eligibility_criteria`, `groups`, `sample_sets` (one per analysis whose N differs), `statements` missing from 02_components (ethics/IRB, consent, data/code availability); `organizations` and `grants` that a statement or the methods name but `02_components` does not already hold from the front matter (funders named only in the funding or competing-interests text, ethics committees, recruitment sites, data owners), each quoted, with ids `org:a1`, `grant:a1`, …; a statement you write yourself links them with `mentions_organizations` / `mentions_grants` (do not re-declare a `02_components` statement) |
-| B materials & methods | `extractions/20_methods.json` | `materials` (stimuli, instruments, devices, questionnaires, pretrained models, reagents), `variables`, `process_steps` (ordered with `order` and `precedes`), `parameters` (every number that configures a step: thresholds, windows, rates, cutoffs, hyperparameters, seeds; `parameter_status: stated_without_value` when a parameter is named but not given), `software` (name, version only if printed), `datasets` |
+| B materials & methods | `extractions/20_methods.json` | `materials` (stimuli, instruments, devices, questionnaires, pretrained models, reagents; apparatus arrangement: a device housed in or mounted on another names it in `part_of`, and the arrangement itself, such as opposite walls or a height, goes in `description` with its sentence as evidence), `variables`, `process_steps` (ordered with `order` and `precedes`), `parameters` (every number that configures a step: thresholds, windows, rates, cutoffs, hyperparameters, seeds; `parameter_status: stated_without_value` when a parameter is named but not given), `software` (name, version only if printed), `datasets` |
 | C analyses | `extractions/30_analyses.json` | `analyses` (test/model, software function as printed, `applied_to` sample sets, variables, covariates, `multiplicity_correction` as stated or absent, `validation_scheme`, `has_parameters`) |
 | D results | `extractions/40_results.json` | `results` with `values` (StatisticValue: kind, value, comparator, CI, df, unit, groups, raw_text) from text, tables (`table_cell`) and figures (`figure_read`, see `read_figure.md`); `produced_by` the analysis; `sample_set`; `reported_in` figure/table ids |
 | E argument | `extractions/50_argument.json` | `research_questions`, `hypotheses` (stated vs implied; confirmatory vs exploratory; predicted direction), `claims` (abstract, results, discussion, conclusion separately; `claim_strength`; `hedged`), `limitations` (author-stated), `evidence_links` (result→claim supports/partially_supports/contradicts/does_not_address; claim→hypothesis addresses; analysis→hypothesis tests; limitation→claim qualifies), each link with a rationale |
+
+### One agent, in sequence
+
+Without subagents, run the passes in the order A, B, C, D, E in one context, after step 0:
+each pass reads the fragments already written, so references resolve as you go. Pass E then sees
+pass D's result ids and writes result→claim links **directly** in `50_argument.json` as
+`evidence_links`; `_pending_links.json` and `55_links.json` are only for passes run in parallel.
+Validate each fragment (`merge.py --validate-only`) before starting the next.
+
+### A pass that fails or is blocked
+
+If a pass cannot finish (a tool or content filter stops the reply, the context runs out), record it
+and go on with the others: `python scripts/status.py WORK --pass D blocked --reason "content
+filter"` (or `failed`; give a reason without paper text). `status.py` names it as the next step
+and the report lists it as a coverage gap until the pass is redone and recorded with
+`--pass D done`. Local runs (`local_llm.py flow`) record this themselves and retry a failed pass
+as smaller requests by section.
 
 ### Linking across passes run in parallel
 
@@ -61,7 +84,10 @@ Negative facts (something the paper does not report) belong to the gap step
 standard ones (data, code, repository, software versions, registration).
 
 Numbers written as words ("twenty-five participants") are StatisticValues like any other: put
-the numeral in `value` and the words, verbatim, in `raw_text` and the evidence quote.
+the numeral in `value` and the words, verbatim, in `raw_text` and the evidence quote. The
+verifier reads number words ("seventeen", "twenty-five", "two hundred"), so `value: 25` matches
+the quote "twenty-five participants". The other printed forms it accepts are listed in
+`references/graph_model.md` ("Numbers in quotes").
 
 ## What "complete" means
 
@@ -78,6 +104,12 @@ the numeral in `value` and the words, verbatim, in `raw_text` and the evidence q
   equation whose sign contradicts its name) is extracted as written, twice if need be.
 - Hypotheses link to the variables and groups they concern; results link to the analysis that
   produced them (or carry a `rationale` saying no analysis is described: that is a finding).
+  SHACL rule I7 rejects a Result with neither `produced_by` nor `rationale`.
+- **Every Methods sentence that states something is cited by a record**: apparatus and its
+  arrangement, schedules and durations (a stated duration such as "approximately 6 weeks" is a Parameter),
+  monitoring, safety or welfare checks and stopping criteria (a ProcessStep), and the sentence naming the dependent measures
+  (one Variable each). `run.py verify` measures this (`checks/coverage_report.json`) and lists the
+  uncited ones for a gap pass (`prompts/extract_gaps.md`).
 - Claims are split so that each has one strength. "X is independent of Y and improves Z" is
   two claims.
 
@@ -86,6 +118,8 @@ the numeral in `value` and the words, verbatim, in `raw_text` and the evidence q
 ```
 python scripts/merge.py WORK            # 0 schema errors, 0 dangling references
 python scripts/verify_quotes.py WORK    # read the dropped list and the unverified notes
+python scripts/coverage.py WORK         # Methods sentence coverage; then prompts/extract_gaps.md
 ```
+(`python scripts/run.py verify WORK` runs all three.)
 Re-extract dropped records **from the source** (copy the exact words) — never paraphrase a
 quote into a shape that passes. Report the verified/dropped counts honestly.

@@ -75,6 +75,14 @@ Rules that `run_checks.py` enforces (a violating request is rejected, not run):
   over located numbers: `"derived": {"n_neg": "389 - 31"}`. Allowed: numbers, `+ - * /`,
   parentheses, `round()`. Say in `rationale` where each operand comes from.
 - One request per independent comparison (e.g. one per table row of classifier metrics).
+- **Every required argument is given.** A request missing one is rejected with the signature in
+  the reason. Give `null` for a value the test does not have (`"df2": null` for a t test).
+- **Sidedness.** `statcheck` and the automatic statcheck assume a two-sided p unless told
+  otherwise. When the paper declares a one-tailed (one-sided) test for the statistic, pass
+  `"two_sided": false` and cite the declaring sentence's record in `concerns`. The automatic check
+  reads the declaration itself: a one-tailed statement in the statistic's own paragraph or (when
+  the paper declares only one-tailed tests) anywhere in the text switches it to one-sided; a paper
+  that declares both kinds leaves a mismatch only a one-sided p explains as not checkable.
 
 High-yield requests to look for (any domain):
 
@@ -85,8 +93,12 @@ High-yield requests to look for (any domain):
 - subgroup counts and the total → `parts_sum_to_whole`; percentages of one variable → `percents_sum`
 - means of integer-valued scales with n → `grim`; bounded scales → `mean_sd_plausibility` with `lo`/`hi`
 - an effect size printed with n per group and a p → `effect_size_p_coherence`
+- a t statistic printed with each group's mean ± SEM (or SD) and n → `t_from_summary`
+  (`spread_kind: "sem"` or `"sd"`, `df_text` when the df is printed); the most useful check for
+  small two-group studies: it recomputes Welch and pooled t at the printed precision
 - an estimate with CI and p → `ci_p_coherence`
-- the number of tests performed vs the correction reported → `multiplicity_count`
+- the number of tests performed vs the correction reported → `multiplicity_count` (a count written
+  in words, "seven of the forty comparisons", is located like a numeral: pass 7 and 40)
 - a worked example in the text (e.g. a ratio explained with numbers) → `log_ratio_worked_example`
 
 Already automatic (no request needed): statcheck on printed test statistics, k/n (%) in text

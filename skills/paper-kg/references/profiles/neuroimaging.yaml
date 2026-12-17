@@ -102,6 +102,7 @@ deterministic_checks:
   - percent_from_counts
   - cross_mention_equality
   - statcheck
+  - t_from_summary
   - effect_size_p_coherence
   - ci_contains_estimate
   - multiplicity_count

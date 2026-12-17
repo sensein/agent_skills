@@ -5,6 +5,14 @@ before the graph is built, not to redo the work. Give it: this file,
 `prompts/extraction_contract.md`, `parsed/fulltext.md`, the figure/table images, and the
 merged KG (`python scripts/merge.py WORK` → `extractions/verified.json` plus `checks/*.json`).
 
+**Only one agent available?** The review still runs, as a separate phase: start a fresh context
+(or, at least, stop extracting and re-read only the inputs listed above, never your own notes or the
+fragments' drafts), follow this file as written, and name the reviewer
+`{"id": "agent:self-review", "label": "self review (same agent as the extraction)", "agent_kind":
+"language_model"}`. A self review is weaker: it shares the extractor's blind spots. The reviewer id
+and label carry that into the graph and the report, so a reader knows the review was not
+independent. Local runs use a different model instead (`local_llm.py review --chat <other>`).
+
 Write `checks/_review.json` (underscore: it is an instruction file, not a fragment). Then run
 `python scripts/apply_review.py WORK`, which applies the operations, logs each one in
 `checks/review_log.json`, and records the review as its own `ExtractionRun`.
