@@ -186,6 +186,42 @@ class GuardCheckTests(unittest.TestCase):
         self.assertIn("unavailable", run_check(smi=None)[0])
 
 
+class CgroupNamespaceTests(unittest.TestCase):
+    """``/proc/self/cgroup`` reads ``0::/`` inside a cgroup namespace, hiding job_<id>."""
+
+    def test_hidden_path_detection(self) -> None:
+        self.assertTrue(guard.cgroup_hidden(guard.parse_cgroup_path("0::/\n")))
+        self.assertFalse(guard.cgroup_hidden("/system.slice/slurmstepd.scope/job_77/step_batch"))
+        self.assertFalse(guard.cgroup_hidden("/user.slice/session-1.scope"))
+        self.assertFalse(guard.cgroup_hidden(""))
+
+    def test_matching_counts_pass(self) -> None:
+        self.assertEqual(run_check(cgroup_path="/"), [])
+
+    def test_more_gpus_visible_than_allocated_fails(self) -> None:
+        problems = run_check(cgroup_path="/", alloc=1, visible_env=1)
+        self.assertTrue(any("namespace" in p for p in problems), problems)
+        self.assertTrue(any("shows 2 GPU(s)" in p for p in problems), problems)
+
+    def test_foreign_process_fails(self) -> None:
+        apps = guard.parse_compute_apps("4242, GPU-aaaa1111-2222-3333-4444-555566667777, python\n")
+        problems = run_check(cgroup_path="/", apps=apps, foreign_pids={4242})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("pid 4242", problems[0])
+
+    def test_missing_cuda_visible_devices_fails(self) -> None:
+        problems = run_check(cgroup_path="/", visible_env=None)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("namespace", problems[0])
+
+    def test_nvidia_smi_missing_fails(self) -> None:
+        self.assertTrue(any("namespace" in p for p in run_check(cgroup_path="/", smi=None)))
+
+    def test_route_names_path_taken(self) -> None:
+        self.assertEqual(guard.cgroup_route("/"), "namespace-fallback")
+        self.assertEqual(guard.cgroup_route("/s/job_77/step_batch"), "cgroup")
+
+
 MIG_L = ("GPU 0: NVIDIA B300 SXM6 AC (UUID: GPU-13b567e0-a991-3548-1d3a-9c8678c05860)\n"
          "  MIG 3g.135gb    Device  0: (UUID: MIG-9764850a-440d-5884-a386-1fa79406887e)\n")
 MIG_T_EMPTY = """| MIG devices:                                                                            |
