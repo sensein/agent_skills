@@ -200,10 +200,13 @@ def plan_prompt(seeds: list[dict], profiles: list[str], excerpt: str) -> str:
 
 
 def plan_schema(seeds: list[dict]) -> dict:
-    return {"type": "object", "additionalProperties": False, "required": ["keep", "proposed"], "properties": {
-        "keep": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["name", "reason"],
-                 "properties": {"name": {"type": "string", "enum": [t["name"] for t in seeds]},
-                                "reason": {"type": "string"}}}},
+    # one decision per seed, count pinned: a free "keep" list let a constrained model answer with nothing at all
+    names = [t["name"] for t in seeds]
+    return {"type": "object", "additionalProperties": False, "required": ["decisions", "proposed"], "properties": {
+        "decisions": {"type": "array", "minItems": len(names), "maxItems": len(names), "items": {
+            "type": "object", "additionalProperties": False, "required": ["name", "present", "reason"],
+            "properties": {"name": {"type": "string", "enum": names}, "present": {"type": "boolean"},
+                           "reason": {"type": "string"}}}},
         "proposed": {"type": "array", "items": {"type": "object", "additionalProperties": False,
                      "required": ["name", "description", "grounders", "justification", "quote", "block_id"],
                      "properties": {"name": {"type": "string", "pattern": TYPE_NAME.pattern},
@@ -236,7 +239,13 @@ def cmd_plan(w: Path, chat=None) -> int:
     data, agent = chat.ask_json(plan_prompt(seeds, profiles, block_lines(corpus.text_blocks(), 60000)),
                                 plan_schema(seeds), "entity_types")
     by = {t["name"]: t for t in seeds}
-    types = [{**by[k["name"]], "justification": k.get("reason")} for k in data.get("keep") or [] if k.get("name") in by]
+    seen: set[str] = set()
+    types = []
+    for k in data.get("decisions") or []:
+        if k.get("name") in by and k["name"] not in seen:
+            seen.add(k["name"])
+            if k.get("present"):
+                types.append({**by[k["name"]], "justification": k.get("reason")})
     types += [{**p, "origin": "proposed", "profiles": []} for p in data.get("proposed") or []]
     kept, problems = validate_types({"types": types}, corpus)
     write_json(edir(w) / "types.json", {"status": "confirmed", "profiles": profiles, "types": kept,
@@ -273,8 +282,12 @@ def chunks(blocks: list[dict], size: int) -> list[list[dict]]:
 
 def cmd_extract(w: Path, chat, chunk_chars: int = 12000) -> int:
     inv = read_json(edir(w) / "types.json")
-    if not inv or not inv.get("types"):
+    if not inv:
         print("entities/types.json missing: run `entities.py plan` first", file=sys.stderr)
+        return 2
+    if not inv.get("types"):
+        print("entities/types.json lists no entity types: check entities/types.json and rerun "
+              "`entities.py plan` (or `run --replan`)", file=sys.stderr)
         return 2
     if chat is None:
         print("extract needs --chat (or PAPERKG_ENTITY_CHAT); without a model, follow prompts/extract_entities.md "

@@ -206,6 +206,25 @@ class ChecklistTest(unittest.TestCase):
         sch = be.calls[0]["schema"]["properties"]["assessments"]
         self.assertEqual((sch["minItems"], sch["maxItems"]), (2, 2))
 
+    def test_a_failing_chunk_is_split_and_the_rest_is_kept(self):
+        w = workdir()
+        (w / "extractions" / "02_components.json").write_text(json.dumps({"sections": [{"id": "sec:1"}]}))
+        items = [{"checklist": "core", "id": f"core:{k}", "text": "t"} for k in "abc"]
+
+        def ok(i):
+            return {"item": f"core:{i}", "verdict": "not_reported", "rationale": "r", "searched_sections": ["sec:1"],
+                    "evidence": [], "confidence": 0.5}
+        bad = L.LLMError("bad reply")
+        # chunk a-c fails 3x; split into a-b (ok) and c (fails 3x)
+        be = FakeBackend([bad] * 3 + [{"assessments": [ok("a"), ok("b")]}] + [bad] * 3)
+        failed = L.assess_checklists(args(chunk=40, chat="qwen4"), L.Runner(args(chunk=40), be), w, "B", [],
+                                     {"items": items})
+        self.assertEqual(failed, ["core:c"])
+        recs = json.loads((w / "checks" / "checklists.json").read_text())["checklist_assessments"]
+        self.assertEqual([r["id"] for r in recs], ["ca:core:a", "ca:core:b"])  # written despite the failure
+        sizes = [len(c["schema"]["properties"]["assessments"]["items"]["properties"]["item"]["enum"]) for c in be.calls]
+        self.assertEqual(sizes, [3, 3, 3, 2, 1, 1, 1])
+
 
 class S1Test(unittest.TestCase):
     def test_records_and_missed_claim_candidates(self):

@@ -174,8 +174,9 @@ class TestInventory(unittest.TestCase):
         class Chat:
             def ask_json(self, prompt, schema, name):
                 self.schema = schema
-                return ({"keep": [{"name": "model_or_architecture", "reason": "fine-tuned model"},
-                                  {"name": "gene", "reason": "not offered"}],
+                return ({"decisions": [{"name": "model_or_architecture", "present": True, "reason": "fine-tuned model"},
+                                       {"name": "dataset_or_benchmark", "present": False, "reason": "none named"},
+                                       {"name": "gene", "present": True, "reason": "not offered"}],
                          "proposed": [{"name": "generalization_bound", "description": "a stated bound", "grounders": [],
                                        "justification": "Lemma 3", "quote": "bounds the generalization error",
                                        "block_id": "jats:b1"}]},
@@ -186,7 +187,10 @@ class TestInventory(unittest.TestCase):
             self.assertEqual(entities.cmd_plan(w, chat), 0)
             inv = json.loads((w / "entities" / "types.json").read_text())
             self.assertEqual([t["name"] for t in inv["types"]], ["model_or_architecture", "generalization_bound"])
-            self.assertNotIn("gene", chat.schema["properties"]["keep"]["items"]["properties"]["name"]["enum"])
+            dec = chat.schema["properties"]["decisions"]
+            self.assertNotIn("gene", dec["items"]["properties"]["name"]["enum"])
+            n = len(dec["items"]["properties"]["name"]["enum"])
+            self.assertEqual((dec["minItems"], dec["maxItems"]), (n, n))  # a decision for every seed, none skipped
 
 
 class TestMentions(unittest.TestCase):
@@ -728,8 +732,8 @@ class FakeChatBackend:
         self.calls.append((model, schema_name))
         props = schema.get("properties", {})
         if schema_name == "entity_types":
-            return {"keep": [{"name": "organism", "reason": "rats are the subjects"},
-                             {"name": "gene", "reason": "a knockout gene"}], "proposed": []}
+            return {"decisions": [{"name": "organism", "present": True, "reason": "rats are the subjects"},
+                                  {"name": "gene", "present": True, "reason": "a knockout gene"}], "proposed": []}
         if schema_name.startswith("mentions_"):
             return {"mentions": [{"text": "Rats", "type": "organism", "block_id": "jats:b1", "name": "rat"},
                                  {"text": "Gene7", "type": "gene", "block_id": "jats:b1", "name": "Gene7"}]}

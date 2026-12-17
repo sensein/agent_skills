@@ -1909,8 +1909,8 @@ def cmd_assess(a) -> int:
             print(f"assess {name}: {redact(e)}", file=sys.stderr)
             rc = 1
     try:
-        if "checklists" in parts:
-            assess_checklists(a, runner, w, base, files, todo)
+        if "checklists" in parts and assess_checklists(a, runner, w, base, files, todo):
+            rc = 1
     except LLMError as e:
         print(f"assess checklists: {redact(e)}", file=sys.stderr)
         rc = 1
@@ -1980,9 +1980,13 @@ def repair_requests(a, runner: Runner, w: Path, base: str, files: list[Path], sc
     print(f"check requests: {len(todo)} rejected sent back; {len(data.get('requests', []))} returned; {left} still rejected")
 
 
-def assess_checklists(a, runner: Runner, w: Path, base: str, files: list[Path], todo: dict) -> None:
+def assess_checklists(a, runner: Runner, w: Path, base: str, files: list[Path], todo: dict) -> list[str]:
     """One assessment per worklist item, in chunks; each chunk's schema pins its exact item ids, so no item is
-    skipped or invented. The script writes the records the way assess_gaps.md specifies."""
+    skipped or invented. The script writes the records the way assess_gaps.md specifies.
+
+    A chunk with no valid reply after the runner's attempts is split in half and each half asked again, down to
+    single items, so one hard item costs only itself. What was assessed is always written; the ids that still
+    have no assessment are printed and returned (the caller exits non-zero for them)."""
     items = todo.get("items") or []
     sections = [x.get("id") for x in (read_json(w / "extractions" / "02_components.json", {}) or {}).get("sections", [])
                 if x.get("id")]
@@ -1990,8 +1994,10 @@ def assess_checklists(a, runner: Runner, w: Path, base: str, files: list[Path], 
     verdicts = enum_values("ChecklistVerdict")
     records, started, agent = [], now_iso(), None
     size = max(1, a.chunk)
-    for c in range(0, len(items), size):
-        chunk = items[c:c + size]
+    queue = [(c, items[c:c + size]) for c in range(0, len(items), size)]
+    failed: list[str] = []
+    while queue:
+        c, chunk = queue.pop(0)
         ids = [i["id"] for i in chunk]
         schema = {"type": "object", "additionalProperties": False, "required": ["assessments"], "properties": {
             "assessments": {"type": "array", "minItems": len(chunk), "maxItems": len(chunk), "items": {
@@ -2011,8 +2017,19 @@ def assess_checklists(a, runner: Runner, w: Path, base: str, files: list[Path], 
                   "One assessment per item below, in any order. reported / partially_reported need a verbatim quote "
                   "in evidence; not_reported needs searched_sections and empty evidence; use unclear when the item "
                   "could be in an unretrieved supplement.\n\n```json\n" + json.dumps(chunk, ensure_ascii=False) + "\n```")
-        data, prov = runner.ask(a.chat, prompt, files, schema, "checklists",
-                                w / "llm" / f"checklists.{c // size + 1}.raw.json")
+        try:
+            data, prov = runner.ask(a.chat, prompt, files, schema, "checklists",
+                                    w / "llm" / f"checklists.{c + 1}-{c + len(chunk)}.raw.json")
+        except LLMError as e:
+            if len(chunk) > 1:
+                half = (len(chunk) + 1) // 2
+                print(f"  checklists {c + 1}-{c + len(chunk)}: no valid reply ({redact(e)[-200:]}); "
+                      f"asking {c + 1}-{c + half} and {c + half + 1}-{c + len(chunk)} separately", file=sys.stderr)
+                queue[:0] = [(c, chunk[:half]), (c + half, chunk[half:])]
+            else:
+                print(f"  checklists {c + 1}: no valid reply for {ids[0]} ({redact(e)[-200:]})", file=sys.stderr)
+                failed.append(ids[0])
+            continue
         agent = agent or agent_record(runner.backend, a.chat, prov)
         by = {i["id"]: i for i in chunk}
         seen = set()
@@ -2044,6 +2061,10 @@ def assess_checklists(a, runner: Runner, w: Path, base: str, files: list[Path], 
     from collections import Counter
     print(f"checks/checklists.json: {len(records)} of {len(items)} item(s); verdicts "
           f"{dict(Counter(r['verdict'] for r in records))}; {len(errs)} validation problem(s)")
+    if failed:
+        print(f"checklists: {len(failed)} item(s) without an assessment (no valid model reply): {failed}; "
+              "rerun assess to try them again", file=sys.stderr)
+    return failed
 
 
 def _reach(node) -> set[str]:
