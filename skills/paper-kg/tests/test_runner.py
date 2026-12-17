@@ -829,6 +829,15 @@ class RunnerPipelineTest(unittest.TestCase):
         self.assertEqual(paperkg.incomplete_passes(d), [])
         self.assertEqual(paperkg.flow_outcome(d, list("ABCDE"))[1], list("ABCDE"))  # r1 runs every pass
 
+    def test_repeat_clone_keeps_the_checklist_selection(self):
+        # classify is shared, so its checklist worklist must reach every clone: assess reads it
+        (self.w / "checks").mkdir(exist_ok=True)
+        (self.w / "checks" / "_checklist_todo.json").write_text('{"n_items": 3, "items": []}')
+        (self.w / "checks" / "_s1_checks.json").write_text("{}")  # the base's own check results stay behind
+        d = paperkg.clone_for_repeat(self.w, 1)
+        self.assertEqual(json.loads((d / "checks" / "_checklist_todo.json").read_text())["n_items"], 3)
+        self.assertFalse((d / "checks" / "_s1_checks.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

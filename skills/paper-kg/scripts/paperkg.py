@@ -390,6 +390,7 @@ def print_summary(s: dict) -> None:
 KEEP_FOR_REPEAT = ["source", "parsed", "inbox"]
 INGEST_STAGES = {"acquire", "parse_pdf", "parse_jats", "segment", "components", "supplements", "detect", "classify"}
 KEEP_EXTRACTIONS = ["00_metadata.json", "01_sources.json", "02_components.json", "profile.json"]
+KEEP_CHECKS = ["_checklist_todo.json"]  # classify's checklist selection (select_checklists.py select), shared like profile.json
 
 
 def clone_for_repeat(base: Path, r: int) -> Path:
@@ -413,6 +414,10 @@ def clone_for_repeat(base: Path, r: int) -> Path:
     for name in KEEP_EXTRACTIONS:
         if (base / "extractions" / name).is_file():
             shutil.copy2(base / "extractions" / name, dst / "extractions" / name)
+    (dst / "checks").mkdir()
+    for name in KEEP_CHECKS:
+        if (base / "checks" / name).is_file():
+            shutil.copy2(base / "checks" / name, dst / "checks" / name)
     st = load_runner(base)
     save_runner(dst, {"steps": {k: v for k, v in st.get("steps", {}).items() if k in SHARED}, "repeat_of": str(base)})
     return dst
