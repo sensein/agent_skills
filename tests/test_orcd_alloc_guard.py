@@ -186,6 +186,47 @@ class GuardCheckTests(unittest.TestCase):
         self.assertIn("unavailable", run_check(smi=None)[0])
 
 
+MIG_L = ("GPU 0: NVIDIA B300 SXM6 AC (UUID: GPU-13b567e0-a991-3548-1d3a-9c8678c05860)\n"
+         "  MIG 3g.135gb    Device  0: (UUID: MIG-9764850a-440d-5884-a386-1fa79406887e)\n")
+MIG_T_EMPTY = """| MIG devices:                                                                            |
+| GPU  GI  CI  MIG |              Shared Memory-Usage |        Vol|        Shared         |
+|  0    2   0   0  |              32MiB / 136704MiB   | 70      0 |  6   0    3    0    3 |
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|  No running processes found                                                             |
+"""
+MIG_T_BUSY = MIG_T_EMPTY.replace("|  No running processes found",
+                                 "|    0    2    0          1031330      C   python          1000MiB |")
+
+
+class MigTests(unittest.TestCase):
+    def kw(self, **over):
+        smi = guard.parse_smi_list(MIG_L)
+        base = dict(alloc=1, alloc_src="SLURM_GPUS_ON_NODE", visible_env=1, smi=smi,
+                    apps=guard.parse_compute_apps("1031330, GPU-13b567e0-a991-3548-1d3a-9c8678c05860, python\n"),
+                    foreign_pids={1031330}, cgroup_path="/x/job_5/step_batch", job_id="5", devices_list=[],
+                    cvd_text=smi[0], mig_table=guard.parse_smi_table(MIG_T_EMPTY))
+        base.update(over)
+        return guard.check(**base)
+
+    def test_mig_instances_replace_parent(self) -> None:
+        self.assertEqual(guard.parse_smi_list(MIG_L), ["MIG-9764850a-440d-5884-a386-1fa79406887e"])
+        l3 = MIG_L + "  MIG 3g.135gb    Device  1: (UUID: MIG-bbbb)\nGPU 1: NVIDIA B300 (UUID: GPU-cccc)\n"
+        self.assertEqual(guard.parse_smi_list(l3), ["MIG-9764850a-440d-5884-a386-1fa79406887e", "MIG-bbbb", "GPU-cccc"])
+
+    def test_other_tenant_instance_passes(self) -> None:
+        self.assertEqual(self.kw(), [])
+
+    def test_foreign_pid_on_our_instance_fails(self) -> None:
+        problems = self.kw(mig_table=guard.parse_smi_table(MIG_T_BUSY))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("GI 2", problems[0])
+
+    def test_cvd_names_unseen_instance_or_no_table(self) -> None:
+        self.assertTrue(any("CUDA_VISIBLE_DEVICES" in p for p in self.kw(cvd_text="MIG-0000")))
+        self.assertTrue(any("no MIG devices table" in p for p in self.kw(mig_table=(set(), []))))
+
+
 NODE_OK = ("NodeName=n1 Arch=x86_64 CPUAlloc=4 Gres=gpu:h100:4(S:0-1) GresUsed=gpu:h100:1(IDX:0) "
            "State=MIXED CfgTRES=cpu=64,mem=500G,gres/gpu=4,gres/gpu:h100=4 AllocTRES=cpu=4 Reason=(null)")
 
