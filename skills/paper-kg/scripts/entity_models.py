@@ -151,7 +151,9 @@ class FileDecider:
     Candidate keys (c1, c2, ...) are positions in this run's candidate list, which can change between runs
     (registry search order, re-indexing), so an answer that picks a candidate is applied only when it names
     the term, and that term is still a candidate (its key in this run is used). A relation answer is applied
-    only to the term it was given for. Anything else stays open and is asked again."""
+    only to the term it was given for. A "none" that lists the candidates it rejected (`rejected`: [IRI, ...],
+    always written for recorded model decisions) is applied only while every current candidate is among them:
+    a new candidate is asked about. Anything else stays open and is asked again."""
 
     def __init__(self, path: Path, keep_method: bool = False):
         data = json.loads(path.read_text()) if path.exists() else {}
@@ -173,6 +175,9 @@ class FileDecider:
                 continue
             ans = a.get("answer")
             cands = it.get("candidates")
+            if cands is not None and ans == "none" and isinstance(a.get("rejected"), list):
+                if not set(cands.values()) <= set(a["rejected"]):
+                    continue  # a candidate the rejection never saw: ask again
             if cands is not None and ans != "none":
                 by_term = {v: k for k, v in cands.items()}
                 if a.get("term") not in by_term:
@@ -188,12 +193,15 @@ class FileDecider:
 
 
 class Recording:
-    """Wraps a model decider and keeps its accepted answers with the term each was given for, so they can be
-    replayed (FileDecider(..., keep_method=True)) when grounding runs again without the model."""
+    """Wraps a model decider and keeps its answers with the term each was given for (a rejection with the
+    candidates it covered), so they can be replayed (FileDecider(..., keep_method=True)) when grounding runs
+    again without the model. Only the latest run's answer for an item is replayed: an item asked again and
+    left undecided loses its earlier record."""
 
     def __init__(self, inner: Decider):
         self.inner = inner
         self.recorded: dict[str, dict] = {}
+        self.asked: set[str] = set()
 
     def agents(self) -> list[dict]:
         return getattr(self.inner, "agents", list)()
@@ -204,12 +212,16 @@ class Recording:
     def decide(self, items):
         res = self.inner.decide(items)
         for it in items:
+            self.asked.add(it["id"])
             d = res.get(it["id"]) or {}
             if d.get("status") != "ok" or not d.get("answer"):
+                self.recorded.pop(it["id"], None)
                 continue
             rec = {"answer": d["answer"], "method": d.get("method"), "p": d.get("p")}
             if it.get("candidates") is not None and d["answer"] != "none":
                 rec["term"] = it["candidates"].get(d["answer"])
+            elif it.get("candidates") is not None:
+                rec["rejected"] = sorted(it["candidates"].values())
             elif it.get("term"):
                 rec["term"] = it["term"]
             self.recorded[it["id"]] = rec
@@ -218,6 +230,8 @@ class Recording:
     def save(self, path: Path) -> None:
         old = json.loads(path.read_text()) if path.exists() else {}
         agents = {a["id"]: a for a in (old.pop("_agents", []) + self.agents()) if isinstance(a, dict) and a.get("id")}
+        for k in self.asked:  # asked in this run: this run's answer (or none at all) replaces the earlier one
+            old.pop(k, None)
         old.update(self.recorded)
         old["_agents"] = list(agents.values())
         path.write_text(json.dumps(old, indent=1, ensure_ascii=False))

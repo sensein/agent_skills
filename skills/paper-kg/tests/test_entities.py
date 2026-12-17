@@ -637,6 +637,47 @@ class TestReviewRegressions(unittest.TestCase):
             rep = json.loads((w / "entities" / "entities_report.json").read_text())
             self.assertEqual(rep["offline_reason"], "requested")
 
+    # ---- replay of recorded model decisions (follow-up review of the rebased PR)
+
+    def bench_work(self, hits):
+        w = self.ml_work("We report results on BenchQA.",
+                         [{"text": "BenchQA", "type": "dataset_or_benchmark", "block_id": "jats:b1", "name": "BenchQA"}],
+                         types=("dataset_or_benchmark",))
+        return w, recorder({"wbsearchentities": (200, json.dumps({"search": hits}))})
+
+    HITS = [{"id": "Q999001", "label": "BenchQA"}, {"id": "Q999002", "label": "BenchQA-2"}]
+
+    def test_entfollow1_replayed_rejection_does_not_hide_new_candidates(self):
+        w, get = self.bench_work(self.HITS)
+        entities.cmd_ground(w, http_get=get, decider=FakeDecider({"match": "none"}))
+        self.assertEqual(self.ents(w)["BenchQA"]["grounding_status"], "candidates_rejected")
+        entities.cmd_ground(w, http_get=get)  # same candidates, no model: the rejection replays
+        self.assertEqual(self.ents(w)["BenchQA"]["grounding_status"], "candidates_rejected")
+        _, get2 = self.bench_work(self.HITS + [{"id": "Q777", "label": "BenchQA"}])
+        entities.cmd_ground(w, http_get=get2)  # a new candidate: asked again
+        self.assertEqual(self.ents(w)["BenchQA"]["grounding_status"], "undecided")
+        req = json.loads((w / "entities" / "decision_requests.json").read_text())["items"]
+        self.assertIn("http://www.wikidata.org/entity/Q777", set(req[0]["candidates"].values()))
+
+    def test_entfollow2_latest_model_run_replaces_the_recorded_decision(self):
+        w, get = self.bench_work(self.HITS)
+        entities.cmd_ground(w, http_get=get, decider=FakeDecider({"match": "c1"}))
+        self.assertEqual(self.ents(w)["BenchQA"]["grounding_status"], "grounded")
+        entities.cmd_ground(w, http_get=get, decider=FakeDecider({}, unsure={"match:ent:dataset_or_benchmark:benchqa"}))
+        self.assertEqual(self.ents(w)["BenchQA"]["grounding_status"], "undecided")
+        entities.cmd_ground(w, http_get=get)  # model-less audit: the stale acceptance does not come back
+        self.assertEqual(self.ents(w)["BenchQA"]["grounding_status"], "undecided")
+
+    def test_entfollow3_agent_answers_take_precedence_in_model_runs(self):
+        w, get = self.bench_work(self.HITS)
+        write(w / "entities" / "decisions.json", {"match:ent:dataset_or_benchmark:benchqa": {"answer": "none"}})
+        dec = FakeDecider({"match": "c1"})
+        entities.cmd_ground(w, http_get=get, decider=dec)
+        self.assertEqual(self.ents(w)["BenchQA"]["grounding_status"], "candidates_rejected")
+        self.assertNotIn("match:ent:dataset_or_benchmark:benchqa", dec.asked)  # the model was not asked
+        entities.cmd_ground(w, http_get=get)
+        self.assertEqual(self.ents(w)["BenchQA"]["grounding_status"], "candidates_rejected")
+
     def test_l6_tool_match_without_a_tier_goes_to_the_decider(self):
         class NoTier(FakeStructsense):
             def candidates(self, query, label, context=None):

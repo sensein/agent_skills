@@ -9,10 +9,11 @@ citation syntax the document itself uses:
 
   JATS      the paper's <xref ref-type="bibr"> elements are authoritative: a reference is cited
             by the span when an xref of the quote's paragraph prints its marker inside the span
-            (a bracket or parenthesis group of citation markers, or the author-year text). When parse_jats
-            recorded the xref's character offset in its paragraph, the xref itself must lie inside the
+            (a bracket or parenthesis group of citation markers, or the author-year text). parse_jats
+            records each xref's character offset in its paragraph, on the same normalized text the
+            span is compared in (NFKC, whitespace collapsed); the xref itself must then lie inside the
             span: a bare "(12)" elsewhere in the span does not cite reference 12 because some xref of
-            the paragraph prints "12".
+            the paragraph prints "12". No heuristic overrides an xref.
             A range "[4-7]" is expanded only when both of its ends are xrefs of that group.
   numbered  without JATS, only bracket markers "[12]", "[3, 7]", "[4-6]" (and superscript
             digits), and only when the document prints at least MIN_STYLE_MARKERS such
@@ -22,11 +23,18 @@ citation syntax the document itself uses:
             whose *first author's* surname equals the marker's surname as a whole word and whose
             year (and letter suffix, when printed) matches, when exactly one does.
 
-A marker is rejected when a statistic letter, a comparison ("= [2, 5]"), or a noun that numbers things
-("panels [2, 3]", "scores were [2, 5]") precedes it, when its comma list is not ascending, when a unit,
-"%" or "years" follows it ("[18-65] years"), when one of its numbers is not a reference number, or
-when it is a range longer than MAX_RANGE or past the last reference: then nothing of that marker
-counts (no endpoint fallback). A marker that matches no reference, or more than one, links nothing.
+Without xrefs, a bracket marker is read as a citation unless something shows it is not:
+  - one of its numbers is not a reference number, or it is a range longer than MAX_RANGE or past the
+    last reference;
+  - statistical or value syntax right before it: a statistic letter ("F[1, 32]", "t[20]", "χ2[2]"), a
+    comparison or assignment ("= [2, 5]", "≤ [3]"), a copula ("scores were [2, 5]", "is [3]"), or a
+    range word ("aged [18-65]", "ranged [40, 50]", "between [2, 5]");
+  - a unit, "%" or "years" right after it ("[18-65] years");
+  - it points at the paper's own parts ("Figure [2]", "Table [3]", "panels [2, 3]", "Eq. [4]").
+A noun before a bracket is not evidence by itself: "depression scores [8, 9]", "cortisol levels [5]"
+and "normative values [12]" are ordinary citations. Unsorted lists ("[12, 4]") count when every number is
+a reference. A rejected marker counts for nothing (no endpoint fallback); a marker that matches no
+reference, or more than one, links nothing, and the claim then needs a rationale (I22).
 
 The claim's cites_references becomes the references its verified spans cite. A reference the
 extractor listed that no marker in those spans confirms is removed and listed in
@@ -53,10 +61,13 @@ PAREN_OR_BRACKET = re.compile(r"[\[(](" + _NUMLIST + r")[\])]")
 SUPERSCRIPT = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:[,⁻–-][⁰¹²³⁴⁵⁶⁷⁸⁹]+)*")
 _SUP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻", "0123456789-")
 # a statistic or a variable right before the group: F(1, 32)  t(20)  χ2(2)  r(48)  df(3)  H[2]  OR (1.2)
+# statistical or value syntax right before the group, or a pointer to the paper's own parts (a closed set)
 STAT_BEFORE = re.compile(r"(?:(?<![A-Za-z])(?:F|t|r|z|U|H|W|Q|D|B|β|χ2|χ²|Χ2|X2|R2|R²|df|OR|CI|RR|HR|SD|SE|M|n|N)|"
-                         r"\b(?i:experiments?|Study|Studies|groups?|conditions?|sessions?|ages?|aged|ranged?|range|"
-                         r"interval|between|from|panels?|figures?|figs?\.?|tables?|columns?|rows?|scores?|values?|"
-                         r"levels?|scales?|steps?|stages?|lanes?|equals?|were|was|are|is))\s*$|[=∈≈≤≥<>]\s*$")
+                         r"\b(?i:ages?|aged|ranged?|range|interval|between|equals?|equaled|were|was|are|is|"
+                         r"fig|figs|figures?|tables?|panels?|eq|eqs|equations?|supplementary|columns?|rows?|lanes?)"
+                         r"\.?)\s*$|[=∈≈≤≥<>±]\s*$")
+# parenthesized groups (read only in legacy JATS mode, without xref offsets) are also the paper's own numbering
+PAREN_WORDS = re.compile(r"\b(?i:experiments?|stud(?:y|ies)|groups?|conditions?|sessions?|from)\s*$")
 UNIT_AFTER = re.compile(r"\s*(?:%|percent|years?\b|yrs?\b|y\b|months?\b|mo\b|weeks?\b|wk\b|days?\b|d\b|hours?\b|h\b|"
                         r"min\b|minutes?\b|s\b|sec\b|ms\b|Hz\b|kHz\b|dB\b|mm\b|cm\b|m\b|km\b|kg\b|g\b|mg\b|µg\b|"
                         r"ml\b|mL\b|l\b|L\b|°|participants?\b|subjects?\b|patients?\b|trials?\b|items?\b)")
@@ -99,15 +110,11 @@ def expand(body: str, valid: set[int]) -> set[int] | None:
     """Numbers of one marker body, or None when any part is not a reference number (the marker is not a
     citation, and none of it counts)."""
     out: set[int] = set()
-    prev = 0
     for part in body.split(","):
         bits = [b for b in re.split(rf"\s*[{_DASH}]\s*", part.strip()) if b]
         if not bits or not all(b.isdigit() for b in bits) or len(bits) > 2:
             return None
         lo, hi = int(bits[0]), int(bits[-1])
-        if lo <= prev:  # citation lists are printed in ascending order; "[5, 2]" is something else
-            return None
-        prev = hi
         if len(bits) == 2:
             if not (0 < hi - lo <= MAX_RANGE):
                 return None
@@ -121,7 +128,10 @@ def expand(body: str, valid: set[int]) -> set[int] | None:
 
 
 def marker_ok(text: str, m) -> bool:
-    return not STAT_BEFORE.search(text[:m.start()]) and not UNIT_AFTER.match(text[m.end():])
+    before = text[:m.start()]
+    if m.group(0).startswith("(") and PAREN_WORDS.search(before):
+        return False
+    return not STAT_BEFORE.search(before) and not UNIT_AFTER.match(text[m.end():])
 
 
 def numbered_style(doc: dict, valid: set[int]) -> str:
@@ -260,12 +270,17 @@ class Linker:
 
 
 def xref_in_span(c: dict, printed: str, sn: str) -> bool:
-    ctx, o = c["context"], c["offset"]
-    # the offset was taken on parse_jats' whitespace-collapsed text; NFKC can shift it by a character or two
-    at = next((o + d for d in (0, -1, 1, -2, 2) if 0 <= o + d and ctx[o + d:o + d + len(printed)] == printed), None)
-    if at is None:
+    """The xref's offset is on the normalized paragraph (norm_offset), the text it is compared in: exact."""
+    ctx, at = c["context"], c["offset"]
+    if ctx[at:at + len(printed)] != printed:
         return False
     return any(m.start() <= at and at + len(printed) <= m.start() + len(sn) for m in re.finditer(re.escape(sn), ctx))
+
+
+def norm_offset(raw_prefix: str) -> int:
+    """Offset, in norm(paragraph), of whatever follows `raw_prefix` (the paragraph's raw text before it). The
+    sentinel keeps a trailing space, which norm() would strip at the end of the prefix but not mid-text."""
+    return len(norm(raw_prefix + "\x00")) - 1
 
 
 def norm(s: str) -> str:

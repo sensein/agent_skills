@@ -18,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pkglib import mark_stage, normalize_text, now_iso, read_json, write_json  # noqa: E402
+from claim_refs import norm_offset  # noqa: E402
 
 XLINK = "{http://www.w3.org/1999/xlink}href"
 MML = "{http://www.w3.org/1998/Math/MathML}"
@@ -28,8 +29,8 @@ class _Stop(Exception):
 
 
 def itertext(el, skip=("xref-skip",), stop_at=None) -> str:
-    """Text of an element; <xref> kept as printed; MathML flattened; footnote markers kept. With `stop_at`, the
-    text before that descendant (whitespace collapsed as in the full text), so len() is its character offset."""
+    """Text of an element; <xref> kept as printed; MathML flattened; footnote markers kept. With `stop_at`, the raw
+    text before that descendant (not collapsed), for claim_refs.norm_offset."""
     parts = []
 
     def walk(e):
@@ -56,7 +57,7 @@ def itertext(el, skip=("xref-skip",), stop_at=None) -> str:
     try:
         walk(el)
     except _Stop:
-        return re.sub(r"\s+", " ", "".join(parts)).lstrip()
+        return "".join(parts)
     return re.sub(r"\s+", " ", "".join(parts)).strip()
 
 
@@ -487,8 +488,9 @@ def parse(path: Path, version_id: str = "dv:jats") -> dict:
             while p is not None and p.tag not in ("p", "td", "caption", "li"):
                 p = p.getparent()
             ctx = itertext(p) if p is not None else ""
-            # where the xref is printed in its paragraph, so a citation is matched by position, not by its number
-            off = len(itertext(p, stop_at=xr)) if p is not None else None
+            # where the xref is printed in its paragraph (on the normalized text claim_refs compares in), so a
+            # citation is matched by position, not by its number
+            off = norm_offset(itertext(p, stop_at=xr)) if p is not None else None
             cites.append({"rid": xr.get("rid"), "printed": (xr.text or "").strip(), "context": ctx, "offset": off})
     return {"version": version_id, "source": str(path), "title": title, "blocks": blocks, "figures": figures,
             "tables": tables, "equations": equations, "references": refs, "supplements": supps,
