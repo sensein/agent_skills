@@ -208,6 +208,18 @@ classes:
         range: DeferredItem
         multivalued: true
         inlined_as_list: true
+      entity_types:
+        range: EntityType
+        multivalued: true
+        inlined_as_list: true
+      entities:
+        range: Entity
+        multivalued: true
+        inlined_as_list: true
+      entity_mentions:
+        range: EntityMention
+        multivalued: true
+        inlined_as_list: true
       extraction_runs:
         range: ExtractionRun
         multivalued: true
@@ -783,6 +795,85 @@ classes:
     - reprocess_path
     - about
     - generated_by
+  EntityType:
+    is_a: Node
+    class_uri: pkg:EntityType
+    close_mappings:
+    - skos:Concept
+    description: 'One entry of the paper''s entity-type inventory: a seed type from
+      the profile''s list (references/entity_types.yaml) confirmed for this paper,
+      or an open type a model or agent proposed with a justification quoted from the
+      paper. Names which grounders may resolve its entities.'
+    slots:
+    - name
+    - type_origin
+    - profiles
+    - justification
+    - grounders
+    - generated_by
+  Entity:
+    is_a: Node
+    class_uri: pkg:Entity
+    description: A named thing the paper refers to (a gene, a model, a benchmark,
+      a scale, a lemma...), resolved from one or more verified mentions. Groundings
+      are tool-resolved (an ontology class, a registry id pinned to a version) and
+      accepted by a stated method; the skos match slots repeat each accepted grounding
+      as a direct triple.
+    slots:
+    - name
+    - entity_type
+    - alternate_names
+    - identifiers
+    - mentions
+    - groundings
+    - grounding_status
+    - record_links
+    - exact_match
+    - close_match
+    - broad_match
+    - narrow_match
+    - related_match
+    - generated_by
+  EntityMention:
+    is_a: EvidencedNode
+    class_uri: pkg:EntityMention
+    close_mappings:
+    - oa:Annotation
+    description: 'One occurrence of an entity in a text block: the evidence quote
+      is the mention''s surface text, located in the cited block with character offsets
+      by the verifier.'
+    slots:
+    - mention_of
+    - entity_type
+  EntityGrounding:
+    is_a: Node
+    class_uri: pkg:EntityGrounding
+    description: 'A grounding of an entity: the term or registry record a tool returned,
+      the SKOS relation, how the match was accepted, and the version of the resource
+      it came from.'
+    slots:
+    - mapped_term
+    - mapped_curie
+    - mapped_label
+    - mapping_relation
+    - grounding_source
+    - match_type
+    - mapping_query
+    - resource_version
+    - resource_sha256
+    - decided_by
+    - decision_probability
+    - generated_by
+  EntityRecordLink:
+    is_a: Node
+    class_uri: pkg:EntityRecordLink
+    description: An entity linked to a flow record (material, variable, step, analysis,
+      population...) because the record names it or its verified evidence contains
+      a mention of it.
+    slots:
+    - linked_record
+    - link_basis
+    - linked_slot
   ExtractionRun:
     is_a: Node
     class_uri: prov:Activity
@@ -1650,6 +1741,116 @@ slots:
     slot_uri: pkg:reason
   reprocess_path:
     slot_uri: pkg:reprocessPath
+  type_origin:
+    slot_uri: pkg:typeOrigin
+    range: TypeOrigin
+  profiles:
+    slot_uri: pkg:profile
+    multivalued: true
+    description: Profile ids whose seed list holds this type.
+  grounders:
+    slot_uri: pkg:grounder
+    multivalued: true
+    description: Grounder names from references/entity_types.yaml (structsense:<Label>,
+      huggingface_model, wikidata, ...).
+  entity_type:
+    slot_uri: pkg:entityType
+    range: EntityType
+  mentions:
+    slot_uri: pkg:hasMention
+    range: EntityMention
+    multivalued: true
+  mention_of:
+    slot_uri: pkg:mentionOf
+    range: Entity
+  groundings:
+    slot_uri: pkg:hasGrounding
+    range: EntityGrounding
+    multivalued: true
+    inlined_as_list: true
+  grounding_status:
+    slot_uri: pkg:groundingStatus
+    range: GroundingStatus
+  record_links:
+    slot_uri: pkg:hasRecordLink
+    range: EntityRecordLink
+    multivalued: true
+    inlined_as_list: true
+  exact_match:
+    slot_uri: skos:exactMatch
+    range: uri
+    multivalued: true
+  close_match:
+    slot_uri: skos:closeMatch
+    range: uri
+    multivalued: true
+  broad_match:
+    slot_uri: skos:broadMatch
+    range: uri
+    multivalued: true
+  narrow_match:
+    slot_uri: skos:narrowMatch
+    range: uri
+    multivalued: true
+  related_match:
+    slot_uri: skos:relatedMatch
+    range: uri
+    multivalued: true
+  mapped_term:
+    slot_uri: pkg:mappedTerm
+    range: uri
+    required: true
+    description: The IRI a tool returned; never guessed.
+  mapped_curie:
+    slot_uri: pkg:mappedCurie
+    description: Compact form when a prefix registry knows the namespace (NCBITaxon:10116).
+  mapped_label:
+    slot_uri: pkg:mappedLabel
+  mapping_relation:
+    slot_uri: pkg:mappingRelation
+    range: SkosRelation
+    required: true
+  grounding_source:
+    slot_uri: pkg:groundingSource
+    required: true
+    description: structsense:trusted:<ontology>, huggingface_model, doi, arxiv, wikidata,
+      ...
+  match_type:
+    slot_uri: pkg:matchType
+    description: 'How the tool matched: label, exact_synonym, registry_id, printed_identifier,
+      search_candidate, ...'
+  mapping_query:
+    slot_uri: pkg:mappingQuery
+    description: What was looked up (the paper's expansion of an abbreviation when
+      it defines one).
+  resource_version:
+    slot_uri: pkg:resourceVersion
+    description: Ontology version IRI, registry revision (commit sha) or retrieval
+      date of the resource the term came from.
+  resource_sha256:
+    slot_uri: pkg:resourceSha256
+    description: sha256 of the ontology file the lexicon was built from (structsense
+      cache lockfile).
+  decided_by:
+    slot_uri: pkg:decidedBy
+    range: DecisionMethod
+    required: true
+  decision_probability:
+    slot_uri: pkg:decisionProbability
+    range: float
+    minimum_value: 0
+    maximum_value: 1
+  linked_record:
+    slot_uri: pkg:linkedRecord
+    range: Node
+    required: true
+  link_basis:
+    slot_uri: pkg:linkBasis
+    range: LinkBasis
+    required: true
+  linked_slot:
+    slot_uri: pkg:linkedSlot
+    description: The record slot that names the entity (for link_basis names_entity).
   stage:
     slot_uri: pkg:stage
   started_at:
@@ -1673,6 +1874,83 @@ slots:
     slot_uri: pkg:agentKind
     range: AgentKind
 enums:
+  TypeOrigin:
+    permissible_values:
+      seed:
+        description: From the profile's curated seed list.
+        meaning: pkgv:TypeOrigin_seed
+      proposed:
+        description: Proposed for this paper with a justification quoted from it.
+        meaning: pkgv:TypeOrigin_proposed
+  GroundingStatus:
+    permissible_values:
+      grounded:
+        description: At least one grounding accepted.
+        meaning: pkgv:GroundingStatus_grounded
+      candidates_rejected:
+        description: Tools returned candidates; none was accepted.
+        meaning: pkgv:GroundingStatus_candidates_rejected
+      undecided:
+        description: Candidates await a decision (no decider was available).
+        meaning: pkgv:GroundingStatus_undecided
+      no_candidates:
+        description: The grounders ran and returned nothing.
+        meaning: pkgv:GroundingStatus_no_candidates
+      grounder_unavailable:
+        description: The type's grounders could not run (no index, offline or a missing
+          tool).
+        meaning: pkgv:GroundingStatus_grounder_unavailable
+      no_grounder:
+        description: No resolvable registry or ontology is configured for this type.
+        meaning: pkgv:GroundingStatus_no_grounder
+  SkosRelation:
+    permissible_values:
+      exactMatch:
+        meaning: pkgv:SkosRelation_exactMatch
+        exact_mappings:
+        - skos:exactMatch
+      closeMatch:
+        meaning: pkgv:SkosRelation_closeMatch
+        exact_mappings:
+        - skos:closeMatch
+      broadMatch:
+        meaning: pkgv:SkosRelation_broadMatch
+        exact_mappings:
+        - skos:broadMatch
+      narrowMatch:
+        meaning: pkgv:SkosRelation_narrowMatch
+        exact_mappings:
+        - skos:narrowMatch
+      relatedMatch:
+        meaning: pkgv:SkosRelation_relatedMatch
+        exact_mappings:
+        - skos:relatedMatch
+  DecisionMethod:
+    permissible_values:
+      tool_rule:
+        description: Accepted by the tool's own deterministic rule (structsense exact
+          label or synonym, unambiguous; an identifier printed in the paper).
+        meaning: pkgv:DecisionMethod_tool_rule
+      decider:
+        description: Accepted by a decision model choosing among tool candidates.
+        meaning: pkgv:DecisionMethod_decider
+      chat_escalation:
+        description: Accepted by a chat model after the decider was unsure.
+        meaning: pkgv:DecisionMethod_chat_escalation
+      agent_decision:
+        description: Accepted by the host agent answering a decision request.
+        meaning: pkgv:DecisionMethod_agent_decision
+  LinkBasis:
+    permissible_values:
+      names_entity:
+        description: A name slot of the record equals the entity's name or one of
+          its mentions.
+        meaning: pkgv:LinkBasis_names_entity
+      evidence_overlap:
+        description: 'Co-mention, a weak link: the record''s verified evidence quote
+          in the same block contains a mention; the record mentions the entity, it
+          is not necessarily about it.'
+        meaning: pkgv:LinkBasis_evidence_overlap
   ExtractionMethod:
     description: How a record was obtained from the source.
     permissible_values:

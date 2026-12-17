@@ -516,7 +516,7 @@ def resolve_model(a) -> None:
     local backends. A remote backend has no default: the model is always named by the caller."""
     if not hasattr(a, "chat") or a.chat:
         return
-    env = "PAPERKG_REVIEW_MODEL" if a.cmd == "review" else "PAPERKG_CHAT_MODEL"
+    env = {"review": "PAPERKG_REVIEW_MODEL", "entities": "PAPERKG_ENTITY_CHAT"}.get(a.cmd, "PAPERKG_CHAT_MODEL")
     a.chat = os.environ.get(env) or None
     if a.chat is None and backend_kind(a) not in REMOTE_BACKENDS:
         a.chat = a.local_default
@@ -2120,6 +2120,18 @@ def cmd_review(a) -> int:
     return 0
 
 
+def cmd_entities(a) -> int:
+    """Entity layer on this backend: type inventory, mentions, grounding (scripts/entities.py run)."""
+    import entities
+    from entity_models import make
+    a.chat = a.chat or os.environ.get("PAPERKG_ENTITY_CHAT")
+    if not a.chat:
+        raise SystemExit("entities: give --chat MODEL or set PAPERKG_ENTITY_CHAT")
+    a.cmd, a.replan, a.chunk_chars = "run", False, 12000
+    chat, decider = make(a, a.work)
+    return entities.run_all(a, chat, decider)
+
+
 # ---------------------------------------------------------------- CLI
 
 
@@ -2172,6 +2184,13 @@ def main() -> int:
     asx = common(sub.add_parser("assess"))
     asx.add_argument("--chunk", type=int, default=40, help="checklist items per request")
     asx.add_argument("--parts", default="check_requests,checklists,judgment", help="which files to write")
+    en = common(sub.add_parser("entities"), chat_default=None, env="PAPERKG_ENTITY_CHAT")  # entity layer: scripts/entities.py run
+    en.add_argument("--decider", help="decision model(s) for grounding and type checks (orcd backend)")
+    en.add_argument("--threshold", help="decider cascade threshold; fit it on labelled items, do not guess")
+    en.add_argument("--offline", action="store_true", help="no registry lookups (implied for a confidential paper)")
+    en.add_argument("--allow-network", action="store_true", help="registry lookups even for a confidential paper")
+    en.add_argument("--structsense-dir", type=Path, help="default $PAPERKG_STRUCTSENSE_DIR or ../structsense")
+    en.add_argument("--lexicon-dir", type=Path, help="structsense lexicon index (default $PAPERKG_LEXICON_DIR)")
     rv = common(sub.add_parser("review"), chat_default="gemma4", env="PAPERKG_REVIEW_MODEL")
     rv.add_argument("--same-model", action="store_true", help="allow the extraction model as its own judge")
     a = ap.parse_args()
@@ -2182,7 +2201,8 @@ def main() -> int:
         (a.work / "llm").mkdir(exist_ok=True)
         os.chmod(a.work / "llm", 0o700)
     fn = {"check": cmd_check, "classify": cmd_classify, "flow": cmd_flow, "gap": cmd_gap, "links": cmd_links, "requote": cmd_requote,
-          "s1check": cmd_s1check, "origin": cmd_origin, "assess": cmd_assess, "review": cmd_review}[a.cmd]
+          "s1check": cmd_s1check, "origin": cmd_origin, "assess": cmd_assess, "review": cmd_review,
+          "entities": cmd_entities}[a.cmd]
     t0 = time.time()
     try:
         rc = fn(a)

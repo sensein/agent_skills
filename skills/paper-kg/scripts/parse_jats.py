@@ -23,11 +23,18 @@ XLINK = "{http://www.w3.org/1999/xlink}href"
 MML = "{http://www.w3.org/1998/Math/MathML}"
 
 
-def itertext(el, skip=("xref-skip",)) -> str:
-    """Text of an element; <xref> kept as printed; MathML flattened; footnote markers kept."""
+class _Stop(Exception):
+    pass
+
+
+def itertext(el, skip=("xref-skip",), stop_at=None) -> str:
+    """Text of an element; <xref> kept as printed; MathML flattened; footnote markers kept. With `stop_at`, the
+    text before that descendant (whitespace collapsed as in the full text), so len() is its character offset."""
     parts = []
 
     def walk(e):
+        if stop_at is not None and e is stop_at:
+            raise _Stop
         tag = e.tag if isinstance(e.tag, str) else ""
         if tag in ("table-wrap", "fig", "disp-formula", "supplementary-material") and e is not el:
             parts.append(" ")
@@ -46,7 +53,10 @@ def itertext(el, skip=("xref-skip",)) -> str:
         if e.tail and e is not el:
             parts.append(e.tail)
 
-    walk(el)
+    try:
+        walk(el)
+    except _Stop:
+        return re.sub(r"\s+", " ", "".join(parts)).lstrip()
     return re.sub(r"\s+", " ", "".join(parts)).strip()
 
 
@@ -477,7 +487,9 @@ def parse(path: Path, version_id: str = "dv:jats") -> dict:
             while p is not None and p.tag not in ("p", "td", "caption", "li"):
                 p = p.getparent()
             ctx = itertext(p) if p is not None else ""
-            cites.append({"rid": xr.get("rid"), "printed": (xr.text or "").strip(), "context": ctx})
+            # where the xref is printed in its paragraph, so a citation is matched by position, not by its number
+            off = len(itertext(p, stop_at=xr)) if p is not None else None
+            cites.append({"rid": xr.get("rid"), "printed": (xr.text or "").strip(), "context": ctx, "offset": off})
     return {"version": version_id, "source": str(path), "title": title, "blocks": blocks, "figures": figures,
             "tables": tables, "equations": equations, "references": refs, "supplements": supps,
             "citations": cites, "footnotes": footnotes, "keywords": kwds, "front": front, "parsed_at": now_iso()}
