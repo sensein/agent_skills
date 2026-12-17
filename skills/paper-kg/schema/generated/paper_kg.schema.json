@@ -2791,7 +2791,7 @@
                     ]
                 },
                 "part_of": {
-                    "description": "The material (apparatus, enclosure, device) this one is mounted on, housed in or a component of, as the paper states it (a speaker mounted in a booth; a booth inside a sound-attenuating chamber). The arrangement itself (opposite walls, height) goes in description with the stating sentence as evidence. Acyclic (I20).",
+                    "description": "The material (apparatus, enclosure, device) this one is mounted on, housed in or a component of, as the paper states it (a sensor mounted on a housing; a housing inside a shielded enclosure). The arrangement itself (opposite walls, height) goes in description with the stating sentence as evidence. Acyclic (I20).",
                     "items": {
                         "type": "string"
                     },

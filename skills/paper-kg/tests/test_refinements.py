@@ -29,6 +29,12 @@ from test_pipeline_scripts import make_work, write  # noqa: E402
 
 MARKER = "Zyqvorth"
 
+try:
+    import scipy  # noqa: F401
+    HAVE_SCIPY = True
+except ImportError:  # pragma: no cover
+    HAVE_SCIPY = False
+
 
 def run(script: str, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
     e = {k: v for k, v in os.environ.items() if k != "PAPERKG_CONFIDENTIAL"}
@@ -110,6 +116,7 @@ class TFromSummaryTest(unittest.TestCase):
         self.assertIsNone(sc.t_from_summary(1, 1, 5, 2, 1, 5, "1.0", spread_kind="iqr").passed)
 
 
+@unittest.skipUnless(HAVE_SCIPY, "scipy not installed")
 class SidednessTest(unittest.TestCase):
     def blocks(self, *texts):
         return [{"block_id": f"jats:b{i}", "text": t, "section_path": "Results"} for i, t in enumerate(texts)]
@@ -137,6 +144,7 @@ class SidednessTest(unittest.TestCase):
         self.assertEqual(f[0]["finding_status"], "not_checkable")
 
 
+@unittest.skipUnless(HAVE_SCIPY, "scipy not installed")
 class RequestValidationTest(unittest.TestCase):
     def test_missing_argument_rejected_cleanly(self):
         """A statcheck request without df2 is rejected with the signature, never a raw TypeError."""
