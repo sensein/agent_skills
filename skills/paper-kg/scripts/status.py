@@ -50,6 +50,9 @@ def next_step(w: Path, st: dict) -> str:
             (w / "report" / "report.md").stat().st_mtime < (w / "extractions" / "verified.json").stat().st_mtime:
         return f"python scripts/run.py audit {w}  (then prompts/judge_review.md and audit again)"
     val = stages.get("validate") or {}
+    if val.get("status") == "failed" and val.get("crashed"):
+        return (f"SHACL validation crashed in the last audit (exit {val.get('exit_code')}); conformance is unknown: "
+                f"python scripts/run.py stage validate {w} to see the error, then python scripts/run.py audit {w}")
     if val.get("status") == "failed":
         rules = ", ".join(f"{k} x{n}" for k, n in list((val.get("by_rule") or {}).items())[:5])
         return (f"report written, but the graph does not conform ({val.get('violations')} SHACL violation(s){': ' + rules if rules else ''}): "

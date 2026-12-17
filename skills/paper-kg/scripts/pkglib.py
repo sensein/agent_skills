@@ -166,11 +166,14 @@ def normalize_loose(s: str) -> str:
 #  - a comma or a thin/no-break space is a thousands separator only when groups of exactly three digits follow
 #    ("1,234", "1 234" with U+2009/U+202F/U+00A0); otherwise it separates numbers: "F(2,57)" is 2 and 57,
 #    "[80.1,90.3]" is 80.1 and 90.3, "groups 1,2,3" is 1, 2 and 3 (never 123);
-#  - a decimal comma ("1,5") is read as two numbers (1 and 5); for *matching* a recorded value only, a lone
-#    "d,dd" (not part of a comma list) also offers the decimal-comma reading 1.5 as an alternative;
+#  - right after "(" or "[" a comma never groups thousands: "F(1,234)" is 1 and 234 (a df pair), never 1234;
+#  - a decimal comma ("1,5") is read as two numbers (1 and 5) and never as 1.5: "F(2,57)", "[80,90]" and
+#    "conditions 1,5" look the same, and a false match is worse than a false miss (a requote fixes a miss);
 #  - a middle dot between digits is a decimal point ("2·5" = 2.5, the Lancet style);
 #  - scientific forms: "1.2e-5", "1.2 × 10−5", "1.2x10^-5", "1.2 × 10⁻⁵" are 1.2e-5;
-#  - number words ("seventeen", "twenty-five", "two hundred") are numbers too, flagged as words.
+#  - number words ("seventeen", "twenty-five", "two hundred") are numbers too, flagged as words, but only as a
+#    whole numeric phrase: "two thousand", "twenty-five hundred", "one-sided", "two-way" and the pronoun "one"
+#    ("one of the mice", "no one") are not numbers.
 _SUP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
 _THOU_SEP = ",   "
 NUM_RE = re.compile(
@@ -209,11 +212,41 @@ def _pct_after(t: str, end: int) -> bool:
     return tail.startswith("%") or tail.startswith("percent")
 
 
+_SCALE_AFTER = re.compile(r"[\s-]*(?:hundred|thousand|million|billion|trillion|dozen)\b", re.I)
+_HYPHEN_WORD = re.compile(r"-[a-z]", re.I)
+_PRONOUN_BEFORE = re.compile(r"\b(?:no|each|any|every|this|that|which|the|someone|anyone|everyone)\s+$", re.I)
+
+
+def whole_number_phrase(t: str, m) -> bool:
+    """A number-word match counts only as a complete numeric phrase: not followed by a scale word it did not take
+    ("two thousand", "twenty-five hundred"), not a hyphenated compound ("one-sided", "two-way"), and "one" not
+    used as a pronoun ("one of", "no one", "one." at a clause end)."""
+    tail = t[m.end():]
+    if _SCALE_AFTER.match(tail) or _HYPHEN_WORD.match(tail):
+        return False
+    if m.group(0).strip().lower() == "one":
+        if re.match(r"\s+of\b", tail, re.I) or re.match(r"\s*(?:[.,;:)]|$)", tail) or _PRONOUN_BEFORE.search(t[:m.start()]):
+            return False
+    return True
+
+
 def number_tokens(text: str, words: bool = True) -> list[NumTok]:
     """Every printed number of `text` (dashes folded to '-'), in order. See the rules above NUM_RE."""
     t = (text or "").translate(_DASHES)
     out: list[NumTok] = []
     for m in NUM_RE.finditer(t):
+        if m["thou"] and "," in m["thou"] and re.search(r"[(\[]\s*$", t[:m.start()]):
+            # "(1,234" / "[80,900": a df pair or an interval, not a thousands group: emit each part on its own
+            pos = m.start() + (1 if m["sign"] else 0)
+            parts = m["thou"].split(",")
+            for k, part in enumerate(parts):
+                frac = (m["tfrac"] or "") if k == len(parts) - 1 else ""
+                end = pos + len(part) + (len(frac) + 1 if frac else 0)
+                sg = -1.0 if (k == 0 and m["sign"] == "-") else 1.0
+                out.append(NumTok(sg * float(f"{part}.{frac or 0}"), t[pos:end], pos, end, _pct_after(t, end),
+                                  10.0 ** -len(frac), (), False))
+                pos += len(part) + 1
+            continue
         if m["thou"]:
             ip, frac = re.sub("[" + _THOU_SEP + "]", "", m["thou"]), m["tfrac"] or ""
         elif m["int"]:
@@ -229,13 +262,7 @@ def number_tokens(text: str, words: bool = True) -> list[NumTok]:
             ip, exp, end = "1", int(sup.group(0).translate(_SUP)), end + sup.end()
         val = sign * float(f"{ip}.{frac or 0}e{exp}")
         unit = 10.0 ** (exp - len(frac))
-        alts: tuple = ()
-        if m["int"] and not m["frac"] and not es:
-            # lone "d,dd" (not inside a comma list): the decimal-comma reading, for matching only
-            nxt = re.match(r",(\d+)(?![\d])(?!,\d)", t[m.end():])
-            prev_list = re.search(r"\d,\s?$", t[:m.start()])
-            if nxt and len(nxt.group(1)) != 3 and not prev_list:
-                alts = (sign * float(f"{ip}.{nxt.group(1)}"),)
+        alts: tuple = ()  # kept for callers; no alternative readings are offered (see the rules above)
         out.append(NumTok(val, t[m.start():end], m.start(), end, _pct_after(t, end), unit, alts, False))
     if words:
         for m in WORD_NUM_RE.finditer(t):
@@ -248,7 +275,7 @@ def number_tokens(text: str, words: bool = True) -> list[NumTok]:
                 v += _TENS[m["t"].lower()] + (_UNITS[m["u1"].lower()] if m["u1"] else 0)
             elif m["u"]:
                 v += _UNITS[m["u"].lower()]
-            if not (m["h"] or m["t"] or m["u"]):
+            if not (m["h"] or m["t"] or m["u"]) or not whole_number_phrase(t, m):
                 continue
             out.append(NumTok(float(v), m.group(0), m.start(), m.end(), _pct_after(t, m.end()), 1.0, (), True))
         out.sort(key=lambda n: n.start)

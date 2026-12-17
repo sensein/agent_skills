@@ -142,15 +142,15 @@ the same way. How printed numbers are read (`pkglib.number_tokens`):
 | printed | read as | note |
 |---|---|---|
 | `1,234`, `1 234` (thin or no-break space) | 1234 | separator followed by exactly three digits |
-| `F(2,57)`, `[80.1,90.3]`, `groups 1,2,3` | 2 and 57; 80.1 and 90.3; 1, 2 and 3 | never 257 or 123 |
-| `1,5` (decimal comma) | 1 and 5 | a lone `d,dd` also offers 1.5, for matching a recorded value only |
+| `F(2,57)`, `F(1,234)`, `[80.1,90.3]`, `groups 1,2,3` | 2 and 57; 1 and 234; 80.1 and 90.3; 1, 2 and 3 | never 257, 1234 or 123: after `(` or `[` a comma never groups thousands |
+| `1,5` (decimal comma) | 1 and 5 | never 1.5: it cannot be told from a df pair or a list, and a false match is worse than a miss (a requote fixes a miss) |
 | `2·5` (middle dot) | 2.5 | decimal point in Lancet style |
 | `1.2e-5`, `1.2 × 10−5`, `1.2x10^-5`, `1.2 × 10⁻⁵`, `10⁻⁵` | 1.2e-5 (1e-5) | |
 | `45%`, `45 percent` | 45, and 0.45 for a proportion | a proportion matches only a printed percentage |
-| `seventeen`, `twenty-five`, `two hundred and five` | 17, 25, 205 | number words |
+| `seventeen`, `twenty-five`, `two hundred and five` | 17, 25, 205 | number words, whole phrases only: not `two thousand`, `twenty-five hundred`, `one-sided`, `two-way`, or the pronoun `one` (`one of`, `no one`) |
 
-Equality is exact for verification (12.4 never matches "12"); `run_checks.py` accepts the
-printed precision (a value within half a unit of the last printed digit).
+Equality is exact, for verification and for check inputs alike (12.4 never matches "12", 1.32
+never matches "1"): a number more or less precise than the printed one was not read from the paper.
 
 ## Apparatus arrangement
 

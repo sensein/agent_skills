@@ -64,12 +64,34 @@ class NumberRulesTest(unittest.TestCase):
         self.assertEqual(numbers_in("groups 1,2,3"), ["1", "2", "3"])
         self.assertEqual(numbers_in("F(2,57)"), ["2", "57"])
 
-    def test_decimal_comma_only_as_a_matching_alternative(self):
+    def test_no_decimal_comma_reading_review_blocker(self):
+        """Review blocker: df pairs, intervals and lists must never verify a decimal value."""
+        from pkglib import numbers_in
+        from run_checks import located
+        from verify_quotes import num_matches
+        for v, t in ((2.57, "F(2,57) = 4.1"), (1.32, "F(1,32) = 4.5, p = .04"),
+                     (80.9, "accuracy ranged [80,90] percent"), (1.5, "conditions 1,5 were excluded"),
+                     (1.5, "a ratio of 1,5"), (1.2, "groups 1,2,3")):
+            self.assertFalse(num_matches(v, [t]), t)
+            self.assertFalse(located(v, [t]), t)
+        self.assertEqual(numbers_in("a ratio of 1,5"), ["1", "5"])
+
+    def test_df_pair_after_bracket_is_not_thousands(self):
         from pkglib import numbers_in
         from verify_quotes import num_matches
-        self.assertEqual(numbers_in("a ratio of 1,5"), ["1", "5"])
-        self.assertTrue(num_matches(1.5, ["a ratio of 1,5"]))
-        self.assertFalse(num_matches(1.2, ["groups 1,2,3"]))  # inside a comma list: no decimal reading
+        self.assertEqual(numbers_in("F(1,234) = 5.2"), ["1", "234", "5.2"])
+        self.assertFalse(num_matches(1234, ["F(1,234) = 5.2"]))
+        self.assertTrue(num_matches(234, ["F(1,234) = 5.2"]))
+        self.assertTrue(num_matches(1234, ["n = 1,234 people"]))
+
+    def test_number_words_only_as_whole_phrases(self):
+        from verify_quotes import num_matches
+        self.assertFalse(num_matches(1, ["a one-sided test was used"]))
+        self.assertFalse(num_matches(2, ["two thousand participants"]))
+        self.assertFalse(num_matches(25, ["twenty-five hundred trials"]))
+        self.assertFalse(num_matches(1, ["one of the mice was excluded"]))
+        self.assertFalse(num_matches(2, ["a two-way ANOVA"]))
+        self.assertTrue(num_matches(1, ["one mouse was excluded"]))
 
     def test_scientific_middle_dot_thin_space_words(self):
         from verify_quotes import num_matches
@@ -93,6 +115,8 @@ class NumberRulesTest(unittest.TestCase):
         from run_checks import located
         self.assertTrue(located(1.2e-5, ["p = 1.2 × 10−5"]))
         self.assertFalse(located(4e-5, ["p = 1.2 × 10−5"]))  # the old split('.') rule accepted this
+        self.assertFalse(located(1.32, ["F(1,32) = 4.5"]))  # exact at the printed precision, no rounding window
+        self.assertTrue(located(0.45, ["45% responded"]))
         self.assertTrue(located(7, ["seven of the 40 tests were significant"]))
 
 
@@ -118,8 +142,9 @@ class TFromSummaryTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_SCIPY, "scipy not installed")
 class SidednessTest(unittest.TestCase):
-    def blocks(self, *texts):
-        return [{"block_id": f"jats:b{i}", "text": t, "section_path": "Results"} for i, t in enumerate(texts)]
+    def blocks(self, *texts, section="Results"):
+        return [{"block_id": f"jats:b{i}", "text": t, "section_path": sec, "section_role": sec.lower()}
+                for i, (sec, t) in enumerate((x if isinstance(x, tuple) else (section, x)) for x in texts)]
 
     def run_auto(self, blocks):
         import run_checks
@@ -127,11 +152,24 @@ class SidednessTest(unittest.TestCase):
         run_checks.auto_text_checks(blocks, {}, em)
         return [f for f in em.findings if f["check_id"] == "statcheck"]
 
-    def test_declared_one_tailed_is_used(self):
-        # t(20) = 1.80: two-sided p = .087, one-sided p = .043
-        f = self.run_auto(self.blocks("All tests were one-tailed.", "Group A was higher, t(20) = 1.80, p = .043."))
+    # t(20) = 1.80: two-sided p = .087, one-sided p = .043
+    def test_one_tailed_in_the_tests_own_sentence(self):
+        f = self.run_auto(self.blocks("A one-tailed test showed group A was higher, t(20) = 1.80, p = .043."))
         self.assertEqual(f[0]["finding_type"], "check_passed")
-        self.assertIn("one-sided p per the paper's declaration", f[0]["notes"])
+        self.assertIn("one-sided p, as stated in the test's sentence", f[0]["notes"])
+
+    def test_methods_declaration_makes_it_not_checkable_not_passed(self):
+        f = self.run_auto(self.blocks(("Methods", "All tests were one-tailed."),
+                                      ("Results", "Group A was higher, t(20) = 1.80, p = .043.")))
+        self.assertEqual(f[0]["finding_status"], "not_checkable")
+
+    def test_unrelated_one_tailed_sentence_does_not_mask_an_error(self):
+        """Regression: one 'one-tailed' sentence elsewhere (introduction, another test) changed every test."""
+        f = self.run_auto(self.blocks(("Introduction", "Earlier studies used one-tailed tests (Smith, 2019)."),
+                                      ("Results", "Groups differed. A one-tailed contrast was not run. "
+                                                  "Group A was higher, t(20) = 1.80, p = .043.")))
+        self.assertEqual(f[0]["finding_status"], "confirmed")
+        self.assertNotEqual(f[0]["finding_type"], "check_passed")
 
     def test_undeclared_stays_two_sided(self):
         f = self.run_auto(self.blocks("Group A was higher, t(20) = 1.80, p = .043."))
@@ -139,8 +177,8 @@ class SidednessTest(unittest.TestCase):
         self.assertNotEqual(f[0]["finding_type"], "check_passed")
 
     def test_mixed_declarations_make_it_not_checkable(self):
-        f = self.run_auto(self.blocks("Planned contrasts were one-tailed; all other tests were two-tailed.",
-                                      "Group A was higher, t(20) = 1.80, p = .043."))
+        f = self.run_auto(self.blocks(("Methods", "Planned contrasts were one-tailed; all other tests were two-tailed."),
+                                      ("Results", "Group A was higher, t(20) = 1.80, p = .043.")))
         self.assertEqual(f[0]["finding_status"], "not_checkable")
 
 
@@ -267,6 +305,42 @@ class CoverageTest(unittest.TestCase):
             self.assertTrue(any("gap" in h for h in status.hints(w, load_state(w))))
 
 
+class CoverageRulesTest(unittest.TestCase):
+    def test_splitter_keeps_parentheses_semicolons_and_abbreviations(self):
+        import coverage
+        t = "Mice (n = 12; Jackson Lab., Bar Harbor, ME) were used. Signals, e.g. Fig. 2A, were kept; Data were filtered."
+        self.assertEqual(len(list(coverage.sentences(t))), 2)
+
+    def test_short_quote_does_not_cite_a_long_sentence(self):
+        import coverage
+        text = "Mice were housed in groups of four with food and water available at all times, n = 12."
+        doc = {"blocks": [{"block_id": "jats:b1", "version": "dv:jats", "kind": "paragraph", "section_path": "Methods",
+                           "section_role": "methods", "text": text}]}
+        i = text.index("n = 12")
+        short = {"materials": [{"evidence": [{"block_id": "jats:b1", "char_start": i, "char_end": i + 6}]}]}
+        rep, unc = coverage.coverage(doc, short)
+        self.assertEqual(rep["methods"]["cited"], 0)
+        self.assertEqual(len(unc), 1)
+        norm = {"materials": [{"evidence": [{"block_id": "jats:b1", "quote": "n = 12",
+                                              "verification": "verified_normalized"}]}]}
+        self.assertEqual(coverage.coverage(doc, norm)[0]["methods"]["cited"], 0)
+        whole = {"materials": [{"evidence": [{"block_id": "jats:b1", "char_start": 0, "char_end": 52}]}]}
+        rep, _ = coverage.coverage(doc, whole)  # an 8-word quote inside the sentence cites it
+        self.assertEqual(rep["methods"]["cited"], 1)
+        self.assertIn("chars_pct", rep["methods"])
+        self.assertIn("8 words", rep["rule"])
+
+    def test_merged_fallback_is_announced(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = coverage_work(Path(d))
+            (w / "extractions" / "verified.json").rename(w / "extractions" / "merged.json")
+            r = run("coverage.py", str(w))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("merged.json instead", r.stderr)
+            self.assertEqual(json.loads((w / "checks" / "coverage_report.json").read_text())["source"],
+                             "extractions/merged.json")
+
+
 # --------------------------------------------------------------------------- audit: advisory stages
 class AdvisoryAuditTest(unittest.TestCase):
     def test_validation_failure_does_not_suppress_report(self):
@@ -275,7 +349,11 @@ class AdvisoryAuditTest(unittest.TestCase):
 
         def fake(name, w, extra=None):
             calls.append(name)
-            return 1 if name == "validate" else 0
+            if name == "validate":
+                from pkglib import mark_stage
+                mark_stage(w, "validate", "failed", conforms=False, violations=2)
+                return 1
+            return 0
         with tempfile.TemporaryDirectory() as d:
             w = Path(d) / "W"
             (w / "extractions").mkdir(parents=True)
@@ -287,6 +365,44 @@ class AdvisoryAuditTest(unittest.TestCase):
             self.assertEqual(calls[-2:], ["cqs", "report"])
             st = json.loads((w / "state.json").read_text())["stages"]["validate"]
             self.assertEqual(st["status"], "failed")
+
+    def test_crashed_validate_clears_stale_state_review_medium(self):
+        """Review medium: a crash must not leave the previous run's 'done, conforms' in state or on disk."""
+        import run as runmod
+
+        def fake(name, w, extra=None):
+            return 1 if name == "validate" else 0  # crashes without recording anything
+        with tempfile.TemporaryDirectory() as d:
+            w = make_work(Path(d))
+            write(w / "state.json", {"stages": {"validate": {"status": "done", "conforms": True,
+                                                             "at": "2000-01-01T00:00:00Z"}}})
+            write(w / "graph" / "PAPER1.validation.json", {"conforms": True, "violations": 0})
+            with mock.patch.object(runmod, "run_stage", side_effect=fake), \
+                    mock.patch.object(sys, "argv", ["run.py", "audit", str(w)]), redirect_stdout(io.StringIO()):
+                rc = runmod.main()
+            self.assertEqual(rc, runmod.ADVISORY_FAILED)  # not 3: conformance is unknown, not false
+            st = json.loads((w / "state.json").read_text())["stages"]["validate"]
+            self.assertEqual(st["status"], "failed")
+            self.assertTrue(st["crashed"])
+            self.assertFalse(list((w / "graph").glob("*.validation.json")))
+            r = run("render_report.py", str(w))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            md = (w / "report" / "report.md").read_text()
+            self.assertIn("validation did not run", md)
+            self.assertNotIn("conforms=True", md)
+
+    def test_other_advisory_failure_exits_4(self):
+        import run as runmod
+
+        def fake(name, w, extra=None):
+            return 1 if name == "cqs" else 0
+        with tempfile.TemporaryDirectory() as d:
+            w = Path(d) / "W"
+            (w / "extractions").mkdir(parents=True)
+            write(w / "state.json", {"stages": {}})
+            with mock.patch.object(runmod, "run_stage", side_effect=fake), \
+                    mock.patch.object(sys, "argv", ["run.py", "audit", str(w)]), redirect_stdout(io.StringIO()):
+                self.assertEqual(runmod.main(), runmod.ADVISORY_FAILED)
 
     def test_blocking_stage_still_stops(self):
         import run as runmod
@@ -411,6 +527,25 @@ class FailedPassTest(unittest.TestCase):
         self.assertIn("--passes C", st["passes"]["C"]["recover"])
         self.assertEqual(st["incomplete_passes"], ["C"])
 
+    def test_combine_parts_keeps_later_slots_review_medium(self):
+        """Review medium: a planned id re-declared in part 2 keeps part 2's extra slots; disagreements are reported."""
+        p1 = {"process_steps": [{"id": "step:1", "label": "train", "evidence": [{"quote": "a"}]}],
+              "variables": [{"id": "var:1", "label": "speed", "evidence": [{"quote": "b"}]}]}
+        p2 = {"process_steps": [{"id": "step:1", "label": "train", "has_parameter": ["par:1"],
+                                 "description": "daily sessions", "evidence": [{"quote": "c"}]}],
+              "variables": [{"id": "var:1", "label": "latency", "evidence": [{"quote": "d"}]}]}
+        conflicts = []
+        out = L.combine_parts([p1, p2], {"step:1", "var:1"}, conflicts)
+        step = out["process_steps"][0]
+        self.assertEqual(step["has_parameter"], ["par:1"])
+        self.assertEqual(step["description"], "daily sessions")
+        self.assertEqual(len(step["evidence"]), 2)
+        self.assertEqual(out["variables"][0]["label"], "speed")
+        self.assertEqual(len(out["variables"][0]["evidence"]), 2)
+        self.assertEqual(len(conflicts), 1)
+        self.assertIn("var:1", conflicts[0])
+        self.assertIn("label", conflicts[0])
+
     def test_split_retry_combines_parts(self):
         w = workdir()
         two_section_doc(w)
@@ -438,6 +573,11 @@ class ParameterValueTest(unittest.TestCase):
         self.assertEqual(L.parse_value_text("10%"), (10.0, "%"))
         self.assertEqual(L.parse_value_text("12"), (12.0, None))
         for t in ("10-20 ms", "3 or 4 days", "between 2 and 5 s", "two weeks", "5 trials per session", None, ""):
+            self.assertIsNone(L.parse_value_text(t), t)
+        self.assertEqual(L.parse_value_text("10 mg/kg"), (10.0, "mg/kg"))
+        self.assertEqual(L.parse_value_text("37 °C"), (37.0, "°C"))
+        # review low: prose after the unit is not a unit
+        for t in ("0.1 Hz high-pass filter", "2 weeks old mice", "10 mg/kg i.p."):
             self.assertIsNone(L.parse_value_text(t), t)
 
     def test_fill_keeps_value_text_and_needs_the_number_in_the_quote(self):

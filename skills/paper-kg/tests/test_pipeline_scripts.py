@@ -85,8 +85,12 @@ class RunChecksTest(unittest.TestCase):
             {"id": "cr2", "check": "sampling_nyquist", "args": {"sampling_rate_hz": 250, "cutoff_hz": 60},
              "concerns": ["par:rate"], "title": "invented number"},
             {"id": "cr3", "check": "os.system", "args": {}, "concerns": ["par:rate"]},
-            {"id": "cr4", "check": "parts_sum_to_whole", "args": {"parts": [12, 28]}, "derived": {"whole": "12 + 28"},
+            {"id": "cr4", "check": "parts_sum_to_whole", "args": {"parts": [12, 20]}, "derived": {"whole": "12 + 20"},
              "concerns": ["table1"], "title": "derived whole"},
+            # 28 is printed nowhere in table1: exact location rejects it (it was accepted only by
+            # the old rounding tolerance; a false accept is worse than a false reject)
+            {"id": "cr6", "check": "parts_sum_to_whole", "args": {"parts": [12, 28]}, "derived": {"whole": "12 + 28"},
+             "concerns": ["table1"], "title": "unprinted literal"},
             {"id": "cr5", "check": "n_flow", "args": {}, "concerns": ["table1"]}]})
         cls.res = run("run_checks.py", str(cls.w))
         cls.frag = json.loads((cls.w / "checks" / "deterministic.json").read_text())
@@ -140,6 +144,7 @@ class RunChecksTest(unittest.TestCase):
         self.assertIn("cr5", rej)  # profile family, not a function
         self.assertNotIn("cr1", rej)
         self.assertNotIn("cr4", rej)
+        self.assertIn("not located", rej["cr6"])
         nyq = self.by_check["sampling_nyquist"][0]
         self.assertEqual(nyq["finding_status"], "confirmed")
         self.assertNotEqual(nyq["finding_type"], "check_passed")  # 60 Hz >= 50 Hz

@@ -122,14 +122,14 @@ def additive_merge(prev: dict, rec: dict, cls: str) -> dict | None:
             meta = RDFMAP["slots"].get(cls, {}).get(k) or {}
             merged = list(pv)
             if meta.get("kind") == "inlined":
-                known = {x.get("id") for x in merged if isinstance(x, dict)}
+                known = {x.get("id") for x in merged if isinstance(x, dict) and x.get("id")}
                 strip = lambda x: {kk: vv for kk, vv in x.items() if kk not in ("id", "generated_by")}  # noqa: E731
                 seen = [strip(x) for x in merged if isinstance(x, dict)]
                 for x in v:
                     if not isinstance(x, dict):
                         continue
                     auto = str(x.get("id", "")).startswith(f"{rid}/{k}/")
-                    if (x.get("id") in known and not auto) or strip(x) in seen:
+                    if (x.get("id") and x.get("id") in known and not auto) or strip(x) in seen:
                         continue
                     x = dict(x)
                     if auto or not x.get("id"):
