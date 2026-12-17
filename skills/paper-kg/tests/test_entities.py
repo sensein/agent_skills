@@ -189,6 +189,7 @@ class TestInventory(unittest.TestCase):
             self.assertEqual([t["name"] for t in inv["types"]], ["model_or_architecture", "generalization_bound"])
             dec = chat.schema["properties"]["decisions"]
             self.assertNotIn("gene", dec["items"]["properties"]["name"]["enum"])
+            self.assertTrue(any("no decision" in p for p in inv["problems"]))  # seeds left undecided are reported
             n = len(dec["items"]["properties"]["name"]["enum"])
             self.assertEqual((dec["minItems"], dec["maxItems"]), (n, n))  # a decision for every seed, none skipped
 

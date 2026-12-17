@@ -191,7 +191,7 @@ def validate_types(data: dict, corpus: Corpus) -> tuple[list[dict], list[str]]:
 def plan_prompt(seeds: list[dict], profiles: list[str], excerpt: str) -> str:
     return ((SKILL / "prompts" / "extract_entities.md").read_text() +
             "\n\n## Your task: step 1 only (the type inventory)\n\nProfiles: " + ", ".join(profiles or ["generic"]) +
-            "\n\nSeed types (keep those the paper has entities of; drop the rest):\n" +
+            "\n\nSeed types (decide each one: present true if the paper has entities of it, else false):\n" +
             "\n".join(f"- {t['name']}: {t['description']}" for t in seeds) +
             "\n\nGrounders an open type may name: " + ", ".join(load_seeds()["grounders"]) +
             ", or structsense:<Label> (Species, Gene, Protein, CellType, Anatomy, Disease, Phenotype, Chemical, Drug, "
@@ -248,6 +248,7 @@ def cmd_plan(w: Path, chat=None) -> int:
                 types.append({**by[k["name"]], "justification": k.get("reason")})
     types += [{**p, "origin": "proposed", "profiles": []} for p in data.get("proposed") or []]
     kept, problems = validate_types({"types": types}, corpus)
+    problems += [f"seed type {n}: no decision from the model (not kept)" for n in by if n not in seen]
     write_json(edir(w) / "types.json", {"status": "confirmed", "profiles": profiles, "types": kept,
                                        "confirmed_by": agent, "problems": problems, "at": now_iso()})
     print(f"entities/types.json: {len(kept)} type(s) ({sum(t['origin'] == 'proposed' for t in kept)} proposed); "

@@ -2053,6 +2053,15 @@ def assess_checklists(a, runner: Runner, w: Path, base: str, files: list[Path], 
             records.append(rec)
         missing = [i for i in ids if i not in seen]
         print(f"  checklists {c + 1}-{c + len(chunk)}: {len(seen)} assessed" + (f", missing {missing}" if missing else ""))
+        if missing:  # a reply that repeated an item instead of answering another: ask for the skipped ones again
+            left = [i for i in chunk if i["id"] in missing]
+            if len(left) < len(chunk):  # strictly smaller, so this ends
+                queue[:0] = [(c + chunk.index(left[0]), left)]
+            elif len(chunk) > 1:  # nothing usable came back: split as for a failed reply
+                half = (len(chunk) + 1) // 2
+                queue[:0] = [(c, chunk[:half]), (c + half, chunk[half:])]
+            else:
+                failed.extend(missing)
     dest = w / "checks" / "checklists.json"
     write_json(dest, stamp({"checklist_assessments": records}, "run:local-assess-checklists",
                            f"assess checklists ({a.chat})", "assess", agent or agent_record(runner.backend, a.chat, {}),
