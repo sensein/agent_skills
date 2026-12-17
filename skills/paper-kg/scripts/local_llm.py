@@ -966,7 +966,7 @@ _PARAM_RE = re.compile(r"^\s*(?P<q>(?:approximately|approx\.?|about|around|rough
 
 def parse_value_text(text: str) -> tuple[float, str | None] | None:
     """(number, unit) when the printed value is one number with an optional qualifier ("approximately") and an
-    optional unit ("4 months", "60 dB", "0.5 s", "10%"); None for anything else (ranges, lists, several
+    optional unit ("6 weeks", "60 dB", "0.5 s", "10%"); None for anything else (ranges, lists, several
     numbers, words only). Nothing is guessed: the text must hold exactly one number."""
     if not isinstance(text, str):
         return None

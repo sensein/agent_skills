@@ -1184,7 +1184,7 @@ pkg:parsed_values a owl:DatatypeProperty ;
 pkg:part_of a owl:ObjectProperty ;
 	rdfs:label "part_of" ;
 	rdfs:range pkg:Material ;
-	skos:definition "The material (apparatus, enclosure, device) this one is mounted on, housed in or a component of, as the paper states it (a speaker mounted in a booth; a booth inside a sound-attenuating chamber). The arrangement itself (opposite walls, height) goes in description with the stating sentence as evidence. Acyclic (I20)." ;
+	skos:definition "The material (apparatus, enclosure, device) this one is mounted on, housed in or a component of, as the paper states it (a sensor mounted on a housing; a housing inside a shielded enclosure). The arrangement itself (opposite walls, height) goes in description with the stating sentence as evidence. Acyclic (I20)." ;
 	skos:inScheme pkg:schema .
 pkg:people a owl:ObjectProperty ;
 	rdfs:label "people" ;

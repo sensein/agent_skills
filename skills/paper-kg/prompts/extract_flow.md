@@ -106,8 +106,8 @@ the quote "twenty-five participants". The other printed forms it accepts are lis
   produced them (or carry a `rationale` saying no analysis is described: that is a finding).
   SHACL rule I7 rejects a Result with neither `produced_by` nor `rationale`.
 - **Every Methods sentence that states something is cited by a record**: apparatus and its
-  arrangement, schedules and durations (training "approximately 4 months" is a Parameter),
-  monitoring and humane endpoints (a ProcessStep), and the sentence naming the dependent measures
+  arrangement, schedules and durations (a stated duration such as "approximately 6 weeks" is a Parameter),
+  monitoring, safety or welfare checks and stopping criteria (a ProcessStep), and the sentence naming the dependent measures
   (one Variable each). `run.py verify` measures this (`checks/coverage_report.json`) and lists the
   uncited ones for a gap pass (`prompts/extract_gaps.md`).
 - Claims are split so that each has one strength. "X is independent of Y and improves Z" is
