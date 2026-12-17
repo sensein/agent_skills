@@ -271,6 +271,17 @@ def main() -> int:
                 L.append(f"| {esc(c.get('statement_text'), 160)} | {c.get('claim_location', '')} | {c.get('claim_strength', '')}{' (hedged)' if c.get('hedged') else ''} | {cell} |")
             L.append("")
 
+    # numbered citation markers can be ambiguous ("sessions [2, 3]"): list each link with the marker that made it
+    clinks = vrep.get("citation_links") or {}
+    if clinks.get("marker_links"):
+        L += ["<details><summary>References linked by numbered citation markers "
+              f"({len(clinks['marker_links'])}; check that each marker is a citation)</summary>", "",
+              "| claim | reference | marker |", "|---|---|---|"]
+        L += [f"| {lab(x['claim'])} | {lab(x['reference'])} | `{esc(x.get('marker'), 40)}` |" for x in clinks["marker_links"]]
+        L += ["", "</details>", ""]
+    if clinks.get("jats_offsets"):
+        L += [f"Citation linking: {clinks['jats_offsets']}.", ""]
+
     # 4 findings
     L += ["## 4. Findings", "", "Ordered by status (open items first) and severity. Each item lists the records it concerns, "
           "the evidence, any recomputation, and a suggestion.", ""]

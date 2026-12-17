@@ -372,7 +372,7 @@ class TestPrinted(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "decisions.json"
             p.write_text(json.dumps({"a": {"answer": "c9", "term": "x"}, "b": {"answer": "none"}}))
-            got = FileDecider(p).decide([{"id": "a", "options": {"c1": "", "none": ""}, "candidates": {"c1": "y"}},
+            got = FileDecider(p, asked={"b": ["y"]}).decide([{"id": "a", "options": {"c1": "", "none": ""}, "candidates": {"c1": "y"}},
                                          {"id": "b", "options": {"c1": "", "none": ""}, "candidates": {"c1": "y"}}])
             self.assertEqual(list(got), ["b"])
 
@@ -670,6 +670,7 @@ class TestReviewRegressions(unittest.TestCase):
 
     def test_entfollow3_agent_answers_take_precedence_in_model_runs(self):
         w, get = self.bench_work(self.HITS)
+        entities.cmd_ground(w, http_get=get)  # writes the request the agent answers
         write(w / "entities" / "decisions.json", {"match:ent:dataset_or_benchmark:benchqa": {"answer": "none"}})
         dec = FakeDecider({"match": "c1"})
         entities.cmd_ground(w, http_get=get, decider=dec)
@@ -677,6 +678,30 @@ class TestReviewRegressions(unittest.TestCase):
         self.assertNotIn("match:ent:dataset_or_benchmark:benchqa", dec.asked)  # the model was not asked
         entities.cmd_ground(w, http_get=get)
         self.assertEqual(self.ents(w)["BenchQA"]["grounding_status"], "candidates_rejected")
+
+    def test_entfollow4_unscoped_agent_none_covers_only_the_request_it_answered(self):
+        w, get = self.bench_work(self.HITS)
+        entities.cmd_ground(w, http_get=get)  # request: Q999001, Q999002
+        write(w / "entities" / "decisions.json", {"match:ent:dataset_or_benchmark:benchqa": {"answer": "none"}})
+        entities.cmd_ground(w, http_get=get)
+        self.assertEqual(self.ents(w)["BenchQA"]["grounding_status"], "candidates_rejected")
+        scopes = json.loads((w / "entities" / "decision_scopes.json").read_text())
+        self.assertEqual(len(scopes["match:ent:dataset_or_benchmark:benchqa"]), 2)
+        entities.cmd_ground(w, http_get=get)  # no request file now: the fixed scope still applies
+        self.assertEqual(self.ents(w)["BenchQA"]["grounding_status"], "candidates_rejected")
+        _, get2 = self.bench_work(self.HITS + [{"id": "Q777", "label": "BenchQA"}])
+        entities.cmd_ground(w, http_get=get2)  # a new candidate: asked again
+        self.assertEqual(self.ents(w)["BenchQA"]["grounding_status"], "undecided")
+        entities.cmd_ground(w, http_get=get2)  # the larger request does not widen the old answer
+        self.assertEqual(self.ents(w)["BenchQA"]["grounding_status"], "undecided")
+        req = json.loads((w / "entities" / "decision_requests.json").read_text())
+        self.assertIn("rejected", req["note"])
+
+    def test_entfollow4_none_without_any_request_is_not_applied(self):
+        w, get = self.bench_work(self.HITS)
+        write(w / "entities" / "decisions.json", {"match:ent:dataset_or_benchmark:benchqa": {"answer": "none"}})
+        entities.cmd_ground(w, http_get=get)
+        self.assertEqual(self.ents(w)["BenchQA"]["grounding_status"], "undecided")
 
     def test_l6_tool_match_without_a_tier_goes_to_the_decider(self):
         class NoTier(FakeStructsense):

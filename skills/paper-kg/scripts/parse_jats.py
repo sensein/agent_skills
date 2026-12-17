@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pkglib import mark_stage, normalize_text, now_iso, read_json, write_json  # noqa: E402
-from claim_refs import norm_offset  # noqa: E402
+from claim_refs import OFFSET_BASIS, norm_offset  # noqa: E402
 
 XLINK = "{http://www.w3.org/1999/xlink}href"
 MML = "{http://www.w3.org/1998/Math/MathML}"
@@ -494,7 +494,7 @@ def parse(path: Path, version_id: str = "dv:jats") -> dict:
             cites.append({"rid": xr.get("rid"), "printed": (xr.text or "").strip(), "context": ctx, "offset": off})
     return {"version": version_id, "source": str(path), "title": title, "blocks": blocks, "figures": figures,
             "tables": tables, "equations": equations, "references": refs, "supplements": supps,
-            "citations": cites, "footnotes": footnotes, "keywords": kwds, "front": front, "parsed_at": now_iso()}
+            "citations": cites, "offset_basis": OFFSET_BASIS, "footnotes": footnotes, "keywords": kwds, "front": front, "parsed_at": now_iso()}
 
 
 def main() -> int:
