@@ -491,6 +491,33 @@
     skos:notation "exclusion" .
 <https://brainkb.org/paper-kg/vocab/CriterionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CriterionKind_exclusion> .
 
+<https://brainkb.org/paper-kg/vocab/DecisionMethod> a skos:ConceptScheme ; skos:prefLabel "DecisionMethod"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/DecisionMethod> .
+<https://brainkb.org/paper-kg/vocab/DecisionMethod_tool_rule> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DecisionMethod> ;
+    skos:prefLabel "tool rule"@en ;
+    skos:notation "tool_rule" ;
+    skos:definition "Accepted by the tool's own deterministic rule (structsense exact label or synonym, unambiguous; an identifier printed in the paper)."@en .
+<https://brainkb.org/paper-kg/vocab/DecisionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DecisionMethod_tool_rule> .
+<https://brainkb.org/paper-kg/vocab/DecisionMethod_decider> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DecisionMethod> ;
+    skos:prefLabel "decider"@en ;
+    skos:notation "decider" ;
+    skos:definition "Accepted by a decision model choosing among tool candidates."@en .
+<https://brainkb.org/paper-kg/vocab/DecisionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DecisionMethod_decider> .
+<https://brainkb.org/paper-kg/vocab/DecisionMethod_chat_escalation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DecisionMethod> ;
+    skos:prefLabel "chat escalation"@en ;
+    skos:notation "chat_escalation" ;
+    skos:definition "Accepted by a chat model after the decider was unsure."@en .
+<https://brainkb.org/paper-kg/vocab/DecisionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DecisionMethod_chat_escalation> .
+<https://brainkb.org/paper-kg/vocab/DecisionMethod_agent_decision> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DecisionMethod> ;
+    skos:prefLabel "agent decision"@en ;
+    skos:notation "agent_decision" ;
+    skos:definition "Accepted by the host agent answering a decision request."@en .
+<https://brainkb.org/paper-kg/vocab/DecisionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DecisionMethod_agent_decision> .
+
 <https://brainkb.org/paper-kg/vocab/DeferralCategory> a skos:ConceptScheme ; skos:prefLabel "DeferralCategory"@en .
 <https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/DeferralCategory> .
 <https://brainkb.org/paper-kg/vocab/DeferralCategory_paywalled> a skos:Concept ;
@@ -781,6 +808,45 @@
     skos:definition "A deterministic check that ran and passed; kept for coverage reporting."@en .
 <https://brainkb.org/paper-kg/vocab/FindingType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingType_check_passed> .
 
+<https://brainkb.org/paper-kg/vocab/GroundingStatus> a skos:ConceptScheme ; skos:prefLabel "GroundingStatus"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/GroundingStatus> .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus_grounded> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroundingStatus> ;
+    skos:prefLabel "grounded"@en ;
+    skos:notation "grounded" ;
+    skos:definition "At least one grounding accepted."@en .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroundingStatus_grounded> .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus_candidates_rejected> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroundingStatus> ;
+    skos:prefLabel "candidates rejected"@en ;
+    skos:notation "candidates_rejected" ;
+    skos:definition "Tools returned candidates; none was accepted."@en .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroundingStatus_candidates_rejected> .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus_undecided> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroundingStatus> ;
+    skos:prefLabel "undecided"@en ;
+    skos:notation "undecided" ;
+    skos:definition "Candidates await a decision (no decider was available)."@en .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroundingStatus_undecided> .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus_no_candidates> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroundingStatus> ;
+    skos:prefLabel "no candidates"@en ;
+    skos:notation "no_candidates" ;
+    skos:definition "The grounders ran and returned nothing."@en .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroundingStatus_no_candidates> .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus_grounder_unavailable> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroundingStatus> ;
+    skos:prefLabel "grounder unavailable"@en ;
+    skos:notation "grounder_unavailable" ;
+    skos:definition "The type's grounders could not run (no index, offline or a missing tool)."@en .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroundingStatus_grounder_unavailable> .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus_no_grounder> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroundingStatus> ;
+    skos:prefLabel "no grounder"@en ;
+    skos:notation "no_grounder" ;
+    skos:definition "No resolvable registry or ontology is configured for this type."@en .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroundingStatus_no_grounder> .
+
 <https://brainkb.org/paper-kg/vocab/GroupRole> a skos:ConceptScheme ; skos:prefLabel "GroupRole"@en .
 <https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/GroupRole> .
 <https://brainkb.org/paper-kg/vocab/GroupRole_case> a skos:Concept ;
@@ -880,6 +946,21 @@
     skos:prefLabel "publisher subject"@en ;
     skos:notation "publisher_subject" .
 <https://brainkb.org/paper-kg/vocab/KeywordSource> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/KeywordSource_publisher_subject> .
+
+<https://brainkb.org/paper-kg/vocab/LinkBasis> a skos:ConceptScheme ; skos:prefLabel "LinkBasis"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/LinkBasis> .
+<https://brainkb.org/paper-kg/vocab/LinkBasis_names_entity> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/LinkBasis> ;
+    skos:prefLabel "names entity"@en ;
+    skos:notation "names_entity" ;
+    skos:definition "A name slot of the record equals the entity's name or one of its mentions."@en .
+<https://brainkb.org/paper-kg/vocab/LinkBasis> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/LinkBasis_names_entity> .
+<https://brainkb.org/paper-kg/vocab/LinkBasis_evidence_overlap> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/LinkBasis> ;
+    skos:prefLabel "evidence overlap"@en ;
+    skos:notation "evidence_overlap" ;
+    skos:definition "Co-mention, a weak link: the record's verified evidence quote in the same block contains a mention; the record mentions the entity, it is not necessarily about it."@en .
+<https://brainkb.org/paper-kg/vocab/LinkBasis> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/LinkBasis_evidence_overlap> .
 
 <https://brainkb.org/paper-kg/vocab/LinkRelation> a skos:ConceptScheme ; skos:prefLabel "LinkRelation"@en .
 <https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/LinkRelation> .
@@ -1470,6 +1551,39 @@
     skos:definition "Clarification or check that passed."@en .
 <https://brainkb.org/paper-kg/vocab/Severity> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/Severity_info> .
 
+<https://brainkb.org/paper-kg/vocab/SkosRelation> a skos:ConceptScheme ; skos:prefLabel "SkosRelation"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/SkosRelation> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation_exactMatch> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SkosRelation> ;
+    skos:prefLabel "exactMatch"@en ;
+    skos:notation "exactMatch" ;
+    skos:exactMatch <http://www.w3.org/2004/02/skos/core#exactMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SkosRelation_exactMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation_closeMatch> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SkosRelation> ;
+    skos:prefLabel "closeMatch"@en ;
+    skos:notation "closeMatch" ;
+    skos:exactMatch <http://www.w3.org/2004/02/skos/core#closeMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SkosRelation_closeMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation_broadMatch> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SkosRelation> ;
+    skos:prefLabel "broadMatch"@en ;
+    skos:notation "broadMatch" ;
+    skos:exactMatch <http://www.w3.org/2004/02/skos/core#broadMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SkosRelation_broadMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation_narrowMatch> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SkosRelation> ;
+    skos:prefLabel "narrowMatch"@en ;
+    skos:notation "narrowMatch" ;
+    skos:exactMatch <http://www.w3.org/2004/02/skos/core#narrowMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SkosRelation_narrowMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation_relatedMatch> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SkosRelation> ;
+    skos:prefLabel "relatedMatch"@en ;
+    skos:notation "relatedMatch" ;
+    skos:exactMatch <http://www.w3.org/2004/02/skos/core#relatedMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SkosRelation_relatedMatch> .
+
 <https://brainkb.org/paper-kg/vocab/StatementType> a skos:ConceptScheme ; skos:prefLabel "StatementType"@en .
 <https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/StatementType> .
 <https://brainkb.org/paper-kg/vocab/StatementType_funding> a skos:Concept ;
@@ -1791,6 +1905,21 @@
     skos:prefLabel "not applicable"@en ;
     skos:notation "not_applicable" .
 <https://brainkb.org/paper-kg/vocab/TriState> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/TriState_not_applicable> .
+
+<https://brainkb.org/paper-kg/vocab/TypeOrigin> a skos:ConceptScheme ; skos:prefLabel "TypeOrigin"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/TypeOrigin> .
+<https://brainkb.org/paper-kg/vocab/TypeOrigin_seed> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/TypeOrigin> ;
+    skos:prefLabel "seed"@en ;
+    skos:notation "seed" ;
+    skos:definition "From the profile's curated seed list."@en .
+<https://brainkb.org/paper-kg/vocab/TypeOrigin> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/TypeOrigin_seed> .
+<https://brainkb.org/paper-kg/vocab/TypeOrigin_proposed> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/TypeOrigin> ;
+    skos:prefLabel "proposed"@en ;
+    skos:notation "proposed" ;
+    skos:definition "Proposed for this paper with a justification quoted from it."@en .
+<https://brainkb.org/paper-kg/vocab/TypeOrigin> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/TypeOrigin_proposed> .
 
 <https://brainkb.org/paper-kg/vocab/VariableRole> a skos:ConceptScheme ; skos:prefLabel "VariableRole"@en .
 <https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/VariableRole> .

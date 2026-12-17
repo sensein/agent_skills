@@ -15,6 +15,10 @@ section when SHACL validation fails, and `audit` then exits 3 so a caller still 
 a crash is recorded as failed for this run (an earlier run's result, and a stale graph/*.validation.json, are
 cleared) and the report says the stage did not run.
 
+Offline: `ingest --offline` is remembered in WORK/state.json and carried into later stages; `audit --offline`
+sets it for one run. The optional entity step (advisory) makes no registry lookups when offline or for a
+confidential paper, unless the user opts in with `audit --allow-network` or PAPERKG_ENTITY_ALLOW_NETWORK=1.
+
 Confidential paper: add --quiet-text (or set PAPERKG_CONFIDENTIAL=1). Every stage then prints ids, counts and
 classes only, never quotes, titles, running heads, labels or values; the text stays in the work directory's reports.
 """
@@ -22,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -48,6 +53,7 @@ STAGES = {
     "artifacts": ["artifacts/probe.py", "{w}"],
     "rubric": ["score_rubric.py", "{w}"],
     "review": ["apply_review.py", "{w}"],
+    "entities": ["entities.py", "ground", "{w}"],
     "quotes": ["verify_check_quotes.py", "{w}"],
     "build": ["build_graph.py", "{w}"],
     "validate": ["validate_graph.py", "{w}"],
@@ -57,12 +63,18 @@ STAGES = {
 }
 INGEST = ["acquire", "parse_pdf", "parse_jats", "segment", "components", "supplements", "merge", "verify", "detect"]
 VERIFY = ["merge", "verify", "coverage"]
-AUDIT = ["select", "tables", "checks", "artifacts", "rubric", "review", "quotes", "coverage", "build", "validate", "cqs",
+AUDIT = ["select", "tables", "checks", "artifacts", "rubric", "review", "entities", "quotes", "coverage", "build", "validate", "cqs",
          "report"]
 # stages whose failure is information for the report, not a reason to withhold it
-ADVISORY = {"coverage", "quotes", "validate", "cqs"}
+ADVISORY = {"coverage", "quotes", "validate", "cqs", "entities"}  # entities: the optional entity step
 NONCONFORMING = 3  # audit exit code: report written, but the graph does not conform (SHACL)
 ADVISORY_FAILED = 4  # audit exit code: report written, the graph conforms, another advisory stage failed or crashed
+OFFLINE_STAGES = {"entities"}  # stages that take --offline / --allow-network
+NETWORK_OVERRIDE_ENV = "PAPERKG_ENTITY_ALLOW_NETWORK"  # explicit opt-in to registry lookups for a confidential paper
+
+
+def offline_work(w: Path) -> bool:
+    return bool(pkglib.load_state(w).get("offline"))
 
 
 def run_stage(name: str, w: Path, extra: list[str] | None = None) -> int:
@@ -79,7 +91,11 @@ def run_stage(name: str, w: Path, extra: list[str] | None = None) -> int:
                              if (w / "extractions" / "profile.json").exists() else None) != "confirmed":
         print("[select] stopped: extractions/profile.json is not confirmed (follow prompts/classify_study.md)")
         return 2
-    cmd = [PY, str(HERE / STAGES[name][0])] + [a.format(w=w) for a in STAGES[name][1:]] + (extra or [])
+    extra = list(extra or [])
+    override = "--allow-network" in extra or os.environ.get(NETWORK_OVERRIDE_ENV, "").strip().lower() in ("1", "true", "yes")
+    if name in OFFLINE_STAGES and "--offline" not in extra and (offline_work(w) or (pkglib.confidential() and not override)):
+        extra.append("--offline")  # confidential papers: entity names never go to public registries
+    cmd = [PY, str(HERE / STAGES[name][0])] + [a.format(w=w) for a in STAGES[name][1:]] + extra
     print(f"[{name}] {' '.join(Path(c).name if i < 2 else c for i, c in enumerate(cmd))}", flush=True)
     return subprocess.call(cmd)
 
@@ -94,7 +110,11 @@ def main() -> int:
     ing.add_argument("--proxy", action="store_true")
     ing.add_argument("--offline", action="store_true")
     for name in ("verify", "audit"):
-        sub.add_parser(name).add_argument("work", type=Path)
+        sp = sub.add_parser(name)
+        sp.add_argument("work", type=Path)
+        sp.add_argument("--offline", action="store_true", help="no network lookups in this run")
+        sp.add_argument("--allow-network", action="store_true", help="entity registry lookups even for a confidential "
+                        f"paper (sends entity names to public APIs; or {NETWORK_OVERRIDE_ENV}=1)")
     st = sub.add_parser("stage")
     st.add_argument("name", choices=sorted(STAGES))
     st.add_argument("work", type=Path)
@@ -118,6 +138,10 @@ def main() -> int:
             print("resolve_ids.py did not report work=<dir>", file=sys.stderr)
             return 1
         w = Path(work)
+        if a.offline:
+            st = pkglib.load_state(w)
+            st["offline"] = True
+            pkglib.write_json(w / "state.json", st)
         for s in INGEST:
             extra = ["--proxy"] if (s == "acquire" and a.proxy) else []
             if s == "acquire" and a.offline:
@@ -136,7 +160,8 @@ def main() -> int:
     advisory_failed = []
     for s in (VERIFY if a.cmd == "verify" else AUDIT):
         started = now_iso()
-        rc = run_stage(s, w)
+        flags = (["--offline"] if a.offline else []) + (["--allow-network"] if a.allow_network else [])
+        rc = run_stage(s, w, flags if s in OFFLINE_STAGES else None)
         if rc and s in ADVISORY:
             advisory_failed.append(s)
             st = load_state(w).get("stages", {}).get(s, {})

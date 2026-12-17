@@ -1,0 +1,79 @@
+# paper-kg entity shapes: mentions are located, groundings are tool-backed and say how they were accepted.
+@prefix sh:     <http://www.w3.org/ns/shacl#> .
+@prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:    <http://www.w3.org/2002/07/owl#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix skos:   <http://www.w3.org/2004/02/skos/core#> .
+@prefix oa:     <http://www.w3.org/ns/oa#> .
+@prefix pkg:    <https://brainkb.org/paper-kg/> .
+@prefix pkgv:   <https://brainkb.org/paper-kg/vocab/> .
+@prefix pkgs:   <https://brainkb.org/paper-kg/shapes/> .
+
+<https://brainkb.org/paper-kg/shapes/paper_kg/entities> a owl:Ontology ;
+    owl:versionIRI <https://brainkb.org/paper-kg/shapes/paper_kg/entities/0.2.0> ;
+    owl:versionInfo "0.2.0" ;
+    dcterms:title "paper-kg entity shapes" ;
+    dcterms:license <https://www.apache.org/licenses/LICENSE-2.0> ;
+    sh:declare [ sh:prefix "pkg" ; sh:namespace "https://brainkb.org/paper-kg/"^^xsd:anyURI ] ,
+               [ sh:prefix "pkgv" ; sh:namespace "https://brainkb.org/paper-kg/vocab/"^^xsd:anyURI ] ,
+               [ sh:prefix "skos" ; sh:namespace "http://www.w3.org/2004/02/skos/core#"^^xsd:anyURI ] .
+
+# E1. A mention is one located span: one evidence item with its block, offsets and a verified status.
+pkgs:MentionLocated a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/entities> ;
+    sh:targetClass pkg:EntityMention ;
+    sh:property [ sh:path pkg:mentionOf ; sh:minCount 1 ; sh:maxCount 1 ; sh:message "E1: a mention belongs to exactly one entity." ] ;
+    sh:property [ sh:path pkg:hasEvidence ; sh:minCount 1 ; sh:maxCount 1 ; sh:message "E1: a mention has exactly one evidence span." ] ;
+    sh:property [ sh:path ( pkg:hasEvidence pkg:blockId ) ; sh:minCount 1 ; sh:message "E1: a mention's evidence names its block." ] ;
+    sh:property [ sh:path ( pkg:hasEvidence oa:start ) ; sh:minCount 1 ; sh:message "E1: a mention's evidence has character offsets." ] ;
+    sh:property [ sh:path ( pkg:hasEvidence oa:end ) ; sh:minCount 1 ; sh:message "E1: a mention's evidence has character offsets." ] ;
+    sh:property [ sh:path ( pkg:hasEvidence pkg:verification ) ;
+                  sh:in ( pkgv:VerificationStatus_verified_exact pkgv:VerificationStatus_verified_normalized pkgv:VerificationStatus_judge_confirmed ) ;
+                  sh:message "E1: a mention's span is verified in the source." ] .
+
+# E2. An entity has at least one mention and a type from the paper's inventory.
+pkgs:EntityHasMentions a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/entities> ;
+    sh:targetClass pkg:Entity ;
+    sh:property [ sh:path pkg:hasMention ; sh:minCount 1 ; sh:message "E2: an entity rests on at least one verified mention." ] ;
+    sh:property [ sh:path pkg:entityType ; sh:minCount 1 ; sh:maxCount 1 ; sh:class pkg:EntityType ;
+                  sh:message "E2: an entity has one type from the inventory." ] ;
+    sh:property [ sh:path pkg:groundingStatus ; sh:minCount 1 ; sh:message "E2: an entity states its grounding status." ] .
+
+# E3. A grounding is tool-backed: a term, a relation, a source, an acceptance method and the resource version.
+pkgs:GroundingProvenance a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/entities> ;
+    sh:targetClass pkg:EntityGrounding ;
+    sh:property [ sh:path pkg:mappedTerm ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ; sh:message "E3: a grounding names one term IRI." ] ;
+    sh:property [ sh:path pkg:mappingRelation ; sh:minCount 1 ; sh:maxCount 1 ; sh:message "E3: a grounding states its SKOS relation." ] ;
+    sh:property [ sh:path pkg:groundingSource ; sh:minCount 1 ; sh:message "E3: a grounding names the tool or registry." ] ;
+    sh:property [ sh:path pkg:decidedBy ; sh:minCount 1 ; sh:message "E3: a grounding says how it was accepted." ] ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "E3: a structsense grounding records the ontology version or file sha256 it came from." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/entities> ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:groundingSource ?s . FILTER (STRSTARTS(STR(?s), "structsense:trusted:"))
+            FILTER NOT EXISTS { $this pkg:resourceVersion ?v }
+            FILTER NOT EXISTS { $this pkg:resourceSha256 ?h }
+        }""" ] .
+
+# E4. Grounded means a grounding exists, and every skos match triple is backed by a grounding with that term.
+pkgs:GroundedMeansGrounding a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/entities> ;
+    sh:targetClass pkg:Entity ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "E4: an entity marked grounded has no grounding." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/entities> ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:groundingStatus pkgv:GroundingStatus_grounded .
+            FILTER NOT EXISTS { $this pkg:hasGrounding ?g }
+        }""" ] ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "E4: a skos match on an entity is not backed by one of its groundings." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/entities> ;
+        sh:select """SELECT $this ?value WHERE {
+            $this ?p ?value .
+            FILTER (?p IN (skos:exactMatch, skos:closeMatch, skos:broadMatch, skos:narrowMatch, skos:relatedMatch))
+            FILTER NOT EXISTS { $this pkg:hasGrounding ?g . ?g pkg:mappedTerm ?value }
+        }""" ] .

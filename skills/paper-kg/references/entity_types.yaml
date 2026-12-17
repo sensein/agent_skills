@@ -1,0 +1,96 @@
+# Entity-type seeds per profile, and the grounders an entity type may use.
+#
+# The entity step does not use one fixed type list. For each paper, scripts/entities.py plan
+# offers the seed types of the paper's confirmed profiles (extractions/profile.json) and of
+# `generic`; a model or the host agent keeps the types that occur in the paper, drops the rest,
+# and may propose open types with a justification quoted from the paper. The confirmed inventory
+# is entities/types.json and becomes EntityType records in the graph.
+#
+# Grounders (how an entity of a type is resolved; never guessed):
+#   structsense:<Label>  structsense's trusted ontologies (cached files, lexicon index) routed by
+#                        that structsense label (concept_mapping.json label_routing): exact
+#                        label/synonym lookup, then lexical/semantic candidates for a decider
+#   huggingface_model    Hugging Face Hub model repositories, pinned to the commit sha the API returns
+#   huggingface_dataset  Hugging Face Hub dataset repositories, pinned the same way
+#   doi                  a DOI the mention carries (its identifier, or the parenthetical right after it);
+#                        one found only nearby goes to a decider (it may be a paper about the entity)
+#   arxiv                an arXiv id, the same way
+#   rrid                 an RRID, the same way
+#   wikidata             Wikidata entity search; candidates only, accepted by a decider or the agent
+# A type with no grounder keeps its entities ungrounded, and the report says so.
+#
+# Optional keys on a seed:
+#   tool_accept: false   the type's ontology grounder is a broader scope (a line grounded through
+#                        species terms): a tool's exact hit is never accepted as is; a decider says
+#                        the relation (usually broadMatch)
+#   supersedes: [names]  in this profile, this type replaces the named generic types, so one thing is
+#                        not typed two ways
+#
+# Add types here, not in code. Names are snake_case; descriptions are what a model reads.
+
+grounders: [huggingface_model, huggingface_dataset, doi, arxiv, rrid, wikidata]
+
+seeds:
+  generic:
+    - {name: organization_or_consortium, description: "A lab, consortium, company or vendor named as a source of something used (not author affiliations).", grounders: [wikidata]}
+    - {name: software_tool, description: "Software, a library, package or toolbox, with its version when printed.", grounders: ["structsense:Software", rrid, wikidata]}
+    - {name: dataset_or_resource, description: "A named dataset, database, corpus, atlas or data repository.", grounders: [huggingface_dataset, doi, rrid, wikidata]}
+    - {name: method_or_technique, description: "A named experimental, analytic or computational method or technique.", grounders: ["structsense:Method"]}
+    - {name: statistical_method, description: "A named statistical test, model or correction procedure.", grounders: ["structsense:StatisticalMethod"]}
+    - {name: instrument_or_device, description: "A named apparatus, device, sensor or instrument (with manufacturer when printed).", grounders: ["structsense:Tool", rrid]}
+  wet_lab_biology:
+    - {name: gene, description: "A gene or genetic locus, including knockout or transgenic designations.", grounders: ["structsense:Gene"]}
+    - {name: protein, description: "A protein or protein complex.", grounders: ["structsense:Protein"]}
+    - {name: organism, description: "A species or organism (rat, mouse, Homo sapiens).", grounders: ["structsense:Species"]}
+    - {name: strain_or_line, description: "A strain, line, genotype or model organism background (e.g. a knockout line).", grounders: ["structsense:Species", rrid], tool_accept: false}
+    - {name: cell_type, description: "A cell type or cell class.", grounders: ["structsense:CellType"]}
+    - {name: cell_line, description: "A named cell line.", grounders: ["structsense:CellLine", rrid]}
+    - {name: anatomical_structure, description: "An anatomical structure, organ or brain region.", grounders: ["structsense:Anatomy"]}
+    - {name: chemical_or_reagent, description: "A chemical, drug, compound or reagent.", grounders: ["structsense:Chemical", rrid]}
+    - {name: antibody, description: "An antibody, with its catalog number or RRID when printed.", grounders: [rrid]}
+    - {name: disease_or_disorder, description: "A disease, disorder or condition.", grounders: ["structsense:Disease"]}
+    - {name: phenotype, description: "An observable phenotype or trait.", grounders: ["structsense:Phenotype"]}
+    - {name: biological_process, description: "A biological process or function.", grounders: ["structsense:Phenomenon"]}
+    - {name: behavioral_task, description: "A behavioral task, assay or paradigm.", grounders: ["structsense:BehavioralAssay"]}
+  neuroimaging:
+    - {name: anatomical_structure, description: "A brain region, structure or network.", grounders: ["structsense:Anatomy"]}
+    - {name: imaging_modality, description: "An imaging modality or sequence (fMRI, DTI, MEG).", grounders: ["structsense:Method"]}
+    - {name: atlas_or_template, description: "A brain atlas, parcellation or template space.", grounders: [doi, rrid, wikidata]}
+    - {name: behavioral_task, description: "A task or paradigm run during acquisition.", grounders: ["structsense:BehavioralAssay"]}
+    - {name: cognitive_construct, description: "A cognitive process or construct studied.", grounders: ["structsense:CognitiveConstruct"]}
+    - {name: disease_or_disorder, description: "A disorder or condition of participants.", grounders: ["structsense:Disease"]}
+  clinical_behavioral:
+    - {name: disease_or_disorder, description: "A condition, disorder or diagnosis.", grounders: ["structsense:Disease"]}
+    - {name: phenotype, description: "A symptom, sign or clinical phenotype.", grounders: ["structsense:Phenotype"]}
+    - {name: assessment_instrument, description: "A questionnaire, scale, interview or test instrument.", grounders: [wikidata]}
+    - {name: intervention, description: "A treatment, drug or intervention given to participants.", grounders: ["structsense:Drug", wikidata]}
+    - {name: outcome_measure, description: "A named outcome or endpoint.", grounders: []}
+    - {name: organism, description: "The species studied, when stated.", grounders: ["structsense:Species"]}
+    - {name: cognitive_construct, description: "A cognitive or behavioral construct.", grounders: ["structsense:CognitiveConstruct"]}
+  computational_ml:
+    - {name: model_or_architecture, description: "A named model, architecture or model family (with size or checkpoint when printed).", grounders: [huggingface_model, arxiv, wikidata]}
+    - {name: dataset_or_benchmark, description: "A named dataset, benchmark or evaluation suite.", grounders: [huggingface_dataset, arxiv, doi, wikidata], supersedes: [dataset_or_resource]}
+    - {name: metric, description: "A named evaluation metric or loss.", grounders: ["structsense:StatisticalMethod", wikidata]}
+    - {name: task, description: "A named ML task or problem setting.", grounders: [wikidata]}
+    - {name: algorithm, description: "A named algorithm, optimizer or training procedure.", grounders: ["structsense:Algorithm", wikidata]}
+    - {name: hyperparameter, description: "A named hyperparameter (the name; values are Parameter records).", grounders: []}
+    - {name: formal_statement, description: "A theorem, lemma, proposition, corollary, definition or proof, by its printed label.", grounders: []}
+    - {name: software_library, description: "A software library, package or framework.", grounders: ["structsense:Software", rrid, wikidata], supersedes: [software_tool]}
+    - {name: compute_resource, description: "Hardware or compute named (GPU or TPU type, cluster).", grounders: [wikidata]}
+  signal_timeseries:
+    - {name: signal_type, description: "A recorded signal or modality (EEG, ECG, accelerometry).", grounders: ["structsense:Method"]}
+    - {name: instrument_or_device, description: "A recording device or sensor.", grounders: ["structsense:Tool", rrid]}
+    - {name: algorithm, description: "A named signal-processing algorithm or filter.", grounders: ["structsense:Algorithm"]}
+  physics_engineering:
+    - {name: physical_quantity, description: "A named physical quantity or property.", grounders: [wikidata]}
+    - {name: material_or_substance, description: "A named material or substance.", grounders: ["structsense:Chemical", wikidata]}
+    - {name: instrument_or_device, description: "An instrument, device or facility.", grounders: [wikidata]}
+    - {name: formal_statement, description: "A named theorem, law or equation by its printed label.", grounders: []}
+  ecology_field:
+    - {name: organism, description: "A species or taxon.", grounders: ["structsense:Species"]}
+    - {name: location_or_site, description: "A named field site, region or habitat.", grounders: [wikidata]}
+    - {name: environmental_variable, description: "A named environmental variable or condition.", grounders: [wikidata]}
+  social_science_survey:
+    - {name: assessment_instrument, description: "A survey, scale or questionnaire.", grounders: [wikidata]}
+    - {name: construct, description: "A named construct measured.", grounders: ["structsense:CognitiveConstruct", wikidata]}
+    - {name: population_or_cohort, description: "A named cohort, panel or survey program.", grounders: [wikidata, doi]}

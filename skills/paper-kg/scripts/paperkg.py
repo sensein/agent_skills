@@ -222,7 +222,7 @@ class Pipeline:
         if not hook.is_file():
             return None
         text = hook.read_text(errors="replace")
-        if re.search(r"""add_parser\(\s*["']run["']""", text):
+        if re.search(r"""add_parser\(\s*["']run["']|^SUBCOMMANDS\s*=.*["']run["']""", text, re.M):
             argv = self.script("entities.py", "run", str(w), "--chat", self.models["chat"])
             if self.models.get("decider") and "--decider" in text:
                 argv += ["--decider", self.models["decider"]]

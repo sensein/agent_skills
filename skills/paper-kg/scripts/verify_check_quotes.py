@@ -28,7 +28,8 @@ from verify_quotes import Corpus, verify_evidence  # noqa: E402
 # files written by scripts from verified inputs (nothing to verify) or not fragments at all
 SCRIPT_OUTPUTS = {"deterministic.json", "checks_report.json", "table_routes.json", "table_routes_report.json",
                   "artifacts.json", "artifacts_report.json", "reproducibility.json", "rubric_report.json",
-                  "review_log.json", "check_requests.json", "table_transcriptions.json", "quote_report.json"}
+                  "review_log.json", "check_requests.json", "table_transcriptions.json", "quote_report.json",
+                  "entities.json"}  # entities.json: mentions are verified block-aware by entities.py
 
 
 def walk_evidence(obj, fn) -> None:

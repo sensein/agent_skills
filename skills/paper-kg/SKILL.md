@@ -29,6 +29,7 @@ done and what comes next.
 | 3 flow | model (5 parallel subagents, or one agent in sequence) | Read [`prompts/extraction_contract.md`](prompts/extraction_contract.md), then [`prompts/extract_flow.md`](prompts/extract_flow.md) (step 0: id plan, then passes A–E), with [`prompts/read_figure.md`](prompts/read_figure.md) and [`prompts/transcribe_table.md`](prompts/transcribe_table.md) | `extractions/10…50_*.json`, `checks/table_transcriptions.json` |
 | 4 verify | script | `python scripts/run.py verify WORK`: merges fragments, drops any record whose quote or number is not in the source, and measures sentence coverage | `extractions/verified.json` + report, `checks/coverage_report.json`, `checks/_uncited_methods.json` |
 | 4b gap | model | [`prompts/extract_gaps.md`](prompts/extract_gaps.md): extract what the uncited Methods sentences state (apparatus arrangement, durations, monitoring, dependent measures), then `run.py verify WORK` again | `extractions/25_gap.json` |
+| 4c entities (optional) | model + script | [`prompts/extract_entities.md`](prompts/extract_entities.md): `scripts/entities.py plan WORK` seeds a type inventory from the confirmed profile, the model confirms it and adds justified types, writes mentions; `audit` then verifies, resolves, grounds and links them (see "Entity layer") | `entities/types.json`, `entities/mentions.json`, `checks/entities.json` |
 | 5 audit inputs | model | [`prompts/assess_gaps.md`](prompts/assess_gaps.md): check requests, checklist assessments, judgment findings, negative facts | `checks/check_requests.json`, `checklists.json`, `judgment.json` |
 | 6 audit | script | `python scripts/run.py audit WORK`: selects checklists, runs deterministic checks and the table comparison, probes artifacts, scores the rubric, verifies the quotes in audit files, builds and validates the graph, runs CQs, writes the report. The report is always written; if the graph does not conform it says so (violations by rule) and `audit` exits 3; another advisory failure or a crashed advisory stage exits 4 (the report says what did not run) | `checks/*.json`, `graph/`, `report/` |
 | 7 review | model (separate agent) | [`prompts/judge_review.md`](prompts/judge_review.md), then `run.py audit WORK` again | `checks/_review.json` → overlay `checks/zz_review.json` |
@@ -43,6 +44,26 @@ server (MIT ORCD through orcd-llm, or any OpenAI-compatible vLLM/SGLang endpoint
 `scripts/local_llm.py`: same prompts, same files, same checks. Use it when the paper must not
 leave the institution or for batches. SystemOne decision models (Clef) cross-check claims and
 links (`s1check`). Read [`references/local_models.md`](references/local_models.md) first.
+
+**Entity layer (optional).** Step 4b builds a per-paper entity inventory that follows the
+paper's content (lab, clinical, ML, field, survey...): seed types per profile come from
+[`references/entity_types.yaml`](references/entity_types.yaml); new types need a justification
+quote that verifies. Every mention must occur in the block it cites (block id and character
+offsets). Grounding is pluggable per type: structsense ontology lookups (needs the structsense skill
+and a built lexicon, `PAPERKG_LEXICON_DIR`, over the ontology cache `STRUCTSENSE_ONTOLOGY_CACHE`)
+and registries (Hugging Face ids pinned to a revision, DOI, arXiv, RRID, Wikidata; `--offline`
+skips them, and a confidential paper skips them unless `audit --allow-network` or
+`PAPERKG_ENTITY_ALLOW_NETWORK=1`). A grounding is accepted only by a tool rule, a decision model, a chat escalation or
+the agent (`entities/decision_requests.json` -> `entities/decisions.json`), records which, and
+carries the SKOS relation and the ontology version. A CURIE is never guessed: entities without an
+accepted match are reported as undecided, rejected, no candidates, grounder unavailable or no
+grounder. Without `entities/types.json` and `entities/mentions.json` the audit stage says the step
+was skipped and goes on. Standalone, with no agent: `python scripts/entities.py run WORK --chat M
+[--decider D]` or `python scripts/local_llm.py entities WORK`, with model names from flags or
+`PAPERKG_ENTITY_CHAT` / `PAPERKG_ENTITY_DECIDER`, on any `local_llm.py` backend (`--backend orcd|openai|anthropic`;
+a remote backend is refused for a confidential paper without the data owner's override). `paperkg.py run` calls it
+as its `entities` step. Model decisions are kept in `entities/model_decisions.json` and replayed (by term) when the
+audit grounds again without models.
 
 **Confidential paper.** Set `PAPERKG_CONFIDENTIAL=1` in the environment before the first command
 (or add `--quiet-text` to `run.py` and every script you call). Every script then prints only ids,
@@ -156,5 +177,5 @@ person's check.
 
 ## Tests
 
-`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes tests.test_refinements tests.test_runner`
+`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes tests.test_refinements tests.test_runner tests.test_entities`
 (includes a lint that fails if paper-specific words enter the core).
