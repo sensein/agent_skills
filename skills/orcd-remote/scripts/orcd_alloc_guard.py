@@ -10,8 +10,10 @@
 Verifies, from inside the job, that it is confined to the GPUs Slurm allocated:
 
 1. the GPUs visible to ``nvidia-smi -L`` (and ``CUDA_VISIBLE_DEVICES``) number
-   exactly the allocated count (``SLURM_GPUS_ON_NODE`` / ``SLURM_JOB_GPUS``);
-2. no process outside this job is using a visible GPU;
+   exactly the allocated count (``SLURM_GPUS_ON_NODE`` / ``SLURM_JOB_GPUS``); on a MIG node the unit is
+   the allocated MIG instance, not the physical GPU;
+2. no process outside this job is using a visible GPU (or, with MIG, the allocated instance: processes on
+   other tenants' instances of the same physical GPU are expected and allowed);
 3. where cgroup information exists, device confinement is in effect.
 
 On any mismatch it prints what it saw and exits 1, so the job stops instead of
@@ -28,14 +30,49 @@ UUID_RE = re.compile(r"UUID:\s*((?:GPU|MIG)-[0-9a-fA-F-]+)")
 
 
 def parse_smi_list(text):
-    """``nvidia-smi -L`` output -> one entry per device (its UUID when present)."""
-    out = []
+    """``nvidia-smi -L`` output -> one entry per allocatable unit (its UUID when present).
+
+    A GPU in MIG mode lists its visible MIG instances on indented ``MIG ... Device n:`` lines; those instances,
+    not the parent GPU, are the units Slurm allocates, so they replace the parent entry.
+    """
+    out, parent, migs = [], None, []
     for line in text.splitlines():
         line = line.strip()
         if re.match(r"GPU\s+\d+:", line):
+            if parent is not None:
+                out.extend(migs or [parent])
             m = UUID_RE.search(line)
-            out.append(m.group(1) if m else line)
+            parent, migs = (m.group(1) if m else line), []
+        elif re.match(r"MIG\s+\S+\s+Device\s+\d+:", line) and parent is not None:
+            m = UUID_RE.search(line)
+            migs.append(m.group(1) if m else line)
+    if parent is not None:
+        out.extend(migs or [parent])
     return out
+
+
+def parse_smi_table(text):
+    """Full ``nvidia-smi`` output -> (visible MIG instances as {(gpu, gi)}, processes as [(gpu, gi_or_None, pid, name)]).
+
+    With MIG, ``--query-compute-apps`` reports only the parent GPU's UUID, so a process on another tenant's
+    instance of the same physical GPU looks like it is on ours. The table's GI column says which instance it uses.
+    """
+    mig, procs, section = set(), [], None
+    for line in (text or "").splitlines():
+        if "MIG devices:" in line:
+            section = "mig"; continue
+        if "Processes:" in line:
+            section = "proc"; continue
+        if not line.startswith("|"):
+            continue
+        cells = line.strip("|").split()
+        if section == "mig" and len(cells) >= 4 and all(c.isdigit() for c in cells[:4]):
+            mig.add((int(cells[0]), int(cells[1])))
+        elif section == "proc" and len(cells) >= 5 and cells[0].isdigit():
+            gi = int(cells[1]) if cells[1].isdigit() else None
+            if cells[3].isdigit():
+                procs.append((int(cells[0]), gi, int(cells[3]), cells[5] if len(cells) > 5 else ""))
+    return mig, procs
 
 
 def parse_compute_apps(text):
@@ -119,7 +156,8 @@ def pid_in_job(cgroup_text, job_id):
     return bool(job_id) and re.search(rf"job_{re.escape(job_id)}(?!\d)", cgroup_text) is not None
 
 
-def check(alloc, alloc_src, visible_env, smi, apps, foreign_pids, cgroup_path, job_id, devices_list):
+def check(alloc, alloc_src, visible_env, smi, apps, foreign_pids, cgroup_path, job_id, devices_list,
+          mig_table=None, cvd_text=None):
     """Return a list of problems; empty means the job sees only its allocation."""
     problems = []
     if not job_id:
@@ -133,9 +171,21 @@ def check(alloc, alloc_src, visible_env, smi, apps, foreign_pids, cgroup_path, j
     if visible_env is not None and alloc is not None and visible_env != alloc:
         problems.append(f"CUDA_VISIBLE_DEVICES names {visible_env} device(s) but {alloc_src} allocates {alloc}")
     visible_uuids = set(smi or [])
-    for a in apps:
-        if a["pid"] in foreign_pids and (not visible_uuids or a["gpu"] in visible_uuids):
-            problems.append(f"GPU {a['gpu']} is in use by pid {a['pid']} ({a['name']}), not part of this job")
+    if any(u.startswith("MIG-") for u in visible_uuids):
+        # MIG: compute-apps names only the parent GPU, so use the table's instance (GI) column instead.
+        mig_vis, procs = mig_table if mig_table is not None else (set(), [])
+        if not mig_vis:
+            problems.append("MIG instance allocated but nvidia-smi shows no MIG devices table to check processes against")
+        for gpu, gi, pid, name in procs:
+            if pid in foreign_pids and (gi is None or (gpu, gi) in mig_vis):
+                problems.append(f"MIG instance GPU {gpu} GI {gi} is in use by pid {pid} ({name}), not part of this job")
+        cvd = [x.strip() for x in (cvd_text or "").split(",") if x.strip()]
+        if cvd and all(x.startswith("MIG-") for x in cvd) and not set(cvd) <= visible_uuids:
+            problems.append(f"CUDA_VISIBLE_DEVICES {cvd} names MIG instances that nvidia-smi -L does not show")
+    else:
+        for a in apps:
+            if a["pid"] in foreign_pids and (not visible_uuids or a["gpu"] in visible_uuids):
+                problems.append(f"GPU {a['gpu']} is in use by pid {a['pid']} ({a['name']}), not part of this job")
     if job_id and cgroup_path and f"job_{job_id}" not in cgroup_path:
         problems.append(f"process cgroup {cgroup_path!r} does not contain job_{job_id}")
     if confinement(devices_list, smi, alloc) == "open":
@@ -168,11 +218,12 @@ def main():
     smi = parse_smi_list(smi_text) if smi_text is not None else None
     apps_text = _run(["nvidia-smi", "--query-compute-apps=pid,gpu_uuid,process_name", "--format=csv,noheader"])
     apps = parse_compute_apps(apps_text or "")
+    mig_table = parse_smi_table(_run(["nvidia-smi"])) if smi and any(u.startswith("MIG-") for u in smi) else None
     foreign = set()
-    for a in apps:
-        cg = _read(f"/proc/{a['pid']}/cgroup")
+    for pid in {a["pid"] for a in apps} | {p[2] for p in (mig_table[1] if mig_table else [])}:
+        cg = _read(f"/proc/{pid}/cgroup")
         if cg is None or not pid_in_job(cg, job_id):
-            foreign.add(a["pid"])
+            foreign.add(pid)
     cg_self = _read("/proc/self/cgroup") or ""
     cg_path = parse_cgroup_path(cg_self)
     devices = []
@@ -185,7 +236,8 @@ def main():
                 break
             path = path.rsplit("/", 1)[0]
     problems = check(alloc=alloc, alloc_src=src, visible_env=parse_visible(env), smi=smi, apps=apps,
-                     foreign_pids=foreign, cgroup_path=cg_path, job_id=job_id, devices_list=devices)
+                     foreign_pids=foreign, cgroup_path=cg_path, job_id=job_id, devices_list=devices,
+                     mig_table=mig_table, cvd_text=env.get("CUDA_VISIBLE_DEVICES"))
     node = env.get("SLURMD_NODENAME", os.uname()[1])
     if problems:
         print(f"orcd_alloc_guard: FAIL on {node} job {job_id or '?'}", file=sys.stderr)
