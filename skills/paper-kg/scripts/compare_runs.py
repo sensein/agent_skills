@@ -34,6 +34,8 @@ from coverage import coverage  # noqa: E402
 MODEL_TYPES = ["study_designs", "populations", "eligibility_criteria", "groups", "sample_sets", "materials",
                "variables", "process_steps", "parameters", "software", "datasets", "analyses", "results",
                "research_questions", "hypotheses", "claims", "limitations", "evidence_links"]
+ORIGINS = ["this_study", "prior_literature", "mixed", "speculative"]
+ORIGIN_TYPES = [f"claims:{o}" for o in ORIGINS]
 
 
 def load(path: Path, default):
@@ -58,6 +60,9 @@ def overlaps(a: set[tuple], b: set[tuple]) -> bool:
 def run_summary(w: Path) -> dict:
     v = load(w / "extractions" / "verified.json", {})
     recs = {t: [spans(r) for r in v.get(t) or [] if isinstance(r, dict)] for t in MODEL_TYPES}
+    for o in ORIGINS:  # agreement per claim origin: this study's findings and cited work are judged apart
+        recs[f"claims:{o}"] = [spans(c) for c in v.get("claims") or [] if isinstance(c, dict)
+                               and c.get("claim_origin") == o]
     findings = []
     f = w / "report" / "findings.csv"
     if f.is_file():
@@ -83,6 +88,8 @@ def run_summary(w: Path) -> dict:
         "rubric_max": rubric.get("max_total"),
         "profiles": sorted(prof.get("profiles") or prof.get("confirmed_profiles") or []),
         "claim_strength": Counter(c.get("claim_strength") for c in claims if isinstance(c, dict)),
+        "claim_origin": Counter(c.get("claim_origin") for c in claims if isinstance(c, dict)),
+        "claim_spans": [(spans(c), c.get("claim_origin")) for c in claims if isinstance(c, dict)],
         "conforms": valj.get("conforms"),
         "violations": valj.get("violations", valj.get("n_violations")),
     }
@@ -98,6 +105,12 @@ def f1(a: list[set], b: list[set]) -> float | None:
     ra = sum(1 for x in a if any(overlaps(x, y) for y in b)) / len(a)
     rb = sum(1 for y in b if any(overlaps(y, x) for x in a)) / len(b)
     return 0.0 if ra + rb == 0 else 2 * ra * rb / (ra + rb)
+
+
+def same_origin(a: list[tuple], b: list[tuple]) -> float | None:
+    """Of the claims of run a that overlap a claim of run b, the share given the same claim_origin."""
+    pairs = [(oa, next(ob for sb, ob in b if overlaps(sa, sb))) for sa, oa in a if sa and any(overlaps(sa, sb) for sb, _ in b)]
+    return None if not pairs else sum(1 for x, y in pairs if x == y) / len(pairs)
 
 
 def stat(xs: list[float]) -> str:
@@ -146,6 +159,9 @@ def main() -> int:
     print("| claim strength | " + " | ".join(
         ", ".join(f"{k}:{n}" for k, n in sorted(runs[l]["claim_strength"].items(), key=str)) or "-"
         for l in labels) + " |")
+    print("| claim origin | " + " | ".join(
+        ", ".join(f"{k}:{n}" for k, n in sorted(runs[l]["claim_origin"].items(), key=str)) or "-"
+        for l in labels) + " |")
 
     groups = {}
     for x, y in itertools.combinations(labels, 2):
@@ -156,7 +172,7 @@ def main() -> int:
     print("| type | " + " | ".join(f"{g} (n={len(groups[g])})" for g in gnames) + " |")
     print("|---|" + "---:|" * len(gnames))
     out = {}
-    for t in MODEL_TYPES + ["ALL"]:
+    for t in MODEL_TYPES + ORIGIN_TYPES + ["ALL"]:
         row = []
         for g in gnames:
             vals = []
@@ -170,6 +186,10 @@ def main() -> int:
             row.append(stat(vals))
             out.setdefault(t, {})[g] = vals
         print(f"| {t} | " + " | ".join(row) + " |")
+    origin_agree = {g: [same_origin(runs[x]["claim_spans"], runs[y]["claim_spans"]) for x, y in groups[g]]
+                    for g in gnames}
+    print("| claim origin, same on matched claims | " + " | ".join(stat(origin_agree[g]) for g in gnames) + " |")
+    out["claim_origin_same"] = origin_agree
     print(f"\nMethods sentences left uncited by every run: {len(common)} (a systematic gap: see "
           "prompts/extract_gaps.md; checks/_uncited_methods.json in each run lists them).")
     print("\nAgreement measures consistency between runs, not correctness: runs can agree on the same mistake.")

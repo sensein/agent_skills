@@ -289,6 +289,33 @@
     skos:exactMatch <http://purl.org/spar/cito/cites> .
 <https://brainkb.org/paper-kg/vocab/CitationIntent> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CitationIntent_cites> .
 
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin> a skos:ConceptScheme ; skos:prefLabel "ClaimOrigin"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/ClaimOrigin> .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin_this_study> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimOrigin> ;
+    skos:prefLabel "this study"@en ;
+    skos:notation "this_study" ;
+    skos:definition "A finding of this paper's own data or analysis (\"we found\", \"our results show\")."@en .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimOrigin_this_study> .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin_prior_literature> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimOrigin> ;
+    skos:prefLabel "prior literature"@en ;
+    skos:notation "prior_literature" ;
+    skos:definition "A finding attributed to earlier work, usually with a citation (\"has been shown [12]\")."@en .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimOrigin_prior_literature> .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin_mixed> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimOrigin> ;
+    skos:prefLabel "mixed"@en ;
+    skos:notation "mixed" ;
+    skos:definition "One sentence that compares or combines this study's finding with cited work (\"consistent with [12], we found\")."@en .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimOrigin_mixed> .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin_speculative> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimOrigin> ;
+    skos:prefLabel "speculative"@en ;
+    skos:notation "speculative" ;
+    skos:definition "A conjecture, interpretation, implication or proposal for future work that no data here or cited tests."@en .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimOrigin_speculative> .
+
 <https://brainkb.org/paper-kg/vocab/ClaimStrength> a skos:ConceptScheme ; skos:prefLabel "ClaimStrength"@en .
 <https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/ClaimStrength> .
 <https://brainkb.org/paper-kg/vocab/ClaimStrength_descriptive> a skos:Concept ;

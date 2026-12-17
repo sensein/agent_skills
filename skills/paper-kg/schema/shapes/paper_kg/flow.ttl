@@ -9,6 +9,8 @@
 @prefix pkg:    <https://brainkb.org/paper-kg/> .
 @prefix pkgv:   <https://brainkb.org/paper-kg/vocab/> .
 @prefix pkgs:   <https://brainkb.org/paper-kg/shapes/> .
+@prefix mp:     <http://purl.org/mp/> .
+@prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 
 <https://brainkb.org/paper-kg/shapes/paper_kg/flow> a owl:Ontology ;
     owl:versionIRI <https://brainkb.org/paper-kg/shapes/paper_kg/flow/0.2.0> ;
@@ -19,7 +21,8 @@
     sh:declare [ sh:prefix "pkg" ; sh:namespace "https://brainkb.org/paper-kg/"^^xsd:anyURI ] ,
                [ sh:prefix "pkgv" ; sh:namespace "https://brainkb.org/paper-kg/vocab/"^^xsd:anyURI ] ,
                [ sh:prefix "schema" ; sh:namespace "http://schema.org/"^^xsd:anyURI ] ,
-               [ sh:prefix "oa" ; sh:namespace "http://www.w3.org/ns/oa#"^^xsd:anyURI ] .
+               [ sh:prefix "oa" ; sh:namespace "http://www.w3.org/ns/oa#"^^xsd:anyURI ] ,
+               [ sh:prefix "rdf" ; sh:namespace "http://www.w3.org/1999/02/22-rdf-syntax-ns#"^^xsd:anyURI ] .
 
 # I4. An implied hypothesis requires a rationale.
 pkgs:ImpliedHypothesis a sh:NodeShape ;
@@ -75,3 +78,34 @@ pkgs:MaterialPartOfAcyclic a sh:NodeShape ;
         sh:message "I20: a material is part of itself (directly or through a cycle of partOf)." ;
         sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
         sh:select """SELECT $this WHERE { $this pkg:partOf+ $this . }""" ] .
+
+# I21. A claim about this study's own finding is linked to the result or analysis behind it.
+pkgs:ThisStudyClaimLinked a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+    sh:targetClass mp:Claim ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I21: a this_study or mixed claim needs an EvidenceLink to a Result or Analysis of this paper." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:claimOrigin ?o .
+            FILTER (?o IN (pkgv:ClaimOrigin_this_study, pkgv:ClaimOrigin_mixed))
+            FILTER NOT EXISTS {
+                ?l a pkg:EvidenceLink .
+                { ?l rdf:subject ?r ; rdf:object $this } UNION { ?l rdf:subject $this ; rdf:object ?r }
+                { ?r a pkg:Result } UNION { ?r a pkg:Analysis }
+            }
+        }""" ] .
+
+# I22. A claim attributed to earlier work names the cited reference, or says why it cannot.
+pkgs:LiteratureClaimCited a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+    sh:targetClass mp:Claim ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I22: a prior_literature or mixed claim needs citesReference (a Reference of this paper) or a rationale." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:claimOrigin ?o .
+            FILTER (?o IN (pkgv:ClaimOrigin_prior_literature, pkgv:ClaimOrigin_mixed))
+            FILTER NOT EXISTS { $this pkg:citesReference ?ref }
+            FILTER NOT EXISTS { $this pkg:rationale ?why }
+        }""" ] .

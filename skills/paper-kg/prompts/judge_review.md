@@ -40,14 +40,18 @@ Write `checks/_review.json` (underscore: it is an instruction file, not a fragme
 2. **Deterministic findings that failed.** Check the inputs: were the right numbers fed in (row,
    group, metric)? A failed check with a wrong input is a problem in the request, not the
    paper: `set_status` → `refuted` with a note, and write a corrected request.
-3. **Claims and their links.** Is each main claim linked to the results that support it, and is
-   `claim_strength` faithful to the wording (hedges, "suggests", "demonstrates")?
+3. **Claims and their links.** Is `claim_origin` right for each claim (this study's own finding,
+   earlier work, a mix, or speculation), judged from the sentence rather than its section? A
+   `this_study` claim must be linked to the results that support it; a `prior_literature` claim
+   must not be (it is judged against the references it cites, `cites_references`), and its
+   support is not this paper's evidence. Is `claim_strength` faithful to the wording (hedges,
+   "suggests", "demonstrates")? A wrong origin is a `correct` on `claim_origin`.
 4. **Hypotheses.** Stated vs implied, direction, and whether `status` (supported, partially,
    not) matches the results.
 5. **Figure readings.** Spot-check two digitized values per figure against the image; widen or
    correct `value_low`/`value_high` if needed.
 6. **SystemOne disagreements**, if `checks/_s1_checks.json` exists (written by
-   `local_llm.py s1check`): a decision model disagreed with a claim's strength or hedging, a link's
+   `local_llm.py s1check`): a decision model disagreed with a claim's strength, hedging or origin, a link's
    relation, or a claim's support, or found a cue sentence no claim covers. Each is a candidate,
    with the model's probability. Check it against the text. A confirmed disagreement becomes a
    `correct` (or `add_finding` for overclaiming), and a confirmed missed claim becomes a coverage gap.
