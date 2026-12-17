@@ -54,6 +54,39 @@ class GuardParsingTests(unittest.TestCase):
         v1 = "12:devices:/slurm/uid_1/job_5/step_0\n1:name=systemd:/x\n"
         self.assertEqual(guard.parse_cgroup_path(v1), "/slurm/uid_1/job_5/step_0")
 
+    def test_cgroup_path_hybrid_prefers_v1_devices(self) -> None:
+        # Hybrid host after a cgroup2 is mounted (e.g. an eBPF agent): the unified line is "0::/" and holds no
+        # controllers, while the v1 devices controller has the job's cgroup.
+        hybrid_root = ("7:devices:/slurm/uid_1/job_5/step_batch/task_0\n"
+                       "1:name=systemd:/system.slice/slurmd.service\n0::/\n")
+        self.assertEqual(guard.parse_cgroup_path(hybrid_root), "/slurm/uid_1/job_5/step_batch/task_0")
+        hybrid_systemd = "7:devices:/slurm/uid_1/job_5/step_0\n0::/system.slice/slurmd.service\n"
+        self.assertEqual(guard.parse_cgroup_path(hybrid_systemd), "/slurm/uid_1/job_5/step_0")
+
+    def test_cgroup_path_hybrid_unconfined_needs_the_count_fallback(self) -> None:
+        # No v1 devices confinement (devices:/) on a hybrid host: the path reads "/" and only the count
+        # fallback can accept the job; seeing more GPUs than allocated still fails.
+        path = guard.parse_cgroup_path("7:devices:/\n0::/\n")
+        self.assertEqual(path, "/")
+        self.assertEqual(guard.cgroup_route(path), "namespace-fallback")
+        one = guard.parse_smi_list(SMI_2.splitlines()[0] + "\n")
+        self.assertEqual(run_check(alloc=1, visible_env=1, smi=one, cgroup_path=path, job_id="5"), [])
+        problems = run_check(alloc=1, visible_env=1, smi=guard.parse_smi_list(SMI_2), cgroup_path=path, job_id="5")
+        self.assertTrue(problems)
+
+    def test_cgroup_path_hybrid_confined_passes_check(self) -> None:
+        path = guard.parse_cgroup_path("7:devices:/slurm/uid_1/job_5/step_batch/task_0\n0::/\n")
+        self.assertEqual(guard.cgroup_route(path), "cgroup")
+        problems = run_check(alloc=1, visible_env=1, smi=guard.parse_smi_list(SMI_2.splitlines()[0] + "\n"),
+                             cgroup_path=path, job_id="5")
+        self.assertEqual(problems, [])
+
+    def test_cgroup_path_pure_v2_unchanged(self) -> None:
+        self.assertEqual(guard.parse_cgroup_path("0::/system.slice/slurmstepd.scope/job_9/step_0\n"),
+                         "/system.slice/slurmstepd.scope/job_9/step_0")
+        self.assertEqual(guard.parse_cgroup_path("0::/\n"), "/")
+        self.assertEqual(guard.parse_cgroup_path(""), "")
+
     def test_devices_list_open(self) -> None:
         self.assertTrue(guard.devices_list_open("a *:* rwm\n"))
         self.assertFalse(guard.devices_list_open("c 195:0 rwm\nc 195:255 rwm\n"))
@@ -184,6 +217,83 @@ class GuardCheckTests(unittest.TestCase):
 
     def test_nvidia_smi_missing_with_gpus_allocated(self) -> None:
         self.assertIn("unavailable", run_check(smi=None)[0])
+
+
+class CgroupNamespaceTests(unittest.TestCase):
+    """``/proc/self/cgroup`` reads ``0::/`` inside a cgroup namespace, hiding job_<id>."""
+
+    def test_hidden_path_detection(self) -> None:
+        self.assertTrue(guard.cgroup_hidden(guard.parse_cgroup_path("0::/\n")))
+        self.assertFalse(guard.cgroup_hidden("/system.slice/slurmstepd.scope/job_77/step_batch"))
+        self.assertFalse(guard.cgroup_hidden("/user.slice/session-1.scope"))
+        self.assertFalse(guard.cgroup_hidden(""))
+
+    def test_matching_counts_pass(self) -> None:
+        self.assertEqual(run_check(cgroup_path="/"), [])
+
+    def test_more_gpus_visible_than_allocated_fails(self) -> None:
+        problems = run_check(cgroup_path="/", alloc=1, visible_env=1)
+        self.assertTrue(any("namespace" in p for p in problems), problems)
+        self.assertTrue(any("shows 2 GPU(s)" in p for p in problems), problems)
+
+    def test_foreign_process_fails(self) -> None:
+        apps = guard.parse_compute_apps("4242, GPU-aaaa1111-2222-3333-4444-555566667777, python\n")
+        problems = run_check(cgroup_path="/", apps=apps, foreign_pids={4242})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("pid 4242", problems[0])
+
+    def test_missing_cuda_visible_devices_fails(self) -> None:
+        problems = run_check(cgroup_path="/", visible_env=None)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("namespace", problems[0])
+
+    def test_nvidia_smi_missing_fails(self) -> None:
+        self.assertTrue(any("namespace" in p for p in run_check(cgroup_path="/", smi=None)))
+
+    def test_route_names_path_taken(self) -> None:
+        self.assertEqual(guard.cgroup_route("/"), "namespace-fallback")
+        self.assertEqual(guard.cgroup_route("/s/job_77/step_batch"), "cgroup")
+
+
+MIG_L = ("GPU 0: NVIDIA B300 SXM6 AC (UUID: GPU-13b567e0-a991-3548-1d3a-9c8678c05860)\n"
+         "  MIG 3g.135gb    Device  0: (UUID: MIG-9764850a-440d-5884-a386-1fa79406887e)\n")
+MIG_T_EMPTY = """| MIG devices:                                                                            |
+| GPU  GI  CI  MIG |              Shared Memory-Usage |        Vol|        Shared         |
+|  0    2   0   0  |              32MiB / 136704MiB   | 70      0 |  6   0    3    0    3 |
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|  No running processes found                                                             |
+"""
+MIG_T_BUSY = MIG_T_EMPTY.replace("|  No running processes found",
+                                 "|    0    2    0          1031330      C   python          1000MiB |")
+
+
+class MigTests(unittest.TestCase):
+    def kw(self, **over):
+        smi = guard.parse_smi_list(MIG_L)
+        base = dict(alloc=1, alloc_src="SLURM_GPUS_ON_NODE", visible_env=1, smi=smi,
+                    apps=guard.parse_compute_apps("1031330, GPU-13b567e0-a991-3548-1d3a-9c8678c05860, python\n"),
+                    foreign_pids={1031330}, cgroup_path="/x/job_5/step_batch", job_id="5", devices_list=[],
+                    cvd_text=smi[0], mig_table=guard.parse_smi_table(MIG_T_EMPTY))
+        base.update(over)
+        return guard.check(**base)
+
+    def test_mig_instances_replace_parent(self) -> None:
+        self.assertEqual(guard.parse_smi_list(MIG_L), ["MIG-9764850a-440d-5884-a386-1fa79406887e"])
+        l3 = MIG_L + "  MIG 3g.135gb    Device  1: (UUID: MIG-bbbb)\nGPU 1: NVIDIA B300 (UUID: GPU-cccc)\n"
+        self.assertEqual(guard.parse_smi_list(l3), ["MIG-9764850a-440d-5884-a386-1fa79406887e", "MIG-bbbb", "GPU-cccc"])
+
+    def test_other_tenant_instance_passes(self) -> None:
+        self.assertEqual(self.kw(), [])
+
+    def test_foreign_pid_on_our_instance_fails(self) -> None:
+        problems = self.kw(mig_table=guard.parse_smi_table(MIG_T_BUSY))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("GI 2", problems[0])
+
+    def test_cvd_names_unseen_instance_or_no_table(self) -> None:
+        self.assertTrue(any("CUDA_VISIBLE_DEVICES" in p for p in self.kw(cvd_text="MIG-0000")))
+        self.assertTrue(any("no MIG devices table" in p for p in self.kw(mig_table=(set(), []))))
 
 
 NODE_OK = ("NodeName=n1 Arch=x86_64 CPUAlloc=4 Gres=gpu:h100:4(S:0-1) GresUsed=gpu:h100:1(IDX:0) "
