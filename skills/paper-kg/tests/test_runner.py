@@ -145,6 +145,39 @@ class ClaimRefsTest(unittest.TestCase):
         self.link(kg, text, style=False, jats=jats)
         self.assertEqual(self.cites(kg), ["ref1"])  # brackets without an xref are not read
 
+    def test_jats_xref_is_matched_by_position_followup_low(self):
+        other = "Prior studies used rats [12]. "
+        claim = "Earlier work found larger effects in mice (12) than rats."
+        text = other + claim
+        jats = {"references": [{"id": f"r{i}", "label": str(i)} for i in range(1, 13)],
+                "citations": [{"rid": "r12", "printed": "12", "context": text, "offset": text.index("[12]") + 1}]}
+        kg = self.kg(quote="Earlier work found larger effects in mice", n_refs=12)
+        rep = self.link(kg, text, style=False, jats=jats)
+        self.assertEqual(rep["mode"], "jats")
+        self.assertIsNone(self.cites(kg))  # the bare "(12)" is not the xref
+        kg = self.kg(quote="Prior studies used rats", n_refs=12)
+        self.link(kg, text, style=False, jats=jats)
+        self.assertEqual(self.cites(kg), ["ref12"])  # the xref inside the span still links
+
+    def test_jats_parser_records_xref_offsets_followup_low(self):
+        from lxml import etree
+        import parse_jats
+        p = etree.fromstring('<p>See  earlier <italic>work</italic> <xref ref-type="bibr" rid="r1">1</xref> here</p>')
+        xr = p.find("xref")
+        off = len(parse_jats.itertext(p, stop_at=xr))
+        self.assertEqual(parse_jats.itertext(p)[off:off + 1], "1")
+
+    def test_plain_bracketed_lists_are_not_citations_followup_low(self):
+        cases = {"Earlier work found scores were [2, 5] in earlier work [8].": ["ref8"],
+                 "Earlier work found faster responses in panels [2, 3].": None,
+                 "Earlier work found faster responses [5, 2].": None,  # not ascending
+                 "Earlier work found faster responses, x = [2, 5].": None,
+                 "Earlier work found faster responses [2, 5].": ["ref2", "ref5"]}
+        for text, want in cases.items():
+            kg = self.kg(quote="Earlier work found", n_refs=12)
+            self.link(kg, text)
+            self.assertEqual(self.cites(kg), want, text)
+
     def test_this_study_claims_are_left_alone(self):
         kg = self.kg(origin="this_study")
         self.assertEqual(self.link(kg, "Earlier work found faster responses [1].")["claims_linked"], 0)
@@ -587,7 +620,8 @@ class RunnerPipelineTest(unittest.TestCase):
         self.assertIn("--orcd-llm", review)
         st = json.loads((self.w / "runner.json").read_text())
         self.assertEqual(st["steps"]["s1check"]["status"], "skipped")  # no decider named
-        self.assertEqual(st["steps"]["entities"]["status"], "skipped")
+        self.assertEqual(st["steps"]["entities"]["status"], "done")  # the entity layer is installed
+        self.assertIn("entities.py:", keys)  # entities.py run WORK --chat ... (verb not in the fake's list)
         self.assertEqual(st["steps"]["final"]["status"], "done")
         # a second call does nothing: every step is done
         ex2 = FakeExec(self.w)

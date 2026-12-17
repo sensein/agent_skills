@@ -28,6 +28,11 @@
       "reusable": false
     },
     {
+      "iri": "https://brainkb.org/paper-kg/shapes/paper_kg/entities",
+      "file": "paper_kg/entities.ttl",
+      "reusable": false
+    },
+    {
       "iri": "https://brainkb.org/paper-kg/shapes/paper_kg/bindings",
       "file": "paper_kg/bindings.ttl",
       "reusable": false

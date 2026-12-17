@@ -7,6 +7,7 @@ from the knowledge graph and the check reports; nothing is typed by hand. Sectio
   1 summary           2 coverage and sources        3 experimental flow (Mermaid + table)
   4 findings          5 deterministic checks        6 reporting checklists
   7 reproducibility   8 deferred and not checked    9 graph and validation
+  10 entities
 """
 from __future__ import annotations
 
@@ -414,6 +415,9 @@ def main() -> int:
         for e in val.get("graph_errors") or []:
             L.append(f"| graph check | 1 | {esc(e, 160)} |")
         L.append("")
+
+    from entities import report_lines  # 10 entities (entity layer; section says when the step did not run)
+    L += report_lines(w, kg)
 
     out = w / "report"
     out.mkdir(parents=True, exist_ok=True)

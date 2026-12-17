@@ -86,6 +86,47 @@
    ],
    "uri": "https://brainkb.org/paper-kg/EligibilityCriterion"
   },
+  "Entity": {
+   "abstract": false,
+   "ancestors": [
+    "Entity",
+    "Node"
+   ],
+   "uri": "https://brainkb.org/paper-kg/Entity"
+  },
+  "EntityGrounding": {
+   "abstract": false,
+   "ancestors": [
+    "EntityGrounding",
+    "Node"
+   ],
+   "uri": "https://brainkb.org/paper-kg/EntityGrounding"
+  },
+  "EntityMention": {
+   "abstract": false,
+   "ancestors": [
+    "EntityMention",
+    "EvidencedNode",
+    "Node"
+   ],
+   "uri": "https://brainkb.org/paper-kg/EntityMention"
+  },
+  "EntityRecordLink": {
+   "abstract": false,
+   "ancestors": [
+    "EntityRecordLink",
+    "Node"
+   ],
+   "uri": "https://brainkb.org/paper-kg/EntityRecordLink"
+  },
+  "EntityType": {
+   "abstract": false,
+   "ancestors": [
+    "EntityType",
+    "Node"
+   ],
+   "uri": "https://brainkb.org/paper-kg/EntityType"
+  },
   "Equation": {
    "abstract": false,
    "ancestors": [
@@ -533,6 +574,12 @@
    "exclusion": "https://brainkb.org/paper-kg/vocab/CriterionKind_exclusion",
    "inclusion": "https://brainkb.org/paper-kg/vocab/CriterionKind_inclusion"
   },
+  "DecisionMethod": {
+   "agent_decision": "https://brainkb.org/paper-kg/vocab/DecisionMethod_agent_decision",
+   "chat_escalation": "https://brainkb.org/paper-kg/vocab/DecisionMethod_chat_escalation",
+   "decider": "https://brainkb.org/paper-kg/vocab/DecisionMethod_decider",
+   "tool_rule": "https://brainkb.org/paper-kg/vocab/DecisionMethod_tool_rule"
+  },
   "DeferralCategory": {
    "controlled_access": "https://brainkb.org/paper-kg/vocab/DeferralCategory_controlled_access",
    "fetch_failed": "https://brainkb.org/paper-kg/vocab/DeferralCategory_fetch_failed",
@@ -597,6 +644,14 @@
    "statistical_concern": "https://brainkb.org/paper-kg/vocab/FindingType_statistical_concern",
    "transcription_discrepancy": "https://brainkb.org/paper-kg/vocab/FindingType_transcription_discrepancy"
   },
+  "GroundingStatus": {
+   "candidates_rejected": "https://brainkb.org/paper-kg/vocab/GroundingStatus_candidates_rejected",
+   "grounded": "https://brainkb.org/paper-kg/vocab/GroundingStatus_grounded",
+   "grounder_unavailable": "https://brainkb.org/paper-kg/vocab/GroundingStatus_grounder_unavailable",
+   "no_candidates": "https://brainkb.org/paper-kg/vocab/GroundingStatus_no_candidates",
+   "no_grounder": "https://brainkb.org/paper-kg/vocab/GroundingStatus_no_grounder",
+   "undecided": "https://brainkb.org/paper-kg/vocab/GroundingStatus_undecided"
+  },
   "GroupRole": {
    "case": "https://brainkb.org/paper-kg/vocab/GroupRole_case",
    "comparator": "https://brainkb.org/paper-kg/vocab/GroupRole_comparator",
@@ -621,6 +676,10 @@
    "author_keyword": "https://brainkb.org/paper-kg/vocab/KeywordSource_author_keyword",
    "mesh": "https://brainkb.org/paper-kg/vocab/KeywordSource_mesh",
    "publisher_subject": "https://brainkb.org/paper-kg/vocab/KeywordSource_publisher_subject"
+  },
+  "LinkBasis": {
+   "evidence_overlap": "https://brainkb.org/paper-kg/vocab/LinkBasis_evidence_overlap",
+   "names_entity": "https://brainkb.org/paper-kg/vocab/LinkBasis_names_entity"
   },
   "LinkRelation": {
    "addresses": "https://brainkb.org/paper-kg/vocab/LinkRelation_addresses",
@@ -752,6 +811,13 @@
    "major": "https://brainkb.org/paper-kg/vocab/Severity_major",
    "minor": "https://brainkb.org/paper-kg/vocab/Severity_minor"
   },
+  "SkosRelation": {
+   "broadMatch": "https://brainkb.org/paper-kg/vocab/SkosRelation_broadMatch",
+   "closeMatch": "https://brainkb.org/paper-kg/vocab/SkosRelation_closeMatch",
+   "exactMatch": "https://brainkb.org/paper-kg/vocab/SkosRelation_exactMatch",
+   "narrowMatch": "https://brainkb.org/paper-kg/vocab/SkosRelation_narrowMatch",
+   "relatedMatch": "https://brainkb.org/paper-kg/vocab/SkosRelation_relatedMatch"
+  },
   "StatementType": {
    "acknowledgements": "https://brainkb.org/paper-kg/vocab/StatementType_acknowledgements",
    "author_contributions": "https://brainkb.org/paper-kg/vocab/StatementType_author_contributions",
@@ -821,6 +887,10 @@
    "not_applicable": "https://brainkb.org/paper-kg/vocab/TriState_not_applicable",
    "not_reported": "https://brainkb.org/paper-kg/vocab/TriState_not_reported",
    "yes": "https://brainkb.org/paper-kg/vocab/TriState_yes"
+  },
+  "TypeOrigin": {
+   "proposed": "https://brainkb.org/paper-kg/vocab/TypeOrigin_proposed",
+   "seed": "https://brainkb.org/paper-kg/vocab/TypeOrigin_seed"
   },
   "VariableRole": {
    "confounder": "https://brainkb.org/paper-kg/vocab/VariableRole_confounder",
@@ -2016,6 +2086,512 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/text",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   }
+  },
+  "Entity": {
+   "alternate_names": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": true,
+    "range": "string",
+    "uri": "http://schema.org/alternateName",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "broad_match": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": true,
+    "range": "uri",
+    "uri": "http://www.w3.org/2004/02/skos/core#broadMatch",
+    "xsd": "http://www.w3.org/2001/XMLSchema#anyURI"
+   },
+   "close_match": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": true,
+    "range": "uri",
+    "uri": "http://www.w3.org/2004/02/skos/core#closeMatch",
+    "xsd": "http://www.w3.org/2001/XMLSchema#anyURI"
+   },
+   "description": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://www.w3.org/2000/01/rdf-schema#comment",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "entity_type": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": false,
+    "range": "EntityType",
+    "uri": "https://brainkb.org/paper-kg/entityType",
+    "xsd": null
+   },
+   "exact_match": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": true,
+    "range": "uri",
+    "uri": "http://www.w3.org/2004/02/skos/core#exactMatch",
+    "xsd": "http://www.w3.org/2001/XMLSchema#anyURI"
+   },
+   "generated_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": false,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasGeneratedBy",
+    "xsd": null
+   },
+   "grounding_status": {
+    "identifier": false,
+    "kind": "enum",
+    "multivalued": false,
+    "range": "GroundingStatus",
+    "uri": "https://brainkb.org/paper-kg/groundingStatus",
+    "xsd": null
+   },
+   "groundings": {
+    "identifier": false,
+    "kind": "inlined",
+    "multivalued": true,
+    "range": "EntityGrounding",
+    "uri": "https://brainkb.org/paper-kg/hasGrounding",
+    "xsd": null
+   },
+   "id": {
+    "identifier": true,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "uriorcurie",
+    "uri": "https://brainkb.org/paper-kg/id",
+    "xsd": "http://www.w3.org/2001/XMLSchema#anyURI"
+   },
+   "identifiers": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": true,
+    "range": "string",
+    "uri": "http://purl.org/dc/terms/identifier",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "label": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://www.w3.org/2000/01/rdf-schema#label",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "mentions": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "EntityMention",
+    "uri": "https://brainkb.org/paper-kg/hasMention",
+    "xsd": null
+   },
+   "name": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://schema.org/name",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "narrow_match": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": true,
+    "range": "uri",
+    "uri": "http://www.w3.org/2004/02/skos/core#narrowMatch",
+    "xsd": "http://www.w3.org/2001/XMLSchema#anyURI"
+   },
+   "notes": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://www.w3.org/2004/02/skos/core#note",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "record_links": {
+    "identifier": false,
+    "kind": "inlined",
+    "multivalued": true,
+    "range": "EntityRecordLink",
+    "uri": "https://brainkb.org/paper-kg/hasRecordLink",
+    "xsd": null
+   },
+   "related_match": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": true,
+    "range": "uri",
+    "uri": "http://www.w3.org/2004/02/skos/core#relatedMatch",
+    "xsd": "http://www.w3.org/2001/XMLSchema#anyURI"
+   }
+  },
+  "EntityGrounding": {
+   "decided_by": {
+    "identifier": false,
+    "kind": "enum",
+    "multivalued": false,
+    "range": "DecisionMethod",
+    "uri": "https://brainkb.org/paper-kg/decidedBy",
+    "xsd": null
+   },
+   "decision_probability": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "float",
+    "uri": "https://brainkb.org/paper-kg/decisionProbability",
+    "xsd": "http://www.w3.org/2001/XMLSchema#float"
+   },
+   "description": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://www.w3.org/2000/01/rdf-schema#comment",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "generated_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": false,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasGeneratedBy",
+    "xsd": null
+   },
+   "grounding_source": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "https://brainkb.org/paper-kg/groundingSource",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "id": {
+    "identifier": true,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "uriorcurie",
+    "uri": "https://brainkb.org/paper-kg/id",
+    "xsd": "http://www.w3.org/2001/XMLSchema#anyURI"
+   },
+   "label": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://www.w3.org/2000/01/rdf-schema#label",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "mapped_curie": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "https://brainkb.org/paper-kg/mappedCurie",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "mapped_label": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "https://brainkb.org/paper-kg/mappedLabel",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "mapped_term": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "uri",
+    "uri": "https://brainkb.org/paper-kg/mappedTerm",
+    "xsd": "http://www.w3.org/2001/XMLSchema#anyURI"
+   },
+   "mapping_query": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "https://brainkb.org/paper-kg/mappingQuery",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "mapping_relation": {
+    "identifier": false,
+    "kind": "enum",
+    "multivalued": false,
+    "range": "SkosRelation",
+    "uri": "https://brainkb.org/paper-kg/mappingRelation",
+    "xsd": null
+   },
+   "match_type": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "https://brainkb.org/paper-kg/matchType",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "notes": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://www.w3.org/2004/02/skos/core#note",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "resource_sha256": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "https://brainkb.org/paper-kg/resourceSha256",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "resource_version": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "https://brainkb.org/paper-kg/resourceVersion",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   }
+  },
+  "EntityMention": {
+   "confidence": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "float",
+    "uri": "https://brainkb.org/paper-kg/confidence",
+    "xsd": "http://www.w3.org/2001/XMLSchema#float"
+   },
+   "description": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://www.w3.org/2000/01/rdf-schema#comment",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "entity_type": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": false,
+    "range": "EntityType",
+    "uri": "https://brainkb.org/paper-kg/entityType",
+    "xsd": null
+   },
+   "evidence": {
+    "identifier": false,
+    "kind": "inlined",
+    "multivalued": true,
+    "range": "Evidence",
+    "uri": "https://brainkb.org/paper-kg/hasEvidence",
+    "xsd": null
+   },
+   "extraction_method": {
+    "identifier": false,
+    "kind": "enum",
+    "multivalued": false,
+    "range": "ExtractionMethod",
+    "uri": "https://brainkb.org/paper-kg/extractionMethod",
+    "xsd": null
+   },
+   "generated_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": false,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasGeneratedBy",
+    "xsd": null
+   },
+   "id": {
+    "identifier": true,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "uriorcurie",
+    "uri": "https://brainkb.org/paper-kg/id",
+    "xsd": "http://www.w3.org/2001/XMLSchema#anyURI"
+   },
+   "label": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://www.w3.org/2000/01/rdf-schema#label",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "mention_of": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": false,
+    "range": "Entity",
+    "uri": "https://brainkb.org/paper-kg/mentionOf",
+    "xsd": null
+   },
+   "notes": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://www.w3.org/2004/02/skos/core#note",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "rationale": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "https://brainkb.org/paper-kg/rationale",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   }
+  },
+  "EntityRecordLink": {
+   "description": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://www.w3.org/2000/01/rdf-schema#comment",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "id": {
+    "identifier": true,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "uriorcurie",
+    "uri": "https://brainkb.org/paper-kg/id",
+    "xsd": "http://www.w3.org/2001/XMLSchema#anyURI"
+   },
+   "label": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://www.w3.org/2000/01/rdf-schema#label",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "link_basis": {
+    "identifier": false,
+    "kind": "enum",
+    "multivalued": false,
+    "range": "LinkBasis",
+    "uri": "https://brainkb.org/paper-kg/linkBasis",
+    "xsd": null
+   },
+   "linked_record": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": false,
+    "range": "Node",
+    "uri": "https://brainkb.org/paper-kg/linkedRecord",
+    "xsd": null
+   },
+   "linked_slot": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "https://brainkb.org/paper-kg/linkedSlot",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "notes": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://www.w3.org/2004/02/skos/core#note",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   }
+  },
+  "EntityType": {
+   "description": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://www.w3.org/2000/01/rdf-schema#comment",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "generated_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": false,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasGeneratedBy",
+    "xsd": null
+   },
+   "grounders": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": true,
+    "range": "string",
+    "uri": "https://brainkb.org/paper-kg/grounder",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "id": {
+    "identifier": true,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "uriorcurie",
+    "uri": "https://brainkb.org/paper-kg/id",
+    "xsd": "http://www.w3.org/2001/XMLSchema#anyURI"
+   },
+   "justification": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "https://brainkb.org/paper-kg/justification",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "label": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://www.w3.org/2000/01/rdf-schema#label",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "name": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://schema.org/name",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "notes": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": false,
+    "range": "string",
+    "uri": "http://www.w3.org/2004/02/skos/core#note",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "profiles": {
+    "identifier": false,
+    "kind": "literal",
+    "multivalued": true,
+    "range": "string",
+    "uri": "https://brainkb.org/paper-kg/profile",
+    "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "type_origin": {
+    "identifier": false,
+    "kind": "enum",
+    "multivalued": false,
+    "range": "TypeOrigin",
+    "uri": "https://brainkb.org/paper-kg/typeOrigin",
+    "xsd": null
    }
   },
   "Equation": {
@@ -3965,6 +4541,30 @@
     "multivalued": true,
     "range": "EligibilityCriterion",
     "uri": "https://brainkb.org/paper-kg/eligibility_criteria",
+    "xsd": null
+   },
+   "entities": {
+    "identifier": false,
+    "kind": "inlined",
+    "multivalued": true,
+    "range": "Entity",
+    "uri": "https://brainkb.org/paper-kg/entities",
+    "xsd": null
+   },
+   "entity_mentions": {
+    "identifier": false,
+    "kind": "inlined",
+    "multivalued": true,
+    "range": "EntityMention",
+    "uri": "https://brainkb.org/paper-kg/entity_mentions",
+    "xsd": null
+   },
+   "entity_types": {
+    "identifier": false,
+    "kind": "inlined",
+    "multivalued": true,
+    "range": "EntityType",
+    "uri": "https://brainkb.org/paper-kg/entity_types",
     "xsd": null
    },
    "equations": {

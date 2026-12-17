@@ -951,6 +951,17 @@
             "title": "Dataset",
             "type": "object"
         },
+        "DecisionMethod": {
+            "description": "",
+            "enum": [
+                "tool_rule",
+                "decider",
+                "chat_escalation",
+                "agent_decision"
+            ],
+            "title": "DecisionMethod",
+            "type": "string"
+        },
         "DeferralCategory": {
             "description": "",
             "enum": [
@@ -1248,6 +1259,483 @@
                 "id"
             ],
             "title": "EligibilityCriterion",
+            "type": "object"
+        },
+        "Entity": {
+            "additionalProperties": false,
+            "description": "A named thing the paper refers to (a gene, a model, a benchmark, a scale, a lemma...), resolved from one or more verified mentions. Groundings are tool-resolved (an ontology class, a registry id pinned to a version) and accepted by a stated method; the skos match slots repeat each accepted grounding as a direct triple.",
+            "properties": {
+                "alternate_names": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "broad_match": {
+                    "items": {
+                        "format": "uri",
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "close_match": {
+                    "items": {
+                        "format": "uri",
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "entity_type": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "exact_match": {
+                    "items": {
+                        "format": "uri",
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "grounding_status": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/GroundingStatus"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "groundings": {
+                    "items": {
+                        "$ref": "#/$defs/EntityGrounding"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "identifiers": {
+                    "description": "Typed ids: RRID:..., IRB:..., NCT..., grant:...",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "mentions": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "name": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "narrow_match": {
+                    "items": {
+                        "format": "uri",
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "record_links": {
+                    "items": {
+                        "$ref": "#/$defs/EntityRecordLink"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "related_match": {
+                    "items": {
+                        "format": "uri",
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "Entity",
+            "type": "object"
+        },
+        "EntityGrounding": {
+            "additionalProperties": false,
+            "description": "A grounding of an entity: the term or registry record a tool returned, the SKOS relation, how the match was accepted, and the version of the resource it came from.",
+            "properties": {
+                "decided_by": {
+                    "$ref": "#/$defs/DecisionMethod"
+                },
+                "decision_probability": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "grounding_source": {
+                    "description": "structsense:trusted:<ontology>, huggingface_model, doi, arxiv, wikidata, ...",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "mapped_curie": {
+                    "description": "Compact form when a prefix registry knows the namespace (NCBITaxon:10116).",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "mapped_label": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "mapped_term": {
+                    "description": "The IRI a tool returned; never guessed.",
+                    "format": "uri",
+                    "type": "string"
+                },
+                "mapping_query": {
+                    "description": "What was looked up (the paper's expansion of an abbreviation when it defines one).",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "mapping_relation": {
+                    "$ref": "#/$defs/SkosRelation"
+                },
+                "match_type": {
+                    "description": "How the tool matched: label, exact_synonym, registry_id, printed_identifier, search_candidate, ...",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "resource_sha256": {
+                    "description": "sha256 of the ontology file the lexicon was built from (structsense cache lockfile).",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "resource_version": {
+                    "description": "Ontology version IRI, registry revision (commit sha) or retrieval date of the resource the term came from.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "mapped_term",
+                "mapping_relation",
+                "grounding_source",
+                "decided_by",
+                "id"
+            ],
+            "title": "EntityGrounding",
+            "type": "object"
+        },
+        "EntityMention": {
+            "additionalProperties": false,
+            "description": "One occurrence of an entity in a text block: the evidence quote is the mention's surface text, located in the cited block with character offsets by the verifier.",
+            "properties": {
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "entity_type": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "mention_of": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "EntityMention",
+            "type": "object"
+        },
+        "EntityRecordLink": {
+            "additionalProperties": false,
+            "description": "An entity linked to a flow record (material, variable, step, analysis, population...) because the record names it or its verified evidence contains a mention of it.",
+            "properties": {
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "link_basis": {
+                    "$ref": "#/$defs/LinkBasis"
+                },
+                "linked_record": {
+                    "type": "string"
+                },
+                "linked_slot": {
+                    "description": "The record slot that names the entity (for link_basis names_entity).",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "linked_record",
+                "link_basis",
+                "id"
+            ],
+            "title": "EntityRecordLink",
+            "type": "object"
+        },
+        "EntityType": {
+            "additionalProperties": false,
+            "description": "One entry of the paper's entity-type inventory: a seed type from the profile's list (references/entity_types.yaml) confirmed for this paper, or an open type a model or agent proposed with a justification quoted from the paper. Names which grounders may resolve its entities.",
+            "properties": {
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "grounders": {
+                    "description": "Grounder names from references/entity_types.yaml (structsense:<Label>, huggingface_model, wikidata, ...).",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "justification": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "name": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "profiles": {
+                    "description": "Profile ids whose seed list holds this type.",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "type_origin": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/TypeOrigin"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                }
+            },
+            "required": [
+                "id"
+            ],
+            "title": "EntityType",
             "type": "object"
         },
         "Equation": {
@@ -2235,6 +2723,19 @@
             "title": "Grant",
             "type": "object"
         },
+        "GroundingStatus": {
+            "description": "",
+            "enum": [
+                "grounded",
+                "candidates_rejected",
+                "undecided",
+                "no_candidates",
+                "grounder_unavailable",
+                "no_grounder"
+            ],
+            "title": "GroundingStatus",
+            "type": "string"
+        },
         "Group": {
             "additionalProperties": false,
             "description": "",
@@ -2713,6 +3214,15 @@
             ],
             "title": "Limitation",
             "type": "object"
+        },
+        "LinkBasis": {
+            "description": "",
+            "enum": [
+                "names_entity",
+                "evidence_overlap"
+            ],
+            "title": "LinkBasis",
+            "type": "string"
         },
         "LinkRelation": {
             "description": "",
@@ -3218,6 +3728,33 @@
                 "eligibility_criteria": {
                     "items": {
                         "$ref": "#/$defs/EligibilityCriterion"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "entities": {
+                    "items": {
+                        "$ref": "#/$defs/Entity"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "entity_mentions": {
+                    "items": {
+                        "$ref": "#/$defs/EntityMention"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "entity_types": {
+                    "items": {
+                        "$ref": "#/$defs/EntityType"
                     },
                     "type": [
                         "array",
@@ -5133,6 +5670,18 @@
             "title": "Severity",
             "type": "string"
         },
+        "SkosRelation": {
+            "description": "",
+            "enum": [
+                "exactMatch",
+                "closeMatch",
+                "broadMatch",
+                "narrowMatch",
+                "relatedMatch"
+            ],
+            "title": "SkosRelation",
+            "type": "string"
+        },
         "Software": {
             "additionalProperties": false,
             "description": "",
@@ -6124,6 +6673,15 @@
             "title": "TriState",
             "type": "string"
         },
+        "TypeOrigin": {
+            "description": "",
+            "enum": [
+                "seed",
+                "proposed"
+            ],
+            "title": "TypeOrigin",
+            "type": "string"
+        },
         "Variable": {
             "additionalProperties": false,
             "description": "",
@@ -6355,6 +6913,33 @@
         "eligibility_criteria": {
             "items": {
                 "$ref": "#/$defs/EligibilityCriterion"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "entities": {
+            "items": {
+                "$ref": "#/$defs/Entity"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "entity_mentions": {
+            "items": {
+                "$ref": "#/$defs/EntityMention"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "entity_types": {
+            "items": {
+                "$ref": "#/$defs/EntityType"
             },
             "type": [
                 "array",
