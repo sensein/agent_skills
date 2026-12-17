@@ -6,7 +6,7 @@ description: Scan GitHub for research code (neuroscience by default), read each 
 # git2kg
 
 Drives [sensein/git2kg](https://github.com/sensein/git2kg): GitHub repositories become a
-BKR resource knowledge graph (`kg.ttl`, `kg.trig`). It uses structsense's resource schema,
+BrainKB Resource Ontology (BKR) knowledge graph (`kg.ttl`, `kg.trig`). It uses structsense's resource schema,
 so repository records and paper records (from the `structsense` and `paper-kg` skills)
 join on the same resource, dataset and agent nodes, and the graph can be loaded into
 BrainKB with the `brainkb` skill.
@@ -63,7 +63,7 @@ git2kg watch --interval 24h                 # refresh forever (or cron: 0 3 * * 
 git2kg activity                             # activity checks only
 git2kg status                               # tracked repos by domain and activity status
 git2kg query QUERY.rq [--history]           # SPARQL over kg.ttl (kg.trig with --history)
-git2kg validate                             # SHACL gate with the BKR shapes; must exit 0
+git2kg validate                             # SHACL gate with the BrainKB Resource Ontology shapes; must exit 0
 git2kg reread owner/repo --provider ...     # re-read the stored snapshot, no harvest
 git2kg rebuild                              # rebuild kg.ttl / kg.trig from the store
 git2kg prepare | check-reading | ingest | pending   # host mode, below
@@ -115,7 +115,7 @@ LLM readings later without harvesting again, use `git2kg reread owner/repo --sto
 
 ## What the graph holds per repository
 
-- **Resource** (BKR class from `extracted_type`, e.g. `schema:SoftwareApplication`), keyed
+- **Resource** (BrainKB Resource Ontology class from `extracted_type`, e.g. `schema:SoftwareApplication`), keyed
   on `github.com/owner/repo`: name, description, URL, license (SPDX IRI), owner,
   CITATION.cff authors, releases (`bkr:ResourceVersion` chain with dates), install
   commands, DOIs and RRIDs in the text, declared scope (species, brain regions, cell
