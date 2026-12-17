@@ -101,6 +101,7 @@ deterministic_checks:
   - mean_sd_plausibility
   - grim
   - statcheck
+  - t_from_summary
   - effect_size_p_coherence
   - ci_contains_estimate
   - ci_p_coherence
