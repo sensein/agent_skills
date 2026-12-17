@@ -27,7 +27,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claim_refs  # noqa: E402
 import local_llm as L  # noqa: E402
 import paperkg  # noqa: E402
-from test_local_llm import args, workdir  # noqa: E402
+from pkglib import normalize_text  # noqa: E402
+from test_local_llm import FakeBackend, args, workdir  # noqa: E402
 
 try:
     import pyshacl  # noqa: F401
@@ -53,44 +54,131 @@ class ClaimOriginSchemaTest(unittest.TestCase):
 
 
 class ClaimRefsTest(unittest.TestCase):
-    def kg(self, origin="prior_literature", quote="Earlier work found faster responses"):
+    STYLE = {"block_id": "intro", "text": "Background [1]. More [2]. Even more [3, 4]."}  # the paper uses brackets
+
+    def kg(self, origin="prior_literature", quote="Earlier work found faster responses", verification="verified_exact",
+           n_refs=4):
         refs = [{"id": "ref1", "ref_number": "1", "raw_text": "Smith J. Responses. J Exp. 2019;1:1."},
                 {"id": "ref2", "ref_number": "2", "raw_text": "Lee K, Park S. Timing. J Exp. 2020;2:2.", "year": 2020},
                 {"id": "ref3", "ref_number": "3", "raw_text": "Other A. Things. 2021."},
                 {"id": "ref4", "ref_number": "4", "raw_text": "Other B. More things. 2021."}]
+        refs += [{"id": f"ref{i}", "ref_number": str(i), "raw_text": f"Author{i} X. T. J. 2000."} for i in range(5, n_refs + 1)]
         claim = {"id": "C1", "claim_origin": origin, "statement_text": "x",
-                 "evidence": [{"block_id": "jats:b1", "quote": quote}]}
+                 "evidence": [{"block_id": "b1", "quote": quote, "verification": verification}]}
         return {"references": refs, "claims": [claim]}
 
-    def doc(self, text):
-        return {"blocks": [{"block_id": "jats:b1", "text": text}]}
+    def doc(self, text, style=True):
+        return {"blocks": ([self.STYLE] if style else []) + [{"block_id": "b1", "text": text}]}
+
+    def link(self, kg, text, style=True, jats=None):
+        return claim_refs.link_claim_references(kg, self.doc(text, style), jats)
+
+    def cites(self, kg):
+        return kg["claims"][0].get("cites_references")
 
     def test_numbered_markers_after_the_quote(self):
         kg = self.kg()
-        n = claim_refs.link_claim_references(kg, self.doc("Earlier work found faster responses [1, 3-4]. We did not."))
-        self.assertEqual(n, 1)
-        self.assertEqual(kg["claims"][0]["cites_references"], ["ref1", "ref3", "ref4"])
+        rep = self.link(kg, "Earlier work found faster responses [1, 3-4]. We did not.")
+        self.assertEqual(rep["claims_linked"], 1)
+        self.assertEqual(self.cites(kg), ["ref1", "ref3", "ref4"])
 
-    def test_author_year_unique_match_only(self):
+    def test_author_year_whole_first_author_surname(self):
         kg = self.kg()
-        claim_refs.link_claim_references(kg, self.doc("Earlier work found faster responses (Lee and Park, 2020)."))
-        self.assertEqual(kg["claims"][0]["cites_references"], ["ref2"])
+        self.link(kg, "Earlier work found faster responses (Lee and Park, 2020).", style=False)
+        self.assertEqual(self.cites(kg), ["ref2"])
         kg = self.kg()  # "Other, 2021" matches two references: nothing is linked
-        claim_refs.link_claim_references(kg, self.doc("Earlier work found faster responses (Other, 2021)."))
-        self.assertNotIn("cites_references", kg["claims"][0])
+        self.link(kg, "Earlier work found faster responses (Other, 2021).", style=False)
+        self.assertIsNone(self.cites(kg))
 
-    def test_this_study_claims_and_statistics_are_left_alone(self):
+    def test_surname_substring_does_not_link_review_blocker(self):
+        kg = self.kg()
+        kg["references"].append({"id": "refL", "raw_text": "Lindsey A, Park B. Something. Neuron. 2019;12:1-9."})
+        kg["references"].append({"id": "refP", "raw_text": "Smith J, Li Q. Other. Neuron. 2018."})
+        self.link(kg, "Earlier work found faster responses (Li et al., 2019).", style=False)
+        self.assertIsNone(self.cites(kg))  # Li is not Lindsey, and Li is not the first author of refP
+        kg = self.kg()
+        self.link(kg, "Earlier work found faster responses. Smith (2019) agreed.", style=False)
+        self.assertIsNone(self.cites(kg))  # the marker is in another sentence
+
+    def test_statistics_ranges_and_lists_are_not_citations_review_blocker(self):
+        cases = {
+            "Earlier work found faster responses [12], with a group effect, F(1, 32) = 5.1.": ["ref12"],
+            "Earlier work found faster responses in young adults (18-25) as reported [7].": ["ref7"],
+            "Earlier work found faster responses in Experiments (1, 2) as in earlier work [9].": ["ref9"],
+            "Earlier work found faster responses at ages [18–65] [3].": ["ref3"],
+            "Earlier work found faster responses, accuracy ranged [40,50] [3].": ["ref3"],
+            "Earlier work found faster responses [2-60].": None,  # past the last reference: nothing, no endpoints
+        }
+        for text, want in cases.items():
+            kg = self.kg(n_refs=59)
+            self.link(kg, text)
+            self.assertEqual(self.cites(kg), want, text)
+
+    def test_parenthesized_numbers_are_never_read_without_jats(self):
+        kg = self.kg()
+        self.link(kg, "Earlier work found faster responses (1, 2).")
+        self.assertIsNone(self.cites(kg))
+        kg = self.kg()  # a paper without bracket markers does not get its brackets read either
+        self.link(kg, "Earlier work found faster responses [1].", style=False)
+        self.assertIsNone(self.cites(kg))
+
+    def test_only_verified_spans_count_review_blocker(self):
+        kg = self.kg(verification="unverified")
+        self.link(kg, "Earlier work found faster responses [1].")
+        self.assertIsNone(self.cites(kg))
+        kg = self.kg()  # the verified block is used, not the quote alone
+        kg["claims"][0]["evidence"][0]["block_id"] = "intro"
+        self.link(kg, "Earlier work found faster responses [1].")
+        self.assertIsNone(self.cites(kg))
+
+    def test_jats_xrefs_are_authoritative(self):
+        text = "Earlier work found faster responses [1, 3–4], F(1, 2) = 4.0."
+        jats = {"references": [{"id": f"r{i}", "label": str(i)} for i in range(1, 5)],
+                "citations": [{"rid": "r1", "printed": "1", "context": text}, {"rid": "r3", "printed": "3", "context": text},
+                              {"rid": "r4", "printed": "4", "context": text}]}
+        kg = self.kg()
+        rep = self.link(kg, text, style=False, jats=jats)
+        self.assertEqual(rep["mode"], "jats")
+        self.assertEqual(self.cites(kg), ["ref1", "ref3", "ref4"])  # not ref2 from "F(1, 2)"
+        jats["citations"] = jats["citations"][:1]
+        kg = self.kg()
+        self.link(kg, text, style=False, jats=jats)
+        self.assertEqual(self.cites(kg), ["ref1"])  # brackets without an xref are not read
+
+    def test_this_study_claims_are_left_alone(self):
         kg = self.kg(origin="this_study")
-        self.assertEqual(claim_refs.link_claim_references(kg, self.doc("Earlier work found faster responses [1].")), 0)
-        kg = self.kg()  # a parenthesized lone number is a count, not a citation
-        claim_refs.link_claim_references(kg, self.doc("Earlier work found faster responses (12) in mice."))
-        self.assertNotIn("cites_references", kg["claims"][0])
+        self.assertEqual(self.link(kg, "Earlier work found faster responses [1].")["claims_linked"], 0)
+        self.assertIsNone(self.cites(kg))
 
-    def test_existing_cites_are_kept(self):
+    def test_unconfirmed_extractor_link_is_removed_review_blocker(self):
         kg = self.kg()
         kg["claims"][0]["cites_references"] = ["ref2"]
-        claim_refs.link_claim_references(kg, self.doc("Earlier work found faster responses [1]."))
-        self.assertEqual(kg["claims"][0]["cites_references"], ["ref2"])
+        rep = self.link(kg, "Earlier work found faster responses [1].")
+        self.assertEqual(self.cites(kg), ["ref1"])
+        self.assertEqual(rep["unconfirmed_removed"], [{"claim": "C1", "reference": "ref2"}])
+        kg = self.kg()  # nothing confirmed: the claim has no link and needs a rationale (I22)
+        kg["claims"][0]["cites_references"] = ["ref2"]
+        self.link(kg, "Earlier work found faster responses.")
+        self.assertIsNone(self.cites(kg))
+
+    def test_verify_stage_links_after_verification(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            w = Path(d) / "P1"
+            (w / "extractions").mkdir(parents=True)
+            (w / "parsed").mkdir()
+            kg = self.kg(verification=None)
+            kg["claims"][0]["evidence"][0]["block_id"] = "wrong-id"  # the model's block id is not trusted
+            (w / "extractions" / "merged.json").write_text(json.dumps(kg))
+            (w / "parsed" / "document.json").write_text(json.dumps(
+                {"blocks": [dict(b, version="v1", kind="paragraph", text_norm=normalize_text(b["text"])) for b in
+                            (self.STYLE, {"block_id": "b1", "text": "Earlier work found faster responses [1]."})]}))
+            r = subprocess.run([sys.executable, str(SCRIPTS / "verify_quotes.py"), str(w)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = json.loads((w / "extractions" / "verified.json").read_text())
+            self.assertEqual(out["claims"][0].get("cites_references"), ["ref1"])
+            rep = json.loads((w / "extractions" / "verification_report.json").read_text())
+            self.assertEqual(rep["citation_links"]["claims_linked"], 1)
 
 
 @unittest.skipUnless(HAVE_SHACL, "pyshacl not installed")
@@ -123,6 +211,50 @@ class ClaimOriginShapesTest(unittest.TestCase):
         self.assertIn("I22", rules)
         rules, rep = self.rules(self.kg(claim_origin="prior_literature", rationale="no marker in the sentence"))
         self.assertNotIn("I22", rules)
+
+
+class ClaimOriginMigrationTest(unittest.TestCase):
+    """Work extracted before claim_origin existed still merges; the gap is loud (I23) and has a fix."""
+
+    @unittest.skipUnless(HAVE_SHACL, "pyshacl not installed")
+    def test_unknown_origin_violates_i23(self):
+        rules, _ = ClaimOriginShapesTest.rules(self, ClaimOriginShapesTest.kg(self, claim_origin="unknown"))
+        self.assertIn("I23", rules)
+
+    def test_merge_sets_unknown_and_names_the_fix(self):
+        import merge
+        kg = {"claims": [{"id": "C1", "statement_text": "x"}, {"id": "C2", "claim_origin": "this_study"}]}
+        probs = merge.fill_unknown_origin(kg)
+        self.assertEqual(kg["claims"][0]["claim_origin"], "unknown")
+        self.assertEqual(kg["claims"][1]["claim_origin"], "this_study")
+        self.assertIn("local_llm.py origin", probs[0])
+
+    def test_confidential_schema_error_shows_the_fixed_hint(self):
+        import merge
+        q = merge.quiet_schema("claims/0: 'claim_origin' is a required property")
+        self.assertIn("claim_origin: run `local_llm.py origin WORK`", q)
+        q = merge.quiet_schema("claims/0/label: 'a secret label' is too long")
+        self.assertNotIn("secret", q)
+        self.assertIn("withheld", q)
+
+    def test_extractors_never_get_unknown(self):
+        self.assertNotIn("unknown", L.enum_values("ClaimOrigin"))
+
+    def test_origin_command_classifies_only_missing_claims(self):
+        w = workdir()
+        frag = {"claims": [{"id": "C1", "statement_text": "we found x", "evidence": [{"quote": "we found x"}]},
+                           {"id": "C2", "statement_text": "y", "claim_origin": "prior_literature"},
+                           {"id": "C3", "statement_text": "z", "claim_origin": "unknown"}]}
+        (w / "extractions" / "50_argument.json").write_text(json.dumps(frag))
+        fb = FakeBackend([{"claims": [{"id": "C1", "claim_origin": "this_study", "rationale": "we found"},
+                                      {"id": "C3", "claim_origin": "speculative", "rationale": "may"}]}])
+        a = args(work=w, chat="m", chunk=60)
+        with mock.patch.object(L, "make_backend", return_value=fb):
+            self.assertEqual(L.cmd_origin(a), 0)
+        out = json.loads((w / "extractions" / "50_argument.json").read_text())
+        self.assertEqual([c["claim_origin"] for c in out["claims"]], ["this_study", "prior_literature", "speculative"])
+        self.assertEqual(fb.calls[0]["schema"]["properties"]["claims"]["items"]["properties"]["id"]["enum"], ["C1", "C3"])
+        self.assertNotIn("unknown", json.dumps(fb.calls[0]["schema"]))
 
 
 class ClaimOriginReportTest(unittest.TestCase):
@@ -247,6 +379,26 @@ class AnthropicBackendTest(unittest.TestCase):
         self.assertEqual(kw["thinking"], {"type": "adaptive"})
         self.assertEqual(b.provenance("named-model", None)["server_model"], "served-model")
 
+    def test_dropped_input_is_logged_and_bad_request_names_the_error_type(self):
+        w = workdir()
+        odd = w / "parsed" / "table.xlsx"
+        odd.write_bytes(b"x")
+        sdk, patch = fake_sdk([])
+        err = sdk.BadRequestError("rejected")
+        err.body = {"error": {"type": "invalid_request_error", "message": "provider detail text"}}
+        sdk.replies.append(err)
+        import io
+        buf = io.StringIO()
+        with patch, mock.patch.object(sys, "stderr", buf):
+            b = L.AnthropicBackend()
+            blocks = b.content("P", [w / "parsed" / "fulltext.md", odd])
+            with self.assertRaises(L.LLMError) as e:
+                b.chat_json("m", "p", [], {"type": "object", "properties": {}}, "t", w / "llm" / "o.json", 10, 0, False)
+        self.assertEqual(len(blocks), 2)
+        self.assertIn("table.xlsx not sent", buf.getvalue())
+        self.assertIn("invalid_request_error", str(e.exception))
+        self.assertNotIn("provider detail", str(e.exception))  # the provider's message is not echoed
+
     def test_refusal_and_truncation_are_errors(self):
         w = workdir()
         sdk, patch = fake_sdk([("refusal", ""), ("max_tokens", "{")])
@@ -300,6 +452,27 @@ class BackendSelectionTest(unittest.TestCase):
             self.assertIn("confidential", str(e.exception))
             os.environ["PAPERKG_ALLOW_REMOTE_CONFIDENTIAL"] = "1"
             self.assertIsInstance(L.make_backend(self.ns()), L.AnthropicBackend)
+
+    def test_openai_endpoint_off_cluster_is_remote_review_medium(self):
+        env = {"PAPERKG_CONFIDENTIAL": "1", "PAPERKG_ALLOW_REMOTE_CONFIDENTIAL": "", "PAPERKG_LOCAL_LLM_HOSTS": "",
+               "PAPER_KG_LLM_BASE_URL": ""}
+        with mock.patch.dict(os.environ, env):
+            for url in ("https://api.example.com/v1", "http://node1234.example.org:8000/v1"):
+                with self.assertRaises(SystemExit) as e:
+                    L.make_backend(self.ns(backend="openai", base_url=url))
+                self.assertIn("confidential", str(e.exception))
+            os.environ["PAPER_KG_LLM_BASE_URL"] = "https://hosted.example.com/v1"  # the env route too
+            with self.assertRaises(SystemExit):
+                L.make_backend(self.ns(backend="openai"))
+            for url in ("http://127.0.0.1:8000/v1", "http://localhost:8000/v1", "http://node2803:8000/v1",
+                        "http://10.1.2.3:8000/v1"):
+                self.assertIsInstance(L.make_backend(self.ns(backend="openai", base_url=url)), L.OpenAIBackend)
+            os.environ["PAPERKG_LOCAL_LLM_HOSTS"] = ".cluster.example.edu"
+            self.assertIsInstance(L.make_backend(self.ns(backend="openai", base_url="http://gpu.cluster.example.edu/v1")),
+                                  L.OpenAIBackend)
+            os.environ["PAPERKG_ALLOW_REMOTE_CONFIDENTIAL"] = "1"
+            self.assertIsInstance(L.make_backend(self.ns(backend="openai", base_url="https://api.example.com/v1")),
+                                  L.OpenAIBackend)
 
     def test_remote_model_must_be_named(self):
         with mock.patch.dict(os.environ, {"PAPERKG_CHAT_MODEL": ""}):
@@ -357,8 +530,9 @@ class RunnerInputTest(unittest.TestCase):
 class FakeExec:
     """Plays the pipeline's scripts: records each command, can fail a step or leave a flow pass failed."""
 
-    def __init__(self, w: Path, fail: str | None = None, flow_fails_once: str | None = None):
+    def __init__(self, w: Path, fail: str | None = None, flow_fails_once: str | None = None, audit_rc: int = 3):
         self.w, self.fail, self.flow_fails_once, self.calls = w, fail, flow_fails_once, []
+        self.audit_rc = audit_rc
 
     def __call__(self, argv):
         name = Path(argv[1]).name
@@ -368,19 +542,22 @@ class FakeExec:
         self.calls.append((key, argv))
         if self.fail and self.fail in key:
             return 1
+        w = Path(argv[argv.index(sub) + 1]) if sub else self.w  # the work dir the command was given (clones too)
         if key == "local_llm.py:flow":
             from pkglib import mark_pass
             passes = argv[argv.index("--passes") + 1].split(",")
             for p in passes:
                 bad = p == self.flow_fails_once
-                mark_pass(self.w, p, "failed" if bad else "done")
+                mark_pass(w, p, "failed" if bad else "done")
+                if not bad:
+                    (w / "extractions" / paperkg.pass_fragment(p)).write_text("{}")
             if self.flow_fails_once in passes:
                 self.flow_fails_once = None
                 return 1
         if key == "local_llm.py:classify":
-            (self.w / "extractions" / "profile.json").write_text(json.dumps({"status": "confirmed"}))
+            (w / "extractions" / "profile.json").write_text(json.dumps({"status": "confirmed"}))
         if key == "run.py:audit":
-            return 3  # graph does not conform: the run goes on
+            return self.audit_rc  # 3: graph does not conform, 4: another advisory stage failed; the run goes on
         return 0
 
     def keys(self):
@@ -446,6 +623,65 @@ class RunnerPipelineTest(unittest.TestCase):
         self.assertIn("run.py:verify", ex2.keys())  # everything after the reopened step reruns
         self.assertEqual(json.loads((self.w / "runner.json").read_text())["steps"]["flow"]["status"], "done")
 
+    def test_flow_that_writes_no_pass_is_a_failure_review_blocker(self):
+        ex = FakeExec(self.w, fail="local_llm.py:flow")  # e.g. the model server is not up: exit 1, nothing recorded
+        with no_confidential():
+            self.assertEqual(paperkg.cmd_run(run_args(self.w), execute=ex), 1)
+        st = json.loads((self.w / "runner.json").read_text())
+        self.assertEqual(st["steps"]["flow"]["status"], "failed")
+        self.assertNotIn("verify", st["steps"])
+        ex2 = FakeExec(self.w)
+        with no_confidential():
+            self.assertEqual(paperkg.cmd_run(run_args(self.w), execute=ex2), 0)
+        self.assertEqual(ex2.keys()[0], "local_llm.py:flow")  # the next call retries it
+        flow = ex2.calls[0][1]
+        self.assertEqual(flow[flow.index("--passes") + 1], "A,B,C,D,E")
+
+    def test_pass_recorded_done_without_its_fragment_is_not_done(self):
+        from pkglib import mark_pass
+        for p in "ABCDE":
+            mark_pass(self.w, p, "done")
+        (self.w / "extractions" / paperkg.pass_fragment("A")).write_text("{}")
+        self.assertEqual(paperkg.flow_outcome(self.w, list("ABCDE")), (["A"], list("BCDE")))
+
+    def test_audit_exit_4_lets_the_run_finish(self):
+        ex = FakeExec(self.w, audit_rc=4)
+        with no_confidential():
+            self.assertEqual(paperkg.cmd_run(run_args(self.w), execute=ex), 0)
+        self.assertEqual(json.loads((self.w / "runner.json").read_text())["steps"]["final"]["status"], "done")
+
+    def test_entity_hook_adapter_review_medium(self):
+        with tempfile.TemporaryDirectory() as d:
+            here = Path(d)
+            pipe = paperkg.Pipeline(run_args(self.w, "--orcd-llm", "/x/orcd_llm.py"), {"chat": "c", "decider": "dd"})
+            with mock.patch.object(paperkg, "HERE", here):
+                self.assertIsNone(pipe.entities_argv(self.w))
+                (here / "entities.py").write_text(
+                    "sub = ap.add_subparsers()\nr = sub.add_parser('run')\nr.add_argument('--chat')\n"
+                    "r.add_argument('--decider')\nr.add_argument('--backend')\ng = sub.add_parser('ground')\n")
+                argv = pipe.entities_argv(self.w)
+                self.assertEqual(argv[2:5], ["run", str(self.w), "--chat"])
+                self.assertEqual(argv[argv.index("--chat") + 1], "c")
+                self.assertEqual(argv[argv.index("--decider") + 1], "dd")
+                self.assertEqual(argv[argv.index("--backend") + 1], "orcd")
+                (here / "entities.py").write_text("ap.add_argument('work')\n")  # an older bare-WORK script
+                self.assertEqual(pipe.entities_argv(self.w)[2:], [str(self.w)])
+
+    def test_summary_counts_findings_with_the_csv_module(self):
+        (self.w / "report").mkdir(exist_ok=True)
+        (self.w / "report" / "findings.csv").write_text('id,quote\nF1,"two\nlines"\nF2,x\n')
+        self.assertEqual(paperkg.summary(self.w)["findings"], 2)
+
+    def test_doi_resume_is_case_insensitive(self):
+        root = self.w.parent
+        (self.w / "source").mkdir(exist_ok=True)
+        (self.w / "source" / "metadata.json").write_text(json.dumps({"doi": "10.1234/abc"}))
+        ex = FakeExec(self.w)
+        a = paperkg.build_parser().parse_args(["run", "10.1234/ABC", "--out", str(root), "--models", "m"])
+        with no_confidential(), mock.patch.object(paperkg.Pipeline, "ingest", side_effect=AssertionError("new dir")):
+            self.assertEqual(paperkg.cmd_run(a, execute=ex), 0)
+        self.assertIn("local_llm.py:flow", ex.keys())
+
     def test_remote_backend_and_decider(self):
         ex = FakeExec(self.w)
         with no_confidential():
@@ -468,6 +704,19 @@ class RunnerPipelineTest(unittest.TestCase):
         self.assertTrue((self.w.parent / "P1.r2" / "extractions" / "profile.json").is_file())
         cmp_ = next(argv for k, argv in ex.calls if k.startswith("compare_runs.py"))
         self.assertIn("--label-by", cmp_)
+
+    def test_repeat_clone_starts_from_clean_state_review_medium(self):
+        from pkglib import mark_pass, mark_stage
+        mark_stage(self.w, "parse_jats", "done")
+        for p, ok in zip("ABCDE", [1, 1, 1, 0, 1]):
+            mark_pass(self.w, p, "done" if ok else "failed")
+        for stg in ("merge", "verify", "coverage", "validate", "report"):
+            mark_stage(self.w, stg, "done")
+        d = paperkg.clone_for_repeat(self.w, 1)
+        st = json.loads((d / "state.json").read_text())
+        self.assertEqual(set(st["stages"]), {"parse_jats"})
+        self.assertEqual(paperkg.incomplete_passes(d), [])
+        self.assertEqual(paperkg.flow_outcome(d, list("ABCDE"))[1], list("ABCDE"))  # r1 runs every pass
 
 
 if __name__ == "__main__":

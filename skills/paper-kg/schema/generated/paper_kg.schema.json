@@ -581,7 +581,7 @@
             "description": "",
             "properties": {
                 "cites_references": {
-                    "description": "References cited inside the claim's own evidence span (its citation markers). Filled by merge.py from the markers when the extractor left it empty; never inferred from topic.",
+                    "description": "References cited inside the claim's own verified evidence span (its citation markers). Set by verify_quotes.py from the markers in the citation syntax the paper uses; a reference no marker confirms is removed; never inferred from topic.",
                     "items": {
                         "type": "string"
                     },
@@ -703,7 +703,8 @@
                 "this_study",
                 "prior_literature",
                 "mixed",
-                "speculative"
+                "speculative",
+                "unknown"
             ],
             "title": "ClaimOrigin",
             "type": "string"

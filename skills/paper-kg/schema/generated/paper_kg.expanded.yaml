@@ -1495,9 +1495,10 @@ slots:
     slot_uri: pkg:citesReference
     range: Reference
     multivalued: true
-    description: References cited inside the claim's own evidence span (its citation
-      markers). Filled by merge.py from the markers when the extractor left it empty;
-      never inferred from topic.
+    description: References cited inside the claim's own verified evidence span (its
+      citation markers). Set by verify_quotes.py from the markers in the citation
+      syntax the paper uses; a reference no marker confirms is removed; never inferred
+      from topic.
   hedged:
     slot_uri: pkg:hedged
     range: boolean
@@ -1971,6 +1972,12 @@ enums:
         description: A conjecture, interpretation, implication or proposal for future
           work that no data here or cited tests.
         meaning: pkgv:ClaimOrigin_speculative
+      unknown:
+        description: 'Not classified yet: set by merge.py for a claim from a fragment
+          written before claim_origin existed. Never chosen by an extractor; shape
+          I23 reports it until `local_llm.py origin` (or a rerun of pass E) classifies
+          the claim.'
+        meaning: pkgv:ClaimOrigin_unknown
   HypothesisStatus:
     permissible_values:
       stated:

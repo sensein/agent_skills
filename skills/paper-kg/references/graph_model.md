@@ -170,10 +170,21 @@ The two main kinds are judged differently, so the report lists them in separate 
 - `this_study` and `mixed` claims need an `EvidenceLink` to a `Result` or `Analysis` (shape I21);
   `s1check` asks whether the linked results support them.
 - `prior_literature` and `mixed` claims list the cited `Reference` records in `cites_references`
-  (`pkg:citesReference`), or carry a `rationale` saying why there is none (I22). `merge.py` fills an
-  empty `cites_references` from the numbered (`[3]`, `[4-6]`) and author-year (`(Lee and Park,
-  2020)`) markers in the sentence of the claim's quote, linking only unique matches
-  (`scripts/claim_refs.py`); it never links by topic.
+  (`pkg:citesReference`), or carry a `rationale` saying why there is none (I22). The links are
+  set by `verify_quotes.py` after the quotes are located (`scripts/claim_refs.py`), from the
+  sentence around each *verified* quote in the block the verifier found it in, and only in the
+  citation syntax the paper uses: JATS `<xref ref-type="bibr">` elements when present
+  (authoritative); otherwise bracket markers (`[3]`, `[4-6]`) when the paper prints them as its
+  style, and author-year markers (`(Lee and Park, 2020)`, `Lee et al. (2020)`) matched by the whole
+  first-author surname and year. Parenthesized numbers, statistics (`F(1, 32)`), ranges with a unit
+  (`[18-65] years`) and markers with a number that is not a reference are never read, and a range
+  is never cut to its endpoints. A reference the extractor listed that no marker confirms is
+  removed (counted in `verification_report.json` under `citation_links`), so a wrong link cannot
+  satisfy I22: when unsure, the link is left out and the claim needs a rationale.
+- `unknown` marks a claim from a fragment written before `claim_origin` existed: `merge.py` sets it
+  so old work still merges, shape I23 reports each such claim, and `local_llm.py origin WORK`
+  classifies only those claims (a small model pass over each claim's text and quotes; nothing is
+  re-extracted). Extractors never choose `unknown`.
 
 `compare_runs.py` reports agreement per origin.
 
