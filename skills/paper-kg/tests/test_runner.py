@@ -164,19 +164,96 @@ class ClaimRefsTest(unittest.TestCase):
         import parse_jats
         p = etree.fromstring('<p>See  earlier <italic>work</italic> <xref ref-type="bibr" rid="r1">1</xref> here</p>')
         xr = p.find("xref")
-        off = len(parse_jats.itertext(p, stop_at=xr))
-        self.assertEqual(parse_jats.itertext(p)[off:off + 1], "1")
+        off = claim_refs.norm_offset(parse_jats.itertext(p, stop_at=xr))
+        self.assertEqual(claim_refs.norm(parse_jats.itertext(p))[off:off + 1], "1")
+
+    def test_jats_offset_survives_nfkc_expansion_entfollow(self):
+        from lxml import etree
+        import parse_jats
+        xml = ('<p>The \ufb01rst \ufb01ndings\u2026 were con\ufb01rmed\u2026 in \ufb01ve labs\u2026 '
+               'Earlier work found faster responses <xref ref-type="bibr" rid="r12">12</xref>.</p>')
+        p = etree.fromstring(xml)
+        text = parse_jats.itertext(p)
+        off = claim_refs.norm_offset(parse_jats.itertext(p, stop_at=p.find("xref")))
+        jats = {"references": [{"id": f"r{i}", "label": str(i)} for i in range(1, 13)],
+                "citations": [{"rid": "r12", "printed": "12", "context": text, "offset": off}]}
+        kg = self.kg(n_refs=12)
+        self.link(kg, claim_refs.norm(text), style=False, jats=jats)
+        self.assertEqual(self.cites(kg), ["ref12"])
+        jats["citations"][0]["offset"] = off + 3  # no tolerance: a wrong offset links nothing
+        kg = self.kg(n_refs=12)
+        self.link(kg, claim_refs.norm(text), style=False, jats=jats)
+        self.assertIsNone(self.cites(kg))
+
+    def test_bracket_rule_both_directions_entfollow(self):
+        keep = {"Earlier work found higher depression scores [8, 9].": ["ref8", "ref9"],
+                "Earlier work found normative values [12] were usable.": ["ref12"],
+                "Earlier work found cortisol levels [5] rise with stress.": ["ref5"],
+                "Earlier work found sleep stages [3] were scored manually.": ["ref3"],
+                "Earlier work found the Likert scales [4] were translated.": ["ref4"],
+                "Earlier work found a previous study [6] and data from [7].": ["ref6", "ref7"],
+                "Earlier work found the effect [12, 4].": ["ref12", "ref4"]}
+        drop = {"Earlier work found scores were [2, 5] in earlier work [8].": ["ref8"],
+                "Earlier work found mean = [2, 5].": None,
+                "Earlier work found faster responses, F[1, 3] = 4.2.": None,
+                "Earlier work found ages [8–11] years.": None,
+                "Earlier work found the effect in Figure [2] and Table [3].": None,
+                "Earlier work found the effect [12, 40].": None}  # 40 is not a reference number
+        for text, want in {**keep, **drop}.items():
+            kg = self.kg(quote="Earlier work found", n_refs=12)
+            self.link(kg, text)
+            got = self.cites(kg)
+            self.assertEqual(sorted(got) if got else got, sorted(want) if want else want, text)
 
     def test_plain_bracketed_lists_are_not_citations_followup_low(self):
         cases = {"Earlier work found scores were [2, 5] in earlier work [8].": ["ref8"],
                  "Earlier work found faster responses in panels [2, 3].": None,
-                 "Earlier work found faster responses [5, 2].": None,  # not ascending
+                 "Earlier work found faster responses [5, 2].": ["ref2", "ref5"],  # unsorted, all references
                  "Earlier work found faster responses, x = [2, 5].": None,
                  "Earlier work found faster responses [2, 5].": ["ref2", "ref5"]}
         for text, want in cases.items():
             kg = self.kg(quote="Earlier work found", n_refs=12)
             self.link(kg, text)
             self.assertEqual(self.cites(kg), want, text)
+
+    def test_value_assignment_brackets_are_not_citations_entfollow2(self):
+        drop = ["Earlier work found values ranged from [2, 5].", "Earlier work found scores of [2, 5] were observed.",
+                "Earlier work found accuracy increased to [3, 4].", "Earlier work found that we set k to [2, 4, 8].",
+                "Earlier work found for k in [2, 4, 8] we report gains.", "Earlier work found it varied between [3, 6].",
+                "Earlier work found 5 of [6, 7] models agree."]
+        keep = {"Earlier work found data from [7] agree.": ["ref7"],
+                "Earlier work found values taken from [3].": ["ref3"],
+                "Earlier work found effects in [4] and [5].": ["ref4", "ref5"],
+                "Earlier work found results similar to [6].": ["ref6"]}
+        for text in drop:
+            kg = self.kg(quote="Earlier work found", n_refs=12)
+            self.link(kg, text)
+            self.assertIsNone(self.cites(kg), text)
+        for text, want in keep.items():
+            kg = self.kg(quote="Earlier work found", n_refs=12)
+            self.link(kg, text)
+            self.assertEqual(sorted(self.cites(kg) or []), sorted(want), text)
+
+    def test_marker_links_are_reported_entfollow4(self):
+        kg = self.kg(quote="Earlier work found", n_refs=12)
+        rep = self.link(kg, "Earlier work found sessions [2, 3] differ.")
+        self.assertEqual(sorted((x["reference"], x["marker"]) for x in rep["marker_links"]),
+                         [("ref2", "[2, 3]"), ("ref3", "[2, 3]")])
+
+    def test_legacy_jats_offsets_keep_the_old_tolerance_entfollow3(self):
+        text = "The \ufb01rst \ufb01ndings were confirmed. Earlier work found faster responses [12]."  # NFKC shift 2
+        raw_off = text.index("[12]") + 1  # #145's parser: offset on the text without NFKC
+        cites = [{"rid": "r12", "printed": "12", "context": text, "offset": raw_off}]
+        refs = [{"id": f"r{i}", "label": str(i)} for i in range(1, 13)]
+        kg = self.kg(n_refs=12)
+        rep = self.link(kg, claim_refs.norm(text), style=False, jats={"references": refs, "citations": cites})
+        self.assertEqual(self.cites(kg), ["ref12"])  # legacy file: tolerant match, not a silent drop
+        self.assertIn("re-parse", rep["jats_offsets"])
+        kg = self.kg(n_refs=12)  # a file that claims the new basis is matched exactly
+        rep = self.link(kg, claim_refs.norm(text), style=False,
+                        jats={"references": refs, "citations": cites, "offset_basis": claim_refs.OFFSET_BASIS})
+        self.assertIsNone(self.cites(kg))
+        self.assertNotIn("jats_offsets", rep)
 
     def test_this_study_claims_are_left_alone(self):
         kg = self.kg(origin="this_study")
