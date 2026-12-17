@@ -153,9 +153,14 @@ class FileDecider:
     the term, and that term is still a candidate (its key in this run is used). A relation answer is applied
     only to the term it was given for. A "none" that lists the candidates it rejected (`rejected`: [IRI, ...],
     always written for recorded model decisions) is applied only while every current candidate is among them:
-    a new candidate is asked about. Anything else stays open and is asked again."""
+    a new candidate is asked about. A "none" without `rejected` covers the candidates of the request it
+    answered (`asked`: item id -> the candidate IRIs of the last request file); once applied, that scope is
+    kept in `scopes` (entities/decision_scopes.json), so a later, larger request does not widen it. With
+    no request on record, an unscoped "none" is not applied. Anything else stays open and is asked again."""
 
-    def __init__(self, path: Path, keep_method: bool = False):
+    def __init__(self, path: Path, keep_method: bool = False, asked: dict | None = None, scopes: dict | None = None):
+        self.asked = asked or {}
+        self.scopes = scopes if scopes is not None else {}
         data = json.loads(path.read_text()) if path.exists() else {}
         self.keep_method = keep_method  # a replay of recorded model decisions keeps their method and p
         self._agents = data.pop("_agents", []) if keep_method and isinstance(data, dict) else []
@@ -175,9 +180,13 @@ class FileDecider:
                 continue
             ans = a.get("answer")
             cands = it.get("candidates")
-            if cands is not None and ans == "none" and isinstance(a.get("rejected"), list):
-                if not set(cands.values()) <= set(a["rejected"]):
-                    continue  # a candidate the rejection never saw: ask again
+            if cands is not None and ans == "none":
+                scope = a.get("rejected") if isinstance(a.get("rejected"), list) else (
+                    self.scopes.get(it["id"]) or self.asked.get(it["id"]))
+                if scope is None or not set(cands.values()) <= set(scope):
+                    continue  # a candidate the rejection never saw (or no scope at all): ask again
+                if not isinstance(a.get("rejected"), list):
+                    self.scopes[it["id"]] = sorted(scope)
             if cands is not None and ans != "none":
                 by_term = {v: k for k, v in cands.items()}
                 if a.get("term") not in by_term:

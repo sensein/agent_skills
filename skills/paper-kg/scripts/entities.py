@@ -627,7 +627,10 @@ def apply_decisions(ents: list[dict], types: dict, decider, requests_path: Path)
                if it["id"] in open_ids]
     write_json(requests_path, {"note": "Answer each item in entities/decisions.json as {id: {answer: <option key>, "
                                        "term: <the chosen candidate's IRI from `candidates`, or the item's `term`>, "
-                                       "reason}} (prompts/extract_entities.md, step 3), then rerun `entities.py ground`.",
+                                       "rejected: <for answer none: every IRI in `candidates`>, reason}} "
+                                       "(prompts/extract_entities.md, step 3), then rerun `entities.py ground`. A none "
+                                       "covers only the candidates it lists (or, without `rejected`, those of this "
+                                       "request): a new candidate is asked about.",
                                "items": pending, "at": now_iso()})
     stats["requests_open"] = len(pending)
     return {"counts": dict(stats), "type_disagreements": disagreements}
@@ -804,7 +807,13 @@ def cmd_ground(w: Path, decider=None, offline: bool = False, structsense_dir: Pa
                 accept(e, c, c["relation"], "tool_rule", None)
     cache = d / "model_decisions.json"
     recorder = None
-    agent = FileDecider(d / "decisions.json") if (d / "decisions.json").exists() else None
+    # an agent's "none" covers the candidates of the request it answered: the last request file, and the scopes
+    # already fixed when such an answer was first applied
+    prev = read_json(d / "decision_requests.json", {}) or {}
+    asked = {it["id"]: sorted(it["candidates"].values()) for it in prev.get("items") or []
+             if isinstance(it, dict) and isinstance(it.get("candidates"), dict)}
+    scopes = read_json(d / "decision_scopes.json", {}) or {}
+    agent = FileDecider(d / "decisions.json", asked=asked, scopes=scopes) if (d / "decisions.json").exists() else None
     if decider is None:  # no model now: the agent's answers first, then the recorded model decisions (by term)
         files = [x for x in (agent, FileDecider(cache, keep_method=True) if cache.exists() else None) if x is not None]
         decider = files[0] if len(files) == 1 else (Escalating(files[0], files[1]) if files else None)
@@ -814,6 +823,8 @@ def cmd_ground(w: Path, decider=None, offline: bool = False, structsense_dir: Pa
     dec = apply_decisions(ents, types, decider, d / "decision_requests.json")
     if recorder is not None:
         recorder.save(cache)
+    if agent is not None and agent.scopes:
+        write_json(d / "decision_scopes.json", agent.scopes)
     for e in ents:
         tdef = types[e["type"]]
         if e["accepted"]:

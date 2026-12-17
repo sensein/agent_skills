@@ -27,12 +27,17 @@ Without xrefs, a bracket marker is read as a citation unless something shows it 
   - one of its numbers is not a reference number, or it is a range longer than MAX_RANGE or past the
     last reference;
   - statistical or value syntax right before it: a statistic letter ("F[1, 32]", "t[20]", "χ2[2]"), a
-    comparison or assignment ("= [2, 5]", "≤ [3]"), a copula ("scores were [2, 5]", "is [3]"), or a
-    range word ("aged [18-65]", "ranged [40, 50]", "between [2, 5]");
+    comparison or assignment ("= [2, 5]", "≤ [3]"), a copula ("scores were [2, 5]", "is [3]"), a
+    range word ("aged [18-65]", "ranged [40, 50]", "between [2, 5]", "ranged from [2, 5]",
+    "varied between [3, 6]"), a change to a value ("increased to [3, 4]", "set to [2, 4]"), a
+    quantity of values ("scores of [2, 5]", "a range of [1, 3]"), or a variable or number before
+    of/to/in ("k in [2, 4, 8]", "k to [2, 4]", "5 of [6, 7]");
   - a unit, "%" or "years" right after it ("[18-65] years");
   - it points at the paper's own parts ("Figure [2]", "Table [3]", "panels [2, 3]", "Eq. [4]").
 A noun before a bracket is not evidence by itself: "depression scores [8, 9]", "cortisol levels [5]"
-and "normative values [12]" are ordinary citations. Unsorted lists ("[12, 4]") count when every number is
+and "normative values [12]" are ordinary citations, and so are "data from [7]" and "taken from [3]".
+Such markers can still be wrong ("sessions [2, 3]", "epochs [10, 20]"), so the report lists every
+bracket-linked reference with the marker text that linked it. Unsorted lists ("[12, 4]") count when every number is
 a reference. A rejected marker counts for nothing (no endpoint fallback); a marker that matches no
 reference, or more than one, links nothing, and the claim then needs a rationale (I22).
 
@@ -66,6 +71,13 @@ STAT_BEFORE = re.compile(r"(?:(?<![A-Za-z])(?:F|t|r|z|U|H|W|Q|D|B|β|χ2|χ²|Χ
                          r"\b(?i:ages?|aged|ranged?|range|interval|between|equals?|equaled|were|was|are|is|"
                          r"fig|figs|figures?|tables?|panels?|eq|eqs|equations?|supplementary|columns?|rows?|lanes?)"
                          r"\.?)\s*$|[=∈≈≤≥<>±]\s*$")
+# value assignment before the group: "ranged from [2, 5]", "increased to [3, 4]", "scores of [2, 5]", "k in [2, 4]"
+VALUE_BEFORE = re.compile(r"(?i:\b(?:ranged?|ranges|ranging|varied|varying|varies|vary)\s+(?:from|between)|"
+                          r"\b(?:set|increased|decreased|rose|fell|changed|fixed|reduced|raised|grew|dropped|"
+                          r"declined|climbed)\s+to|"
+                          r"\b(?:scores?|values?|levels?|ratings?|rates?|ranges?|means?|medians?|totals?|sizes?|"
+                          r"counts?|weights?|lengths?|durations?|thresholds?)\s+of)\s*$|"
+                          r"(?:(?<![A-Za-z])[A-Za-z]|\d)\s+(?:of|to|in)\s*$")
 # parenthesized groups (read only in legacy JATS mode, without xref offsets) are also the paper's own numbering
 PAREN_WORDS = re.compile(r"\b(?i:experiments?|stud(?:y|ies)|groups?|conditions?|sessions?|from)\s*$")
 UNIT_AFTER = re.compile(r"\s*(?:%|percent|years?\b|yrs?\b|y\b|months?\b|mo\b|weeks?\b|wk\b|days?\b|d\b|hours?\b|h\b|"
@@ -131,7 +143,8 @@ def marker_ok(text: str, m) -> bool:
     before = text[:m.start()]
     if m.group(0).startswith("(") and PAREN_WORDS.search(before):
         return False
-    return not STAT_BEFORE.search(before) and not UNIT_AFTER.match(text[m.end():])
+    return (not STAT_BEFORE.search(before) and not VALUE_BEFORE.search(before)
+            and not UNIT_AFTER.match(text[m.end():]))
 
 
 def numbered_style(doc: dict, valid: set[int]) -> str:
@@ -163,6 +176,10 @@ class Linker:
         self.first = {r["id"]: first_author_surname(r.get("raw_text") or "") for r in self.refs}
         self.year = {r["id"]: ref_year(r) for r in self.refs}
         self.jats_cites: list[dict] = []
+        # offsets on the normalized paragraph (exact) only from a parser that says so; #145's parser took them on
+        # whitespace-collapsed text without NFKC, which is matched with its old tolerance (re-parse to fix)
+        self.legacy_offsets = bool(jats and jats.get("citations")) and jats.get("offset_basis") != OFFSET_BASIS and any(
+            isinstance(c.get("offset"), int) for c in jats.get("citations") or [])
         if jats and jats.get("citations"):
             # JATS ref id -> Reference record, numbered the way extract_components.py numbers them
             rid2ref = {}
@@ -178,6 +195,7 @@ class Linker:
                                             "context": norm(c.get("context") or ""),
                                             "offset": c.get("offset") if isinstance(c.get("offset"), int) else None})
         self.mode = "jats" if self.jats_cites else numbered_style(self.doc, self.valid)
+        self.markers: dict[str, str] = {}
 
     # ------------------------------------------------------------------ span
     def span(self, ev: dict) -> str:
@@ -203,14 +221,19 @@ class Linker:
 
     # ------------------------------------------------------------------ markers
     def numbered(self, span: str) -> set[str]:
-        nums: set[int] = set()
+        """Refs cited by bracket (or superscript) markers; self.markers[ref] = the marker text that linked it."""
+        nums: dict[int, str] = {}
         if self.mode == "brackets":
             for m in BRACKET.finditer(span):
                 if marker_ok(span, m):
-                    nums |= expand(m.group(1), self.valid) or set()
+                    for k in expand(m.group(1), self.valid) or set():
+                        nums.setdefault(k, m.group(0))
         if self.mode == "superscript":
             for m in SUPERSCRIPT.finditer(span):
-                nums |= expand(m.group(0).translate(_SUP), self.valid) or set()
+                for k in expand(m.group(0).translate(_SUP), self.valid) or set():
+                    nums.setdefault(k, m.group(0))
+        for k, mk in nums.items():
+            self.markers.setdefault(self.by_num[k], mk)
         return {self.by_num[k] for k in nums}
 
     def author_year(self, span: str) -> set[str]:
@@ -235,7 +258,7 @@ class Linker:
         for c in cands:
             p = norm(c["printed"])
             if c.get("offset") is not None:  # by position: the xref itself is printed inside the span
-                if xref_in_span(c, p, sn):
+                if xref_in_span(c, p, sn, tolerance=2 if self.legacy_offsets else 0):
                     found.add(c["ref"])
                 continue
             if p.replace(" ", "").isdigit():
@@ -269,12 +292,18 @@ class Linker:
         return self.numbered(span) | self.author_year(span)
 
 
-def xref_in_span(c: dict, printed: str, sn: str) -> bool:
-    """The xref's offset is on the normalized paragraph (norm_offset), the text it is compared in: exact."""
-    ctx, at = c["context"], c["offset"]
-    if ctx[at:at + len(printed)] != printed:
+def xref_in_span(c: dict, printed: str, sn: str, tolerance: int = 0) -> bool:
+    """The xref's offset is on the normalized paragraph (norm_offset), the text it is compared in: exact. Offsets
+    from the previous parser (no offset_basis in jats.json) get its old ±2 tolerance."""
+    ctx, o = c["context"], c["offset"]
+    at = next((o + d for d in sorted(range(-tolerance, tolerance + 1), key=abs)
+               if 0 <= o + d and ctx[o + d:o + d + len(printed)] == printed), None)
+    if at is None:
         return False
     return any(m.start() <= at and at + len(printed) <= m.start() + len(sn) for m in re.finditer(re.escape(sn), ctx))
+
+
+OFFSET_BASIS = "nfkc-ws-v1"  # jats.json offset_basis: offsets are on norm() of the paragraph
 
 
 def norm_offset(raw_prefix: str) -> int:
@@ -289,20 +318,29 @@ def norm(s: str) -> str:
 
 def link_claim_references(kg: dict, doc: dict | None, jats: dict | None = None) -> dict:
     """Set cites_references of literature claims from their verified spans (see the module docstring).
-    Returns {"mode", "claims_linked", "links", "unconfirmed_removed": [{"claim", "reference"}]}."""
-    rep = {"mode": "none", "claims_linked": 0, "links": 0, "unconfirmed_removed": []}
+    Returns {"mode", "claims_linked", "links", "unconfirmed_removed": [{"claim", "reference"}],
+    "marker_links": [{"claim", "reference", "marker"}] (bracket or superscript links, for the report)}."""
+    rep = {"mode": "none", "claims_linked": 0, "links": 0, "unconfirmed_removed": [], "marker_links": []}
     lk = Linker(kg, doc, jats)
     if not lk.refs:
         return rep
     rep["mode"] = lk.mode
+    if lk.legacy_offsets:
+        rep["jats_offsets"] = "legacy: parsed/jats.json predates offset_basis; re-parse (run.py stage parse_jats)"
+        import sys
+        print("[citations] parsed/jats.json was written by an older parser (xref offsets without offset_basis): "
+              "matched with the old tolerance; re-parse with `run.py stage parse_jats WORK`", file=sys.stderr)
     for c in kg.get("claims", []) or []:
         if not isinstance(c, dict) or c.get("claim_origin") not in LITERATURE:
             continue
         found: list[str] = []
+        lk.markers = {}
         for e in c.get("evidence", []) or []:
             if isinstance(e, dict):
                 found += sorted(lk.cited_by(lk.span(e)))
         found = list(dict.fromkeys(found))
+        rep["marker_links"] += [{"claim": c.get("id"), "reference": r, "marker": lk.markers[r]}
+                                for r in found if r in lk.markers]
         for r in c.get("cites_references") or []:
             if r not in found:
                 rep["unconfirmed_removed"].append({"claim": c.get("id"), "reference": r})
