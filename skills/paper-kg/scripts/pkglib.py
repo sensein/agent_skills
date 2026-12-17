@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import hashlib
+import math
 import json
 import os
 import re
@@ -161,11 +162,110 @@ def normalize_loose(s: str) -> str:
     return re.sub(r"[^0-9a-z]+", "", normalize_text(s))
 
 
-NUM_RE = re.compile(r"(?<![\w.])[-+]?(?:\d+(?:[.,]\d+)*|\.\d+)(?:[eE][-+]?\d+)?")
+# Printed numbers. Rules (deliberate, documented in references/graph_model.md "Numbers in quotes"):
+#  - a comma or a thin/no-break space is a thousands separator only when groups of exactly three digits follow
+#    ("1,234", "1 234" with U+2009/U+202F/U+00A0); otherwise it separates numbers: "F(2,57)" is 2 and 57,
+#    "[80.1,90.3]" is 80.1 and 90.3, "groups 1,2,3" is 1, 2 and 3 (never 123);
+#  - a decimal comma ("1,5") is read as two numbers (1 and 5); for *matching* a recorded value only, a lone
+#    "d,dd" (not part of a comma list) also offers the decimal-comma reading 1.5 as an alternative;
+#  - a middle dot between digits is a decimal point ("2·5" = 2.5, the Lancet style);
+#  - scientific forms: "1.2e-5", "1.2 × 10−5", "1.2x10^-5", "1.2 × 10⁻⁵" are 1.2e-5;
+#  - number words ("seventeen", "twenty-five", "two hundred") are numbers too, flagged as words.
+_SUP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
+_THOU_SEP = ",   "
+NUM_RE = re.compile(
+    r"(?<![\w.·])(?P<sign>[-+])?"
+    r"(?:(?P<thou>\d{1,3}(?:[" + _THOU_SEP + r"]\d{3})+)(?![\d])(?:\.(?P<tfrac>\d+))?"
+    r"|(?P<int>\d+)(?:[.·](?P<frac>\d+))?"
+    r"|\.(?P<lead>\d+))"
+    r"(?:[eE](?P<e>[-+]?\d+)"
+    r"|\s*[x×]\s*10\s*(?:\^\s*(?P<e2>[-+]?\d+)|(?P<e3>[-+]\d+)|(?P<e4>[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)))?"
+    r"(?![\d])")
+_UNITS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen "
+                                     "fourteen fifteen sixteen seventeen eighteen nineteen".split())}
+_TENS = {w: 10 * i for i, w in enumerate("_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()) if w != "_"}
+_W = "|".join(sorted(list(_UNITS) + list(_TENS), key=len, reverse=True))
+WORD_NUM_RE = re.compile(rf"\b(?:(?P<h>{_W})[\s-]+hundred(?:[\s-]+(?:and[\s-]+)?(?=(?:{_W})\b))?)?"
+                         rf"(?:(?P<t>{'|'.join(_TENS)})(?:[\s-]+(?P<u1>{'|'.join(k for k in _UNITS if _UNITS[k] < 10 and k != 'zero')}))?"
+                         rf"|(?P<u>{'|'.join(sorted(_UNITS, key=len, reverse=True))}))?\b", re.I)
+
+
+class NumTok(tuple):
+    """One printed number: value, the matched text, span, percent sign after it, the unit of its last printed digit,
+    alternative readings accepted only for matching (decimal comma), and whether it was written as words."""
+    __slots__ = ()
+    _fields = ("value", "text", "start", "end", "pct", "unit", "alts", "word")
+
+    def __new__(cls, *a):
+        return tuple.__new__(cls, a)
+
+    value = property(lambda s: s[0]); text = property(lambda s: s[1]); start = property(lambda s: s[2])  # noqa: E702
+    end = property(lambda s: s[3]); pct = property(lambda s: s[4]); unit = property(lambda s: s[5])  # noqa: E702
+    alts = property(lambda s: s[6]); word = property(lambda s: s[7])  # noqa: E702
+
+
+def _pct_after(t: str, end: int) -> bool:
+    tail = t[end:end + 9].lstrip().lower()
+    return tail.startswith("%") or tail.startswith("percent")
+
+
+def number_tokens(text: str, words: bool = True) -> list[NumTok]:
+    """Every printed number of `text` (dashes folded to '-'), in order. See the rules above NUM_RE."""
+    t = (text or "").translate(_DASHES)
+    out: list[NumTok] = []
+    for m in NUM_RE.finditer(t):
+        if m["thou"]:
+            ip, frac = re.sub("[" + _THOU_SEP + "]", "", m["thou"]), m["tfrac"] or ""
+        elif m["int"]:
+            ip, frac = m["int"], m["frac"] or ""
+        else:
+            ip, frac = "0", m["lead"]
+        es = m["e"] or m["e2"] or m["e3"] or (m["e4"].translate(_SUP) if m["e4"] else None)
+        exp = int(es) if es else 0
+        sign = -1.0 if m["sign"] == "-" else 1.0
+        end = m.end()
+        sup = re.match(r"[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+", t[end:])
+        if ip == "10" and not frac and not es and sup:  # "10⁻⁵"
+            ip, exp, end = "1", int(sup.group(0).translate(_SUP)), end + sup.end()
+        val = sign * float(f"{ip}.{frac or 0}e{exp}")
+        unit = 10.0 ** (exp - len(frac))
+        alts: tuple = ()
+        if m["int"] and not m["frac"] and not es:
+            # lone "d,dd" (not inside a comma list): the decimal-comma reading, for matching only
+            nxt = re.match(r",(\d+)(?![\d])(?!,\d)", t[m.end():])
+            prev_list = re.search(r"\d,\s?$", t[:m.start()])
+            if nxt and len(nxt.group(1)) != 3 and not prev_list:
+                alts = (sign * float(f"{ip}.{nxt.group(1)}"),)
+        out.append(NumTok(val, t[m.start():end], m.start(), end, _pct_after(t, end), unit, alts, False))
+    if words:
+        for m in WORD_NUM_RE.finditer(t):
+            if not m.group(0).strip():
+                continue
+            v = 0
+            if m["h"]:
+                v += 100 * _UNITS.get(m["h"].lower(), 0) if m["h"].lower() in _UNITS else 0
+            if m["t"]:
+                v += _TENS[m["t"].lower()] + (_UNITS[m["u1"].lower()] if m["u1"] else 0)
+            elif m["u"]:
+                v += _UNITS[m["u"].lower()]
+            if not (m["h"] or m["t"] or m["u"]):
+                continue
+            out.append(NumTok(float(v), m.group(0), m.start(), m.end(), _pct_after(t, m.end()), 1.0, (), True))
+        out.sort(key=lambda n: n.start)
+    return out
+
+
+def _num_str(n: NumTok) -> str:
+    if "e" in n.text.lower() or "10" in n.text and any(c in n.text for c in "x×^⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹"):
+        return f"{n.value:.6g}" if abs(n.value) >= 1e-300 else "0"
+    dec = max(0, -int(round(math.log10(n.unit)))) if n.unit < 1 else 0
+    return f"{n.value:.{dec}f}" if dec else str(int(round(n.value)))
 
 
 def numbers_in(s: str) -> list[str]:
-    return [m.group(0).replace(",", "") for m in NUM_RE.finditer(s or "")]
+    """Printed numbers of `s` as plain numeric strings ("1,234" -> "1234", "2·5" -> "2.5", "1.2 × 10−5" ->
+    "1.2e-05"); number words are not included."""
+    return [_num_str(n) for n in number_tokens(s, words=False)]
 
 
 # ---------------------------------------------------------------- IO
