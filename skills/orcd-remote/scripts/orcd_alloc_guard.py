@@ -113,17 +113,24 @@ def parse_visible(env):
 
 
 def parse_cgroup_path(text):
-    """Unified (v2) or devices-controller (v1) path from ``/proc/<pid>/cgroup``."""
-    v1 = ""
+    """Devices-controller (v1) path from ``/proc/<pid>/cgroup``, else the unified (v2) path.
+
+    A v1 ``devices`` line, where present, is the hierarchy that confines devices. Hybrid hosts list it beside a
+    unified ``0::`` line that holds no controllers (``0::/`` as soon as any cgroup2 is mounted, or a systemd path),
+    so the unified path is used only when no v1 devices controller exists, as on a pure v2 host.
+    """
+    v1, v2 = None, None
     for line in text.splitlines():
         parts = line.split(":", 2)
         if len(parts) != 3:
             continue
         if parts[0] == "0" and parts[1] == "":
-            return parts[2]
-        if "devices" in parts[1].split(","):
+            v2 = parts[2]
+        elif "devices" in parts[1].split(","):
             v1 = parts[2]
-    return v1
+    if v1 is not None:
+        return v1
+    return v2 or ""
 
 
 def devices_list_open(text):

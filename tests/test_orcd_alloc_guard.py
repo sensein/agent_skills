@@ -54,6 +54,34 @@ class GuardParsingTests(unittest.TestCase):
         v1 = "12:devices:/slurm/uid_1/job_5/step_0\n1:name=systemd:/x\n"
         self.assertEqual(guard.parse_cgroup_path(v1), "/slurm/uid_1/job_5/step_0")
 
+    def test_cgroup_path_hybrid_prefers_v1_devices(self) -> None:
+        # Hybrid host after a cgroup2 is mounted (e.g. an eBPF agent): the unified line is "0::/" and holds no
+        # controllers, while the v1 devices controller has the job's cgroup.
+        hybrid_root = ("7:devices:/slurm/uid_1/job_5/step_batch/task_0\n"
+                       "1:name=systemd:/system.slice/slurmd.service\n0::/\n")
+        self.assertEqual(guard.parse_cgroup_path(hybrid_root), "/slurm/uid_1/job_5/step_batch/task_0")
+        hybrid_systemd = "7:devices:/slurm/uid_1/job_5/step_0\n0::/system.slice/slurmd.service\n"
+        self.assertEqual(guard.parse_cgroup_path(hybrid_systemd), "/slurm/uid_1/job_5/step_0")
+
+    def test_cgroup_path_hybrid_unconfined_still_fails(self) -> None:
+        path = guard.parse_cgroup_path("7:devices:/\n0::/\n")
+        self.assertEqual(path, "/")
+        problems = run_check(alloc=1, visible_env=1, smi=guard.parse_smi_list(SMI_2.splitlines()[0] + "\n"),
+                             cgroup_path=path, job_id="5")
+        self.assertTrue(any("does not contain job_5" in p for p in problems))
+
+    def test_cgroup_path_hybrid_confined_passes_check(self) -> None:
+        path = guard.parse_cgroup_path("7:devices:/slurm/uid_1/job_5/step_batch/task_0\n0::/\n")
+        problems = run_check(alloc=1, visible_env=1, smi=guard.parse_smi_list(SMI_2.splitlines()[0] + "\n"),
+                             cgroup_path=path, job_id="5")
+        self.assertEqual(problems, [])
+
+    def test_cgroup_path_pure_v2_unchanged(self) -> None:
+        self.assertEqual(guard.parse_cgroup_path("0::/system.slice/slurmstepd.scope/job_9/step_0\n"),
+                         "/system.slice/slurmstepd.scope/job_9/step_0")
+        self.assertEqual(guard.parse_cgroup_path("0::/\n"), "/")
+        self.assertEqual(guard.parse_cgroup_path(""), "")
+
     def test_devices_list_open(self) -> None:
         self.assertTrue(guard.devices_list_open("a *:* rwm\n"))
         self.assertFalse(guard.devices_list_open("c 195:0 rwm\nc 195:255 rwm\n"))
