@@ -242,14 +242,15 @@ class KGIndex:
 
 
 def located(value: float, texts: list[str]) -> bool:
-    """`value` is printed in one of `texts` (to the printed precision; percent and proportion both accepted). Number
-    words count ("seven of the 40 tests"), so a count the paper writes only in words can feed a check."""
+    """`value` is printed in one of `texts`, exactly at the printed precision (an input more or less precise than the
+    printed number was not read from the paper: 1.32 is not located by "1"); a proportion matches a printed percent
+    ("0.45" and "45%"). Number words count ("seven of the 40 tests"), so a count the paper writes only in words can
+    feed a check."""
     for t in texts:
         for tok in number_tokens(t):
-            for x, tol in [(tok.value, 0.5 * tok.unit + 1e-12)] + [(a, 1e-12) for a in tok.alts]:
-                for target in (value, value * 100, value / 100):
-                    if abs(target - x) <= tol or math.isclose(target, x, rel_tol=1e-9):
-                        return True
+            for target in ((value, value * 100) if tok.pct else (value,)):
+                if math.isclose(target, tok.value, rel_tol=1e-9, abs_tol=1e-12):
+                    return True
     return False
 
 
@@ -377,9 +378,13 @@ def sides_in(text: str) -> set[str]:
 
 
 def declared_sidedness(blocks: list[dict]) -> tuple[str | None, list[str]]:
-    """What the paper declares about test sidedness: 'one', 'two', 'mixed' or None, with the declaring blocks."""
+    """What the Methods declare about test sidedness: 'one', 'two', 'mixed' or None, with the declaring blocks.
+    Only Methods blocks count: an introduction or discussion sentence about other work declares nothing here."""
     found: dict[str, list[str]] = defaultdict(list)
     for b in blocks:
+        if b.get("section_role") != "methods" and not re.search(r"method|statistic|analys",
+                                                                (b.get("section_path") or "").split(" > ")[0], re.I):
+            continue
         for side in sides_in(b.get("text", "")):
             found[side].append(b["block_id"])
     if len(found) == 2:
@@ -390,20 +395,29 @@ def declared_sidedness(blocks: list[dict]) -> tuple[str | None, list[str]]:
     return None, []
 
 
-def sided_statcheck(test, stat, df1, df2, ptxt, stat_text, block_sides: set[str], paper: tuple) -> dict:
-    """statcheck with the sidedness the paper states: the statistic's own sentence block first, else the paper's
-    declaration. With both one- and two-tailed tests declared and none stated for this test, a result that only a
-    one-sided p explains is not checkable rather than a failure."""
-    side, where = (next(iter(block_sides)), ["this block"]) if len(block_sides) == 1 else paper
-    one = side == "one" and test.lower() in ("t", "z", "r")
+def sentence_at(text: str, i: int) -> str:
+    """The sentence of `text` that contains offset i (split after . ? ! followed by space and a capital)."""
+    start = 0
+    for m in re.finditer(r"(?<=[.?!])\s+(?=[A-Z])", text):
+        if m.start() >= i:
+            return text[start:m.start()]
+        start = m.end()
+    return text[start:]
+
+
+def sided_statcheck(test, stat, df1, df2, ptxt, stat_text, sentence_sides: set[str], methods: tuple) -> dict:
+    """statcheck with the sidedness stated for THIS test: its own sentence decides ("a one-tailed t test, t(20) =
+    1.80, p = .04"). Otherwise the test is checked two-sided; when only a one-sided p explains the printed p and the
+    Methods declare one-tailed (or both) tests, the result is not checkable rather than a failure or a pass."""
+    one = len(sentence_sides) == 1 and "one" in sentence_sides and test.lower() in ("t", "z", "r")
     res = sc.statcheck(test, stat, df1, df2, ptxt, two_sided=not one, stat_text=stat_text).to_dict()
+    side, where = methods
     if one:
-        res["note"] = (res.get("note") + "; " if res.get("note") else "") + \
-            f"one-sided p per the paper's declaration ({', '.join(where[:3])})"
-    elif side == "mixed" and res["passed"] is False and "one-sided" in (res.get("note") or ""):
+        res["note"] = (res.get("note") + "; " if res.get("note") else "") + "one-sided p, as stated in the test's sentence"
+    elif res["passed"] is False and side in ("one", "mixed") and "one-sided" in (res.get("note") or ""):
         res["passed"] = None
-        res["note"] += ("; the paper declares both one- and two-tailed tests and this test's sidedness is not "
-                        f"stated ({', '.join(where[:3])})")
+        res["note"] += ("; the Methods declare one-tailed tests and this test's sentence does not state its sidedness "
+                        f"({', '.join(where[:3])}): not checkable")
     return res
 
 
@@ -413,7 +427,6 @@ def auto_text_checks(blocks: list[dict], sec_ids: dict, em: Emitter) -> None:
         t = clean(b["text"])
         sec = sec_ids.get(b.get("section_path") or "")
         concerns = [sec] if sec else []
-        bsides = sides_in(t)
         for test, rx in STAT_PATTERNS:
             for m in rx.finditer(t):
                 g = m.groupdict()
@@ -424,7 +437,8 @@ def auto_text_checks(blocks: list[dict], sec_ids: dict, em: Emitter) -> None:
                 except ValueError:
                     continue
                 ptxt = g["cmp"] + g["p"]
-                res = sided_statcheck(test, stat, df1, df2, ptxt, g["stat"], bsides, paper_side)
+                res = sided_statcheck(test, stat, df1, df2, ptxt, g["stat"], sides_in(sentence_at(t, m.start())),
+                                      paper_side)
                 em.add("statcheck", res, concerns, f"{test} statistic vs reported p", [text_ev(b, m.start(), m.end())])
         for rx in (PCT_A, PCT_B):
             for m in rx.finditer(t):

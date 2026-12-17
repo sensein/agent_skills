@@ -62,7 +62,12 @@ def main() -> int:
     stages = load_state(w).get("stages", {})
     flow_passes = (stages.get("flow") or {}).get("passes") or {}
     gaps_passes = {p: v for p, v in flow_passes.items() if isinstance(v, dict) and v.get("status") in ("failed", "blocked")}
+    val_stage = stages.get("validate") or {}
+    val_crashed = val_stage.get("status") == "failed" and val_stage.get("crashed")
+    if val_crashed:
+        val = {}  # an earlier run's validation is not this graph's
     nonconform = bool(val) and val.get("conforms") is False
+    crashed = sorted(k for k, v in stages.items() if isinstance(v, dict) and v.get("crashed"))
 
     def lab(i):
         r = by_id.get(i)
@@ -115,6 +120,9 @@ def main() -> int:
     if gaps_passes:
         L.append(f"- **Extraction incomplete**: pass(es) {', '.join(sorted(gaps_passes))} "
                  f"{'/'.join(sorted({v['status'] for v in gaps_passes.values()}))}; their records are missing (section 8).")
+    if crashed:
+        L.append(f"- **Did not run**: {', '.join(crashed)} crashed in this run (no result; see state.json). "
+                 + ("SHACL validation did not run, so conformance is unknown." if val_crashed else ""))
     if nonconform:
         L.append(f"- **Graph does not conform**: {val.get('violations', '?')} SHACL violation(s), "
                  f"{len(val.get('graph_errors') or [])} graph error(s) (section 9). The report is generated anyway; "
@@ -347,6 +355,9 @@ def main() -> int:
     L += ["## 9. Knowledge graph and validation", ""]
     if build:
         L.append(f"- Graph: {build.get('triples', '?')} triples, {build.get('nodes', '?')} nodes (`graph/{pid}.ttl`, `.jsonld`).")
+    if val_crashed:
+        L.append("- SHACL: **validation did not run** in this run (the stage crashed); conformance is unknown. "
+                 "Rerun `python scripts/run.py audit WORK` once the cause is fixed.")
     if val:
         L.append(f"- SHACL: conforms={val.get('conforms')} ({val.get('violations', len(val.get('results', [])) if isinstance(val.get('results'), list) else '?')} violations); "
                  f"graph errors={len(val.get('graph_errors', [])) if isinstance(val.get('graph_errors'), list) else val.get('graph_errors', '?')}.")
@@ -383,7 +394,7 @@ def main() -> int:
             wr.writerow([f["id"], f.get("severity"), f.get("finding_status"), f.get("finding_type"), f.get("generated_by_kind"),
                          f.get("title") or f.get("label"), ";".join(f.get("concerns", [])), ev, c.get("expected", ""),
                          c.get("observed", ""), f.get("constructive_suggestion", "")])
-    mark_stage(w, "report", "done", findings=len(findings), open=len(active), graph_conforms=not nonconform)
+    mark_stage(w, "report", "done", findings=len(findings), open=len(active), graph_conforms=None if val_crashed else not nonconform)
     print(f"wrote {out / 'report.md'} ({len(L)} lines) and findings.csv ({len(findings) + len(passes)} rows)")
     return 0
 

@@ -96,8 +96,8 @@ Each item was a failure seen on a real paper before it was a rule.
 
 ## Provenance
 
-Each fragment's `agents` record names the model: `name` is the repository (for example
-`Qwen/Qwen4-35B-A3B-FP8`), `version` its pinned revision, `notes` the image and engine, from the
+Each fragment's `agents` record names the model: `name` is the repository the orcd-llm registry
+resolves the alias to, `version` its pinned revision, `notes` the image and engine, from the
 `ask --provenance` file orcd-llm writes beside each reply. Raw replies stay in `WORK/llm/` (0700).
 Nothing is guessed: with the openai backend only the served model name is recorded.
 
@@ -119,8 +119,8 @@ hand-labelled items, do not guess it.
 
 ## Measured on one open-access paper (2026-12-15)
 
-PLOS ONE 2026, a speech-based classifier study (JATS + PDF, 2 tables, 52 references); qwen4
-(Qwen4-35B-A3B FP8, one H100) for extraction and assessment, gemma4 (one A100) for review,
+PLOS ONE 2026, a speech-based classifier study (JATS + PDF, 2 tables, 52 references); the qwen4
+alias (as resolved by the orcd-llm registry at the time; one H100) for extraction and assessment, gemma4 (one A100) for review,
 clef-flash for s1check. The final full run:
 
 | step | result | time |

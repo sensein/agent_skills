@@ -894,33 +894,40 @@ def rename_ids(frag: dict, mapping: dict[str, str]):
     return fix(frag)
 
 
-def combine_parts(parts: list[dict], planned: set[str]) -> dict:
-    """Concatenate part fragments. A planned id two parts both define is one record (the first keeps its slots;
-    later evidence is appended); any other repeated id is renamed `<id>-p<k>` in the later part."""
+def combine_parts(parts: list[dict], planned: set[str], conflicts: list[str] | None = None) -> dict:
+    """Concatenate part fragments. A planned id two parts both define is one record, combined by merge.py's
+    additive rule (missing slots added, lists unioned, inlined objects appended); a scalar slot the parts disagree
+    on keeps the first value and is reported in `conflicts`. Any other repeated id is renamed `<id>-p<k>` in the
+    later part (with the references inside that part)."""
+    from merge import additive_merge, container_classes
+    classes = container_classes()
     out: dict = {}
-    where: dict[str, dict] = {}
+    where: dict[str, tuple[str, int]] = {}
     for k, frag in enumerate(parts, 1):
         ids = record_ids(frag)
         clash = {i: f"{i}-p{k}" for i in ids if i in where and i not in planned}
         frag = rename_ids(frag, clash)
         for key, val in frag.items():
-            if key in ("extraction_runs", "agents"):
-                out.setdefault(key, val)
-                continue
-            if not isinstance(val, list):
+            if key in ("extraction_runs", "agents") or not isinstance(val, list):
                 out.setdefault(key, val)
                 continue
             for rec in val:
                 rid = rec.get("id") if isinstance(rec, dict) else None
                 if rid and rid in where:
-                    prev = where[rid]
-                    for e in rec.get("evidence") or []:
-                        if e not in (prev.get("evidence") or []):
-                            prev.setdefault("evidence", []).append(e)
+                    pkey, idx = where[rid]
+                    prev = out[pkey][idx]
+                    # scalar slots the parts disagree on (label included): the first value is kept, and it is said
+                    diff = sorted(kk for kk, vv in rec.items() if kk in prev and prev[kk] != vv and kk not in
+                                  ("generated_by", "confidence", "notes") and not isinstance(vv, (list, dict)))
+                    if diff and conflicts is not None:
+                        conflicts.append(f"{rid}: part {k} disagrees on {', '.join(diff)} (kept the first part's value)")
+                    merged = additive_merge(prev, {kk: vv for kk, vv in rec.items() if kk not in diff},
+                                            classes.get(pkey, "")) or prev
+                    out[pkey][idx] = merged
                     continue
                 out.setdefault(key, []).append(rec)
                 if rid:
-                    where[rid] = rec
+                    where[rid] = (key, len(out[key]) - 1)
     return out
 
 
@@ -944,8 +951,13 @@ def split_pass(a, runner: Runner, w: Path, p: str, plan: dict, k: int) -> dict:
     planned = {i for kk, v in plan.items() if kk != "owners" and isinstance(v, dict) for i in v}
     stem = PASSES[p][0]
     dest = w / "extractions" / f"{stem}.json"
-    frag = combine_parts(parts, planned)
+    conflicts: list[str] = []
+    frag = combine_parts(parts, planned, conflicts)
     write_json(dest, frag)
+    if conflicts:
+        write_json(w / "llm" / f"{stem}.part_conflicts.json", conflicts)
+        print(f"  pass {p}: {len(conflicts)} record(s) the parts disagree on (ids in llm/{stem}.part_conflicts.json)",
+              file=sys.stderr)
     if p == "B":
         fill_parameter_numbers(dest)
     if p == "A":
@@ -955,26 +967,31 @@ def split_pass(a, runner: Runner, w: Path, p: str, plan: dict, k: int) -> dict:
     errs = validate(dest, w) + contract_problems(frag)
     n = sum(len(v) for kk, v in frag.items() if isinstance(v, list) and kk not in ("extraction_runs", "agents"))
     print(f"{dest.relative_to(w)}: {n} record(s) from {len(groups)} parts; {len(errs)} validation problem(s) left")
-    return {"fragment": str(dest), "records": n, "problems": len(errs), "split": len(groups)}
+    return {"fragment": str(dest), "records": n, "problems": len(errs), "split": len(groups),
+            "part_conflicts": len(conflicts)}
 
 
 # ---------------------------------------------------------------- deterministic parameter values
+# one number, an optional qualifier, and at most ONE unit token (no spaces inside: "Hz", "mg/kg", "°C", "%",
+# "weeks", "µm"); anything after the unit ("Hz high-pass filter", "mg/kg i.p.", "weeks old mice") makes the
+# value text not parseable, and it stays text only
 _PARAM_RE = re.compile(r"^\s*(?P<q>(?:approximately|approx\.?|about|around|roughly|~|≈|ca\.)\s*)?"
-                       r"(?P<num>[-−]?\d+(?:[.·]\d+)?|[-−]?\.\d+)\s*(?P<unit>(?:[^\W\d_]|[%°µμ'/·^²³])"
-                       r"(?:[^\W\d_]|[%°µμ'/·^²³ .-]){0,24})?\s*$")
+                       r"(?P<num>[-−]?\d+(?:[.·]\d+)?|[-−]?\.\d+)\s*"
+                       r"(?P<unit>%|°\s?[CF]|(?:[µμ°]|[^\W\d_])(?:[^\W\d_]|[µμ/·^²³⁻¹-]){0,11})?\s*\.?\s*$")
 
 
 def parse_value_text(text: str) -> tuple[float, str | None] | None:
     """(number, unit) when the printed value is one number with an optional qualifier ("approximately") and an
-    optional unit ("6 weeks", "60 dB", "0.5 s", "10%"); None for anything else (ranges, lists, several
-    numbers, words only). Nothing is guessed: the text must hold exactly one number."""
+    optional single unit token ("6 weeks", "60 dB", "0.5 s", "10%", "10 mg/kg"); None for anything else (ranges,
+    lists, several numbers, words only, or prose after the unit). Nothing is guessed: the text must hold exactly
+    one number."""
     if not isinstance(text, str):
         return None
     m = _PARAM_RE.match(text)
     if not m or len(re.findall(r"\d+(?:[.·]\d+)?", text)) != 1:
         return None
-    unit = (m["unit"] or "").strip(" .") or None
-    if unit and (re.search(r"\b(?:and|or|to|per|each|every|of)\b", unit) or len(unit.split()) > 3):
+    unit = (m["unit"] or "").replace(" ", "") or None
+    if unit and (unit.lower() in {"and", "or", "to", "per", "each", "every", "of", "times", "x"} or unit.endswith(("-", "/"))):
         return None
     return float(m["num"].replace("−", "-").replace("·", ".")), unit
 
