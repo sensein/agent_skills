@@ -150,16 +150,24 @@ class Builder:
                         continue
                     self.g.add((subj, pred, URIRef(iri)))
                 else:
-                    self.g.add((subj, pred, self._literal(v, meta, ctx)))
+                    o = self._literal(v, meta, ctx)
+                    if o is not None:
+                        self.g.add((subj, pred, o))
         return subj
 
-    def _literal(self, v, meta: dict, ctx: str) -> Literal:
+    def _literal(self, v, meta: dict, ctx: str) -> Literal | URIRef | None:
         xsd = meta.get("xsd")
         rng = meta["range"]
         if rng in ("uri", "uriorcurie"):
             iri = self._expand(str(v))
-            if iri is None and ctx.rsplit(".", 1)[-1] in ADDRESS_SLOTS and (iri := bare_address(str(v))):
+            address = ctx.rsplit(".", 1)[-1] in ADDRESS_SLOTS
+            if iri is None and address and (iri := bare_address(str(v))):
                 self.warnings.append(f"{ctx}: bare accession or address expanded to {iri}")
+            if iri is None and address:
+                # not an address at all (a local file path, a phrase): leave the slot out, recorded, rather than
+                # fail the whole build; ontology terms and identifiers below still fail I12
+                self.warnings.append(f"{ctx}: not an address, left out of the graph: {str(v)[:80]!r}")
+                return None
             if iri is None:
                 self.problems.append(f"{ctx}: I12: {v!r} is neither an IRI nor a CURIE with a known prefix")
                 return Literal(str(v))

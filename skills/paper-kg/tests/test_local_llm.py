@@ -252,6 +252,26 @@ class ReviewSchemaTest(unittest.TestCase):
         gap = sch["properties"]["coverage_gaps"]["items"]["properties"]
         self.assertTrue(all("maxLength" in gap[k] for k in ("section", "missing")))
 
+    def test_strings_inside_records_are_capped_too(self):
+        sch = L.review_schema()
+        fin = sch["$defs"]["Finding"]["properties"]
+        self.assertIn("maxLength", fin["suggested_verification"])  # seen looping there
+        self.assertNotIn("maxLength", sch["properties"]["operations"]["items"]["properties"]["op"])  # enums left alone
+
+        def strings(n, out):
+            if isinstance(n, dict):
+                t = n.get("type")
+                if (t == "string" or (isinstance(t, list) and "string" in t)) and not any(
+                        k in n for k in ("enum", "pattern", "const", "format")):
+                    out.append(n)
+                for v in n.values():
+                    strings(v, out)
+            elif isinstance(n, list):
+                for v in n:
+                    strings(v, out)
+            return out
+        self.assertTrue(all("maxLength" in n for n in strings(sch, [])))
+
 
 class S1Test(unittest.TestCase):
     def test_records_and_missed_claim_candidates(self):

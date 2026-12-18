@@ -2102,8 +2102,27 @@ def review_checks(w: Path) -> dict:
     }
 
 
+def cap_strings(node, limit: int = 4000):
+    """Give every free-text string in a JSON Schema a maxLength (those with an enum, pattern, const or their own cap
+    are left alone), in place, so a constrained model that loops inside any string must close it. The default is
+    long enough for a verbatim paragraph quote."""
+    if isinstance(node, dict):
+        t = node.get("type")
+        if (t == "string" or (isinstance(t, list) and "string" in t)) and not any(
+                k in node for k in ("enum", "pattern", "const", "maxLength", "format")):
+            node["maxLength"] = limit
+        for v in node.values():
+            cap_strings(v, limit)
+    elif isinstance(node, list):
+        for v in node:
+            cap_strings(v, limit)
+    return node
+
+
 def review_schema() -> dict:
-    """The judge review's reply: operations on the extraction and coverage gaps."""
+    """The judge review's reply: operations on the extraction and coverage gaps. Every free-text string is capped
+    (cap_strings), including the Finding and Evidence records an add_finding or correct operation carries: gemma4 was
+    seen looping inside an operation note and inside a finding's suggested_verification."""
     fs = quoted(sub_schema(["findings"]))
     op = {"type": "object", "additionalProperties": False, "required": ["op", "target", "note"],
           "properties": {"op": {"type": "string", "enum": ["confirm", "set_status", "set_severity", "note", "correct",
@@ -2123,6 +2142,7 @@ def review_schema() -> dict:
         "coverage_gaps": {"type": "array", "items": {"type": "object", "additionalProperties": False,
                                                      "properties": {"section": {"type": "string", "maxLength": 200},
                                                                     "missing": {"type": "string", "maxLength": 1500}}}}}}
+    cap_strings(schema)
     return schema
 
 
