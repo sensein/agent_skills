@@ -188,10 +188,13 @@ class TestNegativeShapes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             rep = build_graph.build(kg, Path(d) / "x")
         self.assertTrue(any("expanded to https://clinicaltrials.gov/study/NCT01234567" in w for w in rep["warnings"]))
-        bad = self.mutate()
-        bad["document_versions"][0]["source_url"] = "available on request"
-        problems, _ = build_and_validate(bad)
-        self.assertTrue(any("I12:" in p for p in problems))
+        # an address slot holding no address (a local path, a phrase) is left out, recorded; the build goes on
+        for junk in ("available on request", "file://local/fulltext.md"):
+            bad = _prep(self.mutate())
+            bad["document_versions"][0]["source_url"] = junk
+            with tempfile.TemporaryDirectory() as d:
+                rep = build_graph.build(bad, Path(d) / "x")
+            self.assertTrue(any("not an address, left out" in w for w in rep["warnings"]), junk)
         # an ontology term is never expanded: it must be a known CURIE
         term = self.mutate()
         find(term, "analyses", "an:ttest")["ontology_term"] = "10.1000/x"

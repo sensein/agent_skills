@@ -401,8 +401,8 @@ def main() -> int:
     if build:
         L.append(f"- Graph: {build.get('triples', '?')} triples, {build.get('nodes', '?')} nodes (`graph/{pid}.ttl`, `.jsonld`).")
         if build.get("warnings"):
-            L.append(f"- Build warnings: {len(build['warnings'])} (bare accessions or addresses expanded to their canonical "
-                     f"address; listed in `graph/{pid}.build.json`).")
+            L.append(f"- Build warnings: {len(build['warnings'])} (bare accessions expanded to their canonical address, or "
+                     f"address values that are not addresses left out; listed in `graph/{pid}.build.json`).")
     if val_crashed:
         L.append("- SHACL: **validation did not run** in this run (the stage crashed); conformance is unknown. "
                  "Rerun `python scripts/run.py audit WORK` once the cause is fixed.")
