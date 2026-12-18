@@ -366,6 +366,34 @@ class TestGroundML(unittest.TestCase):
         self.assertEqual(set(props["type"]["enum"]), {"model_or_architecture", "dataset_or_benchmark", "formal_statement"})
 
 
+class TestExtractSplit(unittest.TestCase):
+    def test_a_failing_chunk_is_split_and_a_hard_block_is_recorded(self):
+        from local_llm import LLMError
+        blocks = [block(f"jats:b{i}", f"Rats of strain W{i} were tested.") for i in range(1, 5)]
+
+        class Chat:
+            def __init__(self):
+                self.sizes = []
+
+            def ask_json(self, prompt, schema, name):
+                ids = schema["properties"]["mentions"]["items"]["properties"]["block_id"]["enum"]
+                self.sizes.append(len(ids))
+                if "jats:b3" in ids:
+                    raise LLMError("no valid reply")
+                return {"mentions": [{"text": "Rats", "type": "organism", "block_id": b, "name": "rat"} for b in ids]}, \
+                    {"id": "agent:llm-x", "label": "x", "agent_kind": "language_model"}
+        with tempfile.TemporaryDirectory() as d:
+            w = make_work(Path(d), blocks, ["wet_lab_biology"])
+            (w / "entities" / "types.json").write_text(json.dumps({"status": "confirmed", "types": [
+                {"name": "organism", "description": "x", "origin": "seed", "grounders": []}]}))
+            chat = Chat()
+            self.assertEqual(entities.cmd_extract(w, chat, chunk_chars=10_000), 0)
+            got = json.loads((w / "entities" / "mentions.json").read_text())
+            self.assertEqual(got["failed_blocks"], ["jats:b3"])
+            self.assertEqual(sorted(m["block_id"] for m in got["mentions"]), ["jats:b1", "jats:b2", "jats:b4"])
+            self.assertEqual(chat.sizes, [4, 2, 2, 1, 1])  # all 4; halves b1-2 (ok) and b3-4; then b3 alone, b4 alone
+
+
 class TestPrinted(unittest.TestCase):
     def test_printed_identifiers_offline_are_kept_not_grounded(self):
         reg = RegistryGrounder(offline=True)
