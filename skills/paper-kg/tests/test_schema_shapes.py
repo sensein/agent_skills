@@ -170,6 +170,34 @@ class TestNegativeShapes(unittest.TestCase):
         find(kg, "analyses", "an:ttest")["ontology_term"] = "welch t test"
         self.assertViolation(kg, "I12:")
 
+    def test_I12_bare_accession_in_a_url_slot_is_expanded_not_failed(self):
+        import build_graph
+
+        self.assertEqual(build_graph.bare_address("NCT01234567"), "https://clinicaltrials.gov/study/NCT01234567")
+        self.assertEqual(build_graph.bare_address("10.1000/xyz.1"), "https://doi.org/10.1000/xyz.1")
+        self.assertEqual(build_graph.bare_address("www.example.org/data"), "https://www.example.org/data")
+        self.assertIsNone(build_graph.bare_address("available on request"))
+        self.assertIsNone(build_graph.bare_address("NCT0123"))  # not the registry's form: no guess
+        self.assertIsNone(build_graph.bare_address("10.1000/a<b>"))  # would not be a valid IRI
+        for acc, host in [("GSE12345", "geo/query/acc.cgi?acc=GSE12345"), ("phs000123.v1.p1", "study_id=phs000123.v1.p1"),
+                          ("PRJNA12345", "bioproject/PRJNA12345"), ("SRP012345", "sra?term=SRP012345"),
+                          ("ds000001", "openneuro.org/datasets/ds000001")]:
+            self.assertTrue(build_graph.bare_address(acc).endswith(host), acc)
+        kg = _prep(self.mutate())
+        kg["document_versions"][0]["source_url"] = "NCT01234567"
+        with tempfile.TemporaryDirectory() as d:
+            rep = build_graph.build(kg, Path(d) / "x")
+        self.assertTrue(any("expanded to https://clinicaltrials.gov/study/NCT01234567" in w for w in rep["warnings"]))
+        bad = self.mutate()
+        bad["document_versions"][0]["source_url"] = "available on request"
+        problems, _ = build_and_validate(bad)
+        self.assertTrue(any("I12:" in p for p in problems))
+        # an ontology term is never expanded: it must be a known CURIE
+        term = self.mutate()
+        find(term, "analyses", "an:ttest")["ontology_term"] = "10.1000/x"
+        problems, _ = build_and_validate(term)
+        self.assertTrue(any("an:ttest.ontology_term: I12:" in p for p in problems))
+
     def test_I14_evidence_locates_nothing(self):
         kg = self.mutate()
         find(kg, "groups", "g:treated")["evidence"] = [{"page": 2, "verification": "verified_exact"}]
