@@ -80,11 +80,16 @@ class Recorder:
         return next(cookie for sent, cookie in self.sent if sent == url)
 
 
-def make(routes: dict[str, Route], **config: str | int) -> tuple[EZProxyFetcher, Recorder]:
-    """A fetcher answered by ``routes``, keeping the jar and headers ``_get_client`` built."""
+def make(routes: dict[str, Route], *, classes: tuple = (EZProxyConfig, EZProxyFetcher),
+         **config: str | int) -> tuple[EZProxyFetcher, Recorder]:
+    """A fetcher answered by ``routes``, keeping the jar and headers ``_get_client`` built.
+
+    ``classes`` is the ``(config, fetcher)`` pair to build it from.
+    """
+    config_cls, fetcher_cls = classes
     recorder = Recorder(routes)
-    cfg = EZProxyConfig(**{"host": HOST, "cookie": COOKIE, "delay_seconds": 0, **config})
-    fetcher = EZProxyFetcher(config=cfg, pdf_parser=StubParser())
+    cfg = config_cls(**{"host": HOST, "cookie": COOKIE, "delay_seconds": 0, **config})
+    fetcher = fetcher_cls(config=cfg, pdf_parser=StubParser())
     real = fetcher._get_client()
     fetcher._client = httpx.Client(transport=httpx.MockTransport(recorder),
                                    cookies=real.cookies, headers=real.headers,
@@ -174,3 +179,40 @@ def test_redirect_off_proxy_gets_no_session_cookie() -> None:
     f.fetch_text(url=ARTICLE)
     assert rec.cookie_for(idp) is None, (
         "a redirect off the proxy must not carry the proxy session cookie")
+
+
+def test_cli_uses_fixed_client_not_vendored_module(monkeypatch) -> None:
+    """fetch_ezproxy's client is ezproxy_client, even when synthscholar.ezproxy imports.
+
+    ``_vendor`` puts ``vendor/`` first on ``sys.path``, so in a run with the
+    requirements installed ``synthscholar.ezproxy`` is the vendored snapshot,
+    without the cookie, PDF and host fixes. A stub stands in for it here so the
+    check holds whether or not the vendored package's dependencies are installed.
+    """
+    import importlib.machinery
+    import types
+
+    import fetch_ezproxy  # imports _vendor first, as a CLI run does
+
+    spec = importlib.machinery.PathFinder.find_spec("synthscholar", sys.path)
+    assert spec is not None and Path(spec.origin).resolve().is_relative_to(
+        fetch_ezproxy._vendor.VENDOR.resolve()), (
+        "precondition: synthscholar resolves to the vendored snapshot")
+
+    class Vendored:
+        """Stands in for the vendored module's classes."""
+
+    stub = types.ModuleType("synthscholar.ezproxy")
+    stub.EZProxyConfig = stub.EZProxyFetcher = Vendored
+    monkeypatch.setitem(sys.modules, "synthscholar", types.ModuleType("synthscholar"))
+    monkeypatch.setitem(sys.modules, "synthscholar.ezproxy", stub)
+
+    classes = fetch_ezproxy._require()
+    assert classes == (EZProxyConfig, EZProxyFetcher), (
+        "the CLI must use scripts/ezproxy_client.py, not the vendored synthscholar.ezproxy")
+    f, rec = make({PROXIED_ARTICLE: pdf("application/octet-stream"),
+                   "https://arxiv.org/abs/1": pdf()}, classes=classes)
+    assert f.fetch_text(url=ARTICLE) == ("TEXT", SOURCE_PDF)
+    f.fetch_text(url="https://arxiv.org/abs/1")
+    assert rec.cookie_for(PROXIED_ARTICLE) == COOKIE
+    assert rec.cookie_for("https://arxiv.org/abs/1") is None

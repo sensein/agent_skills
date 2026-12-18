@@ -5,9 +5,10 @@ because the released package on PyPI predates that module, so
 ``import synthscholar.ezproxy`` fails
 in an ordinary environment and the paywalled-retrieval path would be unusable.
 
-``fetch_ezproxy.py`` prefers the installed ``synthscholar.ezproxy`` when it is
-importable — a newer app wins — and falls back to this copy otherwise. Keep the
-two in sync when changing retrieval behaviour.
+``fetch_ezproxy.py`` always uses this copy, never ``synthscholar.ezproxy``: that
+name resolves to the vendored snapshot, which is not edited in the skill and
+lags this client's fixes. Port retrieval fixes to the application too, so the
+next vendor refresh carries them.
 
 Two rewrite conventions are supported — check what your library's off-campus
 links look like:
