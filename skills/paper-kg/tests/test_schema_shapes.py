@@ -178,6 +178,11 @@ class TestNegativeShapes(unittest.TestCase):
         self.assertEqual(build_graph.bare_address("www.example.org/data"), "https://www.example.org/data")
         self.assertIsNone(build_graph.bare_address("available on request"))
         self.assertIsNone(build_graph.bare_address("NCT0123"))  # not the registry's form: no guess
+        self.assertIsNone(build_graph.bare_address("10.1000/a<b>"))  # would not be a valid IRI
+        for acc, host in [("GSE12345", "geo/query/acc.cgi?acc=GSE12345"), ("phs000123.v1.p1", "study_id=phs000123.v1.p1"),
+                          ("PRJNA12345", "bioproject/PRJNA12345"), ("SRP012345", "sra?term=SRP012345"),
+                          ("ds000001", "openneuro.org/datasets/ds000001")]:
+            self.assertTrue(build_graph.bare_address(acc).endswith(host), acc)
         kg = _prep(self.mutate())
         kg["document_versions"][0]["source_url"] = "NCT01234567"
         with tempfile.TemporaryDirectory() as d:
@@ -187,6 +192,11 @@ class TestNegativeShapes(unittest.TestCase):
         bad["document_versions"][0]["source_url"] = "available on request"
         problems, _ = build_and_validate(bad)
         self.assertTrue(any("I12:" in p for p in problems))
+        # an ontology term is never expanded: it must be a known CURIE
+        term = self.mutate()
+        find(term, "analyses", "an:ttest")["ontology_term"] = "10.1000/x"
+        problems, _ = build_and_validate(term)
+        self.assertTrue(any("an:ttest.ontology_term: I12:" in p for p in problems))
 
     def test_I14_evidence_locates_nothing(self):
         kg = self.mutate()

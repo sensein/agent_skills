@@ -38,15 +38,17 @@ class BuildError(Exception):
     pass
 
 
-# A URL slot that holds a bare registry accession or a scheme-less address: each form has exactly one canonical
+# An address slot (ADDRESS_SLOTS only: never ontology terms, SKOS matches, ORCID, ROR or funder ids, which must be
+# known CURIEs) that holds a bare registry accession or a scheme-less address: each form has exactly one canonical
 # address, so it is expanded (and the expansion recorded as a warning) instead of failing I12.
+ADDRESS_SLOTS = {"source_url"}
 BARE_ADDRESSES = [
     (re.compile(r"^NCT\d{8}$"), "https://clinicaltrials.gov/study/{0}"),
-    (re.compile(r"^10\.\d{4,9}/\S+$"), "https://doi.org/{0}"),
+    (re.compile(r"^10\.\d{4,9}/[^\s<>\"#?]+$"), "https://doi.org/{0}"),
     (re.compile(r"^GSE\d{3,}$"), "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc={0}"),
     (re.compile(r"^phs\d{6}(\.v\d+(\.p\d+)?)?$"), "https://www.ncbi.nlm.nih.gov/projects/gap/cgi-bin/study.cgi?study_id={0}"),
     (re.compile(r"^PRJNA\d{3,}$"), "https://www.ncbi.nlm.nih.gov/bioproject/{0}"),
-    (re.compile(r"^(SRP|SRR)\d{3,}$"), "https://www.ncbi.nlm.nih.gov/sra/{0}"),
+    (re.compile(r"^(SRP|SRR)\d{3,}$"), "https://www.ncbi.nlm.nih.gov/sra?term={0}"),
     (re.compile(r"^ds\d{6}$"), "https://openneuro.org/datasets/{0}"),
     (re.compile(r"^www\.[\w-]+(\.[\w-]+)+(/\S*)?$"), "https://{0}"),
 ]
@@ -156,7 +158,7 @@ class Builder:
         rng = meta["range"]
         if rng in ("uri", "uriorcurie"):
             iri = self._expand(str(v))
-            if iri is None and (iri := bare_address(str(v))):
+            if iri is None and ctx.rsplit(".", 1)[-1] in ADDRESS_SLOTS and (iri := bare_address(str(v))):
                 self.warnings.append(f"{ctx}: bare accession or address expanded to {iri}")
             if iri is None:
                 self.problems.append(f"{ctx}: I12: {v!r} is neither an IRI nor a CURIE with a known prefix")
