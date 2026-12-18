@@ -170,6 +170,24 @@ class TestNegativeShapes(unittest.TestCase):
         find(kg, "analyses", "an:ttest")["ontology_term"] = "welch t test"
         self.assertViolation(kg, "I12:")
 
+    def test_I12_bare_accession_in_a_url_slot_is_expanded_not_failed(self):
+        import build_graph
+
+        self.assertEqual(build_graph.bare_address("NCT01234567"), "https://clinicaltrials.gov/study/NCT01234567")
+        self.assertEqual(build_graph.bare_address("10.1000/xyz.1"), "https://doi.org/10.1000/xyz.1")
+        self.assertEqual(build_graph.bare_address("www.example.org/data"), "https://www.example.org/data")
+        self.assertIsNone(build_graph.bare_address("available on request"))
+        self.assertIsNone(build_graph.bare_address("NCT0123"))  # not the registry's form: no guess
+        kg = _prep(self.mutate())
+        kg["document_versions"][0]["source_url"] = "NCT01234567"
+        with tempfile.TemporaryDirectory() as d:
+            rep = build_graph.build(kg, Path(d) / "x")
+        self.assertTrue(any("expanded to https://clinicaltrials.gov/study/NCT01234567" in w for w in rep["warnings"]))
+        bad = self.mutate()
+        bad["document_versions"][0]["source_url"] = "available on request"
+        problems, _ = build_and_validate(bad)
+        self.assertTrue(any("I12:" in p for p in problems))
+
     def test_I14_evidence_locates_nothing(self):
         kg = self.mutate()
         find(kg, "groups", "g:treated")["evidence"] = [{"page": 2, "verification": "verified_exact"}]

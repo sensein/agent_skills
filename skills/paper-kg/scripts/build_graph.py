@@ -38,6 +38,28 @@ class BuildError(Exception):
     pass
 
 
+# A URL slot that holds a bare registry accession or a scheme-less address: each form has exactly one canonical
+# address, so it is expanded (and the expansion recorded as a warning) instead of failing I12.
+BARE_ADDRESSES = [
+    (re.compile(r"^NCT\d{8}$"), "https://clinicaltrials.gov/study/{0}"),
+    (re.compile(r"^10\.\d{4,9}/\S+$"), "https://doi.org/{0}"),
+    (re.compile(r"^GSE\d{3,}$"), "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc={0}"),
+    (re.compile(r"^phs\d{6}(\.v\d+(\.p\d+)?)?$"), "https://www.ncbi.nlm.nih.gov/projects/gap/cgi-bin/study.cgi?study_id={0}"),
+    (re.compile(r"^PRJNA\d{3,}$"), "https://www.ncbi.nlm.nih.gov/bioproject/{0}"),
+    (re.compile(r"^(SRP|SRR)\d{3,}$"), "https://www.ncbi.nlm.nih.gov/sra/{0}"),
+    (re.compile(r"^ds\d{6}$"), "https://openneuro.org/datasets/{0}"),
+    (re.compile(r"^www\.[\w-]+(\.[\w-]+)+(/\S*)?$"), "https://{0}"),
+]
+
+
+def bare_address(v: str) -> str | None:
+    v = v.strip()
+    for pat, tpl in BARE_ADDRESSES:
+        if pat.match(v):
+            return tpl.format(v)
+    return None
+
+
 class Builder:
     def __init__(self, paper_key: str, rdf_map: dict = RDFMAP):
         self.paper = paper_key
@@ -134,6 +156,8 @@ class Builder:
         rng = meta["range"]
         if rng in ("uri", "uriorcurie"):
             iri = self._expand(str(v))
+            if iri is None and (iri := bare_address(str(v))):
+                self.warnings.append(f"{ctx}: bare accession or address expanded to {iri}")
             if iri is None:
                 self.problems.append(f"{ctx}: I12: {v!r} is neither an IRI nor a CURIE with a known prefix")
                 return Literal(str(v))
@@ -204,7 +228,7 @@ def build(kg: dict, out_stem: Path, allow_dangling: bool = False) -> dict:
     g = b.build(kg)
     fatal = [p for p in b.problems if not (allow_dangling and "dangling" in p)]
     report = {"paper_key": paper_key, "triples": len(g), "nodes": len(b.ids),
-              "problems": b.problems, "built_at": now_iso()}
+              "problems": b.problems, "warnings": b.warnings, "built_at": now_iso()}
     out_stem.parent.mkdir(parents=True, exist_ok=True)
     write_json(out_path(out_stem, ".build.json"), report)
     write_json(out_path(out_stem, ".idmap.json"), b.ids)
