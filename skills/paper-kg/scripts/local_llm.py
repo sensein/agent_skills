@@ -2102,6 +2102,30 @@ def review_checks(w: Path) -> dict:
     }
 
 
+def review_schema() -> dict:
+    """The judge review's reply: operations on the extraction and coverage gaps."""
+    fs = quoted(sub_schema(["findings"]))
+    op = {"type": "object", "additionalProperties": False, "required": ["op", "target", "note"],
+          "properties": {"op": {"type": "string", "enum": ["confirm", "set_status", "set_severity", "note", "correct",
+                                                          "drop", "add_finding"]},
+                         # length caps: a constrained model that falls into a repetition loop inside a string
+                         # must close it instead of running to --max-tokens (seen: one note repeated to 120 KB)
+                         "target": {"type": "string", "maxLength": 200}, "note": {"type": "string", "maxLength": 1500},
+                         "finding_status": {"type": "string", "enum": enum_values("FindingStatus")},
+                         "severity": {"type": "string", "enum": enum_values("Severity")},
+                         "slot": {"type": "string", "maxLength": 120},
+                         "value": {"type": ["string", "number", "boolean"], "maxLength": 3000},
+                         "evidence": {"type": "array", "items": {"$ref": "#/$defs/Evidence"}},
+                         "record": {"$ref": "#/$defs/Finding"}}}
+    schema = {"type": "object", "additionalProperties": False, "required": ["operations"], "$defs": fs["$defs"],
+              "properties": {
+        "operations": {"type": "array", "items": op},
+        "coverage_gaps": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                                                     "properties": {"section": {"type": "string", "maxLength": 200},
+                                                                    "missing": {"type": "string", "maxLength": 1500}}}}}}
+    return schema
+
+
 def cmd_review(a) -> int:
     w = a.work
     runner = Runner(a, make_backend(a))
@@ -2112,22 +2136,7 @@ def cmd_review(a) -> int:
     kg = json.dumps(compact(read_json(w / "extractions" / "verified.json", {}) or {}), ensure_ascii=False)
     checks = review_checks(w)
     s1 = read_json(w / "checks" / "_s1_checks.json")
-    fs = quoted(sub_schema(["findings"]))
-    op = {"type": "object", "additionalProperties": False, "required": ["op", "target", "note"],
-          "properties": {"op": {"type": "string", "enum": ["confirm", "set_status", "set_severity", "note", "correct",
-                                                          "drop", "add_finding"]},
-                         "target": {"type": "string"}, "note": {"type": "string"},
-                         "finding_status": {"type": "string", "enum": enum_values("FindingStatus")},
-                         "severity": {"type": "string", "enum": enum_values("Severity")},
-                         "slot": {"type": "string"}, "value": {"type": ["string", "number", "boolean"]},
-                         "evidence": {"type": "array", "items": {"$ref": "#/$defs/Evidence"}},
-                         "record": {"$ref": "#/$defs/Finding"}}}
-    schema = {"type": "object", "additionalProperties": False, "required": ["operations"], "$defs": fs["$defs"],
-              "properties": {
-        "operations": {"type": "array", "items": op},
-        "coverage_gaps": {"type": "array", "items": {"type": "object", "additionalProperties": False,
-                                                     "properties": {"section": {"type": "string"},
-                                                                    "missing": {"type": "string"}}}}}}
+    schema = review_schema()
     prompt = (prompt_text("judge_review.md", "extraction_contract.md") + "\n\n" + LOCAL_RULES +
               "\n## Inputs\n\n### extractions/verified.json\n```json\n" + kg + "\n```\n\n### checks\n```json\n" +
               json.dumps(checks, ensure_ascii=False) + "\n```\n"

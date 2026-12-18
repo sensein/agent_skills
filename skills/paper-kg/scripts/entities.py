@@ -297,20 +297,39 @@ def cmd_extract(w: Path, chat, chunk_chars: int = 12000) -> int:
     types = inv["types"]
     corpus = Corpus(w)
     started = now_iso()
-    mentions, agent = [], None
+    from local_llm import LLMError, redact
+    mentions, agent, failed = [], None, []
     parts = chunks(corpus.text_blocks(), chunk_chars)
     guide = (SKILL / "prompts" / "extract_entities.md").read_text()
-    for i, part in enumerate(parts):
+    # a chunk with no valid reply is split in half and asked again, down to single blocks; a block that still has no
+    # valid reply is recorded in mentions.json (failed_blocks) and counted in the report, never silently skipped
+    queue = [(str(i), part) for i, part in enumerate(parts)]
+    while queue:
+        tag, part = queue.pop(0)
         prompt = (guide + "\n\n## Your task: step 2 only (mentions) for the blocks below\n\nEntity types:\n" +
                   "\n".join(f"- {t['name']}: {t['description']}" for t in types) +
                   "\n\n## Blocks\n" + block_lines(part))
-        data, agent = chat.ask_json(prompt, extract_schema([t["name"] for t in types], [b["block_id"] for b in part]),
-                                    f"mentions_{i}")
+        try:
+            data, agent = chat.ask_json(prompt, extract_schema([t["name"] for t in types], [b["block_id"] for b in part]),
+                                        f"mentions_{tag}")
+        except LLMError as e:
+            if len(part) > 1:
+                half = (len(part) + 1) // 2
+                print(f"  chunk {tag}: no valid reply ({redact(e)[-200:]}); asking its {len(part)} blocks in two halves",
+                      file=sys.stderr)
+                queue[:0] = [(f"{tag}a", part[:half]), (f"{tag}b", part[half:])]
+            else:
+                print(f"  chunk {tag}: no valid reply for block {part[0]['block_id']}", file=sys.stderr)
+                failed.append(part[0]["block_id"])
+            continue
         mentions += data.get("mentions") or []
-        print(f"  chunk {i + 1}/{len(parts)}: {len(data.get('mentions') or [])} mention(s)", file=sys.stderr)
+        print(f"  chunk {tag} ({len(part)} block(s)): {len(data.get('mentions') or [])} mention(s)", file=sys.stderr)
     write_json(edir(w) / "mentions.json", {"mentions": mentions, "extracted_by": agent, "started_at": started,
-                                          "ended_at": now_iso()})
-    print(f"entities/mentions.json: {len(mentions)} mention(s) from {len(parts)} chunk(s)")
+                                          "ended_at": now_iso(), "failed_blocks": failed})
+    print(f"entities/mentions.json: {len(mentions)} mention(s) from {len(parts)} chunk(s)"
+          + (f"; {len(failed)} block(s) without a valid reply (failed_blocks)" if failed else ""))
+    if not mentions and failed:
+        return 1  # nothing extracted at all: the model, not the paper, is the problem
     return 0
 
 
@@ -863,6 +882,7 @@ def cmd_ground(w: Path, decider=None, offline: bool = False, structsense_dir: Pa
         by_type[e["type"]][e["status"]] += 1
     report = {"at": now_iso(), "types": len(kept_types), "type_problems": tproblems,
               "mentions_in": len(raw.get("mentions") or []), "mentions_verified": len(ok), "mentions_dropped": len(dropped),
+              "blocks_not_extracted": len(raw.get("failed_blocks") or []),
               "dropped": dropped, "entities": len(ents), "by_type": {k: dict(v) for k, v in by_type.items()},
               "grounded": sum(e["status"] == "grounded" for e in ents),
               "accepted_by": dict(Counter(c["decided_by"] for e in ents for c in e["accepted"])),
@@ -910,7 +930,9 @@ def report_lines(w: Path, kg: dict, redact: bool = False) -> list[str]:
             return ["## 10. Entities", "", "The entity step was not run.", ""]
         return ["## 10. Entities", "", f"{rep.get('types')} type(s); {rep.get('mentions_verified')} verified mention(s) of "
                 f"{rep.get('mentions_in')}; {rep.get('entities')} entities, {rep.get('grounded')} grounded; "
-                f"{rep.get('record_links')} record link(s). Names withheld (confidential mode); the full section is in "
+                f"{rep.get('record_links')} record link(s)"
+                + (f"; {rep['blocks_not_extracted']} block(s) not extracted (no valid model reply)"
+                   if rep.get("blocks_not_extracted") else "") + ". Names withheld (confidential mode); the full section is in "
                 "WORK/report/.", ""]
     rep = read_json(w / "entities" / "entities_report.json")
     L = ["## 10. Entities", ""]
@@ -923,7 +945,10 @@ def report_lines(w: Path, kg: dict, redact: bool = False) -> list[str]:
           f"Mentions: {rep['mentions_verified']} verified of {rep['mentions_in']} extracted "
           f"({rep['mentions_dropped']} dropped: text not in the cited block). Entities: {len(ents)}, "
           f"{sum(e.get('grounding_status') == 'grounded' for e in ents)} grounded; "
-          f"{rep.get('record_links', 0)} link(s) to flow records.", ""]
+          f"{rep.get('record_links', 0)} link(s) to flow records."
+          + (f" **{rep['blocks_not_extracted']} text block(s) were not extracted** (no valid model reply after "
+             "splitting; listed in entities/mentions.json `failed_blocks`)." if rep.get("blocks_not_extracted") else ""),
+          ""]
     if ss.get("available") is False:
         L += [f"**Ontology grounding unavailable:** {ss.get('reason')}. Entities of ontology-grounded types are "
               "reported as `grounder_unavailable`, not as absent from any ontology.", ""]

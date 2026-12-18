@@ -242,6 +242,17 @@ class ChecklistTest(unittest.TestCase):
         self.assertEqual(sorted(r["id"] for r in recs), ["ca:core:a", "ca:core:b", "ca:core:c"])
 
 
+class ReviewSchemaTest(unittest.TestCase):
+    def test_free_text_is_length_capped(self):
+        # a constrained model looping inside a string must be forced to close it
+        sch = L.review_schema()
+        op = sch["properties"]["operations"]["items"]["properties"]
+        for k in ("target", "note", "slot", "value"):
+            self.assertIn("maxLength", op[k], k)
+        gap = sch["properties"]["coverage_gaps"]["items"]["properties"]
+        self.assertTrue(all("maxLength" in gap[k] for k in ("section", "missing")))
+
+
 class S1Test(unittest.TestCase):
     def test_records_and_missed_claim_candidates(self):
         w = workdir()
