@@ -1983,6 +1983,10 @@ def cmd_introspect(a) -> int:
     import ledger
     w = a.work
     out_path = w / "llm" / ledger.INTROSPECT_FILE  # owner-only: the models' reasons can paraphrase the paper
+    old = w / "checks" / ledger.INTROSPECT_FILE  # written there by the first version: moved to the owner-only llm/
+    if old.is_file() and not out_path.exists():
+        old.replace(out_path)
+        print("introspect: moved checks/introspect.json to llm/ (it holds model reasons)", file=sys.stderr)
     prev = (read_json(out_path, {}) or {}).get("units") or {}
     items, groups = introspect_items(w)
     hashes = {i["id"]: i["h"] for i in items}
@@ -2003,6 +2007,7 @@ def cmd_introspect(a) -> int:
         os.chmod(inp, 0o600)
         dummy = d / "introspect_default_questions.json"
         dummy.write_text(json.dumps({"x": {"type": "noul"}}))
+        out.unlink(missing_ok=True)  # never reuse an earlier run's answers (their units may have changed)
         try:
             backend.batch("decide", a.decider, "-Q", dummy, inp, out, a.threshold)
         except LLMError as e:  # the chat model takes the units over

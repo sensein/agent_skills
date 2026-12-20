@@ -44,7 +44,8 @@ HEADING_KINDS = {"heading", "title"}
 FURNITURE_KINDS = {"small"}
 CONTAINER_KINDS = {"table", "supplement"}  # their disposition follows their cells or blocks
 # panel letters in a caption: "(A)", "(A.)", "(A-C)", "(A, B)", and "A." / "A," / "A:" at a sentence start
-PANEL_PAREN = re.compile(r"\(([A-H](?:\s*[\u2013\u2014,\-]\s*[A-H])*)\.?\)")
+PANEL_PAREN = re.compile(r"\(([A-Ha-h](?:\s*[\u2013\u2014,\-]\s*[A-Ha-h])*)\.?\)")
+PANEL_BARE = re.compile(r"(?:^|(?<=[.;:]\s)|(?<=[.;:]))\s*([a-h])\)\s+(?=\S)")  # "a) ... b) ..." (lower case)
 PANEL_LEAD = re.compile(r"(?:^|(?<=[.;:]\s)|(?<=[.;:]))\s*([A-H])[.,:]\s+(?=[A-Z(\[])")
 SUPP_READ = {"parsed", "image"}  # parse_supplements.py statuses with content
 LEDGER_FILE = "coverage_ledger.json"
@@ -90,7 +91,7 @@ def panel_letters(caption: str) -> list[str]:
         if x not in out:
             out.append(x)
     for m in PANEL_PAREN.finditer(caption or ""):
-        parts = re.split(r"\s*([\u2013\u2014,\-])\s*", m.group(1))
+        parts = re.split(r"\s*([\u2013\u2014,\-])\s*", m.group(1).upper())
         prev = None
         for i, p in enumerate(parts):
             if i % 2:
@@ -104,6 +105,8 @@ def panel_letters(caption: str) -> list[str]:
             prev = p
     for m in PANEL_LEAD.finditer(caption or ""):
         add(m.group(1))
+    for m in PANEL_BARE.finditer(caption or ""):
+        add(m.group(1).upper())
     out.sort()
     return out if (len(out) >= 2 or out == ["A"]) else []
 
@@ -120,9 +123,9 @@ def enumerate_units(doc: dict, kg: dict, w: Path) -> list[dict]:
     for b in choose_blocks(doc):
         kind, bid, sec = b.get("kind"), b["block_id"], section_of(b)
         base = {"block_id": bid, "section": sec, "block_kind": kind, "page": b.get("page")}
-        if str(b.get("version", "")).startswith("supp:"):
-            supp_blocks[str(b["version"])[5:]].append(bid)
-            base["supplement"] = str(b["version"])[5:]
+        if str(b.get("version", "")).startswith("supp:"):  # the version is the supplement's id ("supp:1")
+            supp_blocks[str(b["version"])].append(bid)
+            base["supplement"] = str(b["version"])
         if kind == "reference":
             units.append({"id": bid, "kind": "reference", **base})
         elif kind == "table_cell":
@@ -327,7 +330,7 @@ def build_ledger(w: Path) -> dict:
                     if u:
                         hit(u["id"], "component", t.get("id") or "table")
     # model judgments (owner-only file; only the label, the category and who decided reach the ledger)
-    intro = (read_json(w / "llm" / INTROSPECT_FILE, {}) or {}).get("units") or {}
+    intro = (read_json(w / "llm" / INTROSPECT_FILE) or read_json(w / "checks" / INTROSPECT_FILE, {}) or {}).get("units") or {}
     for u in units:
         if u["kind"] in CONTAINER_KINDS:
             continue
@@ -345,8 +348,8 @@ def build_ledger(w: Path) -> dict:
                 u["share"] = round(cov / max(1, u["char_end"] - u["char_start"]), 2)
             continue
         j = intro.get(u["id"])
-        if j and j.get("h") and "char_start" in u and \
-                j["h"] != unit_hash(text.get(u["block_id"], "")[u["char_start"]:u["char_end"]]):
+        if j and j.get("h") and u.get("block_id") and j["h"] != unit_hash(
+                text.get(u["block_id"], "")[u["char_start"]:u["char_end"]] if "char_start" in u else text.get(u["block_id"], "")):
             j = None  # the unit's text changed since it was judged (a re-parse): the label no longer applies
         if u["kind"] == "figure" and not u.get("image"):
             u.update(disposition="deferred", reason="figure image not available")
@@ -380,8 +383,10 @@ def build_ledger(w: Path) -> dict:
                 vias.update(k.get("via") or [])
         if own:
             vias.update(own["via"])
-        if u["kind"] == "supplement" and u.get("status") not in SUPP_READ and not vias:
-            u.update(disposition="deferred", reason=f"supplement {u.get('status') or 'not read'}".replace("_", " "))
+        if u["kind"] == "supplement" and not vias and (u.get("status") not in SUPP_READ or not kids):
+            why = {"image": "an image file: the pipeline does not read it", "retrieved": "retrieved, not parsed"}.get(
+                u.get("status"), (u.get("status") or "not read").replace("_", " "))
+            u.update(disposition="deferred", reason=f"supplement {why}")
         elif vias:
             u.update(disposition="extracted", via=sorted(vias), component_only=set(vias) == {"component"})
         elif any(k.get("flag") == "missed" for k in kids):

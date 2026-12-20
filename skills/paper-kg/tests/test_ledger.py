@@ -129,6 +129,8 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(P("Rates (A, B) and (C)."), ["A", "B", "C"])
         self.assertEqual(P("Title. A, Firing rate. B, Spikes."), ["A", "B"])
         self.assertEqual(P("Group A. was larger than group B in size."), [])
+        self.assertEqual(P("Rates (a) in one; (b) in two."), ["A", "B"])
+        self.assertEqual(P("Overview. a) Rates by group. b) Spikes."), ["A", "B"])
         w = make_work()
         kg = json.loads((w / "extractions" / "verified.json").read_text())
         kg["figures"][0]["panels"] = [{"id": "p", "panel_label": "E"}]  # read, though the caption names A and B only
@@ -139,17 +141,21 @@ class LedgerTest(unittest.TestCase):
     def test_parsed_supplement_blocks_are_units(self):
         w = make_work()
         doc = json.loads((w / "parsed" / "document.json").read_text())
-        doc["blocks"].append({"block_id": "supp:s1:b1", "version": "supp:s1", "kind": "paragraph",
+        doc["blocks"].append({"block_id": "supp:1:b1", "version": "supp:1", "kind": "paragraph",
                               "text": "Supplementary methods describe the booth in full detail here."})
         (w / "parsed" / "document.json").write_text(json.dumps(doc))
         (w / "parsed" / "supplements.json").write_text(json.dumps({"supplements": [
-            {"id": "s1", "status": "parsed", "blocks": 1}, {"id": "s2", "status": "not_machine_readable"}]}))
+            {"id": "supp:1", "status": "parsed", "blocks": 1}, {"id": "supp:2", "status": "not_machine_readable"},
+            {"id": "supp:3", "status": "image"}]}))
         led = ledger.build_ledger(w)
         u = by_id(led)
-        (sx,) = [x for x in led["units"] if x.get("block_id") == "supp:s1:b1"]
+        (sx,) = [x for x in led["units"] if x.get("block_id") == "supp:1:b1"]
         self.assertEqual(sx["section"], "supplement")
-        self.assertEqual(u["supplement:s1"]["disposition"], "uncovered")  # parsed, its sentence not yet examined
-        self.assertEqual(u["supplement:s2"]["disposition"], "deferred")
+        self.assertEqual(sorted(k for k in u if k.startswith("supplement:")),
+                         ["supplement:supp:1", "supplement:supp:2", "supplement:supp:3"])  # each once
+        self.assertEqual(u["supplement:supp:1"]["disposition"], "uncovered")  # parsed, its sentence not yet examined
+        self.assertEqual(u["supplement:supp:2"]["disposition"], "deferred")
+        self.assertIn("image", u["supplement:supp:3"]["reason"])
 
     def test_quote_matching_does_not_spill_over(self):
         w = make_work()
