@@ -12,6 +12,7 @@ state and requested reviewers. Worktree paths stay in the local registry and are
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import json
 import os
@@ -19,6 +20,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -60,13 +62,31 @@ def _path(session: str) -> Path:
     return registry_dir() / f"{sid(session)}.json"
 
 
+LOCK_SECONDS = 5.0  # how long to wait for a session's lock; hooks run in a 30 s budget and must never hang
+
+
+class LockTimeout(RuntimeError):
+    """The session's registry stayed locked past the deadline (another beat, pick or report is writing it)."""
+
+
 @contextlib.contextmanager
-def locked(session: str):
-    """An exclusive lock on one session's file for a read-modify-save (hooks, pick and report can run at once)."""
+def locked(session: str, timeout: float | None = None):
+    """An exclusive lock on one session's file for a read-modify-save (hooks, pick and report can run at once).
+    Tried without blocking until `timeout` seconds (LOCK_SECONDS) pass, then LockTimeout: a hook skips that beat."""
     path = _path(session)
     path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + (LOCK_SECONDS if timeout is None else timeout)
     with open(path.with_name(path.stem + ".lock"), "a") as fh:
-        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        while True:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as e:
+                if e.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise LockTimeout(f"the claims registry of session {sid(session)} is busy") from None
+                time.sleep(0.05)
         try:
             yield
         finally:
@@ -158,7 +178,9 @@ def claims_for(session: str | None, cwd: str | None, fallback_item: str | None =
                now: datetime | None = None) -> list[dict]:
     """The session's claims: the registry's, plus a `<git dir>/colab-claim` in the cwd (adopted into the registry
     with that worktree, so later beats from elsewhere still find it). A claim file for an item this session has
-    released is never adopted (it is deleted instead): a released hold stays released."""
+    released is never adopted (it is deleted instead): a released hold stays released. An adopted claim is marked
+    `adopted` until a beat renews its hold: if that hold had already lapsed when it was adopted, the beat does not
+    renew it (the hold may have been released before release markers existed) and forgets the claim instead."""
     data = load(session) if session else {"claims": [], "released": []}
     claims = list(data["claims"])
     if fallback_item and not any(c["item"] == fallback_item for c in claims):
@@ -170,12 +192,41 @@ def claims_for(session: str | None, cwd: str | None, fallback_item: str | None =
                 data = load(session)
                 if not any(c["item"] == fallback_item for c in data["claims"]) and \
                         not any(r["item"] == fallback_item for r in data["released"]):
-                    data["claims"].append({"item": fallback_item, "worktree": wt, "at": _iso(now or datetime.now(timezone.utc))})
+                    # `adopted`: this session did not pick it, so a hold that already lapsed is not renewed
+                    data["claims"].append({"item": fallback_item, "worktree": wt, "adopted": True,
+                                           "at": _iso(now or datetime.now(timezone.utc))})
                     save(session, data)
             claims = data["claims"]
         else:
-            claims.append({"item": fallback_item, "worktree": str(toplevel(cwd) or cwd or "")})
+            claims.append({"item": fallback_item, "worktree": str(toplevel(cwd) or cwd or ""), "adopted": True})
     return claims
+
+
+def confirm_claim(session: str, item: str) -> None:
+    """An adopted claim whose hold this session has renewed is the session's own from then on."""
+    with locked(session):
+        data = load(session)
+        hit = [c for c in data["claims"] if c["item"] == item and c.get("adopted")]
+        for c in hit:
+            c.pop("adopted", None)
+        if hit:
+            save(session, data)
+
+
+def forget_claim(session: str, item: str) -> None:
+    """Drop an adopted claim whose hold had already lapsed (released before release markers existed, or abandoned),
+    and delete its claim file, without recording a release: this session never held it."""
+    with locked(session):
+        data = load(session)
+        gone = [c for c in data["claims"] if c["item"] == item]
+        if not gone:
+            return
+        data["claims"] = [c for c in data["claims"] if c["item"] != item]
+        if not data["claims"]:
+            data["waiting"] = []
+        save(session, data)
+    for c in gone:
+        remove_claim_file(c.get("worktree"), item)
 
 
 def recent_released(data: dict, now: datetime) -> list[dict]:
