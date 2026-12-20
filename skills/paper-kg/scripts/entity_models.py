@@ -149,8 +149,13 @@ class ChatDecider:
         if self.concurrency == 1 or len(items) < 2:
             results = map(self._one, items)
         else:
-            with cf.ThreadPoolExecutor(max_workers=min(self.concurrency, len(items))) as ex:
+            ex = cf.ThreadPoolExecutor(max_workers=min(self.concurrency, len(items)))
+            try:
                 results = list(ex.map(self._one, items))
+            except BaseException:  # an interrupt: drop the queued calls instead of waiting for them all
+                ex.shutdown(wait=False, cancel_futures=True)
+                raise
+            ex.shutdown()
         for iid, agent, res in results:
             if isinstance(agent, dict) and agent.get("id"):
                 self._agents[agent["id"]] = agent
