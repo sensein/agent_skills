@@ -78,6 +78,10 @@ def main() -> int:
                 r["generated_by"] = RUN
                 if not r.get("id") or r["id"] in index or any(x.get("id") == r["id"] for x in added):
                     raise ValueError("add_finding needs a new, unique id")
+                if not r.get("concerns"):  # a Finding names the node(s) it concerns (I8): the target, if it is one
+                    if tid not in index:
+                        raise ValueError("add_finding needs concerns (I8): the record(s) the finding is about")
+                    r["concerns"] = [tid]
                 if len(str(r.get("label") or "")) > MAX_LABEL:
                     raise ValueError(f"label longer than {MAX_LABEL} characters (I11): a label is a name; put the "
                                      "sentence in title or rationale")

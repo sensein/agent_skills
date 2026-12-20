@@ -681,6 +681,37 @@ class LabelTest(unittest.TestCase):
             self.assertEqual(entry["status"], "refused")
             self.assertIn("I11", entry["reason"])
 
+    def test_review_add_finding_concerns_its_target_or_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = make_work(Path(d))
+            fin = lambda i: {"id": i, "label": "unit mismatch", "finding_type": "internal_inconsistency",  # noqa: E731
+                             "severity": "minor", "finding_status": "candidate", "check_id": "review",
+                             "extraction_method": "computed"}
+            write(w / "checks" / "_review.json", {"operations": [
+                {"op": "add_finding", "target": "par:rate", "note": "n", "record": fin("finding:r1")},
+                {"op": "add_finding", "target": "", "note": "n", "record": fin("finding:r2")},
+                {"op": "add_finding", "target": "", "note": "n", "record": {**fin("finding:r3"), "concerns": ["fig1"]}}]})
+            r = run("apply_review.py", str(w))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            log = json.loads((w / "checks" / "review_log.json").read_text())
+            ops = log.get("operations") or log.get("log") or []
+            status = {o["i"]: o["status"] for o in ops}
+            self.assertEqual(status, {0: "applied", 1: "refused", 2: "applied"})
+            self.assertIn("I8", next(o for o in ops if o["i"] == 1)["reason"])
+            from merge import load_kg_inputs
+            got = {f["id"]: f.get("concerns") for f in load_kg_inputs(w)["findings"] if f["id"].startswith("finding:r")}
+            self.assertEqual(got, {"finding:r1": ["par:rate"], "finding:r3": ["fig1"]})
+
+
+class FindingConcernsGrammarTest(unittest.TestCase):
+    def test_judgment_and_review_grammars_require_concerns(self):
+        import local_llm as L
+        for schema in (L.require_concerns(L.quoted(L.sub_schema(["findings", "negative_facts"]))), L.review_schema()):
+            d = schema["$defs"]["Finding"]
+            self.assertIn("concerns", d["required"])
+            self.assertEqual(d["properties"]["concerns"]["type"], "array")
+            self.assertEqual(d["properties"]["concerns"]["minItems"], 1)
+
 
 # --------------------------------------------------------------------------- schema: part_of
 try:
