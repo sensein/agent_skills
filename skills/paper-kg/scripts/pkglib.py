@@ -256,6 +256,19 @@ def normalize_text(s: str) -> str:
     return s.strip().lower()
 
 
+FLOAT_NUMBER = re.compile(r"^\s*(?:supplementary\s+)?(?:fig(?:ure)?s?|tab(?:le)?s?)\.?\s*([A-Z]?\d+|[IVX]+\b)", re.I)
+
+
+def float_key(label: str, kind: str | None = None) -> str:
+    """Record id for a figure or table label: "FIG. 2" -> fig2, "Figure S1" -> figS1, "TABLE II" -> tableII,
+    "Table 1" -> table1. The number is read after the label word (a search over the whole label matched the "I"
+    of "FIG"). kind forces fig/table when the label is a bare number."""
+    s = label or ""
+    k = kind or ("table" if re.match(r"\s*(supplementary\s+)?tab", s, re.I) else "fig")
+    m = FLOAT_NUMBER.match(s) or re.search(r"([A-Z]?\d+)", s)
+    return f"{k}{m.group(1) if m else s}"
+
+
 def normalize_loose(s: str) -> str:
     """Looser key used only to *locate* candidates (drops all non-alphanumerics).
 

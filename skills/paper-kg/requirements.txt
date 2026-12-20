@@ -13,3 +13,4 @@ scipy>=1.11
 # only to regenerate schema/generated/ from schema/paper_kg.yaml
 # linkml>=1.8
 # no system tools needed; poppler-utils (pdftotext) is an optional fallback text layer
+# optional, in a separate environment (torch; Python <= 3.13): docling, for tables, figure regions and formulas of PDF-only papers (scripts/structure_pdf.py, PAPERKG_DOCLING_PYTHON)

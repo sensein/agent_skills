@@ -27,10 +27,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import mark_stage, normalize_loose, now_iso, org_tokens, read_json, write_json  # noqa: E402
+from pkglib import float_key, mark_stage, normalize_loose, now_iso, org_tokens, read_json, write_json  # noqa: E402
 
-FIG_CAP = re.compile(r"^(fig\.?|figure)\s*([A-Z]?\d+)[.:]", re.I)
-TAB_CAP = re.compile(r"^(table)\s*([A-Z]?\d+|[IVX]+)\b", re.I)
+FIG_CAP = re.compile(r"^(fig\.?|figure)\s*([A-Z]?\d+)\s*[.:|\u2014\u2013]?", re.I)
+TAB_CAP = re.compile(r"^(tab\.?|table)\s*([A-Z]?\d+|[IVX]+)\b", re.I)
 URL_RE = re.compile(r"https?://[^\s<>\")\]]+", re.I)
 DOI_RE = re.compile(r"\b10\.\d{4,9}/[^\s\"<>,;]+")
 PATTERNS = {
@@ -217,9 +217,7 @@ def package_graphic(graphics: list[dict], href: str | None) -> dict | None:
 
 
 def label_key(label: str) -> str:
-    m = re.search(r"([A-Z]?\d+|[IVX]+)", label or "")
-    kind = "table" if re.match(r"tab", label or "", re.I) else "fig"
-    return f"{kind}{m.group(1) if m else label}"
+    return float_key(label)
 
 
 def quote_of(text: str, n: int = 240) -> str:
@@ -355,6 +353,10 @@ def main() -> int:
     blocks = pdfp.get("blocks", [])
     sizes = pdfp.get("page_sizes", [])
     imgs = page_images(pdf_path) if pdf_path and pdf_path.exists() else {}
+    # layout regions from Docling (structure_pdf.py), labelled by their PDF captions; empty when the stage was skipped
+    struct = read_json(w / "parsed" / "pdf_structure.json", {}) or {}
+    st_figs = {f["label_key"]: f for f in struct.get("figures", []) if f.get("label_key")}
+    st_tabs = {t["label_key"]: t for t in struct.get("tables", []) if t.get("label_key")}
     run = "run:components"
     frag: dict = {"extraction_runs": [{"id": run, "label": "component extraction", "stage": "components", "started_at": now_iso(),
                                        "associated_agent": ["agent:paper-kg"], "used": [v for v in ("dv:jats", pdf_version) if v and v in doc.get("versions", [])]}],
@@ -377,7 +379,7 @@ def main() -> int:
         mt = TAB_CAP.match(b["text"]) if b["kind"] == "caption" else None
         if m:
             pdf_caps.setdefault(f"fig{m.group(2)}", b)
-        elif mt and re.match(r"^TABLE", b["text"]):
+        elif mt:
             pdf_caps.setdefault(f"table{mt.group(2)}", b)
     fig_src = jats.get("figures") or [{"label": FIG_CAP.match(b["text"]).group(0).rstrip(".:"), "caption": b["text"]}
                                       for k, b in pdf_caps.items() if k.startswith("fig")]
@@ -395,7 +397,10 @@ def main() -> int:
         if cap and pdf_path:
             rec["page"] = cap["page"]
             pw, ph = sizes[cap["page"] - 1]
-            region, how = figure_region(cap, blocks, imgs.get(cap["page"], []), ph, pw)
+            if key in st_figs and st_figs[key]["page"] == cap["page"]:
+                region, how = st_figs[key]["bbox"], "the layout model's figure region"
+            else:
+                region, how = figure_region(cap, blocks, imgs.get(cap["page"], []), ph, pw)
             out = w / "parsed" / "figures" / f"{key}.png"
             if render_region(pdf_path, cap["page"], region, out, a.dpi) and not g:
                 rec["image_path"] = str(out.relative_to(w))
@@ -407,11 +412,21 @@ def main() -> int:
 
     # ---------- tables
     tab_src = jats.get("tables", [])
+    from_layout = not tab_src and bool(st_tabs)
+    if from_layout:  # no JATS: the tables the layout model found, each with its PDF caption and cell grid
+        by_id = {b["block_id"]: b for b in blocks}
+        for k, st in st_tabs.items():
+            cb = by_id.get(st.get("caption_block")) or {}
+            lab = TAB_CAP.match(cb.get("text", "")).group(0) if TAB_CAP.match(cb.get("text", "")) else k
+            tab_src.append({"label": lab, "caption": cb.get("text", ""), "n_rows": st["n_rows"], "n_cols": st["n_cols"],
+                            "cells": [{"row": c["row"], "col": c["col"], "text": c["text"], "is_header": c["header"],
+                                       "span_origin": [c["row"], c["col"]]} for c in st["cells"]], "_key": k})
     for t in tab_src:
-        key = label_key(t["label"])
+        key = t.get("_key") or label_key(t["label"])
         rec = {"id": key, "label": t["label"][:60] or key, "table_label": t["label"], "caption": t["caption"],
                "n_rows": t["n_rows"], "n_cols": t["n_cols"], "extraction_method": "caption_stated",
-               "extraction_routes": ["jats"], "evidence": [ev(quote_of(t["caption"]), version=jver)] if t["caption"] else []}
+               "extraction_routes": ["pdf_layout" if from_layout else "jats"],
+               "evidence": [ev(quote_of(t["caption"]), version=pdf_version if from_layout else jver)] if t["caption"] else []}
         if t.get("foot"):
             rec["table_notes"] = t["foot"]
         csv_path = w / "parsed" / "tables" / f"{key}.csv"
@@ -446,7 +461,8 @@ def main() -> int:
         if cap and pdf_path:
             rec["page"] = cap["page"]
             pw, ph = sizes[cap["page"] - 1]
-            region = table_region(cap, blocks, ph, pw, pdfp.get("body_font_size", 10.0))
+            region = (st_tabs[key]["bbox"] if key in st_tabs and st_tabs[key]["page"] == cap["page"]
+                      else table_region(cap, blocks, ph, pw, pdfp.get("body_font_size", 10.0)))
             out = w / "parsed" / "tables" / f"{key}.png"
             if render_region(pdf_path, cap["page"], region, out, a.dpi):
                 rec["extraction_routes"].append("pdf_image")
@@ -484,6 +500,20 @@ def main() -> int:
             if pg:
                 rec["page_start"] = pg
             frag["sections"].append({k: v for k, v in rec.items() if v is not None})
+    if not sec_ids:  # no JATS: the PDF's headings (parse_pdf gave every block its section path)
+        for b in blocks:
+            path = b.get("section_path")
+            if b["kind"] != "heading" or not path or path in sec_ids:
+                continue
+            parts = path.split(" > ")
+            sid = f"sec:{len(sec_ids) + 1}"
+            sec_ids[path] = sid
+            rec = {"id": sid, "label": parts[-1][:60], "heading": parts[-1], "section_role": b.get("section_role") or "other",
+                   "order": len(sec_ids), "source_version": pdf_version, "generated_by": run, "page_start": b["page"]}
+            parent = " > ".join(parts[:-1])
+            if parent in sec_ids:
+                rec["parent_section"] = sec_ids[parent]
+            frag["sections"].append(rec)
     write_json(w / "parsed" / "section_ids.json", sec_ids)
 
     # ---------- equations
@@ -495,6 +525,22 @@ def main() -> int:
                                   "extraction_method": "equation",
                                   "evidence": [ev(e["text"], section=e.get("section_path"), version=jver)]})
         frag["equations"][-1] = {k: v for k, v in frag["equations"][-1].items() if v is not None}
+
+    if not jats.get("equations"):  # no JATS: display formulas the layout model found, text from the PDF's own words
+        for f in struct.get("formulas", []):
+            x0, top, x1, bot = f["bbox"]
+            inside = [b for b in blocks if b["page"] == f["page"] and b["bbox"][1] >= top - 3 and b["bbox"][3] <= bot + 3
+                      and b["bbox"][0] >= x0 - 3 and b["bbox"][2] <= x1 + 40]
+            text = " ".join(b["text"] for b in inside).strip()
+            m = re.search(r"\((\d+[a-z]?)\)\s*$", text)
+            n = len(frag["equations"]) + 1
+            rec = {"id": f"eq{n}", "label": f"Eq. {m.group(1) if m else f'unnumbered {n}'}"[:60],
+                   "equation_label": m.group(1) if m else None, "extraction_method": "equation",
+                   "description": "display formula region from the PDF layout; text is the PDF's own words, "
+                                  "math symbols may be incomplete",
+                   "evidence": [{**({"quote": quote_of(text, 300)} if text else {}), "page": f["page"],
+                                 "source_version": pdf_version, "bbox": ",".join(f"{v:.1f}" for v in f["bbox"])}]}
+            frag["equations"].append({k: v for k, v in rec.items() if v is not None})
 
     # ---------- references: JATS list, enriched with Crossref's DOI-resolved reference list
     cr_refs = meta.get("crossref_references", [])
@@ -526,6 +572,22 @@ def main() -> int:
         if ctx:
             rec["citing_evidence"] = [ev(quote_of(c, 300), version=jver) for c in ctx]
         frag["references"].append(rec)
+
+    if not jats.get("references"):  # no JATS: the PDF's reference list, numbered as printed
+        for i, b in enumerate((b for b in blocks if b["kind"] == "reference"), 1):
+            m = re.match(r"^\[?(\d{1,3})[\].]?\s+", b["text"])
+            num = int(m.group(1)) if m else i
+            if any(r["id"] == f"ref{num}" for r in frag["references"]):
+                continue  # a second "[n]" (a reference cited inside another entry): keep the first
+            cr = cr_by_num.get(num, {})
+            rec = {"id": f"ref{num}", "label": f"[{num}]", "ref_number": str(num), "raw_text": b["text"],
+                   "generated_by": run}
+            doi = cr.get("DOI") or (DOI_RE.search(b["text"]).group(0).rstrip(".") if DOI_RE.search(b["text"]) else None)
+            if doi:
+                rec["doi"] = doi.lower()
+            rec["resolution_status"] = "resolved" if doi else "unresolved"
+            rec["resolution_source"] = ("crossref_reference_list" if cr.get("DOI") else "pdf_text") if doi else "none"
+            frag["references"].append(rec)
 
     # ---------- publication entities (JATS front matter)
     front_ids = publication_entities(frag, jats.get("front") or {}, jats.get("keywords") or [], ev, jver)
@@ -583,6 +645,11 @@ def main() -> int:
                               "context": text[max(0, m.start() - 160): m.end() + 160]})
     write_json(w / "parsed" / "links.json", {"links": links, "at": now_iso()})
     write_json(w / "extractions" / "02_components.json", frag)
+    # every page, not only those with a located figure: a model can read a page whose figure or table the text
+    # layer missed, and a reviewer can check a value against the page it came from
+    if pdf_path and pdf_path.exists():
+        for i in range(1, len(sizes) + 1):
+            render_page(pdf_path, i, w / "parsed" / "pages" / f"page-{i:02d}.png")
     no_image = [f["id"] for f in frag["figures"] if not f.get("image_path")]
     mark_stage(w, "components", "done", figures=len(frag["figures"]), tables=len(frag["tables"]), references=len(frag["references"]),
                figures_without_image=len(no_image))
