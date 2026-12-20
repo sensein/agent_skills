@@ -7,8 +7,8 @@ Asks of the caller, read now:
 3. items they lead or are assigned that are Blocked on the board, or that another item `depends-on`;
 4. explicit decision lists aimed at them (a recent comment that mentions them and numbers several choices);
 5. Proposed items, in spaces they steward, waiting for acceptance;
-6. a piece's open interaction points that name them (a `needs:` line in its ```piece block): the piece's lead waits on
-   them for that one thing, as a `Blocks:` ask; the piece itself stays with its lead.
+6. a part's open interaction points that name them (a `needs:` line in its ```part block): the part's lead waits on
+   them for that one thing, as a `Blocks:` ask; the part itself stays with its lead.
 
 Comment text is read only to recognise a decision list; it is never returned. Restricted items are counted, never
 listed. Content from other orgs or outside accounts is marked untrusted.
@@ -152,8 +152,8 @@ def suggest(ask: dict) -> str:
         return f"split the {ask.get('decisions', 0)} decisions: answer the ones you can now in one comment, and ask the one short question you still need"
     if kind == "interaction":
         what = f" ({ask['what']})" if ask.get("what") else ""
-        return (f"the piece's lead waits on you for a {ask.get('need') or 'step'}{what}: do that one thing, or say on the "
-                "piece who should; the piece stays with its lead")
+        return (f"the part's lead waits on you for a {ask.get('need') or 'step'}{what}: do that one thing, or say on the "
+                "part who should; the part stays with its lead")
     if kind == "depended_on":
         return f"finish or hand off: {ask.get('holds_up', 0)} items depend on it"
     if kind == "blocked":
@@ -187,7 +187,7 @@ def suggest(ask: dict) -> str:
 
 
 def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_items: list[dict] | None = None,
-           members: set[str] | None = None, budget: Budget | None = None) -> dict:
+           members: set[str] | None = None, budget: Budget | None = None, parts: dict | None = None) -> dict:
     """{"asks": [...ranked], "restricted": n, "notes": [...]}. Each ask: kind, item, url, tier, summary, who (the people
     waiting), since (their last move), age_days, holds_up, suggestion, untrusted."""
     from colab import declared_tiers, field_value, is_external, item_stewards, label_space_tiers, lab_opt_in, parse_links, repo_key, RepoEntryError  # noqa: PLC0415
@@ -393,15 +393,15 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
         _knowledge_asks(gh, config, login, members, now_t, asks, notes)
     except (DetailBudget, urllib.error.URLError, OSError, ValueError, RuntimeError) as err:
         notes.append(f"knowledge reviews were not checked: {str(err)[:120]}")
-    try:  # pieces' interaction points that ask me: the lead waits on me for that one thing (never a hand-back)
-        import colab_pieces  # noqa: PLC0415
-        pv = colab_pieces.list_pieces(gh, config, members, budget=budget, limit=20)
-        for a in colab_pieces.interaction_asks(pv["pieces"], login, members):
+    try:  # parts' interaction points that ask me: the lead waits on me for that one thing (never a hand-back)
+        import colab_parts  # noqa: PLC0415
+        pv = parts if parts is not None else colab_parts.list_parts(gh, config, members, budget=budget, limit=20)
+        for a in colab_parts.interaction_asks(pv["parts"], login, members):
             full, _, num = a["item"].partition("#")
             add("interaction", full, int(num), a["url"], a["title"], [], who=a["who"], holds_up=1, need=a["need"],
                 what=a["what"])
     except (DetailBudget, urllib.error.URLError, OSError, ValueError, RuntimeError) as err:
-        notes.append(f"pieces' interaction points were not checked: {str(err)[:120]}")
+        notes.append(f"parts' interaction points were not checked: {str(err)[:120]}")
     try:  # repos in no space for over 14 days: asks for the stewards of the triage space only
         import colab_orgview  # noqa: PLC0415
         triage = (config.get("org") or {}).get("triage_space") or colab_orgview.TRIAGE_SPACE
@@ -615,7 +615,7 @@ def unblock_lines(view: dict, limit: int = 25) -> list[str]:
               "blocked": "Blocked, you lead it", "proposed": "Proposed, waiting for a steward", "your_move": "your move",
               "unassigned_repo": "repo in no space", "first_response": "waiting for a first reply",
               "reroute": "review asked of someone who left", "knowledge_review": "knowledge waiting for your review",
-              "interaction": "a piece's lead waits on you (Blocks: you)", "orphaned": "Lead has left", "formal_review": "comments but no formal review"}
+              "interaction": "a part's lead waits on you (Blocks: you)", "orphaned": "Lead has left", "formal_review": "comments but no formal review"}
     lines = []
     for i, a in enumerate(view["asks"][:limit], 1):
         who = f" — {', '.join(a['who'])} waiting" if a["who"] else ""
