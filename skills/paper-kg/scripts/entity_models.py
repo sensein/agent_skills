@@ -24,6 +24,8 @@ A Decision is {"answer": key or None, "p": probability or None, "status": "ok" |
 """
 from __future__ import annotations
 
+import concurrent.futures as cf
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -31,6 +33,8 @@ from typing import Protocol
 
 ENV_CHAT = "PAPERKG_ENTITY_CHAT"
 ENV_DECIDER = "PAPERKG_ENTITY_DECIDER"
+# chat-model decisions in flight when no decision model batches them (remote backends); the server runs <= 4 at once
+DECIDE_CONCURRENCY = int(os.environ.get("PAPERKG_DECIDE_CONCURRENCY") or 4)
 
 
 class ChatModel(Protocol):
@@ -114,8 +118,10 @@ class ChatDecider:
     """A chat model answering choice questions (enum-constrained); used to escalate unsure decisions or as the
     only decider when no decision model is available. No probabilities."""
 
-    def __init__(self, chat: ChatModel, method: str = "chat_escalation"):
+    def __init__(self, chat: ChatModel, method: str = "chat_escalation", concurrency: int | None = None):
         self.chat, self.method = chat, method
+        # requests in flight; a vLLM server batches concurrent requests, so this only changes wall time
+        self.concurrency = max(1, concurrency if concurrency else DECIDE_CONCURRENCY)
         self._agents: dict[str, dict] = {}
 
     def agents(self) -> list[dict]:
@@ -124,24 +130,39 @@ class ChatDecider:
     def params(self) -> list[str]:
         return []
 
+    def _one(self, it):
+        schema = {"type": "object", "additionalProperties": False, "required": ["answer", "reason"],
+                  "properties": {"answer": {"type": "string", "enum": list(it["options"])},
+                                 "reason": {"type": "string"}}}
+        prompt = (f"{it['question']}\n\nContext:\n{it['state']}\n\nOptions:\n"
+                  + "\n".join(f"- {k}: {v}" for k, v in it["options"].items())
+                  + "\n\nAnswer with one option key and a one-sentence reason. Choose 'none' when no option fits.")
+        try:
+            data, agent = self.chat.ask_json(prompt, schema, raw_name(it["id"]))
+            return it["id"], agent, {"answer": data.get("answer"), "p": None, "status": "ok", "method": self.method}
+        except Exception as e:  # noqa: BLE001  a failed call leaves the item undecided, never guessed
+            return it["id"], None, {"answer": None, "p": None, "status": "error", "method": self.method,
+                                    "error": type(e).__name__}
+
     def decide(self, items):
         out = {}
-        for it in items:
-            schema = {"type": "object", "additionalProperties": False, "required": ["answer", "reason"],
-                      "properties": {"answer": {"type": "string", "enum": list(it["options"])},
-                                     "reason": {"type": "string"}}}
-            prompt = (f"{it['question']}\n\nContext:\n{it['state']}\n\nOptions:\n"
-                      + "\n".join(f"- {k}: {v}" for k, v in it["options"].items())
-                      + "\n\nAnswer with one option key and a one-sentence reason. Choose 'none' when no option fits.")
-            try:
-                data, agent = self.chat.ask_json(prompt, schema, f"decide_{len(out)}")
-                if isinstance(agent, dict) and agent.get("id"):
-                    self._agents[agent["id"]] = agent
-                out[it["id"]] = {"answer": data.get("answer"), "p": None, "status": "ok", "method": self.method}
-            except Exception as e:  # noqa: BLE001  a failed call leaves the item undecided, never guessed
-                out[it["id"]] = {"answer": None, "p": None, "status": "error", "method": self.method,
-                                 "error": type(e).__name__}
+        if self.concurrency == 1 or len(items) < 2:
+            results = map(self._one, items)
+        else:
+            with cf.ThreadPoolExecutor(max_workers=min(self.concurrency, len(items))) as ex:
+                results = list(ex.map(self._one, items))
+        for iid, agent, res in results:
+            if isinstance(agent, dict) and agent.get("id"):
+                self._agents[agent["id"]] = agent
+            out[iid] = res
         return out
+
+
+def raw_name(item_id: str) -> str:
+    """A stable file-name stem per decision item, so a second round of questions keeps the first round's raw
+    replies (a counter restarted at 0 on every call and overwrote them)."""
+    safe = "".join(c if c.isalnum() or c in "-." else "_" for c in item_id)[:60]
+    return f"decide_{safe}_{hashlib.sha1(item_id.encode()).hexdigest()[:8]}"
 
 
 class FileDecider:
@@ -282,13 +303,15 @@ def make(a, work: Path) -> tuple[ChatModel | None, Decider | None]:
         if not hasattr(a, k) or getattr(a, k) is None:
             setattr(a, k, v)
     runner = local_llm.Runner(a, backend)
+    conc = getattr(a, "concurrency", None)
     chat = RunnerChat(runner, chat_name, work) if chat_name else None
     decider = None
     if dec_name:
         if callable(getattr(backend, "batch", None)):  # orcd-llm: SystemOne decision models with probabilities
             decider = OrcdDecider(backend, dec_name, work, getattr(a, "threshold", None))
         else:  # openai / anthropic: the named decision model answers the same choice questions, enum-constrained
-            decider = ChatDecider(RunnerChat(runner, dec_name, work), method="decider")
+            decider = ChatDecider(RunnerChat(runner, dec_name, work), method="decider", concurrency=conc)
     if chat is not None:
-        decider = Escalating(decider, ChatDecider(chat)) if decider else ChatDecider(chat, "chat_escalation")
+        decider = (Escalating(decider, ChatDecider(chat, concurrency=conc)) if decider
+                   else ChatDecider(chat, "chat_escalation", conc))
     return chat, decider

@@ -773,6 +773,47 @@ class FakeChatBackend:
         return {"model": model}
 
 
+class ChatDeciderConcurrencyTest(unittest.TestCase):
+    def test_items_run_in_flight_and_keep_their_answers(self):
+        import threading
+        import time
+        from entity_models import ChatDecider, raw_name
+
+        class Slow:
+            def __init__(self):
+                self.live = self.peak = 0
+                self.names = []
+                self.lock = threading.Lock()
+
+            def ask_json(self, prompt, schema, name):
+                with self.lock:
+                    self.live += 1
+                    self.peak = max(self.peak, self.live)
+                    self.names.append(name)
+                time.sleep(0.05)
+                with self.lock:
+                    self.live -= 1
+                if "boom" in prompt:
+                    raise RuntimeError("x")
+                return {"answer": schema["properties"]["answer"]["enum"][0], "reason": "r"}, {"id": "agent:m", "name": "m"}
+
+        items = [{"id": f"type:ent:g:{i}", "state": "boom" if i == 3 else "s", "question": "q",
+                  "options": {f"o{i}": "x", "none": "n"}} for i in range(8)]
+        chat = Slow()
+        res = ChatDecider(chat, concurrency=4).decide(items)
+        self.assertGreater(chat.peak, 1)
+        self.assertLessEqual(chat.peak, 4)
+        self.assertEqual(res["type:ent:g:0"]["answer"], "o0")
+        self.assertEqual(res["type:ent:g:7"]["answer"], "o7")
+        self.assertEqual(res["type:ent:g:3"]["status"], "error")
+        self.assertEqual(len(set(chat.names)), 8)  # one raw file per item, none overwritten
+        self.assertEqual(raw_name("match:ent:g:0"), raw_name("match:ent:g:0"))
+        self.assertNotEqual(raw_name("match:ent:g:0"), raw_name("type:ent:g:0"))
+        serial = Slow()
+        ChatDecider(serial, concurrency=1).decide(items)
+        self.assertEqual(serial.peak, 1)
+
+
 class FakeOrcdBackend(FakeChatBackend):
     """Adds orcd-llm's batch decide: probabilities per option."""
     name = "orcd"
@@ -855,7 +896,8 @@ class TestRunnerHookEndToEnd(unittest.TestCase):
             be = FakeChatBackend()
             argv = self.run_hook(be, *flags)
             self.assertIn(argv[argv.index("--backend") + 1], ("anthropic", "openai"))
-            self.assertIn(("m-dec", "decide_0"), be.calls)  # the decision model, not the chat model
+            # the decision model, not the chat model
+            self.assertTrue(any(m == "m-dec" and n.startswith("decide_") for m, n in be.calls), be.calls)
             self.check_grounded("decider")
 
     def test_confidential_paper_refuses_a_remote_backend(self):
