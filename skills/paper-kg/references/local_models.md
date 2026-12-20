@@ -41,8 +41,7 @@ change it.
 
 ```bash
 export ORCD_LLM=/path/to/orcd-llm/orcd_llm.py
-export PAPERKG_CONFIDENTIAL=1                                   # confidential paper: console prints ids and counts only
-python scripts/run.py ingest --pmcid PMC... --out ROOT --privacy public   # scripts, as before
+python scripts/run.py ingest --pmcid PMC... --out ROOT --privacy private  # private: console prints ids and counts only
 python scripts/local_llm.py classify WORK                       # profile.json + checklist selection
 python scripts/local_llm.py flow WORK                           # id plan, passes A-E, cross-check, links
 python scripts/run.py verify WORK                               # merge, verify, sentence coverage

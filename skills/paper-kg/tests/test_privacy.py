@@ -204,6 +204,7 @@ class NetworkTest(unittest.TestCase):
                     runmod.run_stage("artifacts", w, ["--allow-network"])
                 argv = c.call_args.args[0]
                 self.assertNotIn("--allow-network", argv)  # probe.py does not take it
+                self.assertEqual("--offline" in argv, env is not CLEAN)  # the opt-in never reaches the paper's URLs
             with mock.patch.dict(os.environ, {**CLEAN, "PAPERKG_CONFIDENTIAL": "1"}), \
                     mock.patch.object(runmod.subprocess, "call", return_value=0) as c:
                 runmod.run_stage("artifacts", w, [])
@@ -227,6 +228,9 @@ class NetworkTest(unittest.TestCase):
             self.assertEqual(r.returncode, 2)
             self.assertIn("data owner", r.stderr)
             self.assertEqual(pkglib.read_privacy(w), "private")
+            with mock.patch("builtins.print"):
+                paperkg.main(["privacy", str(w), "public", "--data-owner-approved"])
+            self.assertFalse(json.loads((w / "state.json").read_text()).get("offline"))  # it was offline for being private
 
 
 class LeakCheckTest(unittest.TestCase):

@@ -95,7 +95,9 @@ def run_stage(name: str, w: Path, extra: list[str] | None = None) -> int:
         print("[select] stopped: extractions/profile.json is not confirmed (follow prompts/classify_study.md)")
         return 2
     extra = list(extra or [])
-    override = "--allow-network" in extra or os.environ.get(NETWORK_OVERRIDE_ENV, "").strip().lower() in ("1", "true", "yes")
+    # the opt-in covers entity registry lookups only: a private paper's own URLs are never probed
+    override = name in ALLOW_NETWORK_STAGES and ("--allow-network" in extra or os.environ.get(
+        NETWORK_OVERRIDE_ENV, "").strip().lower() in ("1", "true", "yes"))
     if name in OFFLINE_STAGES and "--offline" not in extra and (offline_work(w) or (pkglib.confidential() and not override)):
         extra.append("--offline")  # private papers: entity names and the paper's URLs never go to public services
     if name not in ALLOW_NETWORK_STAGES:
@@ -141,8 +143,9 @@ def main() -> int:
         # a private manuscript's own content (a DOI read from the supplied PDF) is not looked up; an identifier the
         # user gave is, since fetching the paper needs it
         given_id = any(getattr(a, k) for k in ("doi", "pmid", "pmcid", "arxiv"))
-        if a.privacy == "private" and not given_id and not a.allow_network:
-            a.offline = True
+        offline_reason = "--offline" if a.offline else None
+        if a.privacy == "private" and not given_id and not a.allow_network and not a.offline:
+            a.offline, offline_reason = True, "private PDF"
         if a.offline:
             cmd.append("--offline")
         res = subprocess.run(cmd, capture_output=True, text=True)
@@ -170,6 +173,7 @@ def main() -> int:
         if a.offline:
             st = pkglib.load_state(w)
             st["offline"] = True
+            st["offline_reason"] = offline_reason
             pkglib.write_json(w / "state.json", st)
         for s in INGEST:
             extra = ["--proxy"] if (s == "acquire" and a.proxy) else []

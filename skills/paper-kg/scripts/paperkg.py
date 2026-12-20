@@ -593,6 +593,11 @@ def cmd_privacy(a) -> int:
         for t in targets:  # repeats share the document's declaration
             if read_privacy(t) != a.value or not (t / PRIVACY_FILE).exists():
                 write_privacy(t, a.value, src if t == w else f"{src} {w.name}")
+            st = load_state(t)
+            if a.value == "public" and st.get("offline_reason") == "private PDF":  # offline only for being private
+                st.pop("offline", None)
+                st.pop("offline_reason", None)
+                write_json(t / "state.json", st)
     value = read_privacy(w)
     print(f"{w.name}: {value or 'undeclared'}" + (f"; {ALLOWED[value]}" if value else
                                                   "; declare it: paperkg.py privacy WORK private|public"))

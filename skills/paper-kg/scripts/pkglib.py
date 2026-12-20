@@ -121,10 +121,13 @@ def write_privacy(work: Path, value: str, source: str, first: bool = False) -> N
         raise ValueError(f"privacy must be one of {PRIVACY_VALUES}, not {value!r}")
     p = Path(work) / PRIVACY_FILE
     rec = {"privacy": value, "declared_at": now_iso(), "source": source, "history": []}
-    if first:
-        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        with os.fdopen(fd, "w") as fh:
-            fh.write(json.dumps(rec, indent=2) + "\n")
+    if first:  # written whole, then linked in: a reader never sees a half-written first declaration
+        tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(rec, indent=2) + "\n")
+        try:
+            os.link(tmp, p)  # FileExistsError when another process declared it first
+        finally:
+            tmp.unlink(missing_ok=True)
         return
     try:
         old = json.loads(p.read_text())

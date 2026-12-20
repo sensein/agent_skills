@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pkglib import http_session, mark_stage, normalize_text, now_iso, read_json, say, write_json  # noqa: E402
+from pkglib import confidential, http_session, mark_stage, normalize_text, now_iso, read_json, say, write_json  # noqa: E402
 
 RUN = "run:artifacts"
 KIND = {"github": "code_repository", "gitlab": "code_repository", "huggingface": "model_weights",
@@ -171,6 +171,9 @@ def main() -> int:
     ap.add_argument("--offline", action="store_true", help="no network: supplements state + negative facts only")
     a = ap.parse_args()
     w = a.work
+    if confidential() and not a.offline:  # run directly on a private work dir: its URLs are not probed either
+        print("artifacts: private document, so its URLs are not probed (offline)")
+        a.offline = True
     kg = read_json(w / "extractions" / "verified.json") or read_json(w / "extractions" / "merged.json", {})
     comps = read_json(w / "extractions" / "02_components.json", {})
     links = (read_json(w / "parsed" / "links.json", {}) or {}).get("links", [])
