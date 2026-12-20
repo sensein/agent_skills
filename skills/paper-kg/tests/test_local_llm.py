@@ -280,6 +280,41 @@ class ReviewSplitTest(unittest.TestCase):
         self.assertEqual(rev["reviewer"]["id"], "agent:judge")
         self.assertTrue((w / "llm" / "review.raw.part1.json").exists())
 
+    def test_parts_merge_duplicates_and_route_s1_items(self):
+        over = L.LLMError("too long", kind="input-over-budget")
+        fin = {"op": "add_finding", "target": "", "note": "n", "record": {"id": "finding:r1", "label": "x"}}
+        same = {"op": "confirm", "target": "cl:0", "note": "a"}
+        w = workdir()
+        (w / "extractions" / "verified.json").write_text(json.dumps(
+            {"claims": [{"id": f"cl:{i}", "statement": "s"} for i in range(4)]}))
+        (w / "checks" / "_s1_checks.json").write_text(json.dumps(
+            {"counts": {"x": 2}, "strength": [{"claim": "cl:3", "tag": "zq-late"}, {"sentence": "zq-free"}]}))
+        be = FakeBackend([over, {"operations": [same, fin]}, {"operations": [{**same, "note": "b"}, {**fin, "record": {"id": "finding:r1", "label": "y"}}]}])
+        with mock.patch.object(L, "make_backend", return_value=be):
+            self.assertEqual(L.cmd_review(args(work=w, chat="gemma4", same_model=False)), 0)
+        p1, p2 = be.calls[1]["prompt"], be.calls[2]["prompt"]
+        self.assertIn("zq-free", p1)       # names no record: first part
+        self.assertNotIn("zq-late", p1)    # names cl:3, which is in the second part
+        self.assertIn("zq-late", p2)
+        self.assertNotIn("zq-free", p2)
+        ops = json.loads((w / "checks" / "_review.json").read_text())["operations"]
+        self.assertEqual([o["op"] for o in ops], ["confirm", "add_finding", "add_finding"])  # confirm once
+        self.assertEqual([o["record"]["id"] for o in ops if o["op"] == "add_finding"], ["finding:r1", "finding:r1-p2"])
+
+    def test_a_rerun_reuses_parts_already_answered(self):
+        over = L.LLMError("too long", kind="input-over-budget")
+        w = workdir()
+        (w / "extractions" / "verified.json").write_text(json.dumps(
+            {"claims": [{"id": f"cl:{i}", "statement": "s"} for i in range(2)]}))
+        (w / "llm" / "review.raw.part1.json").write_text(json.dumps({"operations": [
+            {"op": "confirm", "target": "cl:0", "note": "saved"}]}))
+        be = FakeBackend([over, {"operations": [{"op": "confirm", "target": "cl:1", "note": "new"}]}])
+        with mock.patch.object(L, "make_backend", return_value=be):
+            self.assertEqual(L.cmd_review(args(work=w, chat="gemma4", same_model=False)), 0)
+        self.assertEqual(len(be.calls), 2)  # the whole (over budget), then part 2 only
+        ops = json.loads((w / "checks" / "_review.json").read_text())["operations"]
+        self.assertEqual([o["target"] for o in ops], ["cl:0", "cl:1"])
+
     def test_other_failures_are_not_split(self):
         bad = L.LLMError("loop", kind="finish-length")
         with self.assertRaises(L.LLMError):

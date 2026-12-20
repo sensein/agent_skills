@@ -76,7 +76,7 @@ def main() -> int:
                 r = dict(op["record"])
                 r.setdefault("generated_by_kind", "reviewer")
                 r["generated_by"] = RUN
-                if not r.get("id") or r["id"] in index:
+                if not r.get("id") or r["id"] in index or any(x.get("id") == r["id"] for x in added):
                     raise ValueError("add_finding needs a new, unique id")
                 if len(str(r.get("label") or "")) > MAX_LABEL:
                     raise ValueError(f"label longer than {MAX_LABEL} characters (I11): a label is a name; put the "
