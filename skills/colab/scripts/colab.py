@@ -5277,8 +5277,10 @@ def cmd_sync(config: dict, me: bool = False, group: str | None = None, space: st
         res["age"] = sync.prune_aged(gh, config, login, yes=yes, budget_calls=budget or 400, now_t=now_t)
         print(json.dumps(res, indent=2), file=out)
         if not yes and res["remove"]:
-            print(f"sync: {len(res['remove'])} PR(s) would be removed from the board (their other field values go with "
-                  "them); run again with --yes to remove them", file=err)
+            out_of_space = sum((res.get("out_of_space") or {}).values())
+            print(f"sync: {len(res['remove'])} item(s) would be removed from the board ({out_of_space} from repos in no "
+                  "space; their other field values go with them, the issues and PRs stay); run again with --yes to "
+                  "remove them", file=err)
         counts = res["age"].get("counts") or {}
         if not yes and (counts.get("archive") or counts.get("set_date")):
             busy = counts.get("open_with_status_archived", 0)
@@ -5300,7 +5302,8 @@ def cmd_sync(config: dict, me: bool = False, group: str | None = None, space: st
                 sync.save_state(path, state)  # what was written is recorded, even on a stop
         print(json.dumps(res, indent=2), file=out)
         return 0 if not res.get("failed") and not res.get("note") else 1
-    report = sync.sync_once(gh, config, login, state, space, mode, members, since_iso, budget, dry_run, now_t=now_t)
+    report = sync.sync_once(gh, config, login, state, space, mode, members, since_iso, budget, dry_run, now_t=now_t,
+                            backfill=not auto)
     if not auto:  # Status from state for items that closed (or reopened) since the last run; history waits for --backfill-status
         try:
             report["status"] = status_step(sync, gh, config, state, now_t, dry_run, backfill=False,
@@ -6504,9 +6507,10 @@ def _main(argv: list[str] | None = None) -> int:
                    help="one-shot: set an empty Status from each closed item's state across the board (Done/Dropped); "
                         "run with --dry-run first")
     p.add_argument("--prune", action="store_true",
-                   help="list PRs that don't belong on the board (stack pieces; every PR when [bus] project_add leaves "
-                        "PRs out) and items last active more than [sync] board_days ago; with --yes, remove those PRs "
-                        "(moving a piece's Contributions to its Goal first), archive the aged items, and fill in Last activity")
+                   help="list items that don't belong on the board (any from a repo in no space; stack pieces; every PR "
+                        "when [bus] project_add leaves PRs out) and items last active more than [sync] board_days ago; with "
+                        "--yes, remove those items from the Project (moving a piece's Contributions to its Goal first), "
+                        "archive the aged items, and fill in Last activity")
     p.add_argument("--yes", action="store_true", help="with --prune: remove, archive and set what it lists")
     p = sub.add_parser("inbox", help="what is waiting on you (asks, reviews, votes) and what you could pick up")
     p.add_argument("--events", action="store_true", help=argparse.SUPPRESS)  # the older inbox: new events since your last look

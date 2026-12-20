@@ -249,11 +249,11 @@ class ReviewFixTests(unittest.TestCase):
         res = sync.prune_aged(gh, cfg, "me", yes=False, now_t=NOW, sleep=lambda s: None)
         self.assertEqual((res["archive"], res["archive_restricted"]), ([], 1))
 
-    def test_the_per_item_guard_needs_five_calls(self) -> None:
+    def test_the_per_item_guard_needs_six_calls(self) -> None:
         cfg = pp.pcfg()
         cfg["spaces"] = {"infra": {"stewards": ["me"], "repos": ["tools"]}}
         base = sync.LOOKUP_CALLS + 2  # the field lookup, then the repo's visibility and its listing
-        for left, handled in ((4, False), (5, True)):
+        for left, handled in ((5, False), (6, True)):  # read, board read, add, Spaces, Last activity, Contributions
             gh = WindowGH(issues={"sensein/tools": [pp.issue(1)]})
             report = sync.sync_once(gh, cfg, "Me", {}, now_t=NOW, sleep=lambda s: None, budget_calls=base + left)
             self.assertEqual(("I_1" in gh.read_ids, "tools" in report["carried"]), (handled, not handled))
@@ -308,7 +308,9 @@ class ReviewFixTests(unittest.TestCase):
         goal = pp.node()
         goal["updatedAt"] = "2026-11-12T09:00:00Z"  # the Goal itself is newer than its pieces
         gh = self.goal_gh(goal)
-        report = sync.sync_once(gh, stk.BoardTests.cfg(None), "Me", {}, now_t=NOW, sleep=lambda s: None)
+        cfg = stk.BoardTests.cfg(None)
+        cfg["spaces"]["infra"]["repos"].append("lab-colab")  # spaces decide: the Goal's repo must be in one
+        report = sync.sync_once(gh, cfg, "Me", {}, now_t=NOW, sleep=lambda s: None)
         self.assertEqual(report["added"], ["sensein/lab-colab#47"])  # the caller authored piece #5: fix
         self.assertEqual([(v["item"], v["date"]) for k, v in gh.writes if k == "date"], [("PVTI_I_goal", "2026-11-12")])
 
@@ -336,7 +338,7 @@ class ReviewFixTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             project = bus.ProjectSync(gh, c, {}, Path(tmp), {"errors": 0}, {"proj": ["proj"]})
             project.interval = 0
-            project.add({"id": "proj:issue:1:opened", "node_id": "I_1", "kind": "issue", "spaces": ["proj"],
+            project.add({"id": "proj:issue:1:opened", "repo": "proj", "node_id": "I_1", "kind": "issue", "spaces": ["proj"],
                          "transition": "opened", "at": "2026-11-12T08:00:00Z"})
         dates = [v for n, v in gh.mutations if n == "updateProjectV2ItemFieldValue" and "date" in v]
         self.assertEqual([(v["item"], v["date"], v["field"]) for v in dates], [("ITEM-1", "2026-11-12", "F_LA")])

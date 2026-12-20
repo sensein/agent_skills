@@ -386,8 +386,9 @@ class ProjectSync:
 
     def add(self, env: dict) -> None:
         """Add a newly opened item to the Project (idempotent on GitHub's side), when its kind is in
-        `project_add`, and set its Spaces field in the same pass instead of waiting for the sweep."""
-        if not self.enabled or not env.get("node_id") or env["kind"] not in self.add_kinds:
+        `project_add`, and set its Spaces field in the same pass instead of waiting for the sweep. Spaces decide what
+        is on the board: an item whose repo is in no space is never added."""
+        if not self.enabled or not env.get("node_id") or env["kind"] not in self.add_kinds or not self.in_space(env):
             return
         ids = self.ids()
         if not ids:
@@ -406,6 +407,10 @@ class ProjectSync:
             self._write(f"set Spaces {item_id}", M_SET, {"project": ids["project"], "item": item_id, "field": ids["field"],
                                                          "options": [ids["options"][n] for n in known]})
 
+    def in_space(self, env: dict) -> bool:
+        """True when the envelope's repo is in a configured space ([spaces] <name>.repos)."""
+        return bool(self.member_of.get(str(env.get("repo") or "").lower()))
+
     def _missing(self, field: str) -> None:
         """Audit a Project field the config wants but the board lacks (run plan/apply): once per field per day, not
         every poll. Writes to that field are skipped; the fields that exist keep syncing."""
@@ -420,8 +425,9 @@ class ProjectSync:
     def track_external(self, env: dict, by: dict, entry: dict, involved: bool, opened_after_baseline: bool) -> None:
         """Add an external item to the Project once it involves the group (or, with external_track = "all",
         when it opened after the baseline), set its Spaces, and keep its Contributions text current.
-        `entry` is the item's record in bus state; it remembers the Project item id and the last text written."""
-        if not self.enabled or not env.get("node_id") or env["kind"] not in self.add_kinds:
+        `entry` is the item's record in bus state; it remembers the Project item id and the last text written.
+        Only items whose repo is in a space are added."""
+        if not self.enabled or not env.get("node_id") or env["kind"] not in self.add_kinds or not self.in_space(env):
             return
         if env.get("tier") == "restricted" and not self.external_private_board:
             return  # a non-public external repo: off the shared board ([sync] external_private = "personal")
