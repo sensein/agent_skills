@@ -265,6 +265,13 @@ def main() -> int:
                                  "run_parameters": [f"proxy={f.proxy_enabled}"]}],
             "document_versions": [], "supplements": [], "deferred_items": []}
 
+    # a PDF the user supplied through inbox/ on an earlier run stays this run's PDF (a re-ingest must not lose it)
+    old = read_json(w / "extractions" / "01_sources.json", {}) or {}
+    for v in old.get("document_versions", []):
+        if v.get("id") == "dv:inbox_pdf" and v.get("local_path") and (w / v["local_path"]).exists():
+            frag["document_versions"].append(v)
+            meta["user_pdf"] = meta.get("user_pdf") or v["local_path"]
+
     jats = fetch_jats(f, meta, src)
     if jats:
         manifest["versions"].append({"kind": "jats", **jats})
@@ -300,6 +307,14 @@ def main() -> int:
             frag["deferred_items"].append({"id": "deferred:fulltext", "label": "full text not retrieved",
                                            "deferral_category": "no_oa_location", "about": "pub",
                                            "reason": "no JATS and no reachable open-access PDF; supply the PDF in inbox/",
+                                           "reprocess_path": "inbox/", "generated_by": "run:acquire"})
+        elif not has_user_pdf:
+            # JATS without a PDF (the fetch failed, e.g. a page served instead of the file): no page numbers, and
+            # figures without a publisher graphic have no image to read. Say so, and where the PDF can go.
+            frag["deferred_items"].append({"id": "deferred:pdf", "label": "PDF not retrieved",
+                                           "deferral_category": "no_oa_location", "about": "pub",
+                                           "reason": "JATS only: no page numbers, and figures without a publisher "
+                                                     "graphic have no image to read; supply the PDF in inbox/",
                                            "reprocess_path": "inbox/", "generated_by": "run:acquire"})
 
     if not a.no_supplements:
