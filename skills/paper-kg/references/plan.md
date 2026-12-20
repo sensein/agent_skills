@@ -18,7 +18,7 @@ changed a number or a claim, the review is credited.
 Ingest, classify, flow passes A–E, verify, assess, audit and review are described in
 [`../SKILL.md`](../SKILL.md). Scripts check every quote and number, compute statistics, probe
 artifacts, build PROV-O/SKOS RDF and validate it with SHACL. `scripts/local_llm.py` runs the model
-steps on Muse Glimmer 1.5 (`muse-glimmer-bf16`; extraction and assessment; qwen4 until 2026-12-20), gemma4
+steps on Muse Glimmer 1.5 (`muse-glimmer-bf16`; extraction and assessment; replaced qwen4 as the default on 2026-12-19), gemma4
 (review) and clef-flash (`s1check`).
 
 ## 2. Findings
@@ -254,7 +254,7 @@ Hand-checked gold sets are not used, and agreement between models is not validat
 
 ### 3.8 orcd-llm `ask --json-schema`
 
-It is needed for qwen4's nested-schema passes, since the servers sit behind a Unix-socket tunnel.
+It is needed for the chat model's nested-schema passes, since the servers sit behind a Unix-socket tunnel.
 It is now merged on orcd-llm main; `python scripts/local_llm.py check` reports whether a checkout
 has it. `batch --verb extract|decide` already constrain their own chat-model answers, so the
 Clairic and Clef steps do not need it.
@@ -271,7 +271,7 @@ leak scan.
 | 2 (status) | | done on the test paper: 9 people (8 authors, 1 editor), 1 ORCID, 9 affiliations, 3 funders (ANR's two spellings merged, Funder Registry ids), 5 grants linked from the funding statement, dates, type, copyright; 7/7 supplements and 5 publisher graphics (2 figures, 2 tables, 1 equation) from the md5-checked PMC package, where 0/7 were retrieved before; TIFF supplements converted to PNG; graph conforms (0 violations). Caps removed or logged: pass D figures (now all), requote (chunked, all records), result values in prompts, checklist profiles, report evidence and diagram (stated), verify notes. Not done: MeSH keywords (no `<kwd>` in the test paper; PubMed MeSH route left for step 4); equation graphic not yet linked to its equation record |
 | 3 | synthetic-truth generator (JATS and PDF) and metrics | a set of synthetic papers with frozen truth, before any wording iteration |
 | 4 | unit enumeration, coverage ledger, targeted passes, coverage in the report | 0 units uncovered without a logged reason on the test paper; enumeration recall and precision on synthetic papers |
-| 5 | local path on Clairic, Clef and qwen4 per §3.2, with planted errors | the chain runs end to end; per-field metrics on synthetic truth and per-model catch rates reported |
+| 5 | local path on Clairic, Clef and the extraction chat model per §3.2, with planted errors | the chain runs end to end; per-field metrics on synthetic truth and per-model catch rates reported |
 | 6 | entity candidates and labeling (§3.3 research entities) | entity metrics on synthetic papers |
 | 7 | viewer | flow, document, figure and entity views and the facet filters work on the test paper in a headless browser |
 

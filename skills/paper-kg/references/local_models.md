@@ -33,6 +33,10 @@ The orcd backend needs an orcd-llm checkout that has `ask --json-schema`. Check 
 `python scripts/local_llm.py check`. Bring servers up with orcd-llm (`orcd_llm.py up muse-glimmer-bf16`,
 `up clef-flash`, `up gemma4`) and take them down when finished.
 
+Muse Glimmer cannot switch reasoning off. On the orcd backend `--no-think` sets low reasoning effort, not
+none. On the openai backend the reasoning level is set by the server or chat template; `--think` does not
+change it.
+
 ## The run
 
 ```bash
