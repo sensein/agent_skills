@@ -114,13 +114,65 @@ class LedgerTest(unittest.TestCase):
         labels = {i: {"label": "nothing_to_extract", "reason": "rhetorical", "model": "m"} for i in open_ids}
         some = next(i for i in open_ids if "#" in i)
         labels[some] = {"label": "has_information", "reason": "a parameter", "model": "m"}
-        (w / "checks" / "introspect.json").write_text(json.dumps({"units": labels}))
+        (w / "llm" / "introspect.json").write_text(json.dumps({"units": labels}))
         led = ledger.build_ledger(w)
         t = led["summary"]["total"]
         self.assertEqual(t["unexamined"], 0)
         self.assertEqual(t["missed"], 1)
         x = by_id(led)[some]
         self.assertEqual((x["disposition"], x["flag"]), ("uncovered", "missed"))
+
+    def test_panel_styles_and_read_panels(self):
+        P = ledger.panel_letters
+        self.assertEqual(P("Rates (A.) in one, (B.) in two, (C.) and (D.)."), ["A", "B", "C", "D"])
+        self.assertEqual(P("Firing (A-C) and (D)."), ["A", "B", "C", "D"])
+        self.assertEqual(P("Rates (A, B) and (C)."), ["A", "B", "C"])
+        self.assertEqual(P("Title. A, Firing rate. B, Spikes."), ["A", "B"])
+        self.assertEqual(P("Group A. was larger than group B in size."), [])
+        w = make_work()
+        kg = json.loads((w / "extractions" / "verified.json").read_text())
+        kg["figures"][0]["panels"] = [{"id": "p", "panel_label": "E"}]  # read, though the caption names A and B only
+        (w / "extractions" / "verified.json").write_text(json.dumps(kg))
+        u = by_id(ledger.build_ledger(w))
+        self.assertEqual(u["panel:fig1:E"]["disposition"], "extracted")
+
+    def test_parsed_supplement_blocks_are_units(self):
+        w = make_work()
+        doc = json.loads((w / "parsed" / "document.json").read_text())
+        doc["blocks"].append({"block_id": "supp:s1:b1", "version": "supp:s1", "kind": "paragraph",
+                              "text": "Supplementary methods describe the booth in full detail here."})
+        (w / "parsed" / "document.json").write_text(json.dumps(doc))
+        (w / "parsed" / "supplements.json").write_text(json.dumps({"supplements": [
+            {"id": "s1", "status": "parsed", "blocks": 1}, {"id": "s2", "status": "not_machine_readable"}]}))
+        led = ledger.build_ledger(w)
+        u = by_id(led)
+        (sx,) = [x for x in led["units"] if x.get("block_id") == "supp:s1:b1"]
+        self.assertEqual(sx["section"], "supplement")
+        self.assertEqual(u["supplement:s1"]["disposition"], "uncovered")  # parsed, its sentence not yet examined
+        self.assertEqual(u["supplement:s2"]["disposition"], "deferred")
+
+    def test_quote_matching_does_not_spill_over(self):
+        w = make_work()
+        a = "During predictable trials, the response to the predictor sound was higher in knockouts."
+        b = "During predictable trials, the response to the target sound did not differ between groups."
+        doc = json.loads((w / "parsed" / "document.json").read_text())
+        doc["blocks"].append(block("b9", "paragraph", f"{a} {b}", "Results"))
+        doc["blocks"].append(block("c9", "table_cell", "n = 12", table_label="Table 1", cell="2,0"))
+        (w / "parsed" / "document.json").write_text(json.dumps(doc))
+        kg = json.loads((w / "extractions" / "verified.json").read_text())
+        kg["results"] = [{"id": "res:1", "evidence": [{"quote": a, "block_id": "b9", "verification": "verified_normalized"}]},
+                         {"id": "res:2", "evidence": [{"quote": "12", "block_id": "pdf:p3b2"}]},
+                         {"id": "res:3", "evidence": [{"quote": CAP[6:40], "block_id": "b2", "figure": "fig1",
+                                                       "verification": "verified_exact"}]},
+                         {"id": "res:4", "values": [{"extraction_method": "table_cell", "evidence": [
+                             {"quote": "Stage", "table": "table1", "cell": "0,0"}]}]}]
+        (w / "extractions" / "verified.json").write_text(json.dumps(kg))
+        u = by_id(ledger.build_ledger(w))
+        self.assertEqual(u[f"b9#0-{len(a)}"]["disposition"], "extracted")
+        self.assertEqual(u[f"b9#{len(a) + 1}-{len(a) + 1 + len(b)}"]["disposition"], "uncovered")
+        self.assertEqual(u["c9"]["disposition"], "uncovered")  # a short off-version quote is ambiguous
+        self.assertEqual(u["figure:fig1"]["disposition"], "uncovered")  # a caption quote did not read the image
+        self.assertIn("res:4", u["c1"]["records"])  # nested value evidence, by table id
 
     def test_ledger_file_holds_no_paper_text(self):
         w = make_work()
@@ -152,6 +204,10 @@ class FakeChat(L.Backend):
         return {}
 
 
+class FakeImageChat(FakeChat, L.AnthropicBackend):  # a backend that sends images
+    pass
+
+
 class FakeOrcd(L.OrcdBackend):
     def __init__(self):
         self.calls = []
@@ -166,10 +222,10 @@ class FakeOrcd(L.OrcdBackend):
 class IntrospectTest(unittest.TestCase):
     def test_chat_path_labels_text_units_and_reads_the_figure(self):
         w = make_work()
-        fake = FakeChat()
+        fake = FakeImageChat()
         with mock.patch.object(L, "make_backend", return_value=fake), mock.patch.dict(os.environ, {"PAPERKG_CONFIDENTIAL": ""}):
             self.assertEqual(L.cmd_introspect(ns(w)), 0)
-        res = json.loads((w / "checks" / "introspect.json").read_text())["units"]
+        res = json.loads((w / "llm" / "introspect.json").read_text())["units"]
         self.assertTrue(all(v["label"] == "nothing_to_extract" for k, v in res.items() if "#" in k))
         self.assertIn("figure:fig1", res)
         self.assertTrue(any(f for f in fake.files))  # the figure image was attached
@@ -179,6 +235,36 @@ class IntrospectTest(unittest.TestCase):
         with mock.patch.object(L, "make_backend", return_value=fake):
             L.cmd_introspect(ns(w))  # resume: nothing left to ask
         self.assertEqual(len(fake.prompts), n)
+        led = json.loads((w / "checks" / "coverage_ledger.json").read_text())
+        self.assertNotIn("why", json.dumps(led))  # the model's own words stay in llm/introspect.json
+        self.assertEqual(os.stat(w / "llm" / "introspect.json").st_mode & 0o077, 0)
+
+    def test_text_only_backend_leaves_figures_unexamined(self):
+        w = make_work()
+        fake = FakeChat()
+        with mock.patch.object(L, "make_backend", return_value=fake):
+            rc = L.cmd_introspect(ns(w))
+        self.assertEqual(rc, 0)  # figures are not its to label on this backend
+        self.assertFalse(any(f for f in fake.files))
+        res = json.loads((w / "llm" / "introspect.json").read_text())["units"]
+        self.assertNotIn("figure:fig1", res)
+
+    def test_decider_failure_falls_back_to_chat_and_failed_chunk_is_partial(self):
+        w = make_work()
+
+        class Broken(FakeOrcd):
+            def batch(self, *a, **k):
+                raise L.LLMError("server down")
+        chat = FakeChat()
+        with mock.patch.object(L, "make_backend", return_value=Broken()), \
+                mock.patch.object(L.Runner, "ask", lambda self, m, p, f, sch, *x, **k: (chat.chat_json(m, p, f, sch, *x, 0, 0, 0), {})):
+            self.assertEqual(L.cmd_introspect(ns(w, decider="clef-flash", backend="orcd", figures=0)), 0)
+        res = json.loads((w / "llm" / "introspect.json").read_text())["units"]
+        self.assertTrue(res and {v["model"] for v in res.values()} == {"m-chat"})
+        w2 = make_work()
+        with mock.patch.object(L, "make_backend", return_value=FakeChat()), \
+                mock.patch.object(L.Runner, "ask", side_effect=L.LLMError("timeout")):
+            self.assertEqual(L.cmd_introspect(ns(w2, figures=0)), 2)
 
     def test_orcd_decider_scores_text_units(self):
         w = make_work()
@@ -187,7 +273,7 @@ class IntrospectTest(unittest.TestCase):
                 mock.patch.object(L.Runner, "ask", side_effect=AssertionError("the decider scored every unit")):
             L.cmd_introspect(ns(w, decider="clef-flash", backend="orcd", figures=0))
         self.assertEqual(fake.calls, [("decide", "clef-flash")])
-        res = json.loads((w / "checks" / "introspect.json").read_text())["units"]
+        res = json.loads((w / "llm" / "introspect.json").read_text())["units"]
         self.assertEqual({v["category"] for v in res.values()}, {"rhetorical"})
         self.assertEqual({v["model"] for v in res.values()}, {"clef-flash"})
 

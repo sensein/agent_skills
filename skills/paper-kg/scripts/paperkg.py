@@ -360,8 +360,8 @@ class Pipeline:
         if step == "introspect":
             # every unit no record cites gets a label (coverage ledger); SystemOne decider on orcd, else the chat model
             extra = ["--decider", m["decider"]] if a.backend == "orcd" and m.get("decider") else []
-            self.call(step, self.local("introspect", w, *extra, chat=m["chat"]))
-            return "done"
+            rc = self.call(step, self.local("introspect", w, *extra, chat=m["chat"]), ok=(0, 2))
+            return "partial" if rc == 2 else "done"
         if step == "review":
             judge = m.get("review")
             extra = []
