@@ -148,6 +148,25 @@ class ConfidentialConsoleTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PAPERKG_CONFIDENTIAL": "0"}):
             self.assertIn(MARKER, pkglib.redact(ValueError(MARKER)))
 
+    def test_redact_keeps_a_fixed_error_kind_only(self):
+        import local_llm
+        import pkglib
+        e = local_llm.LLMError(f"reply quoted {MARKER}", kind="finish-length")
+        with mock.patch.dict(os.environ, QUIET):
+            self.assertEqual(pkglib.redact(e), "LLMError[finish-length]")
+            self.assertEqual(pkglib.redact(local_llm.LLMError(MARKER, kind=f"x {MARKER}")), "LLMError")
+            self.assertEqual(pkglib.redact(local_llm.LLMError(MARKER)), "LLMError")
+
+    def test_client_error_kinds(self):
+        import local_llm
+        self.assertEqual(local_llm.client_error_kind("needs the whole input in one request: ...", 1), "input-over-budget")
+        self.assertEqual(local_llm.client_error_kind("returned a reply that is not JSON (cut off", 1),
+                         "not-json-or-cut-off")
+        self.assertEqual(local_llm.client_error_kind("something else", 3), "client-exit-3")
+        self.assertEqual(local_llm.client_error_kind("qwen4 is not up; run: orcd_llm.py up qwen4", 1), "server-unreachable")
+        # a progress log line earlier in stderr does not decide the category; the last (fatal) line does
+        self.assertEqual(local_llm.client_error_kind("server refused it as too large; splitting\nboom", 2), "client-exit-2")
+
 
 class WorkDirTest(unittest.TestCase):
     """B2: a PDF without an identifier gets its own work directory, named from its sha256."""

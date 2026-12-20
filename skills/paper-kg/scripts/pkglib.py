@@ -122,7 +122,11 @@ def redact(x: Any) -> str:
     """str(x) normally; in confidential mode only an exception's class name (its message may quote the paper)."""
     if not confidential():
         return str(x)
-    return type(x).__name__ if isinstance(x, BaseException) else "[text withheld: confidential mode]"
+    if isinstance(x, BaseException):  # a fixed category (LLMError.kind) is safe to show; the message is not
+        kind = getattr(x, "kind", "")
+        return f"{type(x).__name__}[{kind}]" if isinstance(kind, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", kind) \
+            else type(x).__name__
+    return "[text withheld: confidential mode]"
 
 
 # ---------------------------------------------------------------- text
