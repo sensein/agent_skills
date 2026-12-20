@@ -71,6 +71,7 @@ class Builder:
             if p not in ("linkml",):
                 self.g.bind(p, Namespace(ns))
         self.ids: dict[str, str] = {}
+        self.top_ids: set[str] = set()
         self.problems: list[str] = []
         self.warnings: list[str] = []
 
@@ -81,6 +82,12 @@ class Builder:
                 and not local.startswith(f"{parent_local}/"):
             # a path id minted under another record (an evidence item copied from a record into
             # a finding or link): re-mint it under its new owner
+            local = None
+        if local and parent_local is not None and "/" not in local and not local.startswith("http") \
+                and (local in self.top_ids or local in self.ids):
+            # a nested record given the id of another record (a group count carrying its group's
+            # id): keep the reference slot, re-mint this record under its owner
+            self.warnings.append(f"{cls} under {parent_local!r} reused id {local!r}; re-minted")
             local = None
         if not local:
             if parent_local is None:
@@ -219,6 +226,7 @@ class Builder:
             for v in (val if isinstance(val, list) else [val]):
                 if isinstance(v, dict):
                     items.append((v, meta["range"]))
+        self.top_ids = {rec["id"] for rec, _ in items if isinstance(rec.get("id"), str)}
         for rec, cls in items:
             self._mint(rec, cls, None, None, 0)
         for rec, cls in items:

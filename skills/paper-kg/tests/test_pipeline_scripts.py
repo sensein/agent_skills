@@ -314,6 +314,21 @@ class BuildIdsTest(unittest.TestCase):
         self.assertEqual(b.problems, [])
         self.assertIn("link:1/evidence/0", b.ids)
 
+    def test_nested_record_reusing_a_top_level_id_is_reminted(self):
+        # a model gave each group count its group's id; the count listed before the group
+        from build_graph import Builder
+        b = Builder("PAPER1")
+        kg = {"sample_sets": [{"id": "ss1", "group_counts": [{"id": "grp:a", "group": "grp:a", "n": 3}]},
+                              {"id": "ss2", "group_counts": [{"id": "grp:a", "group": "grp:a", "n": 4}]}],
+              "groups": [{"id": "grp:a", "label": "A"}]}
+        b.build(kg)
+        self.assertFalse([p for p in b.problems if "duplicate" in p], b.problems)
+        self.assertIn("ss1/group_counts/0", b.ids)
+        self.assertIn("ss2/group_counts/0", b.ids)
+        from pkglib import mint_iri
+        self.assertEqual(b.ids["grp:a"], mint_iri("group", "PAPER1", "grp:a"))
+        self.assertEqual(kg["sample_sets"][0]["group_counts"][0]["group"], "grp:a")
+
 
 class DomainLeakTest(unittest.TestCase):
     """The core (scripts, schema, prompts, SKILL.md) must stay domain-neutral; profiles are data."""
