@@ -55,7 +55,8 @@ validate. **You never write Turtle, IRIs or UUIDs.**
 - **Quotes are copied, never paraphrased.** Copy from `parsed/fulltext.md` (block text) or the
   table grid; 8–40 words is ideal; include the number you are extracting. `verify_quotes.py`
   drops any record whose quote is not in the source or whose number is not in its quote. Cite
-  `block_id` when you have it.
+  `block_id` when you have it. Copy punctuation as it stands: a quote that ends mid-sentence ends
+  without a full stop; adding one makes the quote fail and drops the record.
 - Table values: `"extraction_method": "table_cell"`, evidence
   `{"table": "table1", "cell": "3,2", "quote": "194 (48.9%)"}` (row,col from the JATS grid in
   fulltext.md, 0-based, header rows included).

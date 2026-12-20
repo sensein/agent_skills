@@ -188,7 +188,10 @@ What to look for (use the profile's `robustness_flags` and `why` fields as promp
 ## 4. Negative facts
 
 When an absence matters to the rubric or a finding (no data availability statement, no code
-link, no preregistration, no software versions), record it:
+link, no preregistration, no software versions), record it. The artifact probe (`run.py audit`) writes its own
+negative facts and reserves their ids: `nf:no-data-statement`, `nf:no-code-statement`, `nf:no-repository-link`,
+`nf:no-software-versions`, `nf:no-registration`. Do not reuse them; record a different absence, or none when the
+probe covers it:
 
 ```json
 {"id": "nf:no-code", "label": "no code availability statement",

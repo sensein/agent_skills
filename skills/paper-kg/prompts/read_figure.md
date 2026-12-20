@@ -51,6 +51,10 @@ tiers a panel used in its `reading_tiers`. The tier decides what `value_low`/`va
 | `digitized_value` | your best reading | your digitization uncertainty (at least ±2% of the axis range) |
 | `qualitative_trend`, `descriptive` | omit | omit |
 
+A trend or a description is therefore **not** a StatisticValue: SHACL (I5) rejects a figure-read value with neither a
+printed quote nor `value_low`/`value_high`. Write it in the Result's `statement_text` and `rationale`, and list the tier
+in the panel's `reading_tiers`.
+
 So a printed range and a digitization interval are never confused: the tier tells a reader
 (and the checks) whether the bounds came from the paper or from you. A range printed in the
 **text** is a text StatisticValue with `value_low`/`value_high` and no tier.

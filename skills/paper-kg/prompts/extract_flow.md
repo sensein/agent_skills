@@ -123,7 +123,10 @@ the quote "twenty-five participants". The other printed forms it accepts are lis
   `prior_literature` or `mixed` claim lists the references whose markers are in its quoted sentence
   in `cites_references` (reference ids from `02_components.json`); leave it empty when you are not
   sure: the verifier reads the markers in the verified sentence, and drops a listed reference no
-  marker there confirms. A literature claim with no marker needs a `rationale` (I22).
+  marker there confirms. A literature claim with no marker needs a `rationale` (I22): this includes a sentence whose
+  citation marker sits in the neighbouring sentence, since the verifier only reads markers inside the quoted span.
+  A `this_study` claim about scope or open questions ("we cannot say whether...") that no result supports still
+  needs its I21 link: link the analysis or result it is about with `does_not_address` and say why in the rationale.
 
 ## Then
 
