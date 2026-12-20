@@ -385,7 +385,7 @@ class NextWithoutTheBusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "items.json"
             path.write_text(json.dumps({"items": []}))
-            with mock.patch.object(colab, "auto_sync") as auto, mock.patch.object(colab, "session_counts") as sess, \
+            with mock.patch.object(colab, "auto_sync") as auto, mock.patch.object(colab, "read_sessions") as sess, \
                     mock.patch.object(colab, "_gh_json", return_value={"login": "me"}), mock.patch("sys.stdout", io.StringIO()):
                 self.assertEqual(colab.cmd_next(pcfg(), path, 5, me=True, login_fn=lambda: "me", err=io.StringIO()), 0)
             auto.assert_not_called()
@@ -397,7 +397,7 @@ class NextWithoutTheBusTests(unittest.TestCase):
         recent = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
         gh = FakeSyncGH(issues={"sensein/proj": [issue(1, updated=recent, created=recent)]})
         with mock.patch.object(colab, "_project_items", return_value=[]), \
-                mock.patch.object(colab, "session_counts", return_value={"active": 2, "waiting": 0, "stale": 1}), \
+                mock.patch.object(colab, "read_sessions", return_value={"counts": {"active": 2, "waiting": 0, "stale": 1}, "holds": []}), \
                 mock.patch.object(colab, "gh_login", return_value="me2"), \
                 mock.patch.object(colab, "personal_subscriptions_path", return_value=Path("/nonexistent/subs.toml")), \
                 mock.patch.object(colab, "_gh_json", return_value={"login": "me"}), mock.patch("sys.stdout", io.StringIO()):

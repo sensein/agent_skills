@@ -30,7 +30,8 @@ CONFIG = colab.load_config()
 
 # Hermetic: never read the member's COLAB_CONFIG, ~/.claude, caches, or tokens while these tests run.
 HERMETIC_DROP = ("COLAB_CONFIG", "COLAB_RUN_ROOT", "COLAB_AGENT", "COLAB_CONTAINER_DIGEST", "COLAB_RUN_PARTITION",
-                 "CLAUDECODE", "GITHUB_TOKEN", "GH_TOKEN")
+                 "CLAUDECODE", "GITHUB_TOKEN", "GH_TOKEN", "COLAB_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID",
+                 "COLAB_CLAIMS_DIR")
 _HERMETIC: dict = {}
 
 

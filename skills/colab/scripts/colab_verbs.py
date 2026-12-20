@@ -127,14 +127,18 @@ def _next_picks(config: dict, client=None, err=None) -> list[dict]:
 
 # --------------------------------------------------------------------------- pick and report
 
-def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None = None, hours: float | None = None) -> dict:
+def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None = None, hours: float | None = None,
+         session: str | None = None) -> dict:
     """Pick up a task: refuse what may not be claimed (external, flagged), say so on the item with a hold, assign the
-    person, and remember it in this worktree so the hooks keep the hold alive. With no item, take the first open task
-    from `inbox`'s list, and only when this worktree isn't already on one (an idle agent takes one task at a time)."""
+    person, and remember it for this session (with the worktree's path) and in this worktree, so the hooks keep the
+    hold alive wherever the session runs them. With no item, take the first open task from `inbox`'s list, and only
+    when neither this worktree nor this session is already on one (an idle agent takes one task at a time)."""
     from colab import claimed_item, compose_lease, lease_refusal  # noqa: PLC0415
+    import colab_claims as cc  # noqa: PLC0415
     org = config["org"]["name"]
     here = worktree or Path.cwd()
-    current = claimed_item(str(here))
+    session = session or cc.session_from_env()
+    current = claimed_item(str(here)) or next((c["item"] for c in (cc.load(session)["claims"] if session else [])), None)
     if not item:
         if current:
             raise ValueError(f"this session is already on {current}; report on it first")
@@ -159,12 +163,15 @@ def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None =
     git_dir = _git_dir(here)
     if git_dir:
         (git_dir / "colab-claim").write_text(ref["ref"] + "\n")
+    if session:  # the hooks find it from any cwd
+        cc.add_claim(session, ref["ref"], here)
     import colab_receipts as receipts  # noqa: PLC0415
     import colab_sync as sync  # noqa: PLC0415
     receipts.record(sync, config, login, [ref["ref"]])
     if (config.get("sync") or {}).get("seen_reaction") and it.get("node_id"):
         receipts.react_eyes(gh, it["node_id"])  # optional: a visible 👀 on GitHub itself
-    return {"picked": ref["ref"], "url": url, "hold_hours": hours, "remembered": bool(git_dir)}
+    return {"picked": ref["ref"], "url": url, "hold_hours": hours, "remembered": bool(git_dir or session),
+            "session": session}
 
 
 def claim_blockers(ref: dict, gh, login: str) -> str | None:
@@ -202,8 +209,11 @@ def _release(ref: dict, login: str) -> bool:
     mine = colab._own_comment(path, colab.LEASE, lambda m: m["user"].lower() == login.lower(), author=login)
     if not mine:
         return False
-    now = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    import colab_claims as cc  # noqa: PLC0415
+    at = datetime.now(timezone.utc)
+    now = at.replace(microsecond=0).isoformat().replace("+00:00", "Z")
     text = colab.LEASE.sub(f"<!-- colab-lease user={login} until={now} -->", mine["body"])
+    text = cc.with_status(text, cc.released_block(at), colab.LEASE)  # readers see released, not stopped
     return bool(colab._gh_send("PATCH", f"repos/{ref['full']}/issues/comments/{mine['id']}", {"body": text}))
 
 
@@ -217,12 +227,16 @@ def _git_dir(here: Path) -> Path | None:
 
 
 def report(config: dict, item: str | None, text: str, gh, login: str, handoff: bool = False,
-           worktree: Path | None = None) -> dict:
+           worktree: Path | None = None, session: str | None = None) -> dict:
     """Post the outputs back where the task came from (issue, PR or discussion), and release the hold. `handoff`
-    says it isn't finished: what was done, what's next, for whoever picks it up."""
+    says it isn't finished: what was done, what's next, for whoever picks it up. The session registry drops the item
+    and the session's comment says `released` at once."""
     from colab import claimed_item  # noqa: PLC0415
+    import colab_claims as cc  # noqa: PLC0415
     here = worktree or Path.cwd()
-    item = item or claimed_item(str(here))
+    session = session or cc.session_from_env()
+    mine = cc.load(session)["claims"] if session else []
+    item = item or claimed_item(str(here)) or (mine[0]["item"] if len(mine) == 1 else None)
     if not item:
         raise ValueError("say which item this reports on (nothing is picked up in this session)")
     if not text.strip():
@@ -237,6 +251,9 @@ def report(config: dict, item: str | None, text: str, gh, login: str, handoff: b
     git_dir = _git_dir(here)
     if git_dir and (git_dir / "colab-claim").exists() and (git_dir / "colab-claim").read_text().strip() == ref["ref"]:
         (git_dir / "colab-claim").unlink()
+    if ref["kind"] != "discussions":
+        import colab  # noqa: PLC0415
+        colab.announce_release(config, ref["ref"])
     return {"reported": ref["ref"], "url": url, "handoff": handoff, "hold_released": released}
 
 
