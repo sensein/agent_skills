@@ -83,12 +83,110 @@ def confidential() -> bool:
     return os.environ.get(CONFIDENTIAL_ENV, "").strip().lower() not in ("", "0", "false", "no", "off")
 
 
+# ---------------------------------------------------------------- per-document privacy
+# Every document says whether it is private or public (WORK/privacy.json, written at ingest from --privacy). A
+# private document is processed by local models only (the orcd backend, or a local server): remote APIs are refused
+# unless the data owner approved one (recorded), and a host agent does not read its text (SKILL.md, "Privacy").
+# Any script given a private document's work directory (or a file inside it) runs in confidential console mode.
+PRIVACY_FILE = "privacy.json"
+PRIVACY_VALUES = ("private", "public")
+# set (with PAPERKG_CONFIDENTIAL=0) only by a parent that captures a child's output for itself (local_llm.py's
+# validator call): the child may then print full messages even on a private work dir. A plain
+# PAPERKG_CONFIDENTIAL=0 does not override a private declaration.
+CAPTURED_CHILD_ENV = "PAPERKG_CAPTURED_CHILD"
+
+
+def read_privacy(work) -> str | None:
+    """'private', 'public', or None when the document has no declaration. Fails closed: a privacy.json that exists
+    but cannot be read or holds an unknown value is 'private'. A work dir from before declarations existed that
+    was run in confidential mode (runner.json) is 'private' too."""
+    p = Path(work) / PRIVACY_FILE
+    if p.exists():
+        try:
+            v = json.loads(p.read_text()).get("privacy")
+        except (OSError, ValueError, AttributeError):
+            return "private"
+        return v if v in PRIVACY_VALUES else "private"
+    try:
+        st = json.loads((Path(work) / "runner.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return "private" if isinstance(st, dict) and (st.get("confidential") or st.get("remote_override")) else None
+
+
+def write_privacy(work: Path, value: str, source: str, first: bool = False) -> None:
+    """Record the declaration atomically, keeping every earlier one (a change of mind stays visible). first=True
+    creates the first declaration only: FileExistsError when another process declared the document meanwhile."""
+    if value not in PRIVACY_VALUES:
+        raise ValueError(f"privacy must be one of {PRIVACY_VALUES}, not {value!r}")
+    p = Path(work) / PRIVACY_FILE
+    rec = {"privacy": value, "declared_at": now_iso(), "source": source, "history": []}
+    if first:  # written whole, then linked in: a reader never sees a half-written first declaration
+        tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(rec, indent=2) + "\n")
+        try:
+            os.link(tmp, p)  # FileExistsError when another process declared it first
+        finally:
+            tmp.unlink(missing_ok=True)
+        return
+    try:
+        old = json.loads(p.read_text())
+        if not isinstance(old, dict):
+            raise ValueError
+    except FileNotFoundError:
+        old = {}
+    except (OSError, ValueError):
+        old = {"history": [], "unreadable_at": now_iso()}
+    prev = [{k: old[k] for k in ("privacy", "declared_at", "source") if k in old}] if old.get("privacy") else []
+    if old.get("unreadable_at"):
+        prev = [{"privacy": "unreadable (treated as private)", "declared_at": old["unreadable_at"]}]
+    rec["history"] = list(old.get("history") or []) + prev
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(rec, indent=2) + "\n")
+    tmp.replace(p)
+
+
+def _argv_paths() -> list[str]:
+    out = []
+    for arg in sys.argv[1:]:
+        if arg.startswith("-"):
+            if "=" not in arg:
+                continue
+            arg = arg.split("=", 1)[1]  # --opt=PATH
+        if arg and len(arg) <= 4096:
+            out.append(arg)
+    return out
+
+
+def _private_work_in_argv() -> bool:
+    """True when a command-line argument is a private document's work directory, or a path anywhere inside one.
+    Fails closed: any enclosing directory declared private makes the path private, whatever a nearer
+    declaration says (a privacy.json inside a private work dir, say from an unpacked archive, unlocks nothing)."""
+    for arg in _argv_paths():
+        try:
+            p = Path(arg).expanduser().resolve()
+        except (OSError, RuntimeError, ValueError):
+            continue
+        for cand in [p, *p.parents]:
+            try:
+                if ((cand / PRIVACY_FILE).exists() or (cand / "runner.json").is_file()) and \
+                        read_privacy(cand) == "private":
+                    return True
+            except OSError:
+                continue
+    return False
+
+
 def _init_console() -> None:
     """Every script imports this module, so the switch is read here, once: `--quiet-text` anywhere on the
     command line is removed before argparse sees it and sets PAPERKG_CONFIDENTIAL=1, which child processes
-    (run.py stages, local_llm.py's verify calls) inherit."""
+    (run.py stages, local_llm.py's verify calls) inherit. A private document's work directory on the command line
+    sets it too."""
     if QUIET_TEXT_FLAG in sys.argv[1:]:
         sys.argv[1:] = [x for x in sys.argv[1:] if x != QUIET_TEXT_FLAG]
+        os.environ[CONFIDENTIAL_ENV] = "1"
+    captured = os.environ.get(CONFIDENTIAL_ENV) == "0" and os.environ.get(CAPTURED_CHILD_ENV) == "1"
+    if not confidential() and not captured and _private_work_in_argv():
         os.environ[CONFIDENTIAL_ENV] = "1"
     if confidential():
         sys.excepthook = _quiet_excepthook

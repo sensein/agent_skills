@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the whole paper-kg pipeline on one paper with a model backend, end to end and restart-safe.
 
-    python scripts/paperkg.py run INPUT --models CHAT [--backend orcd|remote] [--out ROOT] [options]
+    python scripts/paperkg.py run INPUT --privacy private|public --models CHAT [--backend orcd|remote] [--out ROOT] [options]
     python scripts/paperkg.py plan WORK                 # which steps are done, which run next (no model calls)
 
 INPUT is a PMID (12345678 or PMID12345678), a PMCID, a DOI (10.xxxx/yyy or a doi.org URL), a PDF path, or an
@@ -35,10 +35,15 @@ Backends
            SDK's own resolution) or --remote-api openai (an OpenAI-compatible endpoint: --base-url or
            $PAPER_KG_LLM_BASE_URL). The full text of the paper is sent to that provider.
 
-Confidential mode (--confidential or PAPERKG_CONFIDENTIAL=1): consoles print counts and ids only, and the remote
-backend is refused, because it would send an unpublished or restricted manuscript to a third party whose
-retention and use terms the data owner may not have accepted. --allow-remote-confidential overrides the refusal
-for a provider the data owner has approved for this manuscript; the override is recorded in runner.json.
+Privacy (--privacy private|public, required for a new paper, recorded in WORK/privacy.json; --confidential is the
+older spelling of private): a private document's consoles print counts and ids only, and the remote backend is
+refused, because it would send an unpublished or restricted manuscript to a third party whose retention and use
+terms the data owner may not have accepted. --allow-remote-confidential overrides the refusal for a provider the
+data owner has approved for this manuscript; the override is recorded in runner.json. A private document makes no
+network lookup with its content (artifact URLs, entity names, identifiers found in a supplied PDF); the identifier
+you give is still used to fetch it.
+    python scripts/paperkg.py privacy WORK [private|public]   # show the declaration, or change it on purpose
+Making a private document public takes --data-owner-approved (recorded in privacy.json's history).
 
 --repeat N ingests and classifies once, then runs the remaining steps in N sibling work directories
 (WORK.r1 ... WORK.rN) and compares them with compare_runs.py (agreement is consistency, not correctness).
@@ -57,7 +62,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PY = sys.executable
 sys.path.insert(0, str(HERE))
-from pkglib import CONFIDENTIAL_ENV, confidential, load_state, now_iso, read_json, write_json  # noqa: E402
+from pkglib import (CONFIDENTIAL_ENV, PRIVACY_FILE, PRIVACY_VALUES, confidential, load_state, now_iso,  # noqa: E402
+                    read_json, read_privacy, write_json, write_privacy)
 
 ALLOW_REMOTE_ENV = "PAPERKG_ALLOW_REMOTE_CONFIDENTIAL"
 MODEL_ENV = {"chat": "PAPERKG_CHAT_MODEL", "review": "PAPERKG_REVIEW_MODEL", "decider": "PAPERKG_DECIDER_MODEL"}
@@ -130,8 +136,51 @@ def backend_args(a) -> list[str]:
     return ["--backend", "openai", "--base-url", url]
 
 
+def requested_privacy(a) -> str | None:
+    """--privacy, with --confidential as the older spelling of --privacy private."""
+    if a.confidential and a.privacy == "public":
+        raise SystemExit("run: --confidential and --privacy public contradict each other")
+    return "private" if a.confidential else a.privacy
+
+
+def conflict_message(w: Path, known: str, asked: str) -> str:
+    if known == "private":  # loosening: no ready-to-run command, so an agent does not unlock it on its own
+        return (f"run: {w.name} is declared private; refusing to run it as public. Only the data owner can make a "
+                "private document public (paperkg.py privacy, with --data-owner-approved).")
+    return (f"run: {w.name} is declared public, not private. To make it private: "
+            f"`python scripts/paperkg.py privacy {w} private`.")
+
+
+def declare_first(w: Path, value: str, source: str) -> str:
+    """Write the first declaration unless another process wrote one meanwhile; return the declaration in force."""
+    if not (w / PRIVACY_FILE).exists():
+        try:
+            write_privacy(w, value, source, first=True)
+        except FileExistsError:
+            pass
+    return read_privacy(w) or value
+
+
+def apply_privacy(a, w: Path) -> str:
+    """Settle the document's declaration (recorded, or from --privacy for one that has none) and apply it."""
+    known, asked = read_privacy(w), requested_privacy(a)
+    if known and asked and known != asked:
+        raise SystemExit(conflict_message(w, known, asked))
+    value = known or asked
+    if not value:
+        raise SystemExit(f"run: {w.name} does not say whether it is private or public: pass --privacy private|public "
+                         "(private: local models only, nothing from the paper on the console)")
+    got = declare_first(w, value, "paperkg.py run --privacy" if not known else "inferred: run in confidential mode")
+    if got != value:
+        raise SystemExit(conflict_message(w, got, value))
+    if value == "private":
+        os.environ[CONFIDENTIAL_ENV] = "1"
+    check_confidential(a)
+    return value
+
+
 def check_confidential(a) -> None:
-    if a.confidential:
+    if requested_privacy(a) == "private":
         os.environ[CONFIDENTIAL_ENV] = "1"
     if a.backend != "remote" or not confidential():
         return
@@ -234,7 +283,11 @@ class Pipeline:
     def ingest(self, kind: str, ident: str) -> Path:
         if not self.a.out:
             raise SystemExit("run: give --out ROOT for a new paper (the work directory is created under it)")
-        argv = self.script("run.py", "ingest", f"--{kind}", ident, "--out", str(self.a.out))
+        privacy = requested_privacy(self.a)
+        if not privacy:
+            raise SystemExit("run: a new paper needs --privacy private|public (private: local models only, nothing "
+                             "from the paper on the console; public: any backend)")
+        argv = self.script("run.py", "ingest", f"--{kind}", ident, "--out", str(self.a.out), "--privacy", privacy)
         if self.a.proxy:
             argv.append("--proxy")
         res = subprocess.run(argv, capture_output=True, text=True)
@@ -320,7 +373,7 @@ class Pipeline:
         st = load_runner(w)
         st.setdefault("steps", {})
         st.update(backend=self.a.backend, remote_api=self.a.remote_api if self.a.backend == "remote" else None,
-                  models=self.models, confidential=confidential(),
+                  models=self.models, confidential=confidential(), privacy=read_privacy(w),
                   remote_override=bool(self.a.backend == "remote" and confidential()))
         start = first_open(st, steps)
         for s in steps[start:]:  # everything after a reopened step reruns: its inputs changed
@@ -387,7 +440,7 @@ def print_summary(s: dict) -> None:
 # ---------------------------------------------------------------- repeat
 
 
-KEEP_FOR_REPEAT = ["source", "parsed", "inbox"]
+KEEP_FOR_REPEAT = ["source", "parsed", "inbox", PRIVACY_FILE]
 INGEST_STAGES = {"acquire", "inbox", "parse_pdf", "parse_jats", "segment", "components", "supplements", "detect", "classify"}
 KEEP_EXTRACTIONS = ["00_metadata.json", "01_sources.json", "02_components.json", "profile.json"]
 KEEP_CHECKS = ["_checklist_todo.json"]  # classify's checklist selection (select_checklists.py select), shared like profile.json
@@ -395,8 +448,10 @@ KEEP_CHECKS = ["_checklist_todo.json"]  # classify's checklist selection (select
 
 def clone_for_repeat(base: Path, r: int) -> Path:
     dst = base.parent / f"{base.name}.r{r}"
-    if dst.exists():
-        return dst  # resume
+    if dst.exists():  # resume; a clone made before declarations existed gets the document's
+        if (base / PRIVACY_FILE).is_file() and not (dst / PRIVACY_FILE).is_file():
+            shutil.copy2(base / PRIVACY_FILE, dst / PRIVACY_FILE)
+        return dst
     dst.mkdir()
     for name in KEEP_FOR_REPEAT:
         p = base / name
@@ -450,6 +505,7 @@ def cmd_run(a, execute=None) -> int:
         st = load_runner(w)
         st.setdefault("steps", {})["ingest"] = {"status": "done", "at": now_iso()}
         save_runner(w, st)
+    apply_privacy(a, w)
     steps = [s for s in STEPS if s != "ingest"]
     try:
         if a.repeat <= 1:
@@ -502,17 +558,55 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--repeat", type=int, default=1, help="independent extraction runs to compare")
     r.add_argument("--no-gap", action="store_true", help="skip the gap pass over uncited Methods sentences")
     r.add_argument("--proxy", action="store_true", help="ingest through the institutional proxy (run.py ingest)")
-    r.add_argument("--confidential", action="store_true", help="counts and ids only on the console; refuse remote")
+    r.add_argument("--privacy", choices=PRIVACY_VALUES, help="whether the document is private (local models only, "
+                   "nothing from the paper on the console) or public; required for a new paper, recorded in "
+                   f"WORK/{PRIVACY_FILE}")
+    r.add_argument("--confidential", action="store_true", help="the older spelling of --privacy private")
     r.add_argument("--allow-remote-confidential", action="store_true",
                    help="send a confidential manuscript to the remote backend anyway (data owner approved)")
     p = sub.add_parser("plan", help="show which steps are done and which runs next")
     p.add_argument("work", type=Path)
+    v = sub.add_parser("privacy", help="show a document's privacy declaration, or change it on purpose")
+    v.add_argument("work", type=Path)
+    v.add_argument("value", nargs="?", choices=PRIVACY_VALUES)
+    v.add_argument("--data-owner-approved", action="store_true",
+                   help="needed to make a private document public: records that the data owner decided it")
     return ap
+
+
+ALLOWED = {"private": "local models only (--backend orcd, or a local server); no remote API without the data "
+                      "owner's approval (--allow-remote-confidential, recorded); a host agent does not read its text",
+           "public": "any backend: agentic, local (--backend orcd) or remote (--backend remote)"}
+
+
+def cmd_privacy(a) -> int:
+    w = Path(a.work)
+    if not (w / "state.json").exists() and not (w / "source").is_dir():
+        raise SystemExit(f"privacy: {w} is not a work directory")
+    if a.value:
+        if a.value == "public" and read_privacy(w) == "private" and not a.data_owner_approved:
+            raise SystemExit(f"privacy: {w.name} is private. Making it public sends it to remote models and prints it "
+                             "on the console: only the data owner can decide that (--data-owner-approved records "
+                             "that they did).")
+        src = "paperkg.py privacy" + (" --data-owner-approved" if a.data_owner_approved else "")
+        targets = [w] + [r for r in sorted(w.parent.glob(f"{w.name}.r*")) if r.is_dir() and r.name[len(w.name) + 2:].isdigit()]
+        for t in targets:  # repeats share the document's declaration
+            if read_privacy(t) != a.value or not (t / PRIVACY_FILE).exists():
+                write_privacy(t, a.value, src if t == w else f"{src} {w.name}")
+            st = load_state(t)
+            if a.value == "public" and st.get("offline_reason") == "private PDF":  # offline only for being private
+                st.pop("offline", None)
+                st.pop("offline_reason", None)
+                write_json(t / "state.json", st)
+    value = read_privacy(w)
+    print(f"{w.name}: {value or 'undeclared'}" + (f"; {ALLOWED[value]}" if value else
+                                                  "; declare it: paperkg.py privacy WORK private|public"))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
-    return cmd_run(a) if a.cmd == "run" else cmd_plan(a)
+    return {"run": cmd_run, "plan": cmd_plan, "privacy": cmd_privacy}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -17,6 +17,29 @@ Setup once (Python 3.15 recommended; 3.11 or newer is required): `uv venv --pyth
 then `.venv/bin/python scripts/check_deps.py`. Run every command from this skill's directory with the venv's Python
 (`source .venv/bin/activate` first, or write `.venv/bin/python` where the commands below say `python`).
 
+## Privacy, and three ways to run
+
+Every document says whether it is **private** or **public**, at ingest (`--privacy private|public`,
+required; recorded in `WORK/privacy.json`). If the user has not said, ask before ingesting. There is
+no default: a run without a declaration stops.
+
+| mode | the model is | `public` | `private` |
+|---|---|---|---|
+| agentic | you, the host agent, following the steps below | yes | no, unless the host agent itself runs locally under the data owner's terms |
+| local weights | an open model on ORCD (`--backend orcd`) or on a local server (`local_llm.py --backend openai` on a loopback, private or cluster address) | yes | yes |
+| remote API | a hosted provider (`paperkg.py run --backend remote`, Anthropic or an OpenAI-compatible endpoint) | yes | refused, unless the data owner approved that provider for that document (`--allow-remote-confidential`, recorded in `runner.json`) |
+
+A private document also means:
+- every script given its work directory, or a path inside it, prints ids, counts and classes only (no quotes, titles, labels or values);
+- nothing from its content goes to a network service: no entity registries, no artifact probing of its URLs, no lookup of identifiers found in a supplied PDF. The identifier the user gives is still used to fetch the paper;
+- you do not Read its `source/`, `parsed/`, `extractions/`, `checks/`, `llm/` or `report/` files: run the local workflow (`paperkg.py run --backend orcd`) and report counts.
+
+Work directories processed in confidential mode before declarations existed count as private. An unreadable `privacy.json` counts as private.
+
+`python scripts/paperkg.py privacy WORK` shows the declaration. `paperkg.py privacy WORK private` makes a document private. Making a private document public is the data owner's decision alone: do not do it to get past a refusal. It takes `--data-owner-approved`, which is recorded in the declaration's history.
+
+`python scripts/leak_check.py WORK LOG...` counts word sequences from the paper that appear in console logs or other files meant to carry none. It reports counts and positions only. Exit codes: 1 means paper text was found; 2 means a file could not be checked.
+
 ## Workflow
 
 `WORK` is the paper's work directory that `run.py ingest` creates. `python scripts/status.py WORK` always says what is
@@ -24,7 +47,7 @@ done and what comes next.
 
 | step | who | do | output |
 |---|---|---|---|
-| 1 ingest | script | `python scripts/run.py ingest --pdf PAPER.pdf --out ROOT` (or `--doi/--pmid/--pmcid/--arxiv`; add `--proxy` for the institutional route, see [`references/access.md`](references/access.md)) | `WORK/`: metadata, JATS/PDF, parsed blocks, figure and table crops, references, links, `extractions/0*.json`, draft profile |
+| 1 ingest | script | `python scripts/run.py ingest --pdf PAPER.pdf --out ROOT --privacy private\|public` (or `--doi/--pmid/--pmcid/--arxiv`; add `--proxy` for the institutional route, see [`references/access.md`](references/access.md)) | `WORK/`: metadata, JATS/PDF, parsed blocks, figure and table crops, references, links, `extractions/0*.json`, draft profile |
 | 2 classify | model | [`prompts/classify_study.md`](prompts/classify_study.md): confirm profiles and design types in `extractions/profile.json` | confirmed profile |
 | 3 flow | model (5 parallel subagents, or one agent in sequence) | Read [`prompts/extraction_contract.md`](prompts/extraction_contract.md), then [`prompts/extract_flow.md`](prompts/extract_flow.md) (step 0: id plan, then passes A–E), with [`prompts/read_figure.md`](prompts/read_figure.md) and [`prompts/transcribe_table.md`](prompts/transcribe_table.md) | `extractions/10…50_*.json`, `checks/table_transcriptions.json` |
 | 4 verify | script | `python scripts/run.py verify WORK`: merges fragments, drops any record whose quote or number is not in the source, and measures sentence coverage | `extractions/verified.json` + report, `checks/coverage_report.json`, `checks/_uncited_methods.json` |
@@ -65,11 +88,11 @@ a remote backend is refused for a confidential paper without the data owner's ov
 as its `entities` step. Model decisions are kept in `entities/model_decisions.json` and replayed (by term) when the
 audit grounds again without models.
 
-**Confidential paper.** Set `PAPERKG_CONFIDENTIAL=1` in the environment before the first command
-(or add `--quiet-text` to `run.py` and every script you call). Every script then prints only ids,
-counts and classes: no quotes, titles, running heads, labels or values, which stay in the report
-files under `WORK/`. Run the commands and report counts; do not Read `parsed/`, `WORK/llm/` or the
-fragments yourself.
+**Private document.** Declared at ingest (see "Privacy, and three ways to run"). Every script given its
+work directory prints only ids, counts and classes: no quotes, titles, running heads, labels or
+values, which stay in the report files under `WORK/`. `PAPERKG_CONFIDENTIAL=1` or `--quiet-text` turns
+the same console mode on for any run. Run the commands and report counts; do not Read the paper or its
+outputs yourself.
 
 When the user later supplies files you could not retrieve (supplements, a version-of-record
 PDF), put them in `WORK/inbox/` and run `python scripts/reprocess_inbox.py WORK`. A PDF (one per run) is then parsed,
@@ -82,7 +105,7 @@ publisher graphic have no image (the components stage warns with their ids).
 When the user asks for a full run (a PMID, DOI or PDF, on ORCD or through a hosted API), call the
 runner instead of stepping through the stages yourself:
 
-`python scripts/paperkg.py run INPUT --models CHAT [--backend orcd|remote] [--out ROOT] [--repeat N]`
+`python scripts/paperkg.py run INPUT --privacy private|public --models CHAT [--backend orcd|remote] [--out ROOT] [--repeat N]`
 
 INPUT is a PMID, PMCID, DOI, arXiv id, PDF path or an existing work directory. It runs ingest,
 classify, the flow passes, verify, the gap pass on uncited Methods sentences, requote, s1check
@@ -105,11 +128,12 @@ plan WORK` shows the state without running anything.
 - **Work from before claim origin**: merging it sets each claim's origin to `unknown` (shape I23
   reports them); `python scripts/local_llm.py origin WORK --chat MODEL` classifies only those
   claims, then rerun `run.py verify`.
-- **Confidential papers**: with `--confidential` or `PAPERKG_CONFIDENTIAL=1` the console carries
-  counts and ids only, and the remote backend is refused: it would send an unpublished or
+- **Private documents** (`--privacy private`; `--confidential` is the older spelling): the console
+  carries counts and ids only, and the remote backend is refused: it would send an unpublished or
   restricted manuscript to a third party whose retention and use terms the data owner may not have
   accepted. `--allow-remote-confidential` overrides this only when the data owner has approved that
-  provider for that manuscript; the override is recorded in `runner.json`.
+  provider for that manuscript; the override is recorded in `runner.json`. A work directory keeps
+  its declaration: resuming it applies it, and a conflicting `--privacy` is refused.
 - `--repeat N` ingests and classifies once, runs the rest in `WORK.r1` ... `WORK.rN` (each starts
   from the ingest-time state only), and compares them (next section).
 

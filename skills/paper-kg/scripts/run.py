@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Stage runner. Scripted stages run here; model stages are named with the prompt to follow.
 
-    python scripts/run.py ingest --pdf paper.pdf --out WORK_ROOT   # S0-S3 + detect, prints the work dir
-    python scripts/run.py ingest --doi 10.xxxx/yyy --out WORK_ROOT [--proxy]
+    python scripts/run.py ingest --pdf paper.pdf --out WORK_ROOT --privacy private|public  # S0-S3 + detect
+    python scripts/run.py ingest --doi 10.xxxx/yyy --out WORK_ROOT --privacy private|public [--proxy]
     python scripts/run.py verify WORK          # merge + verify quotes after the model's flow passes
     python scripts/run.py audit WORK           # select, checks, artifacts, rubric, review, graph, CQs, report
     python scripts/run.py stage NAME WORK      # one stage (see STAGES)
@@ -69,7 +69,8 @@ AUDIT = ["select", "tables", "checks", "artifacts", "rubric", "review", "entitie
 ADVISORY = {"coverage", "quotes", "validate", "cqs", "entities"}  # entities: the optional entity step
 NONCONFORMING = 3  # audit exit code: report written, but the graph does not conform (SHACL)
 ADVISORY_FAILED = 4  # audit exit code: report written, the graph conforms, another advisory stage failed or crashed
-OFFLINE_STAGES = {"entities"}  # stages that take --offline / --allow-network
+OFFLINE_STAGES = {"entities", "artifacts"}  # stages that take --offline (offline work, or a private document)
+ALLOW_NETWORK_STAGES = {"entities"}  # stages that also take --allow-network
 NETWORK_OVERRIDE_ENV = "PAPERKG_ENTITY_ALLOW_NETWORK"  # explicit opt-in to registry lookups for a confidential paper
 
 
@@ -94,9 +95,13 @@ def run_stage(name: str, w: Path, extra: list[str] | None = None) -> int:
         print("[select] stopped: extractions/profile.json is not confirmed (follow prompts/classify_study.md)")
         return 2
     extra = list(extra or [])
-    override = "--allow-network" in extra or os.environ.get(NETWORK_OVERRIDE_ENV, "").strip().lower() in ("1", "true", "yes")
+    # the opt-in covers entity registry lookups only: a private paper's own URLs are never probed
+    override = name in ALLOW_NETWORK_STAGES and ("--allow-network" in extra or os.environ.get(
+        NETWORK_OVERRIDE_ENV, "").strip().lower() in ("1", "true", "yes"))
     if name in OFFLINE_STAGES and "--offline" not in extra and (offline_work(w) or (pkglib.confidential() and not override)):
-        extra.append("--offline")  # confidential papers: entity names never go to public registries
+        extra.append("--offline")  # private papers: entity names and the paper's URLs never go to public services
+    if name not in ALLOW_NETWORK_STAGES:
+        extra = [x for x in extra if x != "--allow-network"]
     cmd = [PY, str(HERE / STAGES[name][0])] + [a.format(w=w) for a in STAGES[name][1:]] + extra
     print(f"[{name}] {' '.join(Path(c).name if i < 2 else c for i, c in enumerate(cmd))}", flush=True)
     return subprocess.call(cmd)
@@ -109,8 +114,13 @@ def main() -> int:
     for k in ("--pdf", "--doi", "--pmid", "--pmcid", "--arxiv"):
         ing.add_argument(k)
     ing.add_argument("--out", required=True, type=Path)
+    ing.add_argument("--privacy", choices=pkglib.PRIVACY_VALUES, required=True,
+                     help="private: local models only, nothing from the paper on the console, no host-agent reading "
+                          "(SKILL.md, Privacy); public: any backend")
     ing.add_argument("--proxy", action="store_true")
     ing.add_argument("--offline", action="store_true")
+    ing.add_argument("--allow-network", action="store_true",
+                     help="a private PDF: look up the identifiers found in it (default: not looked up)")
     for name in ("verify", "audit"):
         sp = sub.add_parser(name)
         sp.add_argument("work", type=Path)
@@ -124,10 +134,18 @@ def main() -> int:
     a = ap.parse_args()
 
     if a.cmd == "ingest":
+        if a.privacy == "private":
+            os.environ[pkglib.CONFIDENTIAL_ENV] = "1"  # from the first stage on, including the id lookup's output
         cmd = [PY, str(HERE / "resolve_ids.py"), "--out", str(a.out)]
         for k in ("pdf", "doi", "pmid", "pmcid", "arxiv"):
             if getattr(a, k):
                 cmd += [f"--{k}", str(getattr(a, k))]
+        # a private manuscript's own content (a DOI read from the supplied PDF) is not looked up; an identifier the
+        # user gave is, since fetching the paper needs it
+        given_id = any(getattr(a, k) for k in ("doi", "pmid", "pmcid", "arxiv"))
+        offline_reason = "--offline" if a.offline else None
+        if a.privacy == "private" and not given_id and not a.allow_network and not a.offline:
+            a.offline, offline_reason = True, "private PDF"
         if a.offline:
             cmd.append("--offline")
         res = subprocess.run(cmd, capture_output=True, text=True)
@@ -140,9 +158,22 @@ def main() -> int:
             print("resolve_ids.py did not report work=<dir>", file=sys.stderr)
             return 1
         w = Path(work)
+        known = pkglib.read_privacy(w)
+        if not known:
+            try:
+                pkglib.write_privacy(w, a.privacy, "run.py ingest --privacy", first=True)
+            except FileExistsError:
+                pass
+            known = pkglib.read_privacy(w)
+        if known != a.privacy:
+            hint = ("only the data owner can make it public" if known == "private"
+                    else f"to make it private: `python scripts/paperkg.py privacy {w} private`")
+            print(f"{w.name} is declared {known}; refusing to ingest it as {a.privacy} ({hint}).", file=sys.stderr)
+            return 2
         if a.offline:
             st = pkglib.load_state(w)
             st["offline"] = True
+            st["offline_reason"] = offline_reason
             pkglib.write_json(w / "state.json", st)
         for s in INGEST:
             extra = ["--proxy"] if (s == "acquire" and a.proxy) else []
@@ -158,6 +189,9 @@ def main() -> int:
               f"(prompts/extract_flow.md), then `python scripts/run.py verify {w}`")
         return 0
     w = a.work
+    if pkglib.read_privacy(a.work) is None:
+        print(f"note: {a.work.name} has no privacy declaration; it runs as public. Declare it: "
+              "python scripts/paperkg.py privacy WORK private|public", file=sys.stderr)
     if a.cmd == "stage":
         return run_stage(a.name, w, a.extra)
     from pkglib import load_state, mark_stage, now_iso  # noqa: E402
