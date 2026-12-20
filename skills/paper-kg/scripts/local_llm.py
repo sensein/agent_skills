@@ -765,6 +765,8 @@ class Runner:
             except (LLMError, json.JSONDecodeError) as e:
                 last = e
                 print(f"  {name}: attempt {attempt + 1} failed (...{redact(e)[-300:]})", file=sys.stderr)
+                if getattr(e, "kind", "") == "input-over-budget":
+                    break  # the same input is over budget at any temperature; the caller may split it
         raise LLMError(f"{name}: no valid reply after {self.a.attempts} attempts: {last}",
                        kind=getattr(last, "kind", "") or type(last).__name__)
 
@@ -2171,6 +2173,25 @@ def review_schema() -> dict:
     return schema
 
 
+def kg_parts(kg: dict, n: int) -> list[dict]:
+    """Split a compact KG into n parts with about equal numbers of records, in order. Record lists are divided;
+    every other value (paper metadata) goes into every part. Empty parts are dropped."""
+    items = [(k, r) for k, v in kg.items() if isinstance(v, list) for r in v]
+    shared = {k: v for k, v in kg.items() if not isinstance(v, list)}
+    size = max(1, -(-len(items) // max(1, n)))
+    parts = []
+    for i in range(0, len(items), size):
+        part = dict(shared)
+        for k, r in items[i:i + size]:
+            part.setdefault(k, []).append(r)
+        parts.append(part)
+    return parts or [dict(shared)]
+
+
+def kg_records(kg: dict) -> int:
+    return sum(len(v) for v in kg.values() if isinstance(v, list))
+
+
 def cmd_review(a) -> int:
     w = a.work
     runner = Runner(a, make_backend(a))
@@ -2178,20 +2199,58 @@ def cmd_review(a) -> int:
     if flow.get("model") == a.chat and not a.same_model:
         raise SystemExit(f"review: {a.chat} wrote the extraction; the judge must be a different model "
                          "(--chat gemma4, or --same-model to accept a weaker review)")
-    kg = json.dumps(compact(read_json(w / "extractions" / "verified.json", {}) or {}), ensure_ascii=False)
+    kg = compact(read_json(w / "extractions" / "verified.json", {}) or {})
     checks = review_checks(w)
     s1 = read_json(w / "checks" / "_s1_checks.json")
     schema = review_schema()
-    prompt = (prompt_text("judge_review.md", "extraction_contract.md") + "\n\n" + LOCAL_RULES +
-              "\n## Inputs\n\n### extractions/verified.json\n```json\n" + kg + "\n```\n\n### checks\n```json\n" +
-              json.dumps(checks, ensure_ascii=False) + "\n```\n"
-              + ("\n### checks/_s1_checks.json: SystemOne disagreements and possibly missed claims. Examine each; "
-                 "a disagreement you confirm becomes a `correct` or `add_finding`, a missed claim a coverage gap.\n"
-                 "```json\n" + json.dumps(s1, ensure_ascii=False) + "\n```\n" if s1 else "")
-              + "\nReply with operations and coverage_gaps only; the driver adds the reviewer.")
-    data, prov = runner.ask(a.chat, prompt, [w / "parsed" / "fulltext.md"], schema, "review",
-                            w / "llm" / "review.raw.json")
-    agent = agent_record(runner.backend, a.chat, prov)
+    head = prompt_text("judge_review.md", "extraction_contract.md") + "\n\n" + LOCAL_RULES
+
+    def prompt(part: dict, label: str, with_s1: bool) -> str:
+        scope = ("" if not label else
+                 f"\nThis is {label} of the extraction, split because the whole did not fit in one request. Review "
+                 "the records in this part; report a coverage gap only for content these records should have held.\n")
+        return (head + scope + "\n## Inputs\n\n### extractions/verified.json\n```json\n" +
+                json.dumps(part, ensure_ascii=False) + "\n```\n\n### checks\n```json\n" +
+                json.dumps(checks, ensure_ascii=False) + "\n```\n"
+                + ("\n### checks/_s1_checks.json: SystemOne disagreements and possibly missed claims. Examine each; "
+                   "a disagreement you confirm becomes a `correct` or `add_finding`, a missed claim a coverage gap.\n"
+                   "```json\n" + json.dumps(s1, ensure_ascii=False) + "\n```\n" if s1 and with_s1 else "")
+                + "\nReply with operations and coverage_gaps only; the driver adds the reviewer.")
+
+    # The whole extraction in one request when it fits; otherwise halves, recursively, until each part fits.
+    # SystemOne items are global, so only the first part examines them (no duplicate findings from every part).
+    replies, provs = [], []
+
+    def run(part: dict, path: str, first: bool) -> None:
+        label = f"part {path}" if path else ""
+        raw = w / "llm" / (f"review.raw.part{path}.json" if path else "review.raw.json")
+        try:
+            data, prov = runner.ask(a.chat, prompt(part, label, first), [w / "parsed" / "fulltext.md"], schema,
+                                    "review", raw)
+        except LLMError as e:
+            if getattr(e, "kind", "") != "input-over-budget" or kg_records(part) < 2:
+                raise
+            halves = kg_parts(part, 2)
+            print(f"review{' ' + label if label else ''}: {kg_records(part)} records over the input budget; "
+                  f"splitting into {len(halves)}", file=sys.stderr)
+            for i, h in enumerate(halves, 1):
+                run(h, f"{path}.{i}" if path else str(i), first and i == 1)
+            return
+        replies.append(data)
+        provs.append(prov)
+
+    run(kg, "", True)
+    data = {"operations": [o for r in replies for o in r.get("operations", [])]}
+    gaps, seen = [], set()
+    for r in replies:
+        for g in r.get("coverage_gaps", []):
+            key = (g.get("section"), g.get("missing"))
+            if key not in seen:
+                seen.add(key)
+                gaps.append(g)
+    if gaps or any("coverage_gaps" in r for r in replies):
+        data["coverage_gaps"] = gaps
+    agent = agent_record(runner.backend, a.chat, provs[0])
     agent["id"] = "agent:judge"
     agent["label"] = f"independent judge ({a.chat})"[:60]
     data["reviewer"] = agent
@@ -2199,7 +2258,8 @@ def cmd_review(a) -> int:
     ops = {}
     for o in data.get("operations", []):
         ops[o.get("op")] = ops.get(o.get("op"), 0) + 1
-    print(f"checks/_review.json: operations {ops}; coverage gaps {len(data.get('coverage_gaps', []))}")
+    parts = f" from {len(replies)} parts" if len(replies) > 1 else ""
+    print(f"checks/_review.json: operations {ops}; coverage gaps {len(data.get('coverage_gaps', []))}{parts}")
     print(f"next: python scripts/run.py audit {w}")
     return 0
 
