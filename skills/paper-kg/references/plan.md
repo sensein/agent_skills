@@ -18,7 +18,8 @@ changed a number or a claim, the review is credited.
 Ingest, classify, flow passes A–E, verify, assess, audit and review are described in
 [`../SKILL.md`](../SKILL.md). Scripts check every quote and number, compute statistics, probe
 artifacts, build PROV-O/SKOS RDF and validate it with SHACL. `scripts/local_llm.py` runs the model
-steps on qwen4 (extraction and assessment), gemma4 (review) and clef-flash (`s1check`).
+steps on Muse Glimmer 1.5 (`muse-glimmer-bf16`; extraction and assessment; qwen4 until 2026-12-20), gemma4
+(review) and clef-flash (`s1check`).
 
 ## 2. Findings
 
@@ -111,9 +112,9 @@ Nothing is truncated or capped silently:
 | front matter: people, ORCIDs, affiliations, funders, awards, dates, license, copyright, article type | **code** | JATS, Crossref, OpenAlex, PubMed (MeSH). ROR and ORCID identifiers only when a lookup resolves them. For a PDF-only paper, Clairic labels front-matter blocks with span-grounded text fields. |
 | table structure (column roles, row families), statistic clauses, methods entities, entity-candidate types | **Clairic 27B** via `orcd-llm batch --verb extract` | one unit per call; every numeral listed as `v1..vN` and picked through an enum; code copies the printed string |
 | figure kind, panel direction and significance marks | **Clairic** (image path) | ungrounded with images, so **direction only, never numbers**, as in the earlier internal review. A printed number on a figure is kept only if OCR found it with a box. |
-| id plan; design, claims, hypotheses, limitations, links; synthesis across units | **qwen4**, thinking on, `ask --json-schema` | chunked by section |
+| id plan; design, claims, hypotheses, limitations, links; synthesis across units | **muse-glimmer-bf16** (was qwen4), thinking on, `ask --json-schema` | chunked by section |
 | per-field checks of Clairic labels, claim strength and hedging, link relations, `nothing_to_extract` | **Clef 27B** via `orcd-llm batch --verb decide --permute 3 --neutral-keys` | 3 option rotations × 2 key schemes |
-| a check Clef contradicts or cannot settle | **qwen4 tier 2** | a verdict counts only with a verbatim quote, else `unclear` |
+| a check Clef contradicts or cannot settle | **chat model tier 2** (muse-glimmer-bf16) | a verdict counts only with a verbatim quote, else `unclear` |
 | independent review | **gemma4** (a different model family from the extractor) | unchanged |
 | host-agent path | **host model** | uses the same units, ledger and checks |
 
