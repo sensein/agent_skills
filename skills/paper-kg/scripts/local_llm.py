@@ -219,15 +219,19 @@ class LLMError(RuntimeError):
         self.kind = kind
 
 
-# fixed phrases of the orcd_llm client's own errors -> category (the client never quotes model output)
-CLIENT_ERRORS = [("whole input in one request", "input-over-budget"), ("not JSON", "not-json-or-cut-off"),
-                 ("too large", "input-over-budget"), ("Connection refused", "server-unreachable"),
-                 ("not running", "server-unreachable"), ("no tunnel", "server-unreachable"),
-                 ("timed out", "timeout")]
+# fixed phrases of the orcd_llm client's own fatal errors -> category (the client never quotes model output).
+# Only the last stderr line is matched: that is the client's fatal message; earlier lines are progress logs.
+CLIENT_ERRORS = [("whole input in one request", "input-over-budget"), ("reply that is not JSON", "not-json-or-cut-off"),
+                 ("returned invalid JSON", "not-json"), ("is not up", "server-unreachable"),
+                 ("not healthy", "server-unreachable"), ("never answered", "server-unreachable"),
+                 ("no socket in time", "server-unreachable"), ("stopped before the server came up", "server-unreachable")]
+FINISH_REASONS = {"length", "content_filter", "tool_calls", "abort"}
 
 
 def client_error_kind(stderr: str, code: int) -> str:
-    return next((k for phrase, k in CLIENT_ERRORS if phrase in stderr), f"client-exit-{code}")
+    lines = [ln for ln in stderr.strip().splitlines() if ln.strip()]
+    last = lines[-1] if lines else ""
+    return next((k for phrase, k in CLIENT_ERRORS if phrase in last), f"client-exit-{code}")
 
 
 class Backend:
@@ -326,7 +330,7 @@ class OpenAIBackend(Backend):
         choice = reply["choices"][0]
         if choice.get("finish_reason") not in (None, "stop"):
             raise LLMError(f"reply ended with finish_reason={choice.get('finish_reason')} (raise --max-tokens?)",
-                           kind=f"finish-{choice.get('finish_reason')}")
+                           kind="finish-" + (fr if (fr := choice.get("finish_reason")) in FINISH_REASONS else "other"))
         content = choice["message"].get("content") or ""
         try:
             data = json.loads(content)
@@ -963,7 +967,7 @@ def cross_check(a, runner: Runner, w: Path) -> dict:
         try:
             data, _ = runner.ask(a.chat, fix, files, schema, f"pass_{p}", w / "llm" / f"{stem}.cross.json")
         except LLMError as e:
-            fixed[p] = {"dangling": len(errs), "error": str(e)}
+            fixed[p] = {"dangling": len(errs), "error": redact(e)}
             continue
         if p == "E":
             data.pop("pending_links", None)
@@ -1368,7 +1372,7 @@ def cmd_flow(a) -> int:
             if r:
                 report["links"] = {k: v for k, v in r.items() if k != "side"}
         except LLMError as e:
-            report["links"] = {"error": str(e)}
+            report["links"] = {"error": redact(e)}
     write_json(w / "llm" / "flow_report.json", {"at": now_iso(), "model": a.chat, "passes": report})
     bad = [p for p, r in report.items() if r.get("error") or r.get("problems")]
     failed = [p for p in passes if report.get(p, {}).get("error")]
