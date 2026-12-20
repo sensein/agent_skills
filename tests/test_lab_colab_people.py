@@ -372,7 +372,7 @@ class CreditAndSessionsTests(unittest.TestCase):
 
     def test_sessions_are_counted_at_read_time(self) -> None:
         now = datetime(2026, 11, 13, 12, 0, tzinfo=timezone.utc)
-        beat = lambda sid, at, job="": {"id": 1, "body": colab.compose_session(sid, "me", at, job or None)}  # noqa: E731
+        beat = lambda sid, at, job="": {"id": 1, "user": {"login": "me"}, "body": colab.compose_session(sid, "me", at, job or None)}  # noqa: E731
         comments = [beat("s1", now), beat("s2", now.replace(hour=9), "77"), beat("s3", now.replace(hour=8))]
         cfg = {"org": {"name": "sensein", "meta_repo": "lab-colab"}, "sessions": {"issue": 4, "stale_minutes": 60}}
         counts = colab.session_counts(cfg, gh=lambda args: comments if "page=1" in args[1] else [], now_t=now, jobs=lambda ids: {"77"})

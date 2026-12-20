@@ -11,11 +11,14 @@ state and requested reviewers. Worktree paths stay in the local registry and are
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import re
 import shutil
 import subprocess
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -28,9 +31,12 @@ WAIT_KINDS = {
 }
 WAIT_WORDS = {"job": "Slurm job", "ci": "CI run", "review": "review by", "pr": "PR"}
 RELEASED_KEEP_HOURS = 24
-SESSION_ENV = ("COLAB_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")
+# The registry key is the agent runtime's own session id, the same one hooks receive as `session_id`. COLAB_SESSION
+# is not read: hooks would not see it, and pick and the hooks must agree. Agents without hooks pass --session to both.
+SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")
 PROGRESS = re.compile(r"<!-- colab-progress (?P<json>\{.*?\}) -->", re.S)
-STATUS_BLOCK = re.compile(r"\n*<!-- colab-status -->.*?<!-- /colab-status -->\n*", re.S)
+STATUS_BLOCK = re.compile(r"\n*<!-- colab-status(?: released)? -->.*?<!-- /colab-status -->\n*", re.S)
+RELEASED_MARK = "<!-- colab-status released -->"
 
 
 def sid(session: str) -> str:
@@ -54,6 +60,19 @@ def _path(session: str) -> Path:
     return registry_dir() / f"{sid(session)}.json"
 
 
+@contextlib.contextmanager
+def locked(session: str):
+    """An exclusive lock on one session's file for a read-modify-save (hooks, pick and report can run at once)."""
+    path = _path(session)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_name(path.stem + ".lock"), "a") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
 def load(session: str) -> dict:
     try:
         data = json.loads(_path(session).read_text())
@@ -68,9 +87,10 @@ def load(session: str) -> dict:
 
 
 def save(session: str, data: dict) -> None:
+    """Write the session's file atomically; call it while holding `locked(session)`."""
     path = _path(session)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
+    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}-{threading.get_ident()}")
     tmp.write_text(json.dumps(data, indent=1))
     tmp.replace(path)
 
@@ -82,34 +102,54 @@ def toplevel(here: str | Path | None) -> str | None:
 
 
 def add_claim(session: str, item: str, worktree: str | Path | None, now: datetime | None = None) -> dict:
-    """Record `item` as claimed by `session` in `worktree` (one entry per item: a re-pick moves it)."""
+    """Record `item` as claimed by `session` in `worktree` (one entry per item: a re-pick moves it). Only `pick` calls
+    this: a pick ends an earlier release of the same item."""
     now = now or datetime.now(timezone.utc)
-    data = load(session)
-    data["claims"] = [c for c in data["claims"] if c["item"] != item]
     path = (toplevel(worktree) or str(worktree)) if worktree else ""
-    data["claims"].append({"item": item, "worktree": path, "at": _iso(now)})
-    data["released"] = [r for r in data["released"] if r["item"] != item]
-    save(session, data)
+    with locked(session):
+        data = load(session)
+        data["claims"] = [c for c in data["claims"] if c["item"] != item]
+        data["claims"].append({"item": item, "worktree": path, "at": _iso(now)})
+        data["released"] = [r for r in data["released"] if r["item"] != item]
+        save(session, data)
     return data
+
+
+def remove_claim_file(worktree: str | None, item: str) -> None:
+    """Delete `<git dir>/colab-claim` in `worktree` when it names `item`, so nothing re-adopts a released claim."""
+    if not worktree:
+        return
+    git_dir = _git(worktree, "rev-parse", "--absolute-git-dir")
+    f = Path(git_dir, "colab-claim") if git_dir else None
+    try:
+        if f and f.read_text().strip() == item:
+            f.unlink()
+    except OSError:
+        pass
 
 
 def drop_claim(item: str, now: datetime | None = None, session: str | None = None) -> list[str]:
     """Remove `item` from every session's registry (or one session's), recording it as released there, so the next
-    beat of that session says so. Returns the sessions it was in. When a session has no claims left, its waits end."""
+    beat of that session says so, and delete the claim file in each recorded worktree. Returns the sessions it was in.
+    When a session has no claims left, its waits end."""
     now = now or datetime.now(timezone.utc)
     hit = []
     root = registry_dir()
     files = [_path(session)] if session else (sorted(root.glob("*.json")) if root.is_dir() else [])
     for f in files:
         s = f.stem
-        data = load(s)
-        if not any(c["item"] == item for c in data["claims"]):
-            continue
-        data["claims"] = [c for c in data["claims"] if c["item"] != item]
-        data["released"] = [r for r in data["released"] if r["item"] != item] + [{"item": item, "at": _iso(now)}]
-        if not data["claims"]:
-            data["waiting"] = []
-        save(s, data)
+        with locked(s):
+            data = load(s)
+            gone = [c for c in data["claims"] if c["item"] == item]
+            if not gone:
+                continue
+            data["claims"] = [c for c in data["claims"] if c["item"] != item]
+            data["released"] = [r for r in data["released"] if r["item"] != item] + [{"item": item, "at": _iso(now)}]
+            if not data["claims"]:
+                data["waiting"] = []
+            save(s, data)
+        for c in gone:
+            remove_claim_file(c.get("worktree"), item)
         hit.append(s)
     return hit
 
@@ -117,13 +157,22 @@ def drop_claim(item: str, now: datetime | None = None, session: str | None = Non
 def claims_for(session: str | None, cwd: str | None, fallback_item: str | None = None,
                now: datetime | None = None) -> list[dict]:
     """The session's claims: the registry's, plus a `<git dir>/colab-claim` in the cwd (adopted into the registry
-    with that worktree, so later beats from elsewhere still find it)."""
-    data = load(session) if session else {"claims": []}
+    with that worktree, so later beats from elsewhere still find it). A claim file for an item this session has
+    released is never adopted (it is deleted instead): a released hold stays released."""
+    data = load(session) if session else {"claims": [], "released": []}
     claims = list(data["claims"])
     if fallback_item and not any(c["item"] == fallback_item for c in claims):
-        if session:
-            add_claim(session, fallback_item, cwd, now)
-            claims = load(session)["claims"]
+        if any(r["item"] == fallback_item for r in data.get("released") or []):
+            remove_claim_file(cwd, fallback_item)
+        elif session:
+            wt = (toplevel(cwd) or cwd or "") if cwd else ""
+            with locked(session):
+                data = load(session)
+                if not any(c["item"] == fallback_item for c in data["claims"]) and \
+                        not any(r["item"] == fallback_item for r in data["released"]):
+                    data["claims"].append({"item": fallback_item, "worktree": wt, "at": _iso(now or datetime.now(timezone.utc))})
+                    save(session, data)
+            claims = data["claims"]
         else:
             claims.append({"item": fallback_item, "worktree": str(toplevel(cwd) or cwd or "")})
     return claims
@@ -149,23 +198,30 @@ def parse_wait(text: str) -> tuple[str, str] | None:
 def update_waiting(session: str, add: list[str], clear: bool, running_jobs=None, replace_jobs: bool = False) -> list[str]:
     """Persist what the session waits on: `add` entries join (validated), `clear` empties it first, `replace_jobs`
     drops earlier Slurm jobs (`beat --job` names the one job now waited on). With `running_jobs`, a Slurm job that
-    squeue (when present) no longer lists is dropped. Returns the list now."""
-    data = load(session)
-    waits = [] if clear else [w for w in data["waiting"] if not (replace_jobs and w.startswith("job:"))]
+    squeue (when present) no longer lists is dropped; squeue runs outside the lock. Returns the list now."""
+    adds = []
     for w in add:
         p = parse_wait(w)
         if not p:
             raise ValueError(f"--wait takes job:<id>, ci:<run id>, review:<login>, or pr:<owner/repo#n>, got {w!r}")
-        norm = f"{p[0]}:{p[1]}"
-        if norm not in waits:
-            waits.append(norm)
-    jobs = {w.split(":", 1)[1] for w in waits if w.startswith("job:")}
-    if jobs and running_jobs is not None and shutil.which("squeue"):
-        live = running_jobs(jobs)
-        waits = [w for w in waits if not w.startswith("job:") or w.split(":", 1)[1] in live]
-    if waits != data["waiting"]:
-        data["waiting"] = waits
-        save(session, data)
+        adds.append(f"{p[0]}:{p[1]}")
+    finished: set[str] = set()
+    if running_jobs is not None and shutil.which("squeue"):
+        jobs = {w[4:] for w in load(session)["waiting"] + adds if w.startswith("job:")}
+        if jobs:
+            finished = jobs - set(running_jobs(jobs))
+    if not (adds or clear or replace_jobs or finished):
+        return load(session)["waiting"]  # nothing to change: no lock, no write
+    with locked(session):
+        data = load(session)
+        waits = [] if clear else [w for w in data["waiting"] if not (replace_jobs and w.startswith("job:"))]
+        for norm in adds:
+            if norm not in waits:
+                waits.append(norm)
+        waits = [w for w in waits if not (w.startswith("job:") and w[4:] in finished)]
+        if waits != data["waiting"]:
+            data["waiting"] = waits
+            save(session, data)
     return waits
 
 
@@ -276,7 +332,7 @@ def progress(worktree: str | None, gh_json=None, safe=None) -> dict:
     a branch it rejects is dropped."""
     p = git_progress(worktree)
     branch = p.get("upstream_branch") or p.get("branch")
-    if branch and safe and not safe(branch):
+    if branch and (not BRANCH_RX.match(branch) or (safe and not safe(branch))):  # odd characters or a scan hit: hidden
         p["branch"] = p["upstream_branch"] = None
         p["branch_hidden"] = True
     else:
@@ -285,15 +341,44 @@ def progress(worktree: str | None, gh_json=None, safe=None) -> dict:
     return p
 
 
-PUBLIC_KEYS = ("stage", "branch", "ahead", "behind", "dirty", "pushed_at", "pr", "draft", "ci", "review", "reviewers",
-               "branch_hidden", "lease_until")
+STAGES = ("worktree gone", "uncommitted", "local", "partly pushed", "pushed", "PR open", "draft PR", "in review",
+          "approved")
+BRANCH_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/+-]{0,99}\Z")  # refname characters only: no backticks, no @
+LOGIN_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\Z")
+ISO_RX = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
+_COUNT = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 10 ** 7  # noqa: E731
+FIELDS = {  # every progress field that may be posted or read back, with its check; anything else is dropped
+    "stage": lambda v: v in STAGES,
+    "branch": lambda v: isinstance(v, str) and bool(BRANCH_RX.match(v)) and ".." not in v,
+    "ahead": _COUNT, "behind": _COUNT, "dirty": _COUNT,
+    "pushed_at": lambda v: isinstance(v, str) and bool(ISO_RX.match(v)),
+    "lease_until": lambda v: isinstance(v, str) and bool(ISO_RX.match(v)),
+    "pr": lambda v: isinstance(v, str) and bool(ITEM_RX.match(v)),
+    "draft": lambda v: isinstance(v, bool),
+    "ci": lambda v: v in ("passing", "failing", "running"),
+    "review": lambda v: v in ("approved", "changes_requested", "review_required"),
+    "reviewers": lambda v: isinstance(v, list) and len(v) <= 5 and all(isinstance(x, str) and LOGIN_RX.match(x) for x in v),
+    "branch_hidden": lambda v: isinstance(v, bool),
+}
 
 
-def public(p: dict) -> dict:
-    """The fields that may be posted (never the worktree path or the remote's URL)."""
-    out = {k: p[k] for k in PUBLIC_KEYS if p.get(k) not in (None, [], "")}
-    if "branch" in out and p.get("upstream_branch"):
+def clean(entry: dict) -> dict:
+    """Only allow-listed, well-formed fields (plus a valid item ref)."""
+    out = {k: v for k, v in entry.items() if k in FIELDS and v not in (None, [], "") and FIELDS[k](v)}
+    if isinstance(entry.get("item"), str) and ITEM_RX.match(entry["item"]):
+        out = {"item": entry["item"], **out}
+    return out
+
+
+def public(p: dict, details: bool = True) -> dict:
+    """The fields that may be posted (never the worktree path or the remote's URL). Without `details` (the
+    destination is looser than the worktree's repo, or that repo is unknown), the stage only."""
+    out = dict(p)
+    if p.get("upstream_branch"):
         out["branch"] = p["upstream_branch"]
+    out = clean(out)
+    if not details:
+        out = {k: v for k, v in out.items() if k in ("item", "stage", "lease_until")}
     return out
 
 
@@ -317,7 +402,7 @@ def describe(p: dict) -> str:
             extra.append(f"review: {p['review'].replace('_', ' ')}")
         bits.append(f"PR {p['pr']} ({'; '.join(extra)})")
     if p.get("pushed_at"):
-        bits.append(f"last push seen {p['pushed_at']}")
+        bits.append(f"upstream ref last moved {p['pushed_at']}")
     return f"{p.get('stage') or 'unknown'}" + (f": {', '.join(bits)}" if bits else "")
 
 
@@ -338,9 +423,11 @@ def parse_progress(body: str) -> dict | None:
         return None
     if not isinstance(data, dict):
         return None
-    items = [i for i in data.get("items") or [] if isinstance(i, dict) and ITEM_RX.match(str(i.get("item")))]
+    items = [clean(i) for i in data.get("items") or [] if isinstance(i, dict) and ITEM_RX.match(str(i.get("item")))]
+    released = [{"item": r["item"], **({"at": r["at"]} if isinstance(r.get("at"), str) and ISO_RX.match(r["at"]) else {})}
+                for r in data.get("released") or [] if isinstance(r, dict) and ITEM_RX.match(str(r.get("item")))]
     return {"items": items, "waiting": [w for w in data.get("waiting") or [] if isinstance(w, str) and parse_wait(w)],
-            "released": [r for r in data.get("released") or [] if isinstance(r, dict) and ITEM_RX.match(str(r.get("item")))]}
+            "released": released}
 
 
 def status_block(p: dict, beat: datetime, waiting: list[str], until: datetime | None) -> str:
@@ -356,8 +443,13 @@ def status_block(p: dict, beat: datetime, waiting: list[str], until: datetime | 
     return "\n".join(lines)
 
 
+def is_released(body: str | None) -> bool:
+    """A hold comment that `report` released: never renewed again."""
+    return RELEASED_MARK in (body or "")
+
+
 def released_block(at: datetime) -> str:
-    return f"<!-- colab-status -->\n**Status**: hold released at {_iso(at)} (reported).\n<!-- /colab-status -->"
+    return f"{RELEASED_MARK}\n**Status**: hold released at {_iso(at)} (reported).\n<!-- /colab-status -->"
 
 
 def with_status(body: str, block: str, lease_rx: re.Pattern) -> str:
@@ -382,8 +474,10 @@ def hold_states(s: dict, now: datetime, stale_minutes: int, running: set[str]) -
     entries = s.get("progress") or [{"item": i} for i in s.get("items") or []]
     for e in entries:
         until = _parse(e.get("lease_until"))
-        if fresh:
+        if fresh and (until is None or until > now):  # no date: an older comment, judged by its beat alone
             state, note = ("waiting" if waits else "active"), None
+        elif fresh:
+            state, note = "stale", "beats continue but the hold expired (not renewed)"
         elif job_running or (waits and until and until > now):
             state, note = "waiting", None
         elif until and until > now:

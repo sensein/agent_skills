@@ -68,10 +68,17 @@ class Base(unittest.TestCase):
         self.cfg["sessions"]["issue"] = 7
         self.sent = []
         self.leases = {}  # item -> lease comment
+        self.recent = []  # what recent_comments reads on an item
+
+    visibility = {"sensein/proj": "private", "sensein/a": "private", "sensein/b": "private",
+                  "sensein/lab-colab": "private"}
 
     def gh_json(self, args):
         if args == ["api", "user"]:
             return {"login": "me"}
+        if len(args) == 2 and args[0] == "api" and args[1].startswith("repos/") and args[1].count("/") == 2:
+            vis = self.visibility.get(args[1][6:].lower())
+            return {"visibility": vis} if vis else None
         if args[:2] == ["pr", "list"]:
             return [{"number": 5, "isDraft": False, "reviewDecision": "REVIEW_REQUIRED",
                      "reviewRequests": [{"login": "kab"}],
@@ -82,7 +89,8 @@ class Base(unittest.TestCase):
         if marker is colab.LEASE:
             for item, c in self.leases.items():
                 repo, n = item.split("#")
-                if path == f"repos/{repo}/issues/{n}":
+                m = marker.search(c["body"])
+                if path == f"repos/{repo}/issues/{n}" and m and match(m):
                     return c
         return None
 
@@ -100,6 +108,7 @@ class Base(unittest.TestCase):
                 mock.patch.object(colab, "gate_status", return_value={"state": "ok", "reason": ""}), \
                 mock.patch.object(colab, "_running_jobs", side_effect=lambda ids: set(ids)), \
                 mock.patch.object(colab, "slurm_end", return_value=None), \
+                mock.patch.object(colab, "recent_comments", side_effect=lambda *a, **k: self.recent), \
                 mock.patch("sys.stdin", io.StringIO(json.dumps(stdin or {}))):
             return colab.cmd_beat(self.cfg, kw.pop("session", None), kw.pop("item", None), kw.pop("job", None),
                                   stdin is not None, False, **kw)
@@ -167,6 +176,7 @@ class ClaimRegistryTests(Base):
 
     def test_report_posts_released_to_the_session_comment(self) -> None:
         cc.add_claim("S4", "sensein/proj#3", None, T0)
+        self.leases["sensein/proj#3"] = {"id": 32, "body": colab.compose_lease("me", 0.75, T0)}
         self.beat(session="S4", now=T0)
         colab_now = T0 + timedelta(minutes=1)
         with mock.patch.object(colab, "_gh_json", side_effect=self.gh_json), \
@@ -184,7 +194,8 @@ class ClaimRegistryTests(Base):
         body = cc.with_status("Picking this up.\n\n" + colab.compose_lease("me", 1, T0),
                               cc.status_block({"stage": "pushed"}, T0, [], T0 + timedelta(minutes=45)), colab.LEASE)
         body = cc.with_status(body, cc.released_block(T0), colab.LEASE)
-        self.assertEqual(body.count("<!-- colab-status -->"), 1)
+        self.assertEqual(body.count("<!-- colab-status"), 1)
+        self.assertTrue(cc.is_released(body))
         self.assertIn("hold released at", body)
         self.assertTrue(body.startswith("Picking this up."))
         self.assertFalse(colab.injection_scan(body, self.cfg, model=False)["flag"])
@@ -264,6 +275,7 @@ class HoldStateTests(Base):
             c("gone", "kab", T0 - timedelta(hours=5), progress=[{"item": "o/r#3", "lease_until": "2026-12-20T07:45:00Z"}]),
             c("done", "ann", T0 - timedelta(hours=5), progress=[], released=[{"item": "o/r#4", "at": "2026-12-20T07:00:00Z"}]),
             {"id": 9, "user": {"login": "mallory"}, "body": colab.session_comment("fake", "kab", T0, None, "o/r#9")},
+            {"id": 11, "body": colab.session_comment("noauthor", "kab", T0, None, "o/r#8")},
             {"id": 10, "user": {"login": "old"}, "body": colab.compose_session("legacy", "old", T0 - timedelta(hours=3), "77", "o/r#5")},
         ]
 
@@ -281,6 +293,7 @@ class HoldStateTests(Base):
         self.assertEqual(states["o/r#4"][0], "released")
         self.assertEqual(states["o/r#5"], ("stale", "stopped"))
         self.assertNotIn("o/r#9", states)  # a marker in someone else's comment is ignored
+        self.assertNotIn("o/r#8", states)  # and one whose author is unknown
         self.assertEqual(read["counts"], {"active": 1, "waiting": 0, "stale": 4})
         lines = colab.hold_notes(read["holds"], "kab")
         self.assertTrue(lines[0].startswith("@kab o/r#3: STOPPED") or lines[0].startswith("@kab o/r#2: STOPPED"))
@@ -341,10 +354,140 @@ class BackCompatTests(Base):
         cc.add_claim("S7", "sensein/p#8", None, T0)
         self.leases["sensein/p#8"] = {"id": 60, "body": colab.compose_lease("me", 0.75, T0 - timedelta(hours=3))}
         other = [{"body": colab.compose_lease("kab", 1, T0), "user": {"login": "kab"}}]
-        with mock.patch.object(colab, "recent_comments", return_value=other), mock.patch("sys.stderr", io.StringIO()):
+        self.recent = other
+        with mock.patch("sys.stderr", io.StringIO()):
             self.beat(session="S7", now=T0)
         self.assertEqual(cc.load("S7")["claims"], [])
         self.assertFalse(any(p.endswith("/comments/60") for _, p, _ in self.sent))
+
+
+class TierTests(Base):
+    def test_a_private_worktree_shows_the_stage_only_on_a_public_item(self) -> None:
+        wt = make_repo(self.root, "private", "https://github.com/sensein/sailsprep.git")
+        self.visibility.update({"sensein/sailsprep": "private", "sensein/site": "public"})
+        cc.add_claim("T1", "sensein/site#2", wt, T0)
+        self.leases["sensein/site#2"] = {"id": 70, "body": colab.compose_lease("me", 0.75, T0)}
+        self.beat({"session_id": "T1", "cwd": str(self.root)}, now=T0)
+        lease = self.leases["sensein/site#2"]["body"]
+        self.assertIn("**Status** (updated by the session's heartbeat at 2026-12-20T12:00:00Z): in review.", lease)
+        for leak in ("feat", "sailsprep", "#5", "kab", "CI"):
+            self.assertNotIn(leak, lease)
+        # the lab-tier Session activity issue may show it: the private repo is lab tier too
+        self.assertIn("PR sensein/sailsprep#5", self.session_body())
+
+    def test_restricted_or_unknown_source_gives_the_stage_only_in_session_activity(self) -> None:
+        wt = make_repo(self.root, "secret", "https://github.com/sensein/restricted-data.git")
+        self.cfg.setdefault("tiers", {})["restricted"] = ["restricted-data"]
+        self.visibility["sensein/restricted-data"] = "private"
+        cc.add_claim("T2", "sensein/restricted-data#4", wt, T0)
+        self.leases["sensein/restricted-data#4"] = {"id": 71, "body": colab.compose_lease("me", 0.75, T0)}
+        self.beat({"session_id": "T2", "cwd": str(self.root)}, now=T0)
+        self.assertIn("PR sensein/restricted-data#5", self.leases["sensein/restricted-data#4"]["body"])  # same repo
+        [s] = colab.parse_sessions([{"id": 1, "body": self.session_body()}])
+        self.assertEqual(set(s["progress"][0]), {"item", "stage", "lease_until"})
+        self.assertNotIn("feat", self.session_body())
+
+
+class ReleaseStaysReleasedTests(Base):
+    def test_a_later_beat_never_revives_a_released_hold(self) -> None:
+        wt = self.root / "wt"
+        subprocess.run(["git", "init", "-q", str(wt)], check=True)
+        (wt / ".git" / "colab-claim").write_text("sensein/proj#3\n")
+        cc.add_claim("R1", "sensein/proj#3", wt, T0)
+        released = cc.with_status(colab.compose_lease("me", 0.75, T0).replace("until=2026-12-20T12:45:00Z",
+                                                                               "until=2026-12-20T12:10:00Z"),
+                                  cc.released_block(T0 + timedelta(minutes=10)), colab.LEASE)
+        self.leases["sensein/proj#3"] = {"id": 80, "body": released}  # reported from another machine
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            self.beat({"session_id": "R1", "cwd": str(wt)}, now=T0 + timedelta(minutes=30))
+        self.assertEqual(self.leases["sensein/proj#3"]["body"], released)  # not renewed, block untouched
+        self.assertFalse(any(p.endswith("/comments/80") for _, p, _ in self.sent))
+        self.assertIn("no hold", err.getvalue())
+        self.assertEqual(cc.load("R1")["claims"], [])
+        self.assertFalse((wt / ".git" / "colab-claim").exists())  # the claim file is gone too
+        # a claim file that reappears for a released item is not adopted again
+        (wt / ".git" / "colab-claim").write_text("sensein/proj#3\n")
+        self.beat({"session_id": "R1", "cwd": str(wt)}, now=T0 + timedelta(minutes=45))
+        self.assertEqual(cc.load("R1")["claims"], [])
+
+    def test_report_from_another_worktree_removes_the_claim_file_where_it_was_picked(self) -> None:
+        picked, other = self.root / "picked", self.root / "other"
+        for d in (picked, other):
+            subprocess.run(["git", "init", "-q", str(d)], check=True)
+        (picked / ".git" / "colab-claim").write_text("sensein/proj#7\n")
+        (other / ".git" / "colab-claim").write_text("sensein/proj#99\n")  # another item: left alone
+        cc.add_claim("R2", "sensein/proj#7", picked, T0)
+        stubs = {"_gh_json": lambda args: [], "_own_comment": lambda *a, **k: None, "_gh_send": lambda *a: {"id": 1}}
+        with mock.patch.multiple(colab, **stubs), mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "R2"}), \
+                mock.patch.object(colab, "cmd_beat") as beat:
+            cv.report(tv.tk.cfg(), "sensein/proj#7", "done", tv.GH(), "me", worktree=other)
+        self.assertFalse((picked / ".git" / "colab-claim").exists())
+        self.assertTrue((other / ".git" / "colab-claim").exists())
+        self.assertFalse(beat.call_args.kwargs["use_cwd"])  # the reporter's cwd is never adopted into other sessions
+        self.assertEqual(cc.load("R2")["claims"], [])
+
+    def test_discussion_items_are_released_from_the_registry_too(self) -> None:
+        cc.add_claim("R3", "sensein/proj#12", None, T0)
+        gh = tv.GH()
+        stubs = {"_gh_json": lambda args: [], "_own_comment": lambda *a, **k: None, "_gh_send": lambda *a: {"id": 1}}
+        with mock.patch.multiple(colab, **stubs), mock.patch.object(colab, "cmd_beat"), \
+                mock.patch.object(cv, "parse_ref", return_value={"ref": "sensein/proj#12", "kind": "discussions",
+                                                                 "full": "sensein/proj", "n": 12}), \
+                mock.patch.object(cv, "_comment", return_value="u"):
+            cv.report(tv.tk.cfg(), "sensein/proj#12", "done", gh, "me", worktree=self.root, session="R3")
+        self.assertEqual(cc.load("R3")["claims"], [])
+
+
+class RegistryLockTests(Base):
+    def test_concurrent_writes_lose_nothing(self) -> None:
+        import threading
+        items = [f"sensein/proj#{i}" for i in range(1, 25)]
+        threads = [threading.Thread(target=cc.add_claim, args=("L1", item, None, T0)) for item in items]
+        threads += [threading.Thread(target=cc.update_waiting, args=("L1", [f"job:{i}"], False)) for i in range(1, 9)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        data = cc.load("L1")
+        self.assertEqual(sorted(c["item"] for c in data["claims"]), sorted(items))
+        self.assertEqual(len(data["waiting"]), 8)
+
+
+class MarkerValidationTests(Base):
+    def test_rejected_fields_are_dropped(self) -> None:
+        bad = {"item": "o/r#1", "stage": "pwned", "branch": "x`@everyone", "ci": "great", "pr": "not a ref",
+               "reviewers": ["ok", "bad login!"], "pushed_at": "yesterday", "dirty": -1, "ahead": 2, "extra": "text",
+               "lease_until": "2026-12-20T12:00:00Z", "review": "approved"}
+        body = colab.session_comment("v", "me", T0, None, "o/r#1", progress=[bad],
+                                     released=[{"item": "o/r#2", "at": "<b>"}])
+        [s] = colab.parse_sessions([{"id": 1, "body": body}])
+        self.assertEqual(s["progress"], [{"item": "o/r#1", "ahead": 2, "lease_until": "2026-12-20T12:00:00Z",
+                                          "review": "approved"}])
+        self.assertEqual(s["released"], [{"item": "o/r#2"}])
+        self.assertNotIn("@everyone", body)
+        self.assertNotIn("`@", body)
+        p = {"branch": "a`b", "upstream_branch": None, "stage": "local"}
+        self.assertNotIn("branch", cc.public(p))
+
+    def test_branch_names_with_odd_characters_are_hidden(self) -> None:
+        wt = make_repo(self.root, "odd")
+        git(wt, "checkout", "-q", "-b", "fix@kab")
+        p = cc.progress(str(wt), gh_json=lambda a: [])
+        self.assertTrue(p["branch_hidden"])
+        self.assertNotIn("kab", cc.describe(cc.public(p)))
+
+    def test_active_needs_a_live_hold(self) -> None:
+        body = colab.session_comment("x", "me", T0, None, "o/r#1", progress=[{"item": "o/r#1", "lease_until": "2026-12-20T11:00:00Z"}])
+        [s] = colab.parse_sessions([{"id": 1, "body": body}])
+        [h] = cc.hold_states(s, T0 + timedelta(minutes=5), 60, set())
+        self.assertEqual(h["state"], "stale")
+
+
+class SessionKeyTests(unittest.TestCase):
+    def test_colab_session_is_not_a_registry_key(self) -> None:
+        self.assertIsNone(cc.session_from_env({"COLAB_SESSION": "x"}))
+        self.assertEqual(cc.session_from_env({"COLAB_SESSION": "x", "CLAUDE_CODE_SESSION_ID": "y"}), "y")
 
 
 if __name__ == "__main__":

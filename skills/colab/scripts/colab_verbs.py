@@ -251,9 +251,8 @@ def report(config: dict, item: str | None, text: str, gh, login: str, handoff: b
     git_dir = _git_dir(here)
     if git_dir and (git_dir / "colab-claim").exists() and (git_dir / "colab-claim").read_text().strip() == ref["ref"]:
         (git_dir / "colab-claim").unlink()
-    if ref["kind"] != "discussions":
-        import colab  # noqa: PLC0415
-        colab.announce_release(config, ref["ref"])
+    import colab  # noqa: PLC0415
+    colab.announce_release(config, ref["ref"])  # every kind, discussions too: the registry and the claim files
     return {"reported": ref["ref"], "url": url, "handoff": handoff, "hold_released": released}
 
 

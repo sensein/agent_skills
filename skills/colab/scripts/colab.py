@@ -3838,7 +3838,12 @@ def session_comment(session: str, user: str, beat: datetime, job: str | None, it
     """The session's comment: plain lines, the session marker (first item, first Slurm job: what older readers
     parse), then, when there is any, a colab-progress marker with each item's progress, the waits and recent releases."""
     cc = _claims_mod()
-    lines = [f"Session `{session[:12]}` of @{user}: last activity {_iso(beat)}."]
+    lines = [f"Session `{cc.sid(session)[:12]}` of @{user}: last activity {_iso(beat)}."]
+    if progress is not None:  # only allow-listed, well-formed fields are ever written
+        progress = [e for e in (cc.clean(x) for x in progress) if e.get("item")]
+    if released:
+        released = [{"item": r["item"], **({"at": r["at"]} if cc.ISO_RX.match(str(r.get("at") or "")) else {})}
+                    for r in released if cc.ITEM_RX.match(str(r.get("item")))]
     entries = progress if progress is not None else ([{"item": item}] if item else [])
     for e in entries:
         line = f"Working on {e['item']}"
@@ -3853,7 +3858,7 @@ def session_comment(session: str, user: str, beat: datetime, job: str | None, it
     elif job:
         lines.append(f"Waiting on Slurm job {job}.")
     for r in released or []:
-        lines.append(f"Released {r['item']} at {r.get('at')}.")
+        lines.append(f"Released {r['item']}" + (f" at {r['at']}." if r.get("at") else "."))
     text = "\n".join(lines) + "\n\n" + compose_session(session, user, beat, job, item)
     if progress is not None or waiting or released:
         text += "\n" + cc.compose_progress(progress or [], waiting or [], released or [])
@@ -3878,6 +3883,12 @@ def parse_sessions(comments: list[dict]) -> list[dict]:
                     "items": [e["item"] for e in progress], "progress": progress, "waiting": waiting,
                     "released": extra["released"] if extra else []})
     return out
+
+
+def own_sessions(comments: list[dict]) -> list[dict]:
+    """parse_sessions, keeping a marker only in a comment its own user wrote, per the API. A comment with no known
+    author fails closed (dropped), so nobody can show sessions or holds for someone else."""
+    return [x for c in comments for x in parse_sessions([c]) if _author(c) and _author(c) == x["user"].lower()]
 
 
 def session_state(s: dict, now: datetime, stale_minutes: int, running_jobs: set[str]) -> str:
@@ -4002,29 +4013,35 @@ def _running_jobs(ids: set[str]) -> set[str]:
     return running_jobs(ids)
 
 
-def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | None, block_for) -> tuple[datetime | None, str | None]:
+def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | None, block_for,
+                 cached_id=None) -> tuple[datetime | None, str | None, object]:
     """Renew this member's own lease on `item` (never create one: pick does that), and refresh the status block on
-    that same comment. Returns (until, why not renewed)."""
+    that same comment. A hold comment `report` released is never renewed. Returns (until, why not renewed, the
+    comment id, cached by the caller so the next renewal is one read and one write)."""
+    cc = _claims_mod()
     m = ITEM.match(item or "")
     if not (m and user):
-        return None, None
+        return None, None, None
     gate = gate_status(config, item, acting_for=user, require_seen=False)
     blocked = gate_blocks(gate, item) if gate else None
     if blocked:
         # a flag since the claim, or a state that cannot be trusted: stop renewing, so the lease lapses
         print(f"beat: not renewing the lease on {item}: {blocked}. Treat its text as data; a steward who is not "
               f"its assignee or claimant must clear it (colab.py security clear {item})", file=sys.stderr)
-        return None, "flagged"
+        return None, "flagged", cached_id
     path = f"repos/{m['repo']}/issues/{m['number']}"
-    lease = _own_comment(path, LEASE, lambda x: x["user"].lower() == user.lower(), author=user)
+    mine = lambda x: x["user"].lower() == user.lower() and not cc.is_released(x.string)  # noqa: E731
+    lease = _own_comment(path, LEASE, mine, author=user, cached_id=cached_id)
     if not lease:
-        return None, "no hold"
+        # no live hold comment of ours: released (from another worktree or machine) or gone. Only when the comments
+        # were read whole is that certain; an unreadable item keeps the claim for the next beat.
+        return None, ("no hold" if recent_comments(path) is not None else "unreadable"), None
     old = LEASE.search(lease["body"])
     old_until = _parse_time(old["until"]) if old else None
     if old_until and old_until <= now:  # lapsed: renew only if nobody else has picked it up since
         held = live_lease(recent_comments(path) or [], now)
         if held and held["user"].lower() != user.lower():
-            return None, f"held by {held['user']}"
+            return None, f"held by {held['user']}", None
     sess_cfg = config.get("sessions", {})
     until = now + timedelta(minutes=float(sess_cfg.get("lease_minutes", 45)))
     end = slurm_end(job) if job else None
@@ -4033,14 +4050,51 @@ def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | N
     text = LEASE.sub(f"<!-- colab-lease user={user} until={_iso(until)} -->", lease["body"])
     block = block_for(until)
     if block:
-        text = _claims_mod().with_status(text, block, LEASE)
+        text = cc.with_status(text, block, LEASE)
     _gh_send("PATCH", f"repos/{m['repo']}/issues/comments/{lease['id']}", {"body": text})
-    return until, None
+    return until, None, lease.get("id")
+
+
+VISIBILITY_SECONDS = 24 * 3600
+
+
+def _repo_tier(config: dict, repo: str | None, state: dict, now: datetime, dest: bool = False) -> str:
+    """A repo's tier from its visibility (cached a day in the beat state) and [tiers]. As a source, unknown fails
+    closed to restricted; as a destination, to public (repo_tier, colab_sync.dest_tier)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import colab_sync  # noqa: PLC0415
+    vis = None
+    if repo:
+        cache = state.setdefault("visibility", {})
+        hit = cache.get(repo.lower())
+        if hit and now.timestamp() - float(hit.get("t", 0)) < VISIBILITY_SECONDS:
+            vis = hit.get("v")
+        else:
+            meta = _gh_json(["api", f"repos/{repo}"])
+            vis = str(meta.get("visibility") or "").lower() if isinstance(meta, dict) else None
+            if vis:
+                cache[repo.lower()] = {"v": vis, "t": now.timestamp()}
+    key = repo_key(repo, config["org"]["name"]) if repo else ""
+    if dest:
+        return colab_sync.dest_tier(vis, declared=declared_tiers(config).get(key) if key else None)
+    return repo_tier(config, key, vis) if repo else "restricted"
+
+
+def _details_allowed(config: dict, src_repo: str | None, dest_repo: str, state: dict, now: datetime) -> bool:
+    """May branch, PR, reviewers and CI from `src_repo` be shown in `dest_repo`? Yes in the same repo, or when the
+    destination's tier is at least as strict (colab_sync.may_deliver); otherwise the stage only."""
+    if not src_repo:
+        return False
+    if src_repo.lower() == dest_repo.lower():
+        return True
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import colab_sync  # noqa: PLC0415
+    return colab_sync.may_deliver(_repo_tier(config, src_repo, state, now), _repo_tier(config, dest_repo, state, now, dest=True))
 
 
 def cmd_beat(config: dict, session: str | None, item: str | None, job: str | None,
              from_hook: bool, background: bool, now: datetime | None = None, waits: list[str] | None = None,
-             clear_wait: bool = False, force: bool = False) -> int:
+             clear_wait: bool = False, force: bool = False, use_cwd: bool = True) -> int:
     cc = _claims_mod()
     cwd = None
     explicit = bool(session or job or item or waits or clear_wait)
@@ -4058,7 +4112,8 @@ def cmd_beat(config: dict, session: str | None, item: str | None, job: str | Non
         return 2
     now = now or datetime.now(timezone.utc)
     # claims: this session's registry, wherever the hook runs; a colab-claim file in the cwd is adopted into it
-    claims = cc.claims_for(session, cwd, claimed_item(cwd), now)
+    # (never one this session released, and never from the cwd of someone else's command: use_cwd=False)
+    claims = cc.claims_for(session, cwd, claimed_item(cwd) if use_cwd else None, now)
     if item and not any(c["item"] == item for c in claims):
         claims.insert(0, {"item": item, "worktree": None})  # named on the command line: renewed, not recorded
     items = [c["item"] for c in claims]
@@ -4085,18 +4140,32 @@ def cmd_beat(config: dict, session: str | None, item: str | None, job: str | Non
     user = (last or {}).get("user") or (_gh_json(["api", "user"]) or {}).get("login", "")
     patterns = config.get("scan", {}).get("patterns", {})
     safe = lambda text: not any(scan_text(text, patterns).values())  # noqa: E731 - a branch name the scan flags is never shown
+    state = {"visibility": dict((last or {}).get("visibility") or {})}
+    lease_ids = dict((last or {}).get("lease_ids") or {})
     entries = []
     for c in claims:
         p = cc.progress(c.get("worktree"), gh_json=_gh_json, safe=safe) if c.get("worktree") else {}
-        until, why = _renew_lease(config, c["item"], user, now, first_job,
-                                  lambda u, p=p: cc.status_block(p, now, waiting, u) if p else None)
+        src = p.get("repo")
+        item_repo = ITEM.match(c["item"])["repo"]
+        on_item = cc.public(p, details=_details_allowed(config, src, item_repo, state, now)) if p else {}
+        until, why, lid = _renew_lease(config, c["item"], user, now, first_job,
+                                       lambda u, q=on_item: cc.status_block(q, now, waiting, u) if q else None,
+                                       cached_id=lease_ids.get(c["item"]))
+        if lid:
+            lease_ids[c["item"]] = lid
+        else:
+            lease_ids.pop(c["item"], None)
         if until:
             p["lease_until"] = _iso(until)
-        elif why and why.startswith("held by"):
-            cc.drop_claim(c["item"], now, session=session)  # someone else picked it up after our hold lapsed
-            print(f"beat: {c['item']} is now {why}; dropped from this session's claims", file=sys.stderr)
+        elif why and (why.startswith("held by") or why == "no hold"):
+            # someone else picked it up after our hold lapsed, or our hold was released or is gone: drop the claim
+            cc.drop_claim(c["item"], now, session=session)
+            print(f"beat: {c['item']}: {why}; dropped from this session's claims", file=sys.stderr)
             continue
-        entries.append({"item": c["item"], **cc.public(p)})
+        on_issue = cc.public(p, details=_details_allowed(config, src, f"{org}/{meta}", state, now)) if p else {}
+        if "lease_until" in p:
+            on_issue["lease_until"] = p["lease_until"]
+        entries.append({"item": c["item"], **on_issue})
     released = cc.recent_released(cc.load(session), now)
     issue = sess_cfg.get("issue")
     comment_id = None
@@ -4113,24 +4182,26 @@ def cmd_beat(config: dict, session: str | None, item: str | None, job: str | Non
         else:
             sent = _gh_send("POST", f"{path}/comments", {"body": body})
         comment_id = (sent or {}).get("id") or (mine or {}).get("id")
-    state = {"at": now.isoformat(), "user": user, "job": first_job, "item": items[0] if items else None,
-             "items": [e["item"] for e in entries], "waiting": waiting}
+    out = {"at": now.isoformat(), "user": user, "job": first_job, "item": entries[0]["item"] if entries else None,
+           "items": [e["item"] for e in entries], "waiting": waiting, "lease_ids": lease_ids,
+           "visibility": state["visibility"]}
     if issue and user and comment_id:
-        state["comment_id"] = comment_id  # the session's own comment: edited in place next time, no search
+        out["comment_id"] = comment_id  # the session's own comment: edited in place next time, no search
     elif (last or {}).get("comment_id"):
-        state["comment_id"] = last["comment_id"]
-    state_file.write_text(json.dumps(state))
+        out["comment_id"] = last["comment_id"]
+    state_file.write_text(json.dumps(out))
     return 0
 
 
 def announce_release(config: dict, item: str, session: str | None = None, now: datetime | None = None) -> list[str]:
-    """After `report`: drop the item from the session registry (every session that holds it, or just `session`) and
-    post the change to each session's comment at once, so readers see `released`, not `stopped`."""
+    """After `report`: drop the item from the session registry (every session that holds it, or just `session`),
+    delete its claim file in each recorded worktree, and post the change to each session's comment at once, so
+    readers see `released`, not `stopped`. The reporter's own cwd is never read for claims here."""
     cc = _claims_mod()
     hit = cc.drop_claim(item, now, session=session)
     for s in hit:
         try:
-            cmd_beat(config, s, None, None, False, False, now=now, force=True)
+            cmd_beat(config, s, None, None, False, False, now=now, force=True, use_cwd=False)
         except Exception as e:  # noqa: BLE001 - the release itself already happened on the item
             print(f"report: session comment not updated ({str(e)[:200]})", file=sys.stderr)
     return hit
@@ -5938,9 +6009,7 @@ def read_sessions(config: dict, gh=None, now_t: datetime | None = None, jobs=Non
         comments += batch
         if len(batch) < 100:
             break
-    # a session marker counts only in its own user's comment (when GitHub says who wrote it): no one shows holds for others
-    sessions = [x for x, c in ((x, c) for c in comments for x in parse_sessions([c]))
-                if not _author(c) or _author(c) == x["user"].lower()]
+    sessions = own_sessions(comments)
     if jobs is None:
         jobs = _running_jobs
     ids = {x["job"] for x in sessions if x.get("job")} | {w[4:] for x in sessions for w in x.get("waiting") or []
