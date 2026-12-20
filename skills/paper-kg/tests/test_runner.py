@@ -646,7 +646,8 @@ class FakeExec:
 
     def __call__(self, argv):
         name = Path(argv[1]).name
-        verbs = {"classify", "flow", "verify", "gap", "requote", "s1check", "assess", "audit", "review", "ingest"}
+        verbs = {"classify", "flow", "verify", "gap", "requote", "s1check", "assess", "audit", "introspect", "review",
+                 "ingest"}
         sub = next((x for x in argv[2:] if x in verbs), "")
         key = f"{name}:{sub}"
         self.calls.append((key, argv))
@@ -794,6 +795,22 @@ class RunnerPipelineTest(unittest.TestCase):
         with no_confidential(), mock.patch.object(paperkg.Pipeline, "ingest", side_effect=AssertionError("new dir")):
             self.assertEqual(paperkg.cmd_run(a, execute=ex), 0)
         self.assertIn("local_llm.py:flow", ex.keys())
+
+    def test_introspect_step_uses_the_decider_on_orcd_only(self):
+        ex = FakeExec(self.w)
+        with no_confidential():
+            paperkg.cmd_run(run_args(self.w, "--models", "chat=a,review=b,decider=d"), execute=ex)
+        argv = next(argv for k, argv in ex.calls if k == "local_llm.py:introspect")
+        self.assertEqual(argv[argv.index("--decider") + 1], "d")
+        keys = ex.keys()
+        self.assertLess(keys.index("local_llm.py:introspect"), keys.index("local_llm.py:review"))
+        w2 = workdir()
+        (w2 / "state.json").write_text(json.dumps({"stages": {}}))
+        ex2 = FakeExec(w2)
+        with no_confidential():
+            paperkg.cmd_run(run_args(w2, "--backend", "remote", "--models", "chat=a,review=b,decider=d"), execute=ex2)
+        argv = next(argv for k, argv in ex2.calls if k == "local_llm.py:introspect")
+        self.assertNotIn("--decider", argv)
 
     def test_remote_backend_and_decider(self):
         ex = FakeExec(self.w)

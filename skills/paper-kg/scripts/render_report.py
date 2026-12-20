@@ -186,6 +186,27 @@ def main() -> int:
         if m.get("uncited"):
             L += ["", f"{m['uncited']} Methods sentence(s) are cited by no record (block id and character span in "
                       "`checks/_uncited_methods.json`); a gap extraction pass can target them (SKILL.md, coverage)."]
+    led = (read_json(w / "checks" / "coverage_ledger.json", {}) or {}).get("summary") or {}
+    if led.get("total"):
+        t = led["total"]
+        L += ["", f"Coverage ledger: each unit of the paper (sentence, heading, table and cell, figure and panel, "
+                  f"reference, supplement, page furniture) and whether it gave rise to something in the graph. "
+                  f"{t['units']} units: {t['extracted']} extracted ({t['extracted_component_only']} as document "
+                  f"structure only), {t['nothing_to_extract']} examined with nothing to extract, {t['deferred']} "
+                  f"deferred, {t['uncovered']} uncovered ({t['missed']} judged to hold information the extraction "
+                  f"missed; {t['unexamined']} not examined). Exhaustive means 0 not examined, not that every unit "
+                  "yields records.", "",
+              "| unit | units | extracted | structure only | nothing to extract | deferred | missed | not examined |",
+              "|---|---:|---:|---:|---:|---:|---:|---:|"]
+        for name, r in sorted(led.get("by_kind", {}).items(), key=lambda kv: -kv[1]["units"]):
+            L.append(f"| {name} | {r['units']} | {r['extracted']} | {r['extracted_component_only']} | "
+                     f"{r['nothing_to_extract']} | {r['deferred']} | {r['missed']} | {r['unexamined']} |")
+        L += ["", "| section (sentences, headings) | units | extracted | nothing to extract | missed | not examined |",
+              "|---|---:|---:|---:|---:|---:|"]
+        for name, r in sorted(led.get("by_section", {}).items(), key=lambda kv: -kv[1]["units"]):
+            L.append(f"| {esc(name, 60)} | {r['units']} | {r['extracted']} | {r['nothing_to_extract']} | {r['missed']} | "
+                     f"{r['unexamined']} |")
+        L += ["", "Every unit, with its id, location, disposition and reason, is in `checks/coverage_ledger.json`."]
     sup = kg.get("supplements", [])
     if sup:
         got = [s for s in sup if s.get("retrieved") or s.get("local_path")]
