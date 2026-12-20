@@ -1014,6 +1014,8 @@ def add_model_args(sp) -> None:
     sp.add_argument("--max-tokens", type=int, default=16384)
     sp.add_argument("--attempts", type=int, default=3)
     sp.add_argument("--no-think", action="store_true")
+    sp.add_argument("--concurrency", type=int, help="chat-model decisions in flight when no decision model batches "
+                    "them (default $PAPERKG_DECIDE_CONCURRENCY or 4; the server runs <= 4 at once)")
 
 
 def run_all(a, chat, decider) -> int:
