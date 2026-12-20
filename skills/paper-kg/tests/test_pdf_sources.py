@@ -48,6 +48,8 @@ class RotatedTextTest(unittest.TestCase):
             out = parse_pdf.parse(pdf_with(Path(d) / "a.pdf", [body() + WATERMARK]), "dv:test")
         text = " ".join(b["text"] for b in out["blocks"])
         self.assertGreater(out["removed_rotated_words"], 0)
+        self.assertIn("Manuscript", out["removed_rotated"][0]["text"].replace(" ", ""))  # kept aside, with its page and box
+        self.assertEqual(out["removed_rotated"][0]["page"], 1)
         self.assertNotIn("Manuscript", text)
         self.assertIn("Line 3 of the body text here.", text)
 
@@ -61,8 +63,8 @@ class RotatedTextTest(unittest.TestCase):
 
     def test_drop_rotated_share(self):
         up, side = {"upright": True}, {"upright": False}
-        self.assertEqual(parse_pdf.drop_rotated([up] * 9 + [side]), ([up] * 9, 1))
-        self.assertEqual(parse_pdf.drop_rotated([up] * 2 + [side] * 8)[1], 0)
+        self.assertEqual(parse_pdf.drop_rotated([up] * 9 + [side]), ([up] * 9, [side]))
+        self.assertEqual(parse_pdf.drop_rotated([up] * 2 + [side] * 8)[1], [])
 
 
 class InboxPdfTest(unittest.TestCase):
@@ -76,9 +78,12 @@ class InboxPdfTest(unittest.TestCase):
                 "deferred_items": [{"id": "deferred:pdf", "label": "PDF not retrieved", "about": "pub",
                                     "deferral_category": "no_oa_location", "reprocess_path": "inbox/"}]}))
             pdf_with(w / "inbox" / "paper.pdf", [body(5)])
+            pdf_with(w / "inbox" / "second.PDF", [body(3)])
             r = subprocess.run([sys.executable, str(SCRIPTS / "reprocess_inbox.py"), str(w), "--no-rerun"],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("2 PDFs in inbox/", r.stderr)
+            self.assertTrue((w / "inbox" / "second.PDF").exists())  # left for the user, not silently consumed
             frag = json.loads((w / "extractions" / "01_sources.json").read_text())
             self.assertEqual([x["id"] for x in frag["deferred_items"]], [])
             r = subprocess.run([sys.executable, str(SCRIPTS / "parse_pdf.py"), str(w)], capture_output=True, text=True)

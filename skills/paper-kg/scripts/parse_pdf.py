@@ -67,21 +67,27 @@ def find_gutter(raw_lines: list[list[dict]], width: float) -> float | None:
 ROTATED_SHARE = 0.2  # rotated words above this share of a page's words are its content (a landscape table), kept
 
 
-def drop_rotated(words: list[dict]) -> tuple[list[dict], int]:
+def drop_rotated(words: list[dict]) -> tuple[list[dict], list[dict]]:
     """Drop rotated words when they are a small share of the page: a vertical watermark ("Author Manuscript" on NIH
     manuscripts) or a margin stamp, whose letters otherwise merge into the text lines they cross. A page that is
     mostly rotated (a landscape table) is kept whole. Returns (words kept, words dropped)."""
     rotated = [w for w in words if not w.get("upright", True)]
     if not rotated or len(rotated) > ROTATED_SHARE * len(words):
-        return words, 0
-    return [w for w in words if w.get("upright", True)], len(rotated)
+        return words, []
+    return [w for w in words if w.get("upright", True)], rotated
 
 
-def page_lines(page, dropped: list[int] | None = None) -> list[dict]:
+def page_lines(page, dropped: list[dict] | None = None) -> list[dict]:
     words = page.extract_words(extra_attrs=["size", "fontname"], keep_blank_chars=False, x_tolerance=1.5, y_tolerance=2)
-    words, n = drop_rotated(words)
-    if dropped is not None:
-        dropped.append(n)
+    words, gone = drop_rotated(words)
+    if dropped is not None and gone:  # kept, with page and box, for diagnostics and quote lookup
+        # words of vertical text come out with their letters scrambled: rebuild the text from the page's rotated
+        # characters, bottom to top (text rotated counter-clockwise, the usual watermark)
+        chars = sorted((c for c in page.chars if not c.get("upright", True)), key=lambda c: -(c["top"] + c["bottom"]))
+        dropped.append({"page": page.page_number, "text": "".join(c["text"] for c in chars),
+                        "bbox": [round(min(w["x0"] for w in gone), 1), round(min(w["top"] for w in gone), 1),
+                                 round(max(w["x1"] for w in gone), 1), round(max(w["bottom"] for w in gone), 1)],
+                        "words": len(gone)})
     words.sort(key=lambda w: (w["top"], w["x0"]))
     raw: list[list[dict]] = []
     for w in words:
@@ -171,7 +177,7 @@ def parse(pdf: Path, version_id: str) -> dict:
     logging.getLogger("pdfminer").setLevel(logging.ERROR)
 
     with pdfplumber.open(str(pdf)) as doc:
-        rotated: list[int] = []
+        rotated: list[dict] = []
         pages = [page_lines(p, rotated) for p in doc.pages]
         dims = [(p.width, p.height) for p in doc.pages]
     n = len(pages)
@@ -205,7 +211,7 @@ def parse(pdf: Path, version_id: str) -> dict:
             blocks.append(b)
     return {"version": version_id, "source": str(pdf), "n_pages": n, "page_sizes": dims, "body_font_size": body,
             "normalization": NORMALIZATION, "removed_repeated_lines": dict(removed),
-            "removed_rotated_words": sum(rotated), "blocks": blocks,
+            "removed_rotated_words": sum(r["words"] for r in rotated), "removed_rotated": rotated, "blocks": blocks,
             "parsed_at": now_iso()}
 
 
@@ -234,7 +240,8 @@ def main() -> int:
     write_json(a.work / "parsed" / "pdf_blocks.json", out)
     kinds = Counter(b["kind"] for b in out["blocks"])
     mark_stage(a.work, "parse_pdf", "done", blocks=len(out["blocks"]))
-    print(f"{out['n_pages']} pages, {len(out['blocks'])} blocks {dict(kinds)}; removed {sum(out['removed_repeated_lines'].values())} repeated lines:")
+    print(f"{out['n_pages']} pages, {len(out['blocks'])} blocks {dict(kinds)}; removed {sum(out['removed_repeated_lines'].values())} repeated lines, "
+          f"{out['removed_rotated_words']} rotated words (watermarks; kept in removed_rotated):")
     for t, c in list(out["removed_repeated_lines"].items())[:6]:
         say(f"   {c}x {t}")  # running heads: usually the paper's short title
     say(quiet="   (text withheld: confidential mode; see parsed/pdf_blocks.json)")

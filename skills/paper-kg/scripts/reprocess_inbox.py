@@ -57,7 +57,11 @@ def main() -> int:
         s.update({"retrieved": True, "local_path": str(dest.relative_to(w)), "access_class": s.get("access_class") or "unknown"})
         d = deferred.pop(target)
         moved.append({"supplement": target, "file": f.name, "sha256": sha(dest), "was_deferred_as": d.get("deferral_category")})
-    for f in sorted((w / "inbox").glob("*.pdf")):
+    inbox_pdfs = sorted(p for p in (w / "inbox").glob("*") if p.is_file() and p.suffix.lower() == ".pdf")
+    if len(inbox_pdfs) > 1:  # one PDF version per paper: take the first, leave the others for the user to sort out
+        print(f"WARNING: {len(inbox_pdfs)} PDFs in inbox/; using the first by name, the others stay in inbox/",
+              file=sys.stderr)
+    for f in inbox_pdfs[:1]:
         dest = w / "source" / f"vor_{f.name}"
         shutil.move(str(f), dest)
         dv = {"id": "dv:inbox_pdf", "label": f"user-supplied PDF {f.name}"[:60], "version_type": "version_of_record",

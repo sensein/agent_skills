@@ -265,6 +265,13 @@ def main() -> int:
                                  "run_parameters": [f"proxy={f.proxy_enabled}"]}],
             "document_versions": [], "supplements": [], "deferred_items": []}
 
+    # a PDF the user supplied through inbox/ on an earlier run stays this run's PDF (a re-ingest must not lose it)
+    old = read_json(w / "extractions" / "01_sources.json", {}) or {}
+    for v in old.get("document_versions", []):
+        if v.get("id") == "dv:inbox_pdf" and v.get("local_path") and (w / v["local_path"]).exists():
+            frag["document_versions"].append(v)
+            meta["user_pdf"] = meta.get("user_pdf") or v["local_path"]
+
     jats = fetch_jats(f, meta, src)
     if jats:
         manifest["versions"].append({"kind": "jats", **jats})

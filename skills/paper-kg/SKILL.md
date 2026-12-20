@@ -72,8 +72,8 @@ files under `WORK/`. Run the commands and report counts; do not Read `parsed/`, 
 fragments yourself.
 
 When the user later supplies files you could not retrieve (supplements, a version-of-record
-PDF), put them in `WORK/inbox/` and run `python scripts/reprocess_inbox.py WORK`. A PDF is then parsed,
-page-aligned and used for figure crops; an ingest also picks up whatever is already in `inbox/`. When JATS came
+PDF), put them in `WORK/inbox/` and run `python scripts/reprocess_inbox.py WORK`. A PDF (one per run) is then parsed,
+page-aligned and used for figure crops; the next ingest also picks up a PDF, or a supplement matching a deferral, left in `inbox/`. When JATS came
 without a PDF, acquire records a `deferred:pdf` item: the run has no page numbers, and figures without a
 publisher graphic have no image (the components stage warns with their ids).
 
