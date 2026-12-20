@@ -5378,8 +5378,8 @@ def auto_sync(config: dict, err=None, **kw) -> None:
             kw["client"] = _sync_client()
         import colab_sync as cs  # noqa: PLC0415
         gh = kw["client"][1]
-        # a cheap step: one retry, none on a timeout, a few seconds in all (the client's earlier settings come back)
-        with cs.bounded(gh, seconds=cs.QUICK_SECONDS, retries=1, retry_timeouts=False):
+        # a cheap step: one retry after a short pause, none on a timeout; its own call budget bounds the run, not a clock
+        with cs.bounded(gh, retries=1, retry_timeouts=False, max_pause=cs.QUICK_PAUSE):
             cmd_sync(config, auto=True, err=err, **kw)
     except Exception as e:  # noqa: BLE001 - bookkeeping must never break the caller's command
         print(f"sync skipped: {str(e)[:200]}", file=err)

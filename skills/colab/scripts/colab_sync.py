@@ -288,13 +288,27 @@ class GitHubUnavailable(urllib.error.URLError):
     client's retries. A URLError (so an OSError): every caller that stops cleanly on a network error stops on it too."""
 
 
+class GitHubTimeUp(GitHubUnavailable):
+    """The deadline set with `bounded` passed: no request, retry or pause runs past it."""
+
+
+def stop_note(err: BaseException) -> str:
+    """A calm line for a run that stopped on `err` (no urlopen text)."""
+    if isinstance(err, GitHubTimeUp):
+        return "the time for this run ran out"
+    reason = getattr(err, "reason", None) if isinstance(err, urllib.error.URLError) and \
+        not isinstance(err, urllib.error.HTTPError) else None
+    return f"stopped early: {str(reason if reason is not None else err)[:200]}"
+
+
 # Mutations that are safe to send twice: retried like reads. Any other mutation (an issue or a comment) is sent once.
 IDEMPOTENT_MUTATIONS = ("updateProjectV2ItemFieldValue", "clearProjectV2ItemFieldValue", "addProjectV2ItemById",
                         "archiveProjectV2Item", "unarchiveProjectV2Item", "deleteProjectV2Item")
 RETRY_DELAYS = (2.0, 5.0, 15.0)  # seconds before each retry of a transient failure
 RETRY_AFTER_MAX = 60.0  # a 429 or secondary rate limit asking for a longer wait is not retried here
 WRITE_GAP_SECONDS = 1.0  # the client never sends two writes less than this apart, whatever the caller's pacing
-QUICK_SECONDS = 8.0  # the cheap paths (the automatic sync in next/inbox, the version check): one retry, this much time
+QUICK_SECONDS = 8.0  # the version check: one retry, this much time in all
+QUICK_PAUSE = 2.0  # the automatic sync in next/inbox: one retry, after at most this pause (no overall deadline)
 
 
 def _is_timeout(err: BaseException) -> bool:
@@ -305,18 +319,19 @@ def _is_timeout(err: BaseException) -> bool:
 
 
 class bounded:
-    """`with bounded(gh, seconds=..., deadline=..., retries=..., retry_timeouts=...)`: for the block, the client stops
-    retrying (and sleeping) at the deadline (a time.monotonic() value, or `seconds` from now), retries at most `retries`
-    times, and with retry_timeouts=False never retries a timeout. A client without these settings (a test fake) is left
-    alone. The earlier settings come back after the block; a tighter deadline already set is kept."""
+    """`with bounded(gh, seconds=..., deadline=..., retries=..., retry_timeouts=..., max_pause=...)`: for the block, the
+    client stops (requests, retries and pauses) at the deadline (a time.monotonic() value, or `seconds` from now),
+    retries at most `retries` times, never pauses longer than `max_pause` before a retry (a longer Retry-After is not
+    retried), and with retry_timeouts=False never retries a timeout. A client without these settings (a test fake) is
+    left alone. Settings only tighten: an outer block's stricter ones are kept, and come back after the block."""
 
     def __init__(self, gh, seconds: float | None = None, deadline: float | None = None, retries: int | None = None,
-                 retry_timeouts: bool | None = None):
+                 retry_timeouts: bool | None = None, max_pause: float | None = None):
         import time  # noqa: PLC0415
         self.gh = gh
         if seconds is not None:
             deadline = time.monotonic() + seconds if deadline is None else min(deadline, time.monotonic() + seconds)
-        self.want = {"deadline": deadline, "max_retries": retries, "retry_timeouts": retry_timeouts}
+        self.want = {"deadline": deadline, "max_retries": retries, "retry_timeouts": retry_timeouts, "max_pause": max_pause}
         self.prev: dict | None = None
 
     def __enter__(self):
@@ -327,8 +342,10 @@ class bounded:
                     continue
                 if k == "deadline" and self.prev[k] is not None:
                     v = min(v, self.prev[k])
-                if k == "max_retries" and self.prev[k] is not None:
+                if k in ("max_retries", "max_pause") and self.prev[k] is not None:
                     v = min(v, self.prev[k])
+                if k == "retry_timeouts" and self.prev[k] is False:
+                    v = False  # never loosened by an inner block
                 setattr(self.gh, k, v)
         return self.gh
 
@@ -378,6 +395,7 @@ class GitHub:
         self.deadline: float | None = None  # with `bounded`: no retry, sleep or request past this monotonic time
         self.max_retries: int | None = None  # with `bounded`: at most this many retries per call
         self.retry_timeouts: bool | None = None  # with `bounded`: False never retries a timeout
+        self.max_pause: float | None = None  # with `bounded`: the longest pause before a retry
 
     def _headers(self) -> dict:
         token = self.token() if callable(self.token) else self.token
@@ -391,7 +409,7 @@ class GitHub:
     def _timeout(self, default: float) -> float:
         left = self._left()
         if left is not None and left <= 0:
-            raise GitHubUnavailable("the time for this step ran out")
+            raise GitHubTimeUp("the time for this run ran out")
         return default if left is None else max(0.5, min(default, left))
 
     def _retrying(self, what: str, call, retry: bool = True):
@@ -403,6 +421,8 @@ class GitHub:
             try:
                 return call()
             except Exception as err:  # noqa: BLE001  classified below; anything else is re-raised as it was
+                if isinstance(err, GitHubTimeUp):
+                    raise
                 wait = transient(err)
                 if wait is not None and self.retry_timeouts is False and _is_timeout(err):
                     retry = False
@@ -411,8 +431,14 @@ class GitHub:
                         raise GitHubUnavailable(f"{what}: {type(err).__name__}: {str(err)[:150]}") from err
                     raise
                 pause = max(wait, RETRY_DELAYS[attempt]) if attempt < limit else 0.0
+                if self.max_pause is not None:
+                    if wait > self.max_pause:
+                        limit = attempt  # asked to wait longer than this step may: not retried
+                    pause = min(pause, self.max_pause)
                 left = self._left()
-                if attempt == limit or (left is not None and pause >= left):
+                if left is not None and attempt < limit and pause >= left:
+                    raise GitHubTimeUp(f"{what}: the time for this run ran out") from err
+                if attempt == limit:
                     raise GitHubUnavailable(f"{what}: {type(err).__name__}: {str(err)[:150]} "
                                             f"(after {attempt} retries)") from err
                 self.retries += 1
@@ -423,7 +449,7 @@ class GitHub:
             gap = WRITE_GAP_SECONDS - (self._clock() - self._last_write)
             left = self._left()
             if left is not None and gap >= left:
-                raise GitHubUnavailable("the time for this step ran out before the next write")
+                raise GitHubTimeUp("the time for this run ran out before the next write")
             if gap > 0:
                 self._sleep(gap)
         self._last_write = self._clock()
@@ -1469,7 +1495,7 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
     except ProjectLookupError as err:
         report["notes"].append(f"could not read the Project ({err.what}); nothing was written")
     except (urllib.error.URLError, OSError, GraphQLError, http.client.HTTPException) as err:
-        report["notes"].append(f"stopped early: {str(err)[:200]}; the next run continues from here")
+        report["notes"].append(f"{stop_note(err)}; the next run continues from here")
         current["resume"] = current["resume"] or current["repo"]
     if current["repo"] and current["resume"] == current["repo"] and last and not dry_run and since is None:
         cursors[current["repo"]] = max(cursors.get(current["repo"]) or "", last)  # what was handled stays handled
@@ -1742,7 +1768,8 @@ def prune_board(gh, config: dict, login: str, state: dict, yes: bool = False, bu
             failed_ref = "(restricted)" if entry["hidden"] else entry["item"]
             g = next((x for x in goals if x["ref"] == entry["goal"]), None) if entry["goal"] else None
             if entry["goal"] and entry["contributions"] and (not g or not g.get("node_id") or not ids.get("contributions")):
-                report["failed"].append(f"{failed_ref}: its Contributions could not be moved to its Goal; kept")
+                report["failed"].append(f"{failed_ref}: its Contributions could not be moved to "
+                                        f"{'its Goal' if entry['hidden'] else entry['goal']}; kept")
                 continue
             if g and entry["contributions"]:
                 if g["ref"] not in goal_items:  # the Goal's board item (added if missing), read once
@@ -1771,7 +1798,8 @@ def prune_board(gh, config: dict, login: str, state: dict, yes: bool = False, bu
                     if not entry["hidden"]:
                         report["carried"].append(f"{entry['item']} -> {g['ref']}")
                 elif not gi["id"]:
-                    report["failed"].append(f"{failed_ref}: its Goal could not be put on the board; kept")
+                    report["failed"].append(f"{failed_ref}: its Goal "
+                                            f"{'' if entry['hidden'] else g['ref'] + ' '}could not be put on the board; kept")
                     continue
             if not entry.get("id"):
                 report["failed"].append(f"{failed_ref}: no board item id; kept")
@@ -1796,7 +1824,7 @@ def prune_board(gh, config: dict, login: str, state: dict, yes: bool = False, bu
     except ProjectLookupError as err:
         report["notes"].append(f"could not read the Project ({err.what}); nothing was removed")
     except (urllib.error.URLError, OSError, GraphQLError, http.client.HTTPException) as err:
-        report["notes"].append(f"stopped early: {str(err)[:200]}; run again for the rest")
+        report["notes"].append(f"{stop_note(err)}; run again for the rest")
     return report
 
 
@@ -1894,7 +1922,7 @@ def prune_aged(gh, config: dict, login: str, yes: bool = False, budget_calls: in
         report["notes"].append(f"could not read the Project ({err.what}); nothing was changed")
         return report
     except (urllib.error.URLError, OSError, GraphQLError) as err:
-        report["notes"].append(f"stopped early while reading the board: {str(err)[:200]}")
+        report["notes"].append(f"{stop_note(err)} while reading the board")
     plan.sort(key=lambda p: p["do"] != "archive")  # archives first: they take items off the board
     for p in plan:
         if p["hidden"]:
@@ -2024,7 +2052,7 @@ def inbox_events(gh, config: dict, topics: list[dict], since: str, budget_calls:
         for repo, fut in futures.items():
             try:
                 res = fut.result()
-            except DetailBudget:
+            except (DetailBudget, GitHubTimeUp):  # out of calls or time, in flight or not: read next time
                 skipped.append(repo)
                 continue
             except (urllib.error.URLError, OSError) as err:

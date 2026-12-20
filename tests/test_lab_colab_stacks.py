@@ -361,6 +361,7 @@ class BoardTests(unittest.TestCase):
         res = sync.prune_board(gh, cfg, "me", {}, yes=True, now_t=NOW, sleep=lambda s: None)
         self.assertEqual(res["removed"], [])
         self.assertTrue(res["failed"] and "kept" in res["failed"][0])
+        self.assertIn("sensein/lab-colab#47", res["failed"][0])  # a Goal that is not restricted is named
 
 
 if __name__ == "__main__":

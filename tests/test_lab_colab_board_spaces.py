@@ -463,24 +463,48 @@ class BoundedRetryTests(unittest.TestCase):
             gh.get("/x")
         self.assertEqual(op.call_count, 0)
 
-    def test_a_tighter_deadline_already_set_is_kept(self) -> None:
+    def test_inner_settings_only_tighten(self) -> None:
         gh, _ = self.client()
-        with sync.bounded(gh, deadline=150.0, retries=2):
-            with sync.bounded(gh, deadline=200.0, retries=3):
-                self.assertEqual((gh.deadline, gh.max_retries), (150.0, 2))
+        with sync.bounded(gh, deadline=150.0, retries=2, retry_timeouts=False, max_pause=1.0):
+            with sync.bounded(gh, deadline=200.0, retries=3, retry_timeouts=True, max_pause=5.0):
+                self.assertEqual((gh.deadline, gh.max_retries, gh.retry_timeouts, gh.max_pause), (150.0, 2, False, 1.0))
             self.assertEqual(gh.deadline, 150.0)
-        self.assertIsNone(gh.deadline)
+        self.assertEqual((gh.deadline, gh.retry_timeouts, gh.max_pause), (None, None, None))
+
+    def test_pauses_are_capped_and_a_longer_retry_after_is_not_waited_for(self) -> None:
+        gh, sleeps = self.client()
+        with mock.patch.object(urllib.request, "urlopen", side_effect=[http_error(502), ResponseStub(b"{}")]):
+            with sync.bounded(gh, retries=1, max_pause=sync.QUICK_PAUSE):
+                gh.get("/x", conditional=False)
+        self.assertEqual(sleeps, [sync.QUICK_PAUSE])
+        sleeps.clear()
+        with mock.patch.object(urllib.request, "urlopen", side_effect=http_error(429, "30")) as op:
+            with sync.bounded(gh, retries=1, max_pause=sync.QUICK_PAUSE), self.assertRaises(sync.GitHubUnavailable):
+                gh.get("/x")
+        self.assertEqual((op.call_count, sleeps), (1, []))
+
+    def test_a_run_out_of_time_says_so_calmly(self) -> None:
+        class Late(SpacesGH):
+            def graphql(self, query, variables=None):
+                if "node(id: $id)" in query:
+                    raise sync.GitHubTimeUp("the time for this run ran out")
+                return super().graphql(query, variables)
+        report, state = run(Late(issues={"sensein/proj": [pp.issue(1)]}))
+        self.assertIn("the time for this run ran out; the next run continues from here", report["notes"])
+        self.assertFalse(any("urlopen" in n for n in report["notes"]))
+        self.assertEqual(state["resume_repo"], "proj")
 
     def test_auto_sync_and_the_version_check_are_bounded(self) -> None:
         gh, _ = self.client()
         seen = []
-        rec = lambda *a, **k: seen.append((gh.max_retries, gh.retry_timeouts, gh.deadline is not None)) or 0  # noqa: E731
+        rec = lambda *a, **k: seen.append((gh.max_retries, gh.retry_timeouts, gh.deadline is not None, gh.max_pause)) or 0  # noqa: E731
         with mock.patch.object(colab, "cmd_sync", rec):
             colab.auto_sync(pp.pcfg(), err=io.StringIO(), client=(sync, gh), login="me")
         import colab_version  # noqa: PLC0415
         with mock.patch.object(colab_version, "cached_check", lambda *a, **k: rec() or {"state": "current"}):
             colab.cmd_version(pp.pcfg(), quiet=True, client=(sync, gh), out=io.StringIO())
-        self.assertEqual(seen, [(1, False, True), (1, False, True)])
+        # the automatic sync: one short retry, no clock on the run; the version check: 8 s in all
+        self.assertEqual(seen, [(1, False, False, sync.QUICK_PAUSE), (1, False, True, None)])
         self.assertIsNone(gh.deadline)
 
     def test_the_inbox_deadline_bounds_the_client(self) -> None:
@@ -497,6 +521,14 @@ class BoundedRetryTests(unittest.TestCase):
             sync.inbox_events(gh, pp.pcfg(), [{"topic": "repo:proj"}], "2026-11-01T00:00:00Z", budget=budget)
         self.assertTrue(seen and all(d == end for d in seen))
         self.assertIsNone(gh.deadline)
+
+    def test_repos_the_inbox_deadline_cuts_off_are_not_read(self) -> None:
+        gh, _ = self.client(now=0.0)
+        gh.deadline = -1.0  # already past when the repo's first request would go out
+        with mock.patch.object(urllib.request, "urlopen") as op:
+            out = sync.inbox_events(gh, pp.pcfg(), [{"topic": "repo:proj"}], "2026-11-01T00:00:00Z", budget=sync.Budget(20))
+        self.assertEqual((out.get("not_read"), op.call_count), (["proj"], 0))
+        self.assertFalse(any("ran out" in n and "proj:" in n for n in out["notes"]))
 
 
 class BackfillErrorTests(unittest.TestCase):
