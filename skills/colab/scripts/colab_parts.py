@@ -53,6 +53,7 @@ PART_BLOCK = re.compile(r"```part[ \t]*\r?\n(?P<body>.*?)```", re.S)
 TAKEOVER = re.compile(rf"<!-- colab-takeover user=(?P<user>{LOGIN}) from=(?P<prev>{LOGIN}|-) at=(?P<at>{ISO})"
                       rf"(?: of=(?P<of>{REF}))? -->")
 TAKEOVER_END = re.compile(rf"<!-- colab-takeover-end user=(?P<user>{LOGIN}) at=(?P<at>{ISO}) -->")
+HIDDEN = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 TAKE_TEXT = "**Taking over to finish**"
 HELD_TEXT = "Held as part of"
 END_TEXT = "**Takeover ended**"
@@ -284,16 +285,17 @@ def events(comments: list[dict] | None, members: set[str] | None = None, now: da
             continue
         body = str(c.get("body") or "")
         created = _time(c.get("created_at"))
+        shown = _shown(body)
         for m in TAKEOVER.finditer(body):
             visible = HELD_TEXT if m["of"] else TAKE_TEXT
-            if m["user"].lower() != author or visible not in body:
+            if m["user"].lower() != author or visible not in shown:
                 continue
             t = _dated(m["at"], created, now)
             if t:
                 out.append({"kind": "start", "user": author, "from": "" if m["prev"] == "-" else m["prev"].lower(),
                             "at": m["at"], "of": m["of"] or "", "comment_id": c.get("id"), "created": created or t})
         for m in TAKEOVER_END.finditer(body):
-            if m["user"].lower() != author or END_TEXT not in body:
+            if m["user"].lower() != author or END_TEXT not in shown:
                 continue
             t = _dated(m["at"], created, now)
             if t:
@@ -301,6 +303,12 @@ def events(comments: list[dict] | None, members: set[str] | None = None, now: da
                             "created": created or t})
     out.sort(key=lambda e: (e["created"], e["at"], e["kind"] == "end"))
     return out
+
+
+def _shown(body: str) -> str:
+    """What GitHub renders of a comment, as far as markers go: HTML comments (and an unclosed one's tail) removed, so
+    the visible takeover text cannot hide inside a comment."""
+    return HIDDEN.sub("", body)
 
 
 def active_takeover(comments: list[dict] | None, members: set[str] | None = None, now: datetime | None = None,
@@ -330,6 +338,17 @@ def accepted_by(comments: list[dict] | None, approvers: set[str], members: set[s
         if any(line.strip() == ACCEPT_MARK for line in str(c.get("body") or "").splitlines()):
             out.append(author)
     return sorted(set(out))
+
+
+def governing_space(config: dict, full: str, named: str) -> str:
+    """The space whose stewards and leads decide for a part in repo `full`. Authority comes from the config, never from
+    the editable body: the block's `space:` counts only when it is one of the repo's own spaces, or when the repo
+    belongs to no space; otherwise the repo's first space governs."""
+    from colab import repo_key, repo_spaces  # noqa: PLC0415
+    own = sorted(repo_spaces(config).get(repo_key(full, config["org"]["name"]), []))
+    if own:
+        return named if named in own else own[0]
+    return named or ""
 
 
 def approvers_of(config: dict, space: str) -> set[str]:
@@ -367,7 +386,7 @@ def part_view(config: dict, it: dict, comments: list[dict] | None, members: set[
     org = config["org"]["name"]
     full = str(it.get("repository_url") or "").split("/repos/")[-1] if it.get("repository_url") else str(it.get("repo") or "")
     ref = f"{full}#{it.get('number')}"
-    space = part["space"] or next(iter(sorted(repo_spaces(config).get(repo_key(full, org), []))), "")
+    space = governing_space(config, full, part["space"])
     lead, source = part["lead"], "part block"
     if not lead:
         sm = st.BLOCK.search(body)

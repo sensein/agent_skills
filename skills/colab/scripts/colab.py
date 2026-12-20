@@ -4086,12 +4086,25 @@ def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | N
             return None, "no hold", None
     old = LEASE.search(lease["body"])
     old_until = _parse_time(old["until"]) if old else None
+    if whole is None:
+        whole = recent_comments(path)
+        if whole is None:
+            return None, "unreadable", None
+    taker = _takeover_on(path, whole, now)
+    if taker and taker != user.lower():
+        # someone took it over to finish it (a steward's override included): this hold is no longer ours to keep.
+        # Say so on the hold comment once, so this person's agent and anyone reading the item see it.
+        block = (f"<!-- colab-status -->\n**Status**: taken over by {taker} at {_iso(now)} or before; this session's "
+                 "hold is no longer renewed.\n<!-- /colab-status -->")
+        _gh_send("PATCH", f"repos/{m['repo']}/issues/comments/{lease['id']}",
+                 {"body": cc.with_status(lease["body"], block, LEASE)})
+        return None, f"taken over by {taker}", None
     if old_until and old_until <= now:  # lapsed
         if adopted:  # from a claim file this session did not write: maybe a hold released before release markers
             return None, "lapsed before this session adopted it", None
-        # renew only if nobody else has picked it up since
-        held = live_lease((whole if whole is not None else recent_comments(path)) or [], now)
-        if held and held["user"].lower() != user.lower():
+        # renew only if nobody else has picked it up since (the taker's own hold renews even over an overridden one)
+        held = live_lease(whole or [], now)
+        if held and held["user"].lower() != user.lower() and taker != user.lower():
             return None, f"held by {held['user']}", None
     sess_cfg = config.get("sessions", {})
     until = now + timedelta(minutes=float(sess_cfg.get("lease_minutes", 45)))
@@ -4104,6 +4117,19 @@ def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | N
         text = cc.with_status(text, block, LEASE)
     _gh_send("PATCH", f"repos/{m['repo']}/issues/comments/{lease['id']}", {"body": text})
     return until, None, lease.get("id")
+
+
+def _takeover_on(path: str, comments: list[dict], now: datetime) -> str:
+    """Who holds `path` through an active takeover, "" when nobody does. The member list is not read on a beat, so only
+    an assignee's marker counts (colab_parts.active_takeover); the item is read only when a marker is present."""
+    import colab_parts as cp  # noqa: PLC0415
+    if not any(cp.TAKEOVER.search(str(c.get("body") or "")) for c in comments if isinstance(c, dict)):
+        return ""
+    it = _gh_json(["api", path])
+    assignees = {str(a.get("login") or "").lower() for a in (it or {}).get("assignees") or [] if isinstance(a, dict)} \
+        if isinstance(it, dict) else set()
+    taken = cp.active_takeover(comments, None, now, assignees=assignees)
+    return taken["user"] if taken else ""
 
 
 VISIBILITY_SECONDS = 24 * 3600
@@ -4265,7 +4291,7 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
             cc.forget_claim(session, c["item"])
             print(f"beat: {c['item']}: hold {why}; not renewed, dropped from this session's claims", file=sys.stderr)
             continue
-        elif why and (why.startswith("held by") or why == "no hold"):
+        elif why and (why.startswith("held by") or why.startswith("taken over by") or why == "no hold"):
             # someone else picked it up after our hold lapsed, or our hold was released or is gone: drop the claim
             cc.drop_claim(c["item"], now, session=session)
             print(f"beat: {c['item']}: {why}; dropped from this session's claims", file=sys.stderr)

@@ -377,8 +377,10 @@ def _rewrite_body(gh, ref: dict, change, expected: str | None = None) -> str:
 
 def _stewards_of(config: dict, ref: dict, part: dict | None) -> set[str]:
     import colab  # noqa: PLC0415
+    # authority comes from the config: the repo's own spaces; the block's space (editable by anyone who can edit the
+    # body) counts only when the repo belongs to no space
     spaces = set(colab.repo_spaces(config).get(colab.repo_key(ref["full"], config["org"]["name"]), []))
-    if part and part.get("space"):
+    if not spaces and part and part.get("space"):
         spaces.add(part["space"])
     return set(colab.item_stewards(config, sorted(spaces)))
 
@@ -887,8 +889,7 @@ def _accept_part(config: dict, ref: dict, reason: str, gh, login: str, members: 
     opener = str((it.get("user") or {}).get("login") or "").lower()
     if opener not in members:
         raise ValueError("a part must be opened by a lab member")
-    from colab import repo_key, repo_spaces  # noqa: PLC0415
-    space = part["space"] or next(iter(sorted(repo_spaces(config).get(repo_key(ref["full"], config["org"]["name"]), []))), "")
+    space = cp.governing_space(config, ref["full"], part["space"])
     if login.lower() not in cp.approvers_of(config, space):
         raise ValueError(f"a steward or lead of {space or 'its space'} accepts a part (agents propose, people accept)")
     body = (f"Accepted as a part of `{space}`" + (f", led by {part['lead']}" if part["lead"] else "") + f" ({login}). "

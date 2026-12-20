@@ -209,6 +209,15 @@ class MarkerTests(unittest.TestCase):
         self.assertEqual(cp.active_takeover([first, end_note("me", t1 - timedelta(hours=1)), second], MEMBERS)["user"], "me")
         self.assertEqual(cp.active_takeover([first, second, end_note("a", NOW)], MEMBERS)["user"], "me")  # not a's to end
 
+    def test_the_visible_text_must_be_outside_html_comments(self) -> None:
+        t = NOW - timedelta(hours=1)
+        hidden = comment(1, f"<!-- {cp.TAKE_TEXT} -->\n{cp.compose_takeover('a', None, t)}", "a", created=iso(t))
+        unclosed = comment(2, f"{cp.compose_takeover('a', None, t)}\n<!-- {cp.TAKE_TEXT}", "a", created=iso(t))
+        self.assertIsNone(cp.active_takeover([hidden, unclosed], MEMBERS))
+        start = take_note("a", None, t, cid=3)
+        hidden_end = comment(4, f"<!-- {cp.END_TEXT} -->\n{cp.compose_end('a', NOW)}", "a", created=iso(NOW))
+        self.assertEqual(cp.active_takeover([start, hidden_end], MEMBERS)["user"], "a")
+
     def test_unknown_members_only_an_assignees_marker_counts(self) -> None:
         mark = take_note("zed", None, NOW - timedelta(hours=1))
         self.assertIsNone(cp.active_takeover([mark], None))
@@ -342,6 +351,21 @@ class TakeoverTests(Base):
         self.assertEqual(res["override"], ["kab"])
         self.assertIn("**Override:** a steward took this over while kab's session still held it", gh.bodies()[0])
 
+    def test_override_authority_comes_from_the_repos_spaces_not_the_body(self) -> None:
+        self.comments["5"] = [comment(3, f"hold\n\n{colab.compose_lease('kab', 1)}", "kab")]
+        body = BLOCK.replace("space: proj", "space: infra")  # me stewards infra; the repo is in proj
+        gh = GH(issues={5: issue(5, body, by="kab")})
+        with self.assertRaises(ValueError):
+            cv.take_over(cfg(), "sensein/proj#5", gh, "me", reason="steward", override=True, worktree=self.wt,
+                         members=MEMBERS)
+        self.assertEqual(gh.bodies(), [])
+        self.assertEqual(cp.governing_space(cfg(), "sensein/proj", "infra"), "proj")
+        self.assertEqual(cp.governing_space(cfg(), "sensein/proj", "proj"), "proj")
+        self.assertEqual(cp.governing_space(cfg(), "sensein/elsewhere", "infra"), "infra")  # a repo in no space
+        self.assertEqual(cp.part_view(cfg(), issue(5, body), [], MEMBERS)["space"], "proj")
+        with self.assertRaises(ValueError):  # nor may infra's steward accept it
+            cv.vote(cfg(), "sensein/proj#5", "accept", "fits", gh, "me", MEMBERS)
+
     def test_taking_over_a_pr_in_a_planned_stack_holds_the_goal_and_every_piece(self) -> None:
         goal_body = "Plan.\n\n```stack\nrepo: sensein/proj\nbranch: stack/x\nrelease: main\nlead: kab\n```\n"
         goal = issue(3, goal_body, by="kab")
@@ -400,6 +424,51 @@ class TakeoverTests(Base):
         self.comments["7"] = [take_note("kab", None, NOW - timedelta(hours=1))]
         with self.assertRaises(ValueError):  # an assignee's takeover still counts
             cv.pick(cfg(), "sensein/proj#7", GH(issues={7: issue(7, assignees=("kab",))}), "me", worktree=self.wt)
+
+
+class BeatTests(unittest.TestCase):
+    """A beat stops holding an item someone else took over, and the taker's own hold renews over an overridden one."""
+
+    def run_beat(self, user, comments, assignees, lease_until):
+        from unittest import mock
+        own = next(c for c in comments if c["user"]["login"] == user and "colab-lease" in c["body"])
+        own = {**own, "body": own["body"].replace(own["body"][own["body"].index("<!-- colab-lease"):],
+                                                   colab.compose_lease(user, 0, lease_until))}
+        sent = []
+        api = lambda args: {"assignees": [{"login": a} for a in assignees]} if args == ["api", "repos/sensein/proj/issues/5"] else []  # noqa: E731
+        with mock.patch.object(colab, "gate_status", return_value=None), \
+                mock.patch.object(colab, "_own_comment", return_value=own), \
+                mock.patch.object(colab, "recent_comments", return_value=comments), \
+                mock.patch.object(colab, "_gh_json", side_effect=api), \
+                mock.patch.object(colab, "_gh_send", side_effect=lambda *a: sent.append(a) or {"ok": True}):
+            got = colab._renew_lease(cfg(), "sensein/proj#5", user, datetime.now(timezone.utc), None, lambda u: None)
+        return got, sent
+
+    def comments(self):
+        t = datetime.now(timezone.utc) - timedelta(minutes=20)
+        kab = comment(1, f"Picking this up\n\n{colab.compose_lease('kab', 1)}", "kab", created=iso(t - timedelta(hours=1)))
+        note = take_note("a", "kab", t, cid=2, extra="\n**Override:** a steward took this over")
+        lapsed = colab.compose_lease("a", 0, datetime.now(timezone.utc) - timedelta(minutes=1))
+        hold = comment(3, f"Holding it\n\n{lapsed}", "a", created=iso(t))
+        return [kab, note, hold]
+
+    def test_the_overridden_persons_beat_stops_and_says_taken_over(self) -> None:
+        (until, why, _), sent = self.run_beat("kab", self.comments(), ("kab", "a"), NOW + timedelta(minutes=30))
+        self.assertIsNone(until)
+        self.assertEqual(why, "taken over by a")
+        self.assertEqual(len(sent), 1)
+        self.assertIn("**Status**: taken over by a", sent[0][2]["body"])
+        self.assertNotIn("until=" + iso(NOW + timedelta(minutes=45)), sent[0][2]["body"])
+
+    def test_the_takers_lapsed_hold_renews_over_a_live_overridden_one(self) -> None:
+        (until, why, _), _sent = self.run_beat("a", self.comments(), ("kab", "a"), NOW - timedelta(minutes=1))
+        self.assertIsNone(why)
+        self.assertIsNotNone(until)
+
+    def test_without_a_takeover_a_live_hold_of_someone_else_still_stops_a_lapsed_one(self) -> None:
+        cs = [c for c in self.comments() if c["id"] != 2]
+        (until, why, _), _sent = self.run_beat("a", cs, ("kab", "a"), NOW - timedelta(minutes=1))
+        self.assertEqual((until, why), (None, "held by kab"))
 
 
 class ReportTests(Base):
