@@ -421,5 +421,36 @@ class OpenAILayoutTest(unittest.TestCase):
             self.assertEqual(parts[-1]["text"], "INSTRUCTIONS")
 
 
+    def test_images_refused_retry_text_only(self):
+        import urllib.error
+        with tempfile.TemporaryDirectory() as td:
+            md, png = Path(td) / "fulltext.md", Path(td) / "fig1.png"
+            md.write_text("paper body")
+            png.write_bytes(b"\x89PNG\r\n\x1a\n")
+            calls = []
+
+            class Reply:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
+                def read(self):
+                    return json.dumps({"choices": [{"finish_reason": "stop", "message": {"content": "{}"}}]}).encode()
+
+            def fake_open(req, timeout=None):
+                body = json.loads(req.data)
+                calls.append([p["type"] for p in body["messages"][0]["content"]])
+                if any(t == "image_url" for t in calls[-1]):
+                    raise urllib.error.HTTPError(req.full_url, 400, "bad", {}, None)
+                return Reply()
+
+            with mock.patch("urllib.request.urlopen", fake_open):
+                L.OpenAIBackend("http://127.0.0.1:9/v1").chat_json("m", "P", [md, png], {"type": "object"}, "x",
+                                                                   Path(td) / "o.json", 10, 0.1, False)
+            self.assertEqual(calls, [["text", "image_url", "text"], ["text", "text"]])
+
+
 if __name__ == "__main__":
     unittest.main()

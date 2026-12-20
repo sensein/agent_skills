@@ -325,22 +325,39 @@ class OpenAIBackend(Backend):
         parts.append({"type": "text", "text": prompt})
         return parts
 
-    def chat_json(self, model, prompt, files, schema, schema_name, out, max_tokens, temperature, think):
-        body = {"model": model, "messages": [{"role": "user", "content": self.content(prompt, files)}],
-                "max_tokens": max_tokens,
-                "temperature": temperature,
-                "response_format": {"type": "json_schema", "json_schema": {"name": schema_name, "schema": schema,
-                                                                           "strict": True}},
-                "chat_template_kwargs": {"enable_thinking": bool(think)}}
+    def post(self, body: dict) -> dict:
         req = urllib.request.Request(f"{self.base}/chat/completions", data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json",
                                               **({"Authorization": f"Bearer {self.key}"} if self.key else {})})
         try:
             with urllib.request.urlopen(req, timeout=3600) as r:
-                reply = json.loads(r.read())
+                return json.loads(r.read())
         except OSError as e:
             raise LLMError(f"{self.base}: {e.__class__.__name__} {getattr(e, 'code', '')}",
                            kind=f"http-{getattr(e, 'code', '') or e.__class__.__name__}")
+
+    def chat_json(self, model, prompt, files, schema, schema_name, out, max_tokens, temperature, think):
+        try:
+            content = self.content(prompt, files)
+        except OSError as e:
+            raise LLMError(f"input file unreadable: {e.__class__.__name__}", kind="input-unreadable")
+        body = {"model": model, "messages": [{"role": "user", "content": content}], "max_tokens": max_tokens,
+                "temperature": temperature,
+                "response_format": {"type": "json_schema", "json_schema": {"name": schema_name, "schema": schema,
+                                                                           "strict": True}},
+                "chat_template_kwargs": {"enable_thinking": bool(think)}}
+        try:
+            reply = self.post(body)
+        except LLMError as e:
+            images = sum(1 for p in content if p.get("type") == "image_url")
+            if not (images and e.kind == "http-400"):
+                raise
+            # a text-only model, or one with a lower image limit, refuses images: ask once more without them, so
+            # the text is still read (the figures of this request are then unread: --figures 0 skips them up front)
+            print(f"  openai: the server refused a request with {images} image(s) (HTTP 400); asking again without "
+                  "images. A text-only model reads no figures: pass --figures 0 to skip them", file=sys.stderr)
+            body["messages"][0]["content"] = [p for p in content if p.get("type") != "image_url"]
+            reply = self.post(body)
         choice = reply["choices"][0]
         if choice.get("finish_reason") not in (None, "stop"):
             raise LLMError(f"reply ended with finish_reason={choice.get('finish_reason')} (raise --max-tokens?)",
