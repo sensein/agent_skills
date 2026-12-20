@@ -16,6 +16,8 @@ validation; you (the model) do the reading, following the prompts in `prompts/`.
 Setup once (Python 3.15 recommended; 3.11 or newer is required): `uv venv --python 3.15 && uv pip install -r requirements.txt`,
 then `.venv/bin/python scripts/check_deps.py`. Run every command from this skill's directory with the venv's Python
 (`source .venv/bin/activate` first, or write `.venv/bin/python` where the commands below say `python`).
+An existing interpreter works too, if `scripts/check_deps.py` passes with it (a read-only checkout, a shared lab venv):
+use it from this directory and give work dirs as absolute paths.
 
 ## Privacy, and three ways to run
 
@@ -40,6 +42,25 @@ Work directories processed in confidential mode before declarations existed coun
 
 `python scripts/leak_check.py WORK LOG...` counts word sequences from the paper that appear in console logs or other files meant to carry none. It reports counts and positions only. Exit codes: 1 means paper text was found; 2 means a file could not be checked.
 
+### Agentic mode: what you run
+
+In agentic mode you are the model: you write each model step's JSON fragment yourself, following its prompt, and
+run only the scripts. The model-runner commands (`paperkg.py run`, `local_llm.py`) are for the local and remote
+modes, not this one.
+
+1. `run.py ingest ... --privacy public`, then Read `parsed/fulltext.md`, the figure crops and the table grids.
+2. Write `extractions/profile.json` (classify), the id plan and the `extractions/10…50_*.json` fragments (flow),
+   then `run.py verify WORK`. Then write `25_gap.json` if Methods sentences are uncited, and verify again.
+3. Optionally, `entities.py plan WORK` (it writes `entities/types.seed.json`), then write `entities/types.json` and
+   `entities/mentions.json`.
+4. Write `checks/check_requests.json`, `checklists.json` and `judgment.json` (assess), then `run.py audit WORK`.
+5. Write `checks/_review.json` (review), then `run.py audit WORK` again (its review stage applies it).
+
+Small generator scripts that help you write long fragments (for example, a 120-item checklist file) are fine. Keep
+them in a scratch directory outside the skill and the work dir. With one agent, the review is a self-review: record
+it as `agent:self-review` and follow `prompts/judge_review.md` (re-read only its listed inputs, and say the review is
+weaker than an independent one). A separate agent gives an independent review.
+
 ## Workflow
 
 `WORK` is the paper's work directory that `run.py ingest` creates. `python scripts/status.py WORK` always says what is
@@ -55,7 +76,7 @@ done and what comes next.
 | 4c entities (optional) | model + script | [`prompts/extract_entities.md`](prompts/extract_entities.md): `scripts/entities.py plan WORK` seeds a type inventory from the confirmed profile, the model confirms it and adds justified types, writes mentions; `audit` then verifies, resolves, grounds and links them (see "Entity layer") | `entities/types.json`, `entities/mentions.json`, `checks/entities.json` |
 | 5 audit inputs | model | [`prompts/assess_gaps.md`](prompts/assess_gaps.md): check requests, checklist assessments, judgment findings, negative facts | `checks/check_requests.json`, `checklists.json`, `judgment.json` |
 | 6 audit | script | `python scripts/run.py audit WORK`: selects checklists, runs deterministic checks and the table comparison, probes artifacts, scores the rubric, verifies the quotes in audit files, builds and validates the graph, runs CQs, writes the report. The report is always written; if the graph does not conform it says so (violations by rule) and `audit` exits 3; another advisory failure or a crashed advisory stage exits 4 (the report says what did not run) | `checks/*.json`, `graph/`, `report/` |
-| 7 review | model (separate agent) | [`prompts/judge_review.md`](prompts/judge_review.md), then `run.py audit WORK` again | `checks/_review.json` → overlay `checks/zz_review.json` |
+| 7 review | model (a separate agent when there is one; otherwise a declared self-review) | [`prompts/judge_review.md`](prompts/judge_review.md), then `run.py audit WORK` again | `checks/_review.json` → overlay `checks/zz_review.json` |
 
 A flow pass that fails or is blocked (a content filter, a lost context) is recorded with
 `python scripts/status.py WORK --pass D blocked --reason "..."`; the other passes go on, `status.py`
@@ -68,7 +89,7 @@ server (MIT ORCD through orcd-llm, or any OpenAI-compatible vLLM/SGLang endpoint
 leave the institution or for batches. SystemOne decision models (Clef) cross-check claims and
 links (`s1check`). Read [`references/local_models.md`](references/local_models.md) first.
 
-**Entity layer (optional).** Step 4b builds a per-paper entity inventory that follows the
+**Entity layer (optional).** Step 4c builds a per-paper entity inventory that follows the
 paper's content (lab, clinical, ML, field, survey...): seed types per profile come from
 [`references/entity_types.yaml`](references/entity_types.yaml); new types need a justification
 quote that verifies. Every mention must occur in the block it cites (block id and character

@@ -12,6 +12,8 @@ A table can have up to three routes. Which ones exist depends on what ingest fou
 | PDF text layer (`pdf_text`) | `parsed/tables/<t>.pdf_text.json` | a PDF was acquired and the table caption was found on a page |
 | image (`publisher_image`, `pdf_image`) | `image_path`: the publisher's table graphic, else `parsed/tables/<t>.png` rendered from the PDF | the publisher ships a table graphic, or the PDF region could be rendered |
 
+`compare_tables.py` reports both image routes as `vision`.
+
 A JATS-only paper (no PDF, no table graphic) has only the grid: there is nothing to transcribe and
 no route to compare; record the table's values from the grid (`table_cell`) and skip this step.
 When no image file exists but `parsed/pages/page-NN.png` holds the page (the table record's
