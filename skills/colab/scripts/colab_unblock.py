@@ -6,7 +6,9 @@ Asks of the caller, read now:
 2. open threads where someone else spoke last (whose move: colab_threads), including comments that mention them;
 3. items they lead or are assigned that are Blocked on the board, or that another item `depends-on`;
 4. explicit decision lists aimed at them (a recent comment that mentions them and numbers several choices);
-5. Proposed items, in spaces they steward, waiting for acceptance.
+5. Proposed items, in spaces they steward, waiting for acceptance;
+6. a piece's open interaction points that name them (a `needs:` line in its ```piece block): the piece's lead waits on
+   them for that one thing, as a `Blocks:` ask; the piece itself stays with its lead.
 
 Comment text is read only to recognise a decision list; it is never returned. Restricted items are counted, never
 listed. Content from other orgs or outside accounts is marked untrusted.
@@ -57,9 +59,9 @@ def decision_count(text: str, login: str, addressed: bool = False) -> int:
     return n if n >= 3 else 0
 
 
-KIND_RANK = {"decisions": 0, "stack": 1, "review_requested": 2, "first_response": 3, "reroute": 3, "depended_on": 4,
+KIND_RANK = {"decisions": 0, "stack": 1, "review_requested": 2, "first_response": 3, "reroute": 3, "depended_on": 4, "interaction": 4,
              "blocked": 5, "your_move": 6, "orphaned": 7, "proposed": 8, "formal_review": 9, "unassigned_repo": 10, "knowledge_review": 9}
-ORDER = ["decisions", "review_requested", "first_response", "reroute", "depended_on", "blocked", "your_move", "orphaned",
+ORDER = ["decisions", "review_requested", "first_response", "reroute", "depended_on", "interaction", "blocked", "your_move", "orphaned",
          "proposed", "formal_review"]
 FIRST_RESPONSE_MIN_DAYS = 1   # younger items are not yet "waiting"
 MEMBER_ISSUE_DAYS = 30        # a member's older unanswered issue is usually their own backlog, not an ask
@@ -148,6 +150,10 @@ def suggest(ask: dict) -> str:
             return (f"answer these first: {ask['holds_up_stack']} waits on them. Split the {ask.get('decisions', 0)} numbered "
                     "items: decide the ones you can now in one comment, and ask the one short question you still need")
         return f"split the {ask.get('decisions', 0)} decisions: answer the ones you can now in one comment, and ask the one short question you still need"
+    if kind == "interaction":
+        what = f" ({ask['what']})" if ask.get("what") else ""
+        return (f"the piece's lead waits on you for a {ask.get('need') or 'step'}{what}: do that one thing, or say on the "
+                "piece who should; the piece stays with its lead")
     if kind == "depended_on":
         return f"finish or hand off: {ask.get('holds_up', 0)} items depend on it"
     if kind == "blocked":
@@ -387,6 +393,15 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
         _knowledge_asks(gh, config, login, members, now_t, asks, notes)
     except (DetailBudget, urllib.error.URLError, OSError, ValueError, RuntimeError) as err:
         notes.append(f"knowledge reviews were not checked: {str(err)[:120]}")
+    try:  # pieces' interaction points that ask me: the lead waits on me for that one thing (never a hand-back)
+        import colab_pieces  # noqa: PLC0415
+        pv = colab_pieces.list_pieces(gh, config, members, budget=budget, limit=20)
+        for a in colab_pieces.interaction_asks(pv["pieces"], login, members):
+            full, _, num = a["item"].partition("#")
+            add("interaction", full, int(num), a["url"], a["title"], [], who=a["who"], holds_up=1, need=a["need"],
+                what=a["what"])
+    except (DetailBudget, urllib.error.URLError, OSError, ValueError, RuntimeError) as err:
+        notes.append(f"pieces' interaction points were not checked: {str(err)[:120]}")
     try:  # repos in no space for over 14 days: asks for the stewards of the triage space only
         import colab_orgview  # noqa: PLC0415
         triage = (config.get("org") or {}).get("triage_space") or colab_orgview.TRIAGE_SPACE
@@ -599,7 +614,8 @@ def unblock_lines(view: dict, limit: int = 25) -> list[str]:
     labels = {"stack": "PRs from the same people waiting on you", "review_requested": "review requested", "decisions": "decisions for you", "depended_on": "others depend on it",
               "blocked": "Blocked, you lead it", "proposed": "Proposed, waiting for a steward", "your_move": "your move",
               "unassigned_repo": "repo in no space", "first_response": "waiting for a first reply",
-              "reroute": "review asked of someone who left", "knowledge_review": "knowledge waiting for your review", "orphaned": "Lead has left", "formal_review": "comments but no formal review"}
+              "reroute": "review asked of someone who left", "knowledge_review": "knowledge waiting for your review",
+              "interaction": "a piece's lead waits on you (Blocks: you)", "orphaned": "Lead has left", "formal_review": "comments but no formal review"}
     lines = []
     for i, a in enumerate(view["asks"][:limit], 1):
         who = f" — {', '.join(a['who'])} waiting" if a["who"] else ""
