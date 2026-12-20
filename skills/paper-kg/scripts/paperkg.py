@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the whole paper-kg pipeline on one paper with a model backend, end to end and restart-safe.
 
-    python scripts/paperkg.py run INPUT --models CHAT [--backend orcd|remote] [--out ROOT] [options]
+    python scripts/paperkg.py run INPUT --privacy private|public --models CHAT [--backend orcd|remote] [--out ROOT] [options]
     python scripts/paperkg.py plan WORK                 # which steps are done, which run next (no model calls)
 
 INPUT is a PMID (12345678 or PMID12345678), a PMCID, a DOI (10.xxxx/yyy or a doi.org URL), a PDF path, or an
@@ -39,8 +39,11 @@ Privacy (--privacy private|public, required for a new paper, recorded in WORK/pr
 older spelling of private): a private document's consoles print counts and ids only, and the remote backend is
 refused, because it would send an unpublished or restricted manuscript to a third party whose retention and use
 terms the data owner may not have accepted. --allow-remote-confidential overrides the refusal for a provider the
-data owner has approved for this manuscript; the override is recorded in runner.json.
+data owner has approved for this manuscript; the override is recorded in runner.json. A private document makes no
+network lookup with its content (artifact URLs, entity names, identifiers found in a supplied PDF); the identifier
+you give is still used to fetch it.
     python scripts/paperkg.py privacy WORK [private|public]   # show the declaration, or change it on purpose
+Making a private document public takes --data-owner-approved (recorded in privacy.json's history).
 
 --repeat N ingests and classifies once, then runs the remaining steps in N sibling work directories
 (WORK.r1 ... WORK.rN) and compares them with compare_runs.py (agreement is consistency, not correctness).
@@ -140,18 +143,36 @@ def requested_privacy(a) -> str | None:
     return "private" if a.confidential else a.privacy
 
 
+def conflict_message(w: Path, known: str, asked: str) -> str:
+    if known == "private":  # loosening: no ready-to-run command, so an agent does not unlock it on its own
+        return (f"run: {w.name} is declared private; refusing to run it as public. Only the data owner can make a "
+                "private document public (paperkg.py privacy, with --data-owner-approved).")
+    return (f"run: {w.name} is declared public, not private. To make it private: "
+            f"`python scripts/paperkg.py privacy {w} private`.")
+
+
+def declare_first(w: Path, value: str, source: str) -> str:
+    """Write the first declaration unless another process wrote one meanwhile; return the declaration in force."""
+    if not (w / PRIVACY_FILE).exists():
+        try:
+            write_privacy(w, value, source, first=True)
+        except FileExistsError:
+            pass
+    return read_privacy(w) or value
+
+
 def apply_privacy(a, w: Path) -> str:
     """Settle the document's declaration (recorded, or from --privacy for one that has none) and apply it."""
     known, asked = read_privacy(w), requested_privacy(a)
     if known and asked and known != asked:
-        raise SystemExit(f"run: {w.name} is declared {known}, not {asked}. Change it on purpose with "
-                         f"`python scripts/paperkg.py privacy {w} {asked}`.")
+        raise SystemExit(conflict_message(w, known, asked))
     value = known or asked
     if not value:
         raise SystemExit(f"run: {w.name} does not say whether it is private or public: pass --privacy private|public "
                          "(private: local models only, nothing from the paper on the console)")
-    if not known:
-        write_privacy(w, value, "paperkg.py run --privacy")
+    got = declare_first(w, value, "paperkg.py run --privacy" if not known else "inferred: run in confidential mode")
+    if got != value:
+        raise SystemExit(conflict_message(w, got, value))
     if value == "private":
         os.environ[CONFIDENTIAL_ENV] = "1"
     check_confidential(a)
@@ -427,8 +448,10 @@ KEEP_CHECKS = ["_checklist_todo.json"]  # classify's checklist selection (select
 
 def clone_for_repeat(base: Path, r: int) -> Path:
     dst = base.parent / f"{base.name}.r{r}"
-    if dst.exists():
-        return dst  # resume
+    if dst.exists():  # resume; a clone made before declarations existed gets the document's
+        if (base / PRIVACY_FILE).is_file() and not (dst / PRIVACY_FILE).is_file():
+            shutil.copy2(base / PRIVACY_FILE, dst / PRIVACY_FILE)
+        return dst
     dst.mkdir()
     for name in KEEP_FOR_REPEAT:
         p = base / name
@@ -546,6 +569,8 @@ def build_parser() -> argparse.ArgumentParser:
     v = sub.add_parser("privacy", help="show a document's privacy declaration, or change it on purpose")
     v.add_argument("work", type=Path)
     v.add_argument("value", nargs="?", choices=PRIVACY_VALUES)
+    v.add_argument("--data-owner-approved", action="store_true",
+                   help="needed to make a private document public: records that the data owner decided it")
     return ap
 
 
@@ -559,10 +584,15 @@ def cmd_privacy(a) -> int:
     if not (w / "state.json").exists() and not (w / "source").is_dir():
         raise SystemExit(f"privacy: {w} is not a work directory")
     if a.value:
-        write_privacy(w, a.value, "paperkg.py privacy")
-        for r in sorted(w.parent.glob(f"{w.name}.r*")):  # repeats share the document's declaration
-            if r.is_dir() and read_privacy(r) != a.value:
-                write_privacy(r, a.value, f"paperkg.py privacy {w.name}")
+        if a.value == "public" and read_privacy(w) == "private" and not a.data_owner_approved:
+            raise SystemExit(f"privacy: {w.name} is private. Making it public sends it to remote models and prints it "
+                             "on the console: only the data owner can decide that (--data-owner-approved records "
+                             "that they did).")
+        src = "paperkg.py privacy" + (" --data-owner-approved" if a.data_owner_approved else "")
+        targets = [w] + [r for r in sorted(w.parent.glob(f"{w.name}.r*")) if r.is_dir() and r.name[len(w.name) + 2:].isdigit()]
+        for t in targets:  # repeats share the document's declaration
+            if read_privacy(t) != a.value or not (t / PRIVACY_FILE).exists():
+                write_privacy(t, a.value, src if t == w else f"{src} {w.name}")
     value = read_privacy(w)
     print(f"{w.name}: {value or 'undeclared'}" + (f"; {ALLOWED[value]}" if value else
                                                   "; declare it: paperkg.py privacy WORK private|public"))

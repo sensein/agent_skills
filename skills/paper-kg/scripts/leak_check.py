@@ -12,7 +12,8 @@ directory name) is not paper text and is never matched.
 
     python scripts/leak_check.py WORK LOG [LOG ...] [--words 8] [--json OUT]
 
-Exit 0: no matches. Exit 1: at least one file holds paper text.
+Exit 0: no matches. Exit 1: at least one file holds paper text. Exit 2: a file could not be read, or there
+is no parsed text to compare against (nothing was checked, so no all-clear).
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pkglib import normalize_text, read_json  # noqa: E402
 
-WORD = re.compile(r"[a-z0-9]+")
+WORD = re.compile(r"[^\W_]+")  # letters and digits of any script
 
 
 def words(text: str) -> list[str]:
@@ -77,10 +78,11 @@ def main() -> int:
     ap.add_argument("--json", type=Path, help="write the per-file counts here")
     a = ap.parse_args()
     if a.words < 3:
-        sys.exit("--words must be at least 3")
+        ap.error("--words must be at least 3")
     runs = paper_runs(a.work, a.words)
     if not runs:
-        sys.exit(f"no parsed text under {a.work / 'parsed'}: nothing to compare against")
+        print(f"no parsed text under {a.work / 'parsed'}: nothing to compare against", file=sys.stderr)
+        return 2
     results = [scan(f, runs, a.words) for f in a.files]
     for r in results:
         if "error" in r:
@@ -93,7 +95,9 @@ def main() -> int:
           f"{sum(1 for r in results if r.get('matches'))} of {len(results)}")
     if a.json:
         a.json.write_text(json.dumps({"words": a.words, "paper_runs": len(runs), "files": results}, indent=2) + "\n")
-    return 1 if total else 0
+    if total:
+        return 1
+    return 2 if any("error" in r for r in results) else 0
 
 
 if __name__ == "__main__":

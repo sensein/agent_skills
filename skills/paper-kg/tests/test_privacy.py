@@ -46,7 +46,29 @@ class DeclarationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pkglib.write_privacy(w, "secret", "x")
             (w / pkglib.PRIVACY_FILE).write_text('{"privacy": "maybe"}')
-            self.assertIsNone(pkglib.read_privacy(w))  # an unknown value is no declaration
+            self.assertEqual(pkglib.read_privacy(w), "private")  # fails closed: an unknown value is private
+            (w / pkglib.PRIVACY_FILE).write_text("")  # a write cut short
+            self.assertEqual(pkglib.read_privacy(w), "private")
+            pkglib.write_privacy(w, "public", "owner")
+            rec = json.loads((w / pkglib.PRIVACY_FILE).read_text())
+            self.assertIn("unreadable", rec["history"][-1]["privacy"])  # the loss stays visible
+
+    def test_first_declaration_is_exclusive(self):
+        with tempfile.TemporaryDirectory() as d:
+            pkglib.write_privacy(Path(d), "private", "a", first=True)
+            with self.assertRaises(FileExistsError):
+                pkglib.write_privacy(Path(d), "public", "b", first=True)
+            self.assertEqual(pkglib.read_privacy(Path(d)), "private")
+
+    def test_legacy_confidential_run_counts_as_private(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = work(Path(d))
+            (w / "runner.json").write_text(json.dumps({"confidential": True}))
+            self.assertEqual(pkglib.read_privacy(w), "private")
+            with mock.patch.object(sys, "argv", ["prog", str(w / "parsed")]):
+                self.assertTrue(pkglib._private_work_in_argv())
+            with mock.patch.dict(os.environ, CLEAN), self.assertRaises(SystemExit):
+                paperkg.apply_privacy(run_ns(w, "--privacy", "public"), w)
 
     def test_argv_with_a_private_work_dir_or_a_path_inside_it(self):
         with tempfile.TemporaryDirectory() as d:
@@ -61,9 +83,11 @@ class DeclarationTest(unittest.TestCase):
                     self.assertEqual(pkglib._private_work_in_argv(), want, args)
             inner = priv / "parsed" / "sub"
             inner.mkdir()
-            pkglib.write_privacy(inner, "public", "t")  # the nearest declaration decides
-            with mock.patch.object(sys, "argv", ["prog", str(inner / "f")]):
-                self.assertFalse(pkglib._private_work_in_argv())
+            pkglib.write_privacy(inner, "public", "t")  # fails closed: a nested public declaration unlocks nothing
+            deep = priv / "a" / "b" / "c" / "d" / "e" / "f.json"
+            for args in ([str(inner / "f")], [f"--json={priv / 'x.json'}"], [str(deep)]):
+                with mock.patch.object(sys, "argv", ["prog", *args]):
+                    self.assertTrue(pkglib._private_work_in_argv(), args)
 
     def test_a_child_script_on_a_private_work_dir_is_quiet(self):
         with tempfile.TemporaryDirectory() as d:
@@ -74,6 +98,19 @@ class DeclarationTest(unittest.TestCase):
             r = subprocess.run([sys.executable, "-c", code, str(w), str(SCRIPTS)], capture_output=True, text=True,
                                env=env)
             self.assertEqual(r.stdout.strip(), "True", r.stderr)
+            for extra, want in (({"PAPERKG_CONFIDENTIAL": "0"}, "True"),  # a plain 0 does not beat the declaration
+                                ({"PAPERKG_CONFIDENTIAL": "0", "PAPERKG_CAPTURED_CHILD": "1"}, "False")):
+                r = subprocess.run([sys.executable, "-c", code, str(w), str(SCRIPTS)], capture_output=True, text=True,
+                                   env={**env, **extra})
+                self.assertEqual(r.stdout.strip(), want, (extra, r.stderr))
+
+    def test_local_llm_validator_child_is_marked_captured(self):
+        import local_llm
+        with mock.patch.object(local_llm.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "", "")
+            local_llm.validate(Path("f.json"), Path("w"))
+        env = run.call_args.kwargs["env"]
+        self.assertEqual((env["PAPERKG_CONFIDENTIAL"], env["PAPERKG_CAPTURED_CHILD"]), ("0", "1"))
 
 
 class RunnerPrivacyTest(unittest.TestCase):
@@ -98,10 +135,10 @@ class RunnerPrivacyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, CLEAN):
             w = work(Path(d))
             pkglib.write_privacy(w, "private", "t")
-            for extra in (["--privacy", "public"],):
-                with self.assertRaises(SystemExit) as e:
-                    paperkg.apply_privacy(run_ns(w, *extra), w)
-                self.assertIn("paperkg.py privacy", str(e.exception))
+            with self.assertRaises(SystemExit) as e:
+                paperkg.apply_privacy(run_ns(w, "--privacy", "public"), w)
+            self.assertIn("data owner", str(e.exception))
+            self.assertNotIn("privacy " + str(w), str(e.exception))  # no ready-to-run command to loosen it
             with self.assertRaises(SystemExit):
                 paperkg.requested_privacy(run_ns(w, "--confidential", "--privacy", "public"))
             self.assertEqual(paperkg.requested_privacy(run_ns(w, "--confidential")), "private")
@@ -134,6 +171,15 @@ class RunnerPrivacyTest(unittest.TestCase):
             self.assertIn("undeclared", out[0])
             self.assertIn("private", out[1])
             self.assertEqual(pkglib.read_privacy(r2), "private")
+            with self.assertRaises(SystemExit) as e:  # private -> public is the data owner's call
+                paperkg.main(["privacy", str(w), "public"])
+            self.assertIn("data owner", str(e.exception))
+            with mock.patch("builtins.print"):
+                paperkg.main(["privacy", str(w), "public", "--data-owner-approved"])
+            rec = json.loads((w / pkglib.PRIVACY_FILE).read_text())
+            self.assertEqual(rec["privacy"], "public")
+            self.assertIn("--data-owner-approved", rec["source"])
+            self.assertEqual(pkglib.read_privacy(r2), "public")
             with self.assertRaises(SystemExit):
                 paperkg.main(["privacy", str(root / "nope"), "public"])
 
@@ -143,6 +189,44 @@ class RunnerPrivacyTest(unittest.TestCase):
             w = work(Path(d))
             pkglib.write_privacy(w, "private", "t")
             self.assertEqual(pkglib.read_privacy(paperkg.clone_for_repeat(w, 1)), "private")
+            old = Path(d) / "P1.r2"  # a clone made before declarations existed gets one on resume
+            old.mkdir()
+            self.assertEqual(pkglib.read_privacy(paperkg.clone_for_repeat(w, 2)), "private")
+
+
+class NetworkTest(unittest.TestCase):
+    def test_private_audit_probes_no_artifacts(self):
+        import run as runmod
+        with tempfile.TemporaryDirectory() as d:
+            w = work(Path(d))
+            for env in (CLEAN, {**CLEAN, "PAPERKG_CONFIDENTIAL": "1"}):
+                with mock.patch.dict(os.environ, env), mock.patch.object(runmod.subprocess, "call", return_value=0) as c:
+                    runmod.run_stage("artifacts", w, ["--allow-network"])
+                argv = c.call_args.args[0]
+                self.assertNotIn("--allow-network", argv)  # probe.py does not take it
+            with mock.patch.dict(os.environ, {**CLEAN, "PAPERKG_CONFIDENTIAL": "1"}), \
+                    mock.patch.object(runmod.subprocess, "call", return_value=0) as c:
+                runmod.run_stage("artifacts", w, [])
+            self.assertIn("--offline", c.call_args.args[0])
+
+    def test_private_pdf_ingest_is_offline_and_conflict_refused(self):
+        from test_review_fixes import minimal_pdf, paper_pages
+        with tempfile.TemporaryDirectory() as d:
+            pdf = minimal_pdf(Path(d) / "m.pdf", paper_pages())
+            root = Path(d) / "root"
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PAPERKG_")}
+            ing = lambda *x: subprocess.run([sys.executable, str(SCRIPTS / "run.py"), "ingest", "--pdf", str(pdf),  # noqa: E731
+                                             "--out", str(root), *x], capture_output=True, text=True, env=env)
+            r = ing("--privacy", "private")  # no --offline: a private PDF's identifiers are not looked up anyway
+            self.assertEqual(r.returncode, 0, r.stderr)
+            (w,) = [p.parent for p in root.glob("*/privacy.json")]
+            self.assertTrue(json.loads((w / "state.json").read_text()).get("offline"))
+            meta = json.loads((w / "source" / "metadata.json").read_text())
+            self.assertEqual(meta.get("sources_queried"), [])
+            r = ing("--privacy", "public", "--offline")
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("data owner", r.stderr)
+            self.assertEqual(pkglib.read_privacy(w), "private")
 
 
 class LeakCheckTest(unittest.TestCase):
@@ -177,6 +261,24 @@ class LeakCheckTest(unittest.TestCase):
         res = json.loads(out.read_text())
         self.assertNotIn("auditory", json.dumps(res).lower())
         self.assertEqual(self.check(neg).returncode, 0)
+
+    def test_unreadable_file_or_no_text_is_not_an_all_clear(self):
+        missing = Path(self.tmp.name) / "nope.log"
+        self.assertEqual(self.check(missing).returncode, 2)
+        empty = Path(self.tmp.name) / "E"
+        (empty / "parsed").mkdir(parents=True)
+        ok = Path(self.tmp.name) / "ok.log"
+        ok.write_text("counts only\n")
+        r = subprocess.run([sys.executable, str(SCRIPTS / "leak_check.py"), str(empty), str(ok)], capture_output=True,
+                           text=True)
+        self.assertEqual(r.returncode, 2)
+
+    def test_non_latin_text_is_matched(self):
+        (self.w / "parsed" / "document.json").write_text(json.dumps(
+            {"blocks": [{"block_id": "b1", "text": "Участники прошли двенадцать сессий нового слухового тренинга за шесть недель"}]}))
+        f = Path(self.tmp.name) / "ru.log"
+        f.write_text("лог: участники прошли двенадцать сессий нового слухового тренинга за\n")
+        self.assertEqual(self.check(f).returncode, 1)
 
     def test_table_cells_count_too(self):
         f = Path(self.tmp.name) / "t.log"

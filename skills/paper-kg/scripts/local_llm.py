@@ -54,7 +54,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
-from pkglib import CONFIDENTIAL_ENV, GEN_DIR, confidential, mark_pass, now_iso, org_tokens, read_json, redact, write_json  # noqa: E402
+from pkglib import CAPTURED_CHILD_ENV, CONFIDENTIAL_ENV, GEN_DIR, confidential, mark_pass, now_iso, org_tokens, read_json, redact, write_json  # noqa: E402
 
 PY = sys.executable
 PROMPTS = ROOT / "prompts"
@@ -714,7 +714,7 @@ def validate(frag_path: Path, w: Path) -> list[str]:
     # the validator's full messages go back to the local model for repair and are never echoed: captured here with
     # the confidential console switch off for this one child (counts-only output would leave nothing to repair)
     res = subprocess.run([PY, str(HERE / "merge.py"), "--validate-only", str(frag_path), str(w)], capture_output=True,
-                         text=True, env={**os.environ, CONFIDENTIAL_ENV: "0"})
+                         text=True, env={**os.environ, CONFIDENTIAL_ENV: "0", CAPTURED_CHILD_ENV: "1"})
     return [ln for ln in res.stdout.splitlines() if ln.startswith(("schema:", "dangling:", "label:"))]
 
 

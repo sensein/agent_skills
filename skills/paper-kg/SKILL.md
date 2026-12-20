@@ -29,13 +29,16 @@ no default: a run without a declaration stops.
 | local weights | an open model on ORCD (`--backend orcd`) or on a local server (`local_llm.py --backend openai` on a loopback, private or cluster address) | yes | yes |
 | remote API | a hosted provider (`paperkg.py run --backend remote`, Anthropic or an OpenAI-compatible endpoint) | yes | refused, unless the data owner approved that provider for that document (`--allow-remote-confidential`, recorded in `runner.json`) |
 
-A private document also means: every script given its work directory prints ids, counts and classes
-only (no quotes, titles, labels or values); entity registries are not queried; and you do not Read its
-`source/`, `parsed/`, `extractions/`, `checks/`, `llm/` or `report/` files: run the local workflow
-(`paperkg.py run --backend orcd`) and report counts. `python scripts/paperkg.py privacy WORK` shows the
-declaration; `paperkg.py privacy WORK private|public` changes it on purpose (the change is kept in its
-history). `python scripts/leak_check.py WORK LOG...` counts word sequences from the paper that appear in
-console logs or other files meant to carry none (counts and positions only).
+A private document also means:
+- every script given its work directory, or a path inside it, prints ids, counts and classes only (no quotes, titles, labels or values);
+- nothing from its content goes to a network service: no entity registries, no artifact probing of its URLs, no lookup of identifiers found in a supplied PDF. The identifier the user gives is still used to fetch the paper;
+- you do not Read its `source/`, `parsed/`, `extractions/`, `checks/`, `llm/` or `report/` files: run the local workflow (`paperkg.py run --backend orcd`) and report counts.
+
+Work directories processed in confidential mode before declarations existed count as private. An unreadable `privacy.json` counts as private.
+
+`python scripts/paperkg.py privacy WORK` shows the declaration. `paperkg.py privacy WORK private` makes a document private. Making a private document public is the data owner's decision alone: do not do it to get past a refusal. It takes `--data-owner-approved`, which is recorded in the declaration's history.
+
+`python scripts/leak_check.py WORK LOG...` counts word sequences from the paper that appear in console logs or other files meant to carry none. It reports counts and positions only. Exit codes: 1 means paper text was found; 2 means a file could not be checked.
 
 ## Workflow
 
