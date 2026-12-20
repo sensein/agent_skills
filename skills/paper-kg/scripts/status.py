@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import FLOW_PASS_STEMS, load_state, mark_pass, read_json  # noqa: E402
+from pkglib import FLOW_PASS_STEMS, load_state, mark_pass, read_json, read_privacy  # noqa: E402
 
 FLOW = list(FLOW_PASS_STEMS.values())
 
@@ -92,6 +92,7 @@ def main() -> int:
             info["recover"] = pass_recovery(w, p)
         mark_pass(w, p, status, **info)
     st = load_state(w)
+    print("privacy:", read_privacy(w) or "undeclared (python scripts/paperkg.py privacy WORK private|public)")
     for k, v in st.get("stages", {}).items():
         info = {kk: vv for kk, vv in v.items() if kk not in ("status", "at", "passes")}
         print(f"  {k:14s} {v.get('status'):6s} {v.get('at', '')[:19]}  {info if info else ''}")

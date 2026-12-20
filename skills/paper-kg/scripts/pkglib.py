@@ -83,12 +83,68 @@ def confidential() -> bool:
     return os.environ.get(CONFIDENTIAL_ENV, "").strip().lower() not in ("", "0", "false", "no", "off")
 
 
+# ---------------------------------------------------------------- per-document privacy
+# Every document says whether it is private or public (WORK/privacy.json, written at ingest from --privacy). A
+# private document is processed by local models only (the orcd backend, or a local server): remote APIs are refused
+# unless the data owner approved one (recorded), and a host agent does not read its text (SKILL.md, "Privacy").
+# Any script given a private document's work directory (or a file inside it) runs in confidential console mode.
+PRIVACY_FILE = "privacy.json"
+PRIVACY_VALUES = ("private", "public")
+
+
+def read_privacy(work: Path) -> str | None:
+    """'private', 'public', or None when the document has no declaration."""
+    try:
+        v = json.loads((Path(work) / PRIVACY_FILE).read_text()).get("privacy")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return v if v in PRIVACY_VALUES else None
+
+
+def write_privacy(work: Path, value: str, source: str) -> None:
+    """Record the declaration, keeping every earlier one (a change of mind stays visible)."""
+    if value not in PRIVACY_VALUES:
+        raise ValueError(f"privacy must be one of {PRIVACY_VALUES}, not {value!r}")
+    p = Path(work) / PRIVACY_FILE
+    try:
+        old = json.loads(p.read_text())
+    except (OSError, ValueError):
+        old = {}
+    history = list(old.get("history") or []) + ([{k: old[k] for k in ("privacy", "declared_at", "source") if k in old}]
+                                                if old.get("privacy") else [])
+    p.write_text(json.dumps({"privacy": value, "declared_at": now_iso(), "source": source, "history": history},
+                            indent=2) + "\n")
+
+
+def _private_work_in_argv() -> bool:
+    """True when a command-line argument is a private document's work directory, or a path inside one."""
+    for arg in sys.argv[1:]:
+        if arg.startswith("-") or len(arg) > 4096:
+            continue
+        try:
+            p = Path(arg).expanduser().resolve()
+        except (OSError, RuntimeError, ValueError):
+            continue
+        for cand in [p, *list(p.parents)[:4]]:
+            try:
+                if (cand / PRIVACY_FILE).is_file():
+                    if read_privacy(cand) == "private":
+                        return True
+                    break  # the nearest declaration decides
+            except OSError:
+                break
+    return False
+
+
 def _init_console() -> None:
     """Every script imports this module, so the switch is read here, once: `--quiet-text` anywhere on the
     command line is removed before argparse sees it and sets PAPERKG_CONFIDENTIAL=1, which child processes
-    (run.py stages, local_llm.py's verify calls) inherit."""
+    (run.py stages, local_llm.py's verify calls) inherit. A private document's work directory on the command line
+    sets it too."""
     if QUIET_TEXT_FLAG in sys.argv[1:]:
         sys.argv[1:] = [x for x in sys.argv[1:] if x != QUIET_TEXT_FLAG]
+        os.environ[CONFIDENTIAL_ENV] = "1"
+    if not confidential() and _private_work_in_argv():
         os.environ[CONFIDENTIAL_ENV] = "1"
     if confidential():
         sys.excepthook = _quiet_excepthook

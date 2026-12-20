@@ -35,10 +35,12 @@ Backends
            SDK's own resolution) or --remote-api openai (an OpenAI-compatible endpoint: --base-url or
            $PAPER_KG_LLM_BASE_URL). The full text of the paper is sent to that provider.
 
-Confidential mode (--confidential or PAPERKG_CONFIDENTIAL=1): consoles print counts and ids only, and the remote
-backend is refused, because it would send an unpublished or restricted manuscript to a third party whose
-retention and use terms the data owner may not have accepted. --allow-remote-confidential overrides the refusal
-for a provider the data owner has approved for this manuscript; the override is recorded in runner.json.
+Privacy (--privacy private|public, required for a new paper, recorded in WORK/privacy.json; --confidential is the
+older spelling of private): a private document's consoles print counts and ids only, and the remote backend is
+refused, because it would send an unpublished or restricted manuscript to a third party whose retention and use
+terms the data owner may not have accepted. --allow-remote-confidential overrides the refusal for a provider the
+data owner has approved for this manuscript; the override is recorded in runner.json.
+    python scripts/paperkg.py privacy WORK [private|public]   # show the declaration, or change it on purpose
 
 --repeat N ingests and classifies once, then runs the remaining steps in N sibling work directories
 (WORK.r1 ... WORK.rN) and compares them with compare_runs.py (agreement is consistency, not correctness).
@@ -57,7 +59,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PY = sys.executable
 sys.path.insert(0, str(HERE))
-from pkglib import CONFIDENTIAL_ENV, confidential, load_state, now_iso, read_json, write_json  # noqa: E402
+from pkglib import (CONFIDENTIAL_ENV, PRIVACY_FILE, PRIVACY_VALUES, confidential, load_state, now_iso,  # noqa: E402
+                    read_json, read_privacy, write_json, write_privacy)
 
 ALLOW_REMOTE_ENV = "PAPERKG_ALLOW_REMOTE_CONFIDENTIAL"
 MODEL_ENV = {"chat": "PAPERKG_CHAT_MODEL", "review": "PAPERKG_REVIEW_MODEL", "decider": "PAPERKG_DECIDER_MODEL"}
@@ -130,8 +133,33 @@ def backend_args(a) -> list[str]:
     return ["--backend", "openai", "--base-url", url]
 
 
+def requested_privacy(a) -> str | None:
+    """--privacy, with --confidential as the older spelling of --privacy private."""
+    if a.confidential and a.privacy == "public":
+        raise SystemExit("run: --confidential and --privacy public contradict each other")
+    return "private" if a.confidential else a.privacy
+
+
+def apply_privacy(a, w: Path) -> str:
+    """Settle the document's declaration (recorded, or from --privacy for one that has none) and apply it."""
+    known, asked = read_privacy(w), requested_privacy(a)
+    if known and asked and known != asked:
+        raise SystemExit(f"run: {w.name} is declared {known}, not {asked}. Change it on purpose with "
+                         f"`python scripts/paperkg.py privacy {w} {asked}`.")
+    value = known or asked
+    if not value:
+        raise SystemExit(f"run: {w.name} does not say whether it is private or public: pass --privacy private|public "
+                         "(private: local models only, nothing from the paper on the console)")
+    if not known:
+        write_privacy(w, value, "paperkg.py run --privacy")
+    if value == "private":
+        os.environ[CONFIDENTIAL_ENV] = "1"
+    check_confidential(a)
+    return value
+
+
 def check_confidential(a) -> None:
-    if a.confidential:
+    if requested_privacy(a) == "private":
         os.environ[CONFIDENTIAL_ENV] = "1"
     if a.backend != "remote" or not confidential():
         return
@@ -234,7 +262,11 @@ class Pipeline:
     def ingest(self, kind: str, ident: str) -> Path:
         if not self.a.out:
             raise SystemExit("run: give --out ROOT for a new paper (the work directory is created under it)")
-        argv = self.script("run.py", "ingest", f"--{kind}", ident, "--out", str(self.a.out))
+        privacy = requested_privacy(self.a)
+        if not privacy:
+            raise SystemExit("run: a new paper needs --privacy private|public (private: local models only, nothing "
+                             "from the paper on the console; public: any backend)")
+        argv = self.script("run.py", "ingest", f"--{kind}", ident, "--out", str(self.a.out), "--privacy", privacy)
         if self.a.proxy:
             argv.append("--proxy")
         res = subprocess.run(argv, capture_output=True, text=True)
@@ -320,7 +352,7 @@ class Pipeline:
         st = load_runner(w)
         st.setdefault("steps", {})
         st.update(backend=self.a.backend, remote_api=self.a.remote_api if self.a.backend == "remote" else None,
-                  models=self.models, confidential=confidential(),
+                  models=self.models, confidential=confidential(), privacy=read_privacy(w),
                   remote_override=bool(self.a.backend == "remote" and confidential()))
         start = first_open(st, steps)
         for s in steps[start:]:  # everything after a reopened step reruns: its inputs changed
@@ -387,7 +419,7 @@ def print_summary(s: dict) -> None:
 # ---------------------------------------------------------------- repeat
 
 
-KEEP_FOR_REPEAT = ["source", "parsed", "inbox"]
+KEEP_FOR_REPEAT = ["source", "parsed", "inbox", PRIVACY_FILE]
 INGEST_STAGES = {"acquire", "inbox", "parse_pdf", "parse_jats", "segment", "components", "supplements", "detect", "classify"}
 KEEP_EXTRACTIONS = ["00_metadata.json", "01_sources.json", "02_components.json", "profile.json"]
 KEEP_CHECKS = ["_checklist_todo.json"]  # classify's checklist selection (select_checklists.py select), shared like profile.json
@@ -450,6 +482,7 @@ def cmd_run(a, execute=None) -> int:
         st = load_runner(w)
         st.setdefault("steps", {})["ingest"] = {"status": "done", "at": now_iso()}
         save_runner(w, st)
+    apply_privacy(a, w)
     steps = [s for s in STEPS if s != "ingest"]
     try:
         if a.repeat <= 1:
@@ -502,17 +535,43 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--repeat", type=int, default=1, help="independent extraction runs to compare")
     r.add_argument("--no-gap", action="store_true", help="skip the gap pass over uncited Methods sentences")
     r.add_argument("--proxy", action="store_true", help="ingest through the institutional proxy (run.py ingest)")
-    r.add_argument("--confidential", action="store_true", help="counts and ids only on the console; refuse remote")
+    r.add_argument("--privacy", choices=PRIVACY_VALUES, help="whether the document is private (local models only, "
+                   "nothing from the paper on the console) or public; required for a new paper, recorded in "
+                   f"WORK/{PRIVACY_FILE}")
+    r.add_argument("--confidential", action="store_true", help="the older spelling of --privacy private")
     r.add_argument("--allow-remote-confidential", action="store_true",
                    help="send a confidential manuscript to the remote backend anyway (data owner approved)")
     p = sub.add_parser("plan", help="show which steps are done and which runs next")
     p.add_argument("work", type=Path)
+    v = sub.add_parser("privacy", help="show a document's privacy declaration, or change it on purpose")
+    v.add_argument("work", type=Path)
+    v.add_argument("value", nargs="?", choices=PRIVACY_VALUES)
     return ap
+
+
+ALLOWED = {"private": "local models only (--backend orcd, or a local server); no remote API without the data "
+                      "owner's approval (--allow-remote-confidential, recorded); a host agent does not read its text",
+           "public": "any backend: agentic, local (--backend orcd) or remote (--backend remote)"}
+
+
+def cmd_privacy(a) -> int:
+    w = Path(a.work)
+    if not (w / "state.json").exists() and not (w / "source").is_dir():
+        raise SystemExit(f"privacy: {w} is not a work directory")
+    if a.value:
+        write_privacy(w, a.value, "paperkg.py privacy")
+        for r in sorted(w.parent.glob(f"{w.name}.r*")):  # repeats share the document's declaration
+            if r.is_dir() and read_privacy(r) != a.value:
+                write_privacy(r, a.value, f"paperkg.py privacy {w.name}")
+    value = read_privacy(w)
+    print(f"{w.name}: {value or 'undeclared'}" + (f"; {ALLOWED[value]}" if value else
+                                                  "; declare it: paperkg.py privacy WORK private|public"))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
-    return cmd_run(a) if a.cmd == "run" else cmd_plan(a)
+    return {"run": cmd_run, "plan": cmd_plan, "privacy": cmd_privacy}[a.cmd](a)
 
 
 if __name__ == "__main__":

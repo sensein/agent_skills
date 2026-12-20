@@ -109,6 +109,9 @@ def main() -> int:
     for k in ("--pdf", "--doi", "--pmid", "--pmcid", "--arxiv"):
         ing.add_argument(k)
     ing.add_argument("--out", required=True, type=Path)
+    ing.add_argument("--privacy", choices=pkglib.PRIVACY_VALUES, required=True,
+                     help="private: local models only, nothing from the paper on the console, no host-agent reading "
+                          "(SKILL.md, Privacy); public: any backend")
     ing.add_argument("--proxy", action="store_true")
     ing.add_argument("--offline", action="store_true")
     for name in ("verify", "audit"):
@@ -124,6 +127,8 @@ def main() -> int:
     a = ap.parse_args()
 
     if a.cmd == "ingest":
+        if a.privacy == "private":
+            os.environ[pkglib.CONFIDENTIAL_ENV] = "1"  # from the first stage on, including the id lookup's output
         cmd = [PY, str(HERE / "resolve_ids.py"), "--out", str(a.out)]
         for k in ("pdf", "doi", "pmid", "pmcid", "arxiv"):
             if getattr(a, k):
@@ -140,6 +145,13 @@ def main() -> int:
             print("resolve_ids.py did not report work=<dir>", file=sys.stderr)
             return 1
         w = Path(work)
+        known = pkglib.read_privacy(w)
+        if known and known != a.privacy:
+            print(f"{w} is declared {known}; refusing to ingest it as {a.privacy}. Change the declaration on purpose "
+                  f"with `python scripts/paperkg.py privacy {w} {a.privacy}`.", file=sys.stderr)
+            return 2
+        if not known:
+            pkglib.write_privacy(w, a.privacy, "run.py ingest --privacy")
         if a.offline:
             st = pkglib.load_state(w)
             st["offline"] = True

@@ -675,7 +675,8 @@ class FakeExec:
 
 
 def run_args(w, *extra):
-    return paperkg.build_parser().parse_args(["run", str(w), "--models", "chat=m-chat", *extra])
+    privacy = [] if "--privacy" in extra or "--confidential" in extra else ["--privacy", "public"]
+    return paperkg.build_parser().parse_args(["run", str(w), "--models", "chat=m-chat", *privacy, *extra])
 
 
 class RunnerPipelineTest(unittest.TestCase):
@@ -788,7 +789,8 @@ class RunnerPipelineTest(unittest.TestCase):
         (self.w / "source").mkdir(exist_ok=True)
         (self.w / "source" / "metadata.json").write_text(json.dumps({"doi": "10.1234/abc"}))
         ex = FakeExec(self.w)
-        a = paperkg.build_parser().parse_args(["run", "10.1234/ABC", "--out", str(root), "--models", "m"])
+        a = paperkg.build_parser().parse_args(["run", "10.1234/ABC", "--out", str(root), "--models", "m",
+                                               "--privacy", "public"])
         with no_confidential(), mock.patch.object(paperkg.Pipeline, "ingest", side_effect=AssertionError("new dir")):
             self.assertEqual(paperkg.cmd_run(a, execute=ex), 0)
         self.assertIn("local_llm.py:flow", ex.keys())

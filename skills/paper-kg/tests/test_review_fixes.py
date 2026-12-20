@@ -137,9 +137,12 @@ class ConfidentialConsoleTest(unittest.TestCase):
     def test_ingest_of_a_pdf_without_identifier(self):
         with tempfile.TemporaryDirectory() as d:
             pdf = minimal_pdf(Path(d) / "manuscript.pdf", paper_pages())
-            r = run("run.py", "ingest", "--pdf", str(pdf), "--out", str(Path(d) / "root"), "--offline", env=QUIET)
+            r = run("run.py", "ingest", "--pdf", str(pdf), "--out", str(Path(d) / "root"), "--offline",
+                    "--privacy", "private")  # the declaration alone makes the console quiet
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assert_quiet(r)
+            decl = [json.loads(f.read_text()) for f in (Path(d) / "root").glob("*/privacy.json")]
+            self.assertEqual([x["privacy"] for x in decl], ["private"])
 
     def test_redact(self):
         import pkglib
