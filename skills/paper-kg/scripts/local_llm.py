@@ -54,7 +54,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
-from pkglib import CAPTURED_CHILD_ENV, CONFIDENTIAL_ENV, GEN_DIR, confidential, mark_pass, now_iso, org_tokens, read_json, redact, write_json  # noqa: E402
+from pkglib import CAPTURED_CHILD_ENV, CONFIDENTIAL_ENV, GEN_DIR, confidential, mark_pass, mark_stage, now_iso, org_tokens, read_json, redact, write_json  # noqa: E402
 
 PY = sys.executable
 PROMPTS = ROOT / "prompts"
@@ -1874,6 +1874,202 @@ def cmd_s1check(a) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- introspection (coverage ledger)
+
+CONTENT_CRITERIA = {
+    "has_information": "states a specific fact a structured record of the paper should hold (a method detail, "
+                       "parameter, sample, material, measurement, statistic, result, claim, limitation, named entity, "
+                       "or a funding, ethics, data or code statement) that the records listed do not already hold",
+    "restates": "repeats information that the records listed, or another part of the paper, already hold",
+    "rhetorical": "signposting, a transition or framing with no fact of its own",
+    "general_background": "general background or motivation without a specific, citable fact",
+    "boilerplate": "template or legal text (license, copyright, standard journal wording, a bare label)",
+}
+INTROSPECT_KINDS = ("sentence", "heading", "table_cell")
+FIGURE_KINDS = ("figure", "panel")
+
+INTROSPECT_PROMPT = """## Your task: examine parts of a paper that no extracted record cites
+
+Each item is one unit of the paper (a sentence, a heading or a table cell) with its section and the records
+already extracted from the same paragraph or table. Label every item with exactly one of:
+
+{criteria}
+
+Judge the unit itself. "has_information" means the knowledge graph is missing something this unit states; say what,
+in a few words (the kind of fact, not a quote). For any other label, give the reason in a few words.
+Return every id once.
+"""
+
+FIGURE_PROMPT = """## Your task: examine a figure the extraction did not read
+
+The image is {label} of the paper. Its caption, and the records already extracted from the caption, are below.
+For the figure as a whole and for each panel listed, decide whether the IMAGE shows information a structured record
+should hold that the caption and the records do not (values, trends, group differences, axes and units, sample
+sizes, a diagram of the apparatus or procedure): "has_information", with what in a few words; or
+"nothing_to_extract", with why (the caption already states it, a decorative or example image, a logo).
+Return every id once.
+
+CAPTION: {caption}
+
+RECORDS FROM THE CAPTION: {records}
+"""
+
+
+def _labels_by_id(w: Path) -> dict[str, str]:
+    kg = read_json(w / "extractions" / "verified.json", {}) or {}
+    ents = read_json(w / "checks" / "entities.json", {}) or {}
+    out = {}
+    for k, v in list(kg.items()) + [("entity_mentions", ents.get("entity_mentions") or [])]:
+        if isinstance(v, list):
+            for r in v:
+                if isinstance(r, dict) and r.get("id"):
+                    out[r["id"]] = f"{k[:-1] if k.endswith('s') else k}: {r.get('label') or r.get('name') or r['id']}"
+    return out
+
+
+def introspect_items(w: Path) -> tuple[list[dict], list[dict]]:
+    """(text items, figure groups) for the units of the coverage ledger that nothing cites and nobody examined."""
+    import ledger
+    led = ledger.build_ledger(w)
+    doc = read_json(w / "parsed" / "document.json", {}) or {}
+    text = {b["block_id"]: b.get("text") or "" for b in ledger.choose_blocks(doc)}
+    labels = _labels_by_id(w)
+    by_block: dict[str, set] = {}
+    row_cells: dict[tuple, list] = {}
+    for u in led["units"]:
+        if u.get("block_id"):
+            by_block.setdefault(u["block_id"], set()).update(u.get("records") or [])
+        if u["kind"] == "table_cell":
+            row = str(u.get("cell") or "").split(",")[0]
+            row_cells.setdefault((u.get("table"), row), []).append(text.get(u["block_id"], ""))
+            by_block.setdefault(f"table:{u.get('table')}", set()).update(u.get("records") or [])
+    open_ = [u for u in led["units"] if u["disposition"] == "uncovered" and not u.get("reason")]
+    items = []
+    for u in open_:
+        if u["kind"] not in INTROSPECT_KINDS:
+            continue
+        if u["kind"] == "table_cell":
+            body = text.get(u["block_id"], "")
+            ctx = f"TABLE {u.get('table')}, ROW: " + " | ".join(row_cells.get((u.get("table"), str(u.get("cell") or "").split(",")[0]), []))
+            recs = by_block.get(f"table:{u.get('table')}", set())
+        else:
+            body = text.get(u["block_id"], "")[u["char_start"]:u["char_end"]]
+            ctx = ""
+            recs = by_block.get(u["block_id"], set())
+        items.append({"id": u["id"], "kind": u["kind"], "section": u.get("section"), "text": body, "context": ctx,
+                      "records": sorted(labels.get(r, r) for r in recs)[:25]})
+    kg = read_json(w / "extractions" / "verified.json", {}) or {}
+    figs = {f["id"]: f for f in kg.get("figures") or [] if isinstance(f, dict) and f.get("id")}
+    groups = []
+    for fid, f in figs.items():
+        ids = [u["id"] for u in open_ if u["kind"] in FIGURE_KINDS and u.get("figure") == fid]
+        img = f.get("image_path")
+        if ids and img and (w / img).is_file():
+            cap_recs = set()
+            for u in led["units"]:
+                if u.get("block_kind") == "caption" and u.get("block_id") and f.get("figure_label") and \
+                        text.get(u["block_id"], "").startswith(str(f.get("figure_label"))):
+                    cap_recs.update(u.get("records") or [])
+            groups.append({"figure": fid, "label": f.get("figure_label") or fid, "ids": ids, "image": w / img,
+                           "caption": f.get("caption") or "", "records": sorted(labels.get(r, r) for r in cap_recs)[:30]})
+    return items, groups
+
+
+def cmd_introspect(a) -> int:
+    """Label every unit of the coverage ledger that no record cites: a decision model on the orcd backend (text
+    units), the chat model otherwise and for figure images. Writes checks/introspect.json and re-runs the ledger.
+    Nothing is extracted here; units judged to hold information are listed as missed for a targeted pass."""
+    w = a.work
+    out_path = w / "checks" / "introspect.json"
+    prev = (read_json(out_path, {}) or {}).get("units") or {}
+    items, groups = introspect_items(w)
+    items = [i for i in items if i["id"] not in prev]
+    groups = [g for g in groups if not all(i in prev for i in g["ids"])]
+    got: dict[str, dict] = {}
+    backend = make_backend(a)
+    d = w / "llm"
+    if items and isinstance(backend, OrcdBackend) and a.decider:
+        recs = [{"id": i["id"], "state": f"SECTION: {i['section']}\nUNIT ({i['kind']}): {i['text']}\n{i['context']}\n\n"
+                 "RECORDS ALREADY EXTRACTED FROM THIS PARAGRAPH OR TABLE:\n" +
+                 ("\n".join(f"- {r}" for r in i["records"]) or "(none)"),
+                 "questions": {"content": {"type": "choice", "instructions": "What does this unit of the paper hold?",
+                                           "criteria": CONTENT_CRITERIA}}} for i in items]
+        inp, out = d / "introspect_input.jsonl", d / "introspect_output.jsonl"
+        inp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs))
+        os.chmod(inp, 0o600)
+        dummy = d / "introspect_default_questions.json"
+        dummy.write_text(json.dumps({"x": {"type": "noul"}}))
+        backend.batch("decide", a.decider, "-Q", dummy, inp, out, a.threshold)
+        for ln in out.read_text().splitlines():
+            try:
+                r = json.loads(ln)
+            except json.JSONDecodeError:
+                continue
+            if r.get("status") == "error":
+                continue
+            k, p = top(p_of(r.get("answers") or {}, "content"))
+            if k in CONTENT_CRITERIA:
+                got[str(r.get("id"))] = {"label": "has_information" if k == "has_information" else "nothing_to_extract",
+                                         "category": k, "reason": f"{k}: {CONTENT_CRITERIA[k]}", "p": p,
+                                         "model": a.decider}
+        items = [i for i in items if i["id"] not in got]  # what the decider could not score goes to the chat model
+    runner = Runner(a, backend)
+    crit = "\n".join(f"- {k}: {v}" for k, v in CONTENT_CRITERIA.items())
+    for k in range(0, len(items), a.chunk):
+        chunk = items[k:k + a.chunk]
+        ids = [i["id"] for i in chunk]
+        schema = {"type": "object", "required": ["units"], "properties": {"units": {"type": "array", "items": {
+            "type": "object", "required": ["id", "label", "reason"], "properties": {
+                "id": {"type": "string", "enum": ids}, "label": {"type": "string", "enum": list(CONTENT_CRITERIA)},
+                "reason": {"type": "string"}}}}}}
+        prompt = INTROSPECT_PROMPT.format(criteria=crit) + "\n## Units\n\n```json\n" + json.dumps(
+            [{x: i[x] for x in ("id", "kind", "section", "text", "context", "records")} for i in chunk],
+            ensure_ascii=False, indent=1) + "\n```\n"
+        try:
+            data, _ = runner.ask(a.chat, prompt, [], schema, "introspect", d / f"introspect.{k // a.chunk + 1}.raw.json")
+        except LLMError as e:
+            print(f"  introspect: chunk {k // a.chunk + 1} failed ({redact(e)[-200:]}); its units stay unexamined",
+                  file=sys.stderr)
+            continue
+        for r in data.get("units") or []:
+            if isinstance(r, dict) and r.get("id") in ids and r.get("label") in CONTENT_CRITERIA:
+                got[r["id"]] = {"label": "has_information" if r["label"] == "has_information" else "nothing_to_extract",
+                                "category": r["label"], "reason": f"{r['label']}: {r.get('reason') or ''}".strip(),
+                                "model": a.chat}
+    if a.figures:
+        for g in groups:
+            schema = {"type": "object", "required": ["units"], "properties": {"units": {"type": "array", "items": {
+                "type": "object", "required": ["id", "label", "reason"], "properties": {
+                    "id": {"type": "string", "enum": g["ids"]},
+                    "label": {"type": "string", "enum": ["has_information", "nothing_to_extract"]},
+                    "reason": {"type": "string"}}}}}}
+            prompt = FIGURE_PROMPT.format(label=g["label"], caption=g["caption"], records="; ".join(g["records"]) or "(none)")
+            prompt += "\nIDS: " + ", ".join(g["ids"]) + "\n"
+            try:
+                data, _ = runner.ask(a.chat, prompt, [readable_image(w, g["image"])], schema, "introspect_figure",
+                                     d / f"introspect.{g['figure']}.raw.json")
+            except LLMError as e:
+                print(f"  introspect: figure {g['figure']} failed ({redact(e)[-200:]}); it stays unexamined", file=sys.stderr)
+                continue
+            for r in data.get("units") or []:
+                if isinstance(r, dict) and r.get("id") in g["ids"] and r.get("label") in ("has_information", "nothing_to_extract"):
+                    got[r["id"]] = {"label": r["label"], "category": "figure_image",
+                                    "reason": f"{r['label']}: {r.get('reason') or ''}".strip(), "model": a.chat}
+    write_json(out_path, {"at": now_iso(), "criteria": CONTENT_CRITERIA, "units": {**prev, **got},
+                          "note": "Labels of units no record cites. A decision model's label is its top choice; "
+                                  "has_information marks an extraction gap, the rest are reasons nothing was recorded."})
+    import ledger
+    led = ledger.build_ledger(w)
+    write_json(w / "checks" / ledger.LEDGER_FILE, led)
+    t = led["summary"]["total"]
+    mark_stage(w, "ledger", "done", units=t["units"], extracted=t["extracted"], nothing_to_extract=t["nothing_to_extract"],
+               deferred=t["deferred"], uncovered=t["uncovered"], missed=t["missed"], unexamined=t["unexamined"])
+    n_has = sum(1 for v in got.values() if v["label"] == "has_information")
+    print(f"introspect: {len(got)} unit(s) labelled ({n_has} hold information the graph lacks, {len(got) - n_has} "
+          f"nothing to extract); ledger: {t['unexamined']} of {t['units']} units not examined, {t['missed']} missed")
+    return 0
+
+
 # ---------------------------------------------------------------- assess + review
 
 
@@ -2400,6 +2596,11 @@ def main() -> int:
     s1.add_argument("--decider", default="clef-flash", help="SystemOne decision model(s): one name, or a cascade "
                     "'clef-flash,clef' (with --threshold)")
     s1.add_argument("--threshold", help="cascade escalation threshold; fit it on hand-labelled items, do not guess")
+    it = common(sub.add_parser("introspect"))
+    it.add_argument("--decider", help="decision model(s) for the text units (orcd backend); else the chat model")
+    it.add_argument("--threshold", help="decider cascade threshold; fit it on labelled items, do not guess")
+    it.add_argument("--chunk", type=int, default=40, help="units per chat request")
+    it.add_argument("--figures", type=int, default=1, help="1: examine unread figure images with the chat model; 0: no")
     asx = common(sub.add_parser("assess"))
     asx.add_argument("--chunk", type=int, default=40, help="checklist items per request")
     asx.add_argument("--parts", default="check_requests,checklists,judgment", help="which files to write")
@@ -2420,7 +2621,7 @@ def main() -> int:
         (a.work / "llm").mkdir(exist_ok=True)
         os.chmod(a.work / "llm", 0o700)
     fn = {"check": cmd_check, "classify": cmd_classify, "flow": cmd_flow, "gap": cmd_gap, "links": cmd_links, "requote": cmd_requote,
-          "s1check": cmd_s1check, "origin": cmd_origin, "assess": cmd_assess, "review": cmd_review,
+          "s1check": cmd_s1check, "introspect": cmd_introspect, "origin": cmd_origin, "assess": cmd_assess, "review": cmd_review,
           "entities": cmd_entities}[a.cmd]
     t0 = time.time()
     try:

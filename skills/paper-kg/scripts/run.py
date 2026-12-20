@@ -59,14 +59,15 @@ STAGES = {
     "validate": ["validate_graph.py", "{w}"],
     "cqs": ["run_cqs.py", "{w}"],
     "coverage": ["coverage.py", "{w}"],
+    "ledger": ["ledger.py", "{w}"],
     "report": ["render_report.py", "{w}"],
 }
 INGEST = ["acquire", "inbox", "parse_pdf", "parse_jats", "segment", "components", "supplements", "merge", "verify", "detect"]
 VERIFY = ["merge", "verify", "coverage"]
-AUDIT = ["select", "tables", "checks", "artifacts", "rubric", "review", "entities", "quotes", "coverage", "build", "validate", "cqs",
-         "report"]
+AUDIT = ["select", "tables", "checks", "artifacts", "rubric", "review", "entities", "quotes", "coverage", "ledger", "build", "validate",
+         "cqs", "report"]
 # stages whose failure is information for the report, not a reason to withhold it
-ADVISORY = {"coverage", "quotes", "validate", "cqs", "entities"}  # entities: the optional entity step
+ADVISORY = {"coverage", "ledger", "quotes", "validate", "cqs", "entities"}  # entities: the optional entity step
 NONCONFORMING = 3  # audit exit code: report written, but the graph does not conform (SHACL)
 ADVISORY_FAILED = 4  # audit exit code: report written, the graph conforms, another advisory stage failed or crashed
 OFFLINE_STAGES = {"entities", "artifacts"}  # stages that take --offline (offline work, or a private document)

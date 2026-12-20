@@ -67,8 +67,8 @@ from pkglib import (CONFIDENTIAL_ENV, PRIVACY_FILE, PRIVACY_VALUES, confidential
 
 ALLOW_REMOTE_ENV = "PAPERKG_ALLOW_REMOTE_CONFIDENTIAL"
 MODEL_ENV = {"chat": "PAPERKG_CHAT_MODEL", "review": "PAPERKG_REVIEW_MODEL", "decider": "PAPERKG_DECIDER_MODEL"}
-STEPS = ["ingest", "classify", "flow", "verify", "gap", "requote", "s1check", "assess", "audit", "entities", "review",
-         "final"]
+STEPS = ["ingest", "classify", "flow", "verify", "gap", "requote", "s1check", "assess", "audit", "entities",
+         "introspect", "review", "final"]
 SHARED = ["ingest", "classify"]  # done once when --repeat N > 1
 NONCONFORMING = 3  # run.py audit: report written, the graph does not conform
 ADVISORY_FAILED = 4  # run.py audit: report written, another advisory stage (coverage, cqs, entities...) failed
@@ -357,6 +357,11 @@ class Pipeline:
                 return "skipped"
             self.call(step, argv)
             return "done"
+        if step == "introspect":
+            # every unit no record cites gets a label (coverage ledger); SystemOne decider on orcd, else the chat model
+            extra = ["--decider", m["decider"]] if a.backend == "orcd" and m.get("decider") else []
+            self.call(step, self.local("introspect", w, *extra, chat=m["chat"]))
+            return "done"
         if step == "review":
             judge = m.get("review")
             extra = []
@@ -417,7 +422,10 @@ def summary(w: Path) -> dict:
         import csv
         with fcsv.open(newline="", encoding="utf-8") as fh:
             findings = max(0, sum(1 for _ in csv.reader(fh)) - 1)  # quoted fields may span lines
-    return {"work": str(w), "records": sum(counts.values()), "by_type": counts, "claims_by_origin": origins,
+    led = state.get("ledger", {}) or {}
+    ledger = {k: led.get(k) for k in ("units", "extracted", "nothing_to_extract", "deferred", "uncovered", "missed",
+                                       "unexamined")} if led else None
+    return {"work": str(w), "ledger": ledger, "records": sum(counts.values()), "by_type": counts, "claims_by_origin": origins,
             "methods_cited": cov.get("methods_cited"), "conforms": val.get("conforms"),
             "violations": val.get("violations"), "incomplete_passes": incomplete_passes(w), "findings": findings,
             "report": str(w / "report" / "report.md") if (w / "report" / "report.md").exists() else None}
@@ -430,6 +438,10 @@ def print_summary(s: dict) -> None:
     if s["claims_by_origin"]:
         print("claims by origin: " + ", ".join(f"{k} {n}" for k, n in sorted(s["claims_by_origin"].items())))
     print(f"Methods sentences cited: {s['methods_cited'] or '-'}")
+    if s.get("ledger"):
+        g = s["ledger"]
+        print(f"coverage ledger: {g['units']} units; extracted {g['extracted']}, nothing to extract "
+              f"{g['nothing_to_extract']}, deferred {g['deferred']}, missed {g['missed']}, not examined {g['unexamined']}")
     print(f"graph conforms: {s['conforms']} (SHACL violations: {s['violations']}); findings: {s['findings']}")
     if s["incomplete_passes"]:
         print(f"incomplete passes: {','.join(s['incomplete_passes'])} (run the same command again to retry them)")

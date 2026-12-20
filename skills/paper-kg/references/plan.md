@@ -93,6 +93,8 @@ unit has a stable id and a location: page, block, cell, bbox, or a figure, panel
 - `uncovered`.
 
 Targeted passes run over uncovered units until none is left or a round adds nothing.
+
+Status: the ledger (`scripts/ledger.py`, in `run.py audit` and the report) and the introspection step (`local_llm.py introspect`, runner step `introspect`) are in place. Still to do: targeted passes over *missed* units, statistic-clause and entity-candidate units, supplements as child documents, and SHACL checks that tie the graph's counts to the ledger.
 "Exhaustive" means 0 units left `uncovered` without a logged reason. It does not mean every unit
 yields records. Coverage by unit kind and section goes into the report, the viewer and the
 graph; SHACL checks that the graph's counts match the ledger.
