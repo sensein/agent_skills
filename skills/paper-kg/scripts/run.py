@@ -61,7 +61,7 @@ STAGES = {
     "coverage": ["coverage.py", "{w}"],
     "report": ["render_report.py", "{w}"],
 }
-INGEST = ["acquire", "parse_pdf", "parse_jats", "segment", "components", "supplements", "merge", "verify", "detect"]
+INGEST = ["acquire", "inbox", "parse_pdf", "parse_jats", "segment", "components", "supplements", "merge", "verify", "detect"]
 VERIFY = ["merge", "verify", "coverage"]
 AUDIT = ["select", "tables", "checks", "artifacts", "rubric", "review", "entities", "quotes", "coverage", "build", "validate", "cqs",
          "report"]
@@ -81,6 +81,8 @@ def run_stage(name: str, w: Path, extra: list[str] | None = None) -> int:
     if name == "parse_pdf" and not any((w / "source").glob("*.pdf")):
         print(f"[{name}] skipped: no PDF in source/")
         return 0
+    if name == "inbox" and not any(p.is_file() for p in (w / "inbox").glob("**/*")):
+        return 0  # nothing dropped in inbox/ (quiet: this runs at every ingest)
     if name == "parse_jats" and not any((w / "source").glob("*jats*.xml")):
         print(f"[{name}] skipped: no JATS in source/")
         return 0
@@ -144,6 +146,8 @@ def main() -> int:
             pkglib.write_json(w / "state.json", st)
         for s in INGEST:
             extra = ["--proxy"] if (s == "acquire" and a.proxy) else []
+            if s == "inbox":
+                extra = ["--no-rerun"]  # the ingest stages after it parse and merge what it moved
             if s == "acquire" and a.offline:
                 print("[acquire] skipped: offline")
                 continue

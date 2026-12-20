@@ -64,8 +64,24 @@ def find_gutter(raw_lines: list[list[dict]], width: float) -> float | None:
     return (a + b) / 2
 
 
-def page_lines(page) -> list[dict]:
+ROTATED_SHARE = 0.2  # rotated words above this share of a page's words are its content (a landscape table), kept
+
+
+def drop_rotated(words: list[dict]) -> tuple[list[dict], int]:
+    """Drop rotated words when they are a small share of the page: a vertical watermark ("Author Manuscript" on NIH
+    manuscripts) or a margin stamp, whose letters otherwise merge into the text lines they cross. A page that is
+    mostly rotated (a landscape table) is kept whole. Returns (words kept, words dropped)."""
+    rotated = [w for w in words if not w.get("upright", True)]
+    if not rotated or len(rotated) > ROTATED_SHARE * len(words):
+        return words, 0
+    return [w for w in words if w.get("upright", True)], len(rotated)
+
+
+def page_lines(page, dropped: list[int] | None = None) -> list[dict]:
     words = page.extract_words(extra_attrs=["size", "fontname"], keep_blank_chars=False, x_tolerance=1.5, y_tolerance=2)
+    words, n = drop_rotated(words)
+    if dropped is not None:
+        dropped.append(n)
     words.sort(key=lambda w: (w["top"], w["x0"]))
     raw: list[list[dict]] = []
     for w in words:
@@ -155,7 +171,8 @@ def parse(pdf: Path, version_id: str) -> dict:
     logging.getLogger("pdfminer").setLevel(logging.ERROR)
 
     with pdfplumber.open(str(pdf)) as doc:
-        pages = [page_lines(p) for p in doc.pages]
+        rotated: list[int] = []
+        pages = [page_lines(p, rotated) for p in doc.pages]
         dims = [(p.width, p.height) for p in doc.pages]
     n = len(pages)
     keys = Counter()
@@ -187,7 +204,8 @@ def parse(pdf: Path, version_id: str) -> dict:
             b["bbox"] = [round(x, 1) for x in b["bbox"]]
             blocks.append(b)
     return {"version": version_id, "source": str(pdf), "n_pages": n, "page_sizes": dims, "body_font_size": body,
-            "normalization": NORMALIZATION, "removed_repeated_lines": dict(removed), "blocks": blocks,
+            "normalization": NORMALIZATION, "removed_repeated_lines": dict(removed),
+            "removed_rotated_words": sum(rotated), "blocks": blocks,
             "parsed_at": now_iso()}
 
 
@@ -200,6 +218,11 @@ def main() -> int:
     pdf = a.pdf or (a.work / "source" / "user_supplied.pdf")
     if not pdf.is_absolute():
         pdf = a.work / pdf
+    if not a.pdf and not pdf.exists():  # a PDF the user dropped in inbox/ (moved to source/ by reprocess_inbox.py)
+        frag = read_json(a.work / "extractions" / "01_sources.json", {}) or {}
+        inbox = [v for v in frag.get("document_versions", []) if v.get("id") == "dv:inbox_pdf" and v.get("local_path")]
+        if inbox and (a.work / inbox[-1]["local_path"]).exists():
+            pdf, a.version_id = a.work / inbox[-1]["local_path"], "dv:inbox_pdf"
     if not pdf.exists():
         man = read_json(a.work / "source" / "manifest.json", {})
         cand = [v for v in man.get("versions", []) if v["kind"] == "pdf"]

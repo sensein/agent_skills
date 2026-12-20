@@ -583,12 +583,18 @@ def main() -> int:
                               "context": text[max(0, m.start() - 160): m.end() + 160]})
     write_json(w / "parsed" / "links.json", {"links": links, "at": now_iso()})
     write_json(w / "extractions" / "02_components.json", frag)
-    mark_stage(w, "components", "done", figures=len(frag["figures"]), tables=len(frag["tables"]), references=len(frag["references"]))
+    no_image = [f["id"] for f in frag["figures"] if not f.get("image_path")]
+    mark_stage(w, "components", "done", figures=len(frag["figures"]), tables=len(frag["tables"]), references=len(frag["references"]),
+               figures_without_image=len(no_image))
     res = sum(1 for r in frag["references"] if r["resolution_status"] == "resolved")
     print(f"figures={len(frag['figures'])} (images: {sum(1 for f in frag['figures'] if f.get('image_path'))}), tables={len(frag['tables'])}, "
           f"equations={len(frag['equations'])}, references={len(frag['references'])} (resolved to DOI: {res}), statements={len(frag['statements'])}")
     from collections import Counter
     print("links:", dict(Counter(l["kind"] for l in links)))
+    if no_image:  # these figures cannot be read; reading them needs the PDF (or the publisher's graphics)
+        print(f"WARNING: {len(no_image)} of {len(frag['figures'])} figures have no image and cannot be read "
+              f"({', '.join(no_image[:12])}); put the paper's PDF in {w / 'inbox'}/ and run: "
+              f"python scripts/run.py stage inbox {w}", file=sys.stderr)
     return 0
 
 
