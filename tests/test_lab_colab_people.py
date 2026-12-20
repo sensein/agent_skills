@@ -372,7 +372,7 @@ class CreditAndSessionsTests(unittest.TestCase):
 
     def test_sessions_are_counted_at_read_time(self) -> None:
         now = datetime(2026, 11, 13, 12, 0, tzinfo=timezone.utc)
-        beat = lambda sid, at, job="": {"id": 1, "body": colab.compose_session(sid, "me", at, job or None)}  # noqa: E731
+        beat = lambda sid, at, job="": {"id": 1, "user": {"login": "me"}, "body": colab.compose_session(sid, "me", at, job or None)}  # noqa: E731
         comments = [beat("s1", now), beat("s2", now.replace(hour=9), "77"), beat("s3", now.replace(hour=8))]
         cfg = {"org": {"name": "sensein", "meta_repo": "lab-colab"}, "sessions": {"issue": 4, "stale_minutes": 60}}
         counts = colab.session_counts(cfg, gh=lambda args: comments if "page=1" in args[1] else [], now_t=now, jobs=lambda ids: {"77"})
@@ -385,7 +385,7 @@ class NextWithoutTheBusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "items.json"
             path.write_text(json.dumps({"items": []}))
-            with mock.patch.object(colab, "auto_sync") as auto, mock.patch.object(colab, "session_counts") as sess, \
+            with mock.patch.object(colab, "auto_sync") as auto, mock.patch.object(colab, "read_sessions") as sess, \
                     mock.patch.object(colab, "_gh_json", return_value={"login": "me"}), mock.patch("sys.stdout", io.StringIO()):
                 self.assertEqual(colab.cmd_next(pcfg(), path, 5, me=True, login_fn=lambda: "me", err=io.StringIO()), 0)
             auto.assert_not_called()
@@ -397,7 +397,7 @@ class NextWithoutTheBusTests(unittest.TestCase):
         recent = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
         gh = FakeSyncGH(issues={"sensein/proj": [issue(1, updated=recent, created=recent)]})
         with mock.patch.object(colab, "_project_items", return_value=[]), \
-                mock.patch.object(colab, "session_counts", return_value={"active": 2, "waiting": 0, "stale": 1}), \
+                mock.patch.object(colab, "read_sessions", return_value={"counts": {"active": 2, "waiting": 0, "stale": 1}, "holds": []}), \
                 mock.patch.object(colab, "gh_login", return_value="me2"), \
                 mock.patch.object(colab, "personal_subscriptions_path", return_value=Path("/nonexistent/subs.toml")), \
                 mock.patch.object(colab, "_gh_json", return_value={"login": "me"}), mock.patch("sys.stdout", io.StringIO()):

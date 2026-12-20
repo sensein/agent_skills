@@ -37,7 +37,8 @@ def _load(name: str, rel: str):
 colab = _load("colab", "scripts/colab.py")
 bus = _load("colab_bus", "scripts/colab_bus.py")
 
-HERMETIC_DROP = ("COLAB_CONFIG", "COLAB_BUS_ID", "GITHUB_TOKEN", "GH_TOKEN", "GH_CONFIG_DIR", "CLAUDECODE")
+HERMETIC_DROP = ("COLAB_CONFIG", "COLAB_BUS_ID", "GITHUB_TOKEN", "GH_TOKEN", "GH_CONFIG_DIR", "CLAUDECODE",
+                 "COLAB_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "COLAB_CLAIMS_DIR")
 _HERMETIC: dict = {}
 
 

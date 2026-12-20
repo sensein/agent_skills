@@ -139,10 +139,10 @@ from colab import (app_login, bus_state_path, state_branch_readme, CLEAR_MARKER,
                    injection_scan, is_external, lab_opt_in, label_space_tiers, repo_key, repo_ref, repo_spaces)
 
 try:  # shared grammar
-    from colab import (build_plan, is_recurring, observe, parse_links, parse_sessions,  # noqa: E402
+    from colab import (build_plan, is_recurring, observe, own_sessions, parse_links, parse_sessions,  # noqa: E402
                        session_state, validate_links)
 except ImportError:  # pragma: no cover
-    parse_links = validate_links = parse_sessions = session_state = None
+    parse_links = validate_links = parse_sessions = own_sessions = session_state = None
     build_plan = is_recurring = observe = None
 
 
@@ -567,7 +567,7 @@ def session_stats(gh, config: dict, state: dict, state_dir: Path, jobs=running_j
         comments += batch
         if len(batch) < 100:
             break
-    sessions = parse_sessions(comments)
+    sessions = own_sessions(comments)  # a marker in someone else's comment is not counted
     running = jobs({x["job"] for x in sessions if x.get("job")})
     now_t = datetime.now(timezone.utc)
     counts = {"sessions_active": 0, "sessions_waiting": 0, "sessions_stale": 0}

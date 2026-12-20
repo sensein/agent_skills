@@ -30,7 +30,8 @@ CONFIG = colab.load_config()
 
 # Hermetic: never read the member's COLAB_CONFIG, ~/.claude, caches, or tokens while these tests run.
 HERMETIC_DROP = ("COLAB_CONFIG", "COLAB_RUN_ROOT", "COLAB_AGENT", "COLAB_CONTAINER_DIGEST", "COLAB_RUN_PARTITION",
-                 "CLAUDECODE", "GITHUB_TOKEN", "GH_TOKEN")
+                 "CLAUDECODE", "GITHUB_TOKEN", "GH_TOKEN", "COLAB_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID",
+                 "COLAB_CLAIMS_DIR")
 _HERMETIC: dict = {}
 
 
@@ -877,9 +878,12 @@ class SessionHeartbeatTests(unittest.TestCase):
 
     def test_bus_counts_sessions_and_audits_stale_claims_once(self) -> None:
         now_t = datetime.now(timezone.utc)
-        comments = [{"id": 1, "body": colab.session_comment("a", "u1", now_t, None, None)},
-                    {"id": 2, "body": colab.session_comment("b", "u2", now_t - timedelta(hours=5), "88", "sensein/p#1")},
-                    {"id": 3, "body": colab.session_comment("c", "u3", now_t - timedelta(hours=5), None, "sensein/p#2")}]
+        comments = [{"id": 1, "user": {"login": "u1"}, "body": colab.session_comment("a", "u1", now_t, None, None)},
+                    {"id": 2, "user": {"login": "u2"}, "body": colab.session_comment("b", "u2", now_t - timedelta(hours=5), "88", "sensein/p#1")},
+                    {"id": 3, "user": {"login": "u3"}, "body": colab.session_comment("c", "u3", now_t - timedelta(hours=5), None, "sensein/p#2")},
+                    # forged: u4's marker in someone else's comment, and one with no known author, are not counted
+                    {"id": 4, "user": {"login": "u1"}, "body": colab.session_comment("d", "u4", now_t, None, None)},
+                    {"id": 5, "body": colab.session_comment("e", "u5", now_t, None, None)}]
 
         class GH:
             def get(self, path, cache=False, **kw):
