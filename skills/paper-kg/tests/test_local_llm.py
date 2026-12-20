@@ -386,5 +386,71 @@ class S1Test(unittest.TestCase):
         self.assertEqual(L.top(None), (None, None))
 
 
+class OpenAILayoutTest(unittest.TestCase):
+    """The OpenAI-compatible request: files first (text inline, images as data URIs), the instructions last."""
+
+    def test_files_then_prompt_and_images_sent(self):
+        with tempfile.TemporaryDirectory() as td:
+            md, png = Path(td) / "fulltext.md", Path(td) / "fig1.png"
+            md.write_text("paper body")
+            png.write_bytes(b"\x89PNG\r\n\x1a\n")
+            sent = {}
+
+            class Reply:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
+                def read(self):
+                    return json.dumps({"model": "m", "choices": [{"finish_reason": "stop",
+                                                                  "message": {"content": "{\"ok\": true}"}}]}).encode()
+
+            def fake_open(req, timeout=None):
+                sent.update(json.loads(req.data))
+                return Reply()
+
+            be = L.OpenAIBackend("http://127.0.0.1:9/v1")
+            with mock.patch("urllib.request.urlopen", fake_open):
+                be.chat_json("m", "INSTRUCTIONS", [md, png], {"type": "object"}, "x", Path(td) / "out.json", 100, 0.1, True)
+            parts = sent["messages"][0]["content"]
+            self.assertEqual([p["type"] for p in parts], ["text", "image_url", "text"])
+            self.assertIn("paper body", parts[0]["text"])
+            self.assertTrue(parts[1]["image_url"]["url"].startswith("data:image/png;base64,"))
+            self.assertEqual(parts[-1]["text"], "INSTRUCTIONS")
+
+
+    def test_images_refused_retry_text_only(self):
+        import urllib.error
+        with tempfile.TemporaryDirectory() as td:
+            md, png = Path(td) / "fulltext.md", Path(td) / "fig1.png"
+            md.write_text("paper body")
+            png.write_bytes(b"\x89PNG\r\n\x1a\n")
+            calls = []
+
+            class Reply:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
+                def read(self):
+                    return json.dumps({"choices": [{"finish_reason": "stop", "message": {"content": "{}"}}]}).encode()
+
+            def fake_open(req, timeout=None):
+                body = json.loads(req.data)
+                calls.append([p["type"] for p in body["messages"][0]["content"]])
+                if any(t == "image_url" for t in calls[-1]):
+                    raise urllib.error.HTTPError(req.full_url, 400, "bad", {}, None)
+                return Reply()
+
+            with mock.patch("urllib.request.urlopen", fake_open):
+                L.OpenAIBackend("http://127.0.0.1:9/v1").chat_json("m", "P", [md, png], {"type": "object"}, "x",
+                                                                   Path(td) / "o.json", 10, 0.1, False)
+            self.assertEqual(calls, [["text", "image_url", "text"], ["text", "text"]])
+
+
 if __name__ == "__main__":
     unittest.main()

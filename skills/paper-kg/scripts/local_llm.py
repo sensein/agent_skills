@@ -299,7 +299,9 @@ class OrcdBackend(Backend):
 
 
 class OpenAIBackend(Backend):
-    """Any OpenAI-compatible server with response_format json_schema (text inputs only)."""
+    """Any OpenAI-compatible server with response_format json_schema. Text files and images (as image_url data
+    URIs) come first and the instructions last, the order orcd_llm.py sends them in, so the same model served
+    either way reads the same request."""
     name = "openai"
 
     def __init__(self, base_url: str | None):
@@ -308,25 +310,54 @@ class OpenAIBackend(Backend):
             raise SystemExit("openai backend: give --base-url or set PAPER_KG_LLM_BASE_URL")
         self.key = os.environ.get("PAPER_KG_LLM_API_KEY", "")
 
-    def chat_json(self, model, prompt, files, schema, schema_name, out, max_tokens, temperature, think):
-        text = prompt
+    def content(self, prompt: str, files: list[Path]) -> list[dict]:
+        import base64
+        parts = []
         for f in files:
-            if f.suffix.lower() in (".md", ".txt", ".json", ".csv", ".tsv"):
-                text += f"\n\n===== {f.name} =====\n{f.read_text(errors='replace')}"
-        body = {"model": model, "messages": [{"role": "user", "content": text}], "max_tokens": max_tokens,
-                "temperature": temperature,
-                "response_format": {"type": "json_schema", "json_schema": {"name": schema_name, "schema": schema,
-                                                                           "strict": True}},
-                "chat_template_kwargs": {"enable_thinking": bool(think)}}
+            suf = f.suffix.lower()
+            if suf in IMAGE_TYPES:
+                data = base64.standard_b64encode(f.read_bytes()).decode()
+                parts.append({"type": "image_url", "image_url": {"url": f"data:{IMAGE_TYPES[suf]};base64,{data}"}})
+            elif suf in TEXT_TYPES:
+                parts.append({"type": "text", "text": f"===== {f.name} =====\n{f.read_text(errors='replace')}"})
+            else:  # the file name is ours (fulltext.md, figure crops), never paper text
+                print(f"  openai: input {f.name} not sent (type {suf or 'none'} is not image or text)", file=sys.stderr)
+        parts.append({"type": "text", "text": prompt})
+        return parts
+
+    def post(self, body: dict) -> dict:
         req = urllib.request.Request(f"{self.base}/chat/completions", data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json",
                                               **({"Authorization": f"Bearer {self.key}"} if self.key else {})})
         try:
             with urllib.request.urlopen(req, timeout=3600) as r:
-                reply = json.loads(r.read())
+                return json.loads(r.read())
         except OSError as e:
             raise LLMError(f"{self.base}: {e.__class__.__name__} {getattr(e, 'code', '')}",
                            kind=f"http-{getattr(e, 'code', '') or e.__class__.__name__}")
+
+    def chat_json(self, model, prompt, files, schema, schema_name, out, max_tokens, temperature, think):
+        try:
+            content = self.content(prompt, files)
+        except OSError as e:
+            raise LLMError(f"input file unreadable: {e.__class__.__name__}", kind="input-unreadable")
+        body = {"model": model, "messages": [{"role": "user", "content": content}], "max_tokens": max_tokens,
+                "temperature": temperature,
+                "response_format": {"type": "json_schema", "json_schema": {"name": schema_name, "schema": schema,
+                                                                           "strict": True}},
+                "chat_template_kwargs": {"enable_thinking": bool(think)}}
+        try:
+            reply = self.post(body)
+        except LLMError as e:
+            images = sum(1 for p in content if p.get("type") == "image_url")
+            if not (images and e.kind == "http-400"):
+                raise
+            # a text-only model, or one with a lower image limit, refuses images: ask once more without them, so
+            # the text is still read (the figures of this request are then unread: --figures 0 skips them up front)
+            print(f"  openai: the server refused a request with {images} image(s) (HTTP 400); asking again without "
+                  "images. A text-only model reads no figures: pass --figures 0 to skip them", file=sys.stderr)
+            body["messages"][0]["content"] = [p for p in content if p.get("type") != "image_url"]
+            reply = self.post(body)
         choice = reply["choices"][0]
         if choice.get("finish_reason") not in (None, "stop"):
             raise LLMError(f"reply ended with finish_reason={choice.get('finish_reason')} (raise --max-tokens?)",
@@ -2048,7 +2079,7 @@ def cmd_introspect(a) -> int:
                 got[r["id"]] = {"label": "has_information" if r["label"] == "has_information" else "nothing_to_extract",
                                 "category": r["label"], "h": hashes.get(r["id"]), "reason": f"{r['label']}: {r.get('reason') or ''}".strip(),
                                 "model": a.chat}
-    sees_images = isinstance(backend, (OrcdBackend, AnthropicBackend))
+    sees_images = isinstance(backend, (OrcdBackend, AnthropicBackend, OpenAIBackend))
     if a.figures and groups and not sees_images:
         print(f"  introspect: this backend sends no images; {len(groups)} figure(s) stay unexamined", file=sys.stderr)
     if a.figures and sees_images:
