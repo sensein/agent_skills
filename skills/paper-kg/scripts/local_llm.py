@@ -299,7 +299,9 @@ class OrcdBackend(Backend):
 
 
 class OpenAIBackend(Backend):
-    """Any OpenAI-compatible server with response_format json_schema (text inputs only)."""
+    """Any OpenAI-compatible server with response_format json_schema. Text files and images (as image_url data
+    URIs) come first and the instructions last, the order orcd_llm.py sends them in, so the same model served
+    either way reads the same request."""
     name = "openai"
 
     def __init__(self, base_url: str | None):
@@ -308,12 +310,24 @@ class OpenAIBackend(Backend):
             raise SystemExit("openai backend: give --base-url or set PAPER_KG_LLM_BASE_URL")
         self.key = os.environ.get("PAPER_KG_LLM_API_KEY", "")
 
-    def chat_json(self, model, prompt, files, schema, schema_name, out, max_tokens, temperature, think):
-        text = prompt
+    def content(self, prompt: str, files: list[Path]) -> list[dict]:
+        import base64
+        parts = []
         for f in files:
-            if f.suffix.lower() in (".md", ".txt", ".json", ".csv", ".tsv"):
-                text += f"\n\n===== {f.name} =====\n{f.read_text(errors='replace')}"
-        body = {"model": model, "messages": [{"role": "user", "content": text}], "max_tokens": max_tokens,
+            suf = f.suffix.lower()
+            if suf in IMAGE_TYPES:
+                data = base64.standard_b64encode(f.read_bytes()).decode()
+                parts.append({"type": "image_url", "image_url": {"url": f"data:{IMAGE_TYPES[suf]};base64,{data}"}})
+            elif suf in TEXT_TYPES:
+                parts.append({"type": "text", "text": f"===== {f.name} =====\n{f.read_text(errors='replace')}"})
+            else:  # the file name is ours (fulltext.md, figure crops), never paper text
+                print(f"  openai: input {f.name} not sent (type {suf or 'none'} is not image or text)", file=sys.stderr)
+        parts.append({"type": "text", "text": prompt})
+        return parts
+
+    def chat_json(self, model, prompt, files, schema, schema_name, out, max_tokens, temperature, think):
+        body = {"model": model, "messages": [{"role": "user", "content": self.content(prompt, files)}],
+                "max_tokens": max_tokens,
                 "temperature": temperature,
                 "response_format": {"type": "json_schema", "json_schema": {"name": schema_name, "schema": schema,
                                                                            "strict": True}},
@@ -2048,7 +2062,7 @@ def cmd_introspect(a) -> int:
                 got[r["id"]] = {"label": "has_information" if r["label"] == "has_information" else "nothing_to_extract",
                                 "category": r["label"], "h": hashes.get(r["id"]), "reason": f"{r['label']}: {r.get('reason') or ''}".strip(),
                                 "model": a.chat}
-    sees_images = isinstance(backend, (OrcdBackend, AnthropicBackend))
+    sees_images = isinstance(backend, (OrcdBackend, AnthropicBackend, OpenAIBackend))
     if a.figures and groups and not sees_images:
         print(f"  introspect: this backend sends no images; {len(groups)} figure(s) stay unexamined", file=sys.stderr)
     if a.figures and sees_images:
