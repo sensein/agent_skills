@@ -14,7 +14,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import parse_pdf  # noqa: E402
 import structure_pdf  # noqa: E402
-from pkglib import float_key  # noqa: E402
+from pkglib import float_key, load_structure  # noqa: E402
 
 
 def write_pdf(path: Path, pages: list[str], fonts: dict[str, str], extra: list[str] | None = None) -> Path:
@@ -161,9 +161,9 @@ class LayoutLayerTest(unittest.TestCase):
                        "data": {"num_rows": 2, "num_cols": 2, "table_cells": [
                            {"start_row_offset_idx": r, "start_col_offset_idx": c, "row_span": 1, "col_span": 1,
                             "text": t, "column_header": r == 0,
-                            "bbox": {"l": 72 + 100 * c, "t": 150 + 20 * r, "r": 160 + 100 * c, "b": 165 + 20 * r,
+                            "bbox": {"l": 72 + 100 * c, "t": 140 + 20 * r, "r": 160 + 100 * c, "b": 160 + 20 * r,
                                      "coord_origin": "TOPLEFT"}}
-                           for (r, c, t) in [(0, 0, "Group"), (0, 1, "n"), (1, 0, "KO"), (1, 1, "9")]]}}],
+                           for (r, c, t) in [(0, 0, "Gro up"), (0, 1, "n"), (1, 0, "KO"), (1, 1, "9")]]}}],
            "pictures": []}
 
     def test_compact_converts_coordinates(self):
@@ -171,7 +171,7 @@ class LayoutLayerTest(unittest.TestCase):
         t = res["tables"][0]
         self.assertEqual((t["page"], t["bbox"]), (1, [72, 142, 400, 192]))
         self.assertEqual(t["caption"], "Table 1: Counts.")
-        self.assertEqual([c["text"] for c in t["cells"]], ["Group", "n", "KO", "9"])
+        self.assertEqual([c["text"] for c in t["cells"]], ["Gro up", "n", "KO", "9"])
         self.assertEqual(res["formulas"][0]["bbox"], [100, 492, 400, 512])
 
     def test_labels_from_pdf_captions(self):
@@ -198,6 +198,14 @@ class LayoutLayerTest(unittest.TestCase):
             res = structure_pdf.compact(self.DOC)
             res["tables"][0].update(label_key="table1", caption_block=cap["block_id"])
             res["tool"] = {"name": "docling", "version": "test"}
+            # Docling's cell text ("Gro up") is replaced by the PDF's own words inside each cell box
+            self.assertEqual(structure_pdf.cells_from_text_layer(res, w / "source" / "user_supplied.pdf"), 0)
+            stale = dict(res, source="other.pdf", version=pdfp["version"])
+            (w / "parsed" / "pdf_structure.json").write_text(json.dumps(stale))
+            self.assertEqual(load_structure(w, pdfp), {})  # a file from another PDF is never used
+            (w / "parsed" / "pdf_structure.json").write_text("[1, 2]")
+            self.assertEqual(load_structure(w, pdfp), {})
+            res.update(source=pdfp["source"], version=pdfp["version"])
             (w / "parsed" / "pdf_structure.json").write_text(json.dumps(res))
             for s in ("segment.py", "extract_components.py"):
                 r = run(s)
@@ -213,6 +221,28 @@ class LayoutLayerTest(unittest.TestCase):
             self.assertTrue((w / t["csv_path"]).exists())
             self.assertEqual(comp["equations"][0]["evidence"][0]["page"], 1)
             self.assertEqual(len(list((w / "parsed" / "pages").glob("*.png"))), 1)
+
+
+class ReviewFixesTest(unittest.TestCase):
+    def test_float_key_round_trips(self):
+        for raw, key in (("Table S1", "tableS1"), ("tableS1", "tableS1"), ("figS2", "figS2"), ("Figs. 3", "fig3"),
+                         ("Tables 2", "table2"), ("TABLE II", "tableII"), ("FIG. 2.", "fig2")):
+            self.assertEqual(float_key(raw), key, raw)
+            self.assertEqual(float_key(float_key(raw)), key, raw)
+
+    def test_panels_of_one_figure_are_joined(self):
+        blocks = [{"block_id": "c1", "page": 1, "kind": "caption", "text": "Figure 1: Panels.", "bbox": [72, 500, 400, 510]}]
+        res = {"tables": [], "figures": [{"page": 1, "bbox": [72, 300, 400, 490]}, {"page": 1, "bbox": [72, 100, 400, 290]}]}
+        structure_pdf.attach_labels(res, blocks)
+        structure_pdf.union_panels(res, blocks)
+        self.assertEqual(len(res["figures"]), 1)
+        self.assertEqual((res["figures"][0]["bbox"], res["figures"][0]["panels"]), ([72, 100, 400, 490], 2))
+
+    def test_named_section_at_body_size_is_a_heading(self):
+        lines = [{"text": "2 Methods", "size": 10.0, "bold": False, "col": "full", "page": 1, "x0": 72, "x1": 130,
+                  "top": 100, "bottom": 110, "line_top": 100, "wide_gaps": 0}]
+        blocks = parse_pdf.blocks_from_lines(lines, 1, 10.0)
+        self.assertEqual(blocks[0]["kind"], "heading")
 
 
 if __name__ == "__main__":

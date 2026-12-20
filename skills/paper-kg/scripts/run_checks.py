@@ -365,7 +365,7 @@ def text_blocks(doc: dict) -> list[dict]:
     bl = doc.get("blocks", [])
     jats = [b for b in bl if str(b.get("block_id", "")).startswith("jats:")]
     use = jats or [b for b in bl if str(b.get("block_id", "")).startswith("pdf:")]
-    return [b for b in use if (b.get("section_role") or "other") in BODY_ROLES and b.get("kind") != "reference"]
+    return [b for b in use if (b.get("section_role") or "other") in BODY_ROLES and b.get("kind") not in ("reference", "table_cell")]
 
 
 ONE_SIDED = re.compile(r"\b(?:one|single|1)[- ](?:tailed|sided)\b|\bdirectional (?:test|hypothes)", re.I)

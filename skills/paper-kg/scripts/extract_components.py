@@ -27,10 +27,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import float_key, mark_stage, normalize_loose, now_iso, org_tokens, read_json, write_json  # noqa: E402
+from pkglib import float_key, load_structure, mark_stage, normalize_loose, now_iso, org_tokens, read_json, write_json  # noqa: E402
 
-FIG_CAP = re.compile(r"^(fig\.?|figure)\s*([A-Z]?\d+)\s*[.:|\u2014\u2013]?", re.I)
-TAB_CAP = re.compile(r"^(tab\.?|table)\s*([A-Z]?\d+|[IVX]+)\b", re.I)
+# the label of a caption block, as parse_pdf.py's FLOAT_LABEL finds it (plural, panel letter, Roman numeral)
+FIG_CAP = re.compile(r"^(?:supplementary\s+)?(figs?\.?|figures?)\s*([A-Z]?\d+[a-z]?|[IVX]+)(?![\w])", re.I)
+TAB_CAP = re.compile(r"^(?:supplementary\s+)?(tabs?\.?|tables?)\s*([A-Z]?\d+[a-z]?|[IVX]+)(?![\w])", re.I)
 URL_RE = re.compile(r"https?://[^\s<>\")\]]+", re.I)
 DOI_RE = re.compile(r"\b10\.\d{4,9}/[^\s\"<>,;]+")
 PATTERNS = {
@@ -354,7 +355,7 @@ def main() -> int:
     sizes = pdfp.get("page_sizes", [])
     imgs = page_images(pdf_path) if pdf_path and pdf_path.exists() else {}
     # layout regions from Docling (structure_pdf.py), labelled by their PDF captions; empty when the stage was skipped
-    struct = read_json(w / "parsed" / "pdf_structure.json", {}) or {}
+    struct = load_structure(w, pdfp)
     st_figs = {f["label_key"]: f for f in struct.get("figures", []) if f.get("label_key")}
     st_tabs = {t["label_key"]: t for t in struct.get("tables", []) if t.get("label_key")}
     run = "run:components"
@@ -419,8 +420,9 @@ def main() -> int:
             cb = by_id.get(st.get("caption_block")) or {}
             lab = TAB_CAP.match(cb.get("text", "")).group(0) if TAB_CAP.match(cb.get("text", "")) else k
             tab_src.append({"label": lab, "caption": cb.get("text", ""), "n_rows": st["n_rows"], "n_cols": st["n_cols"],
-                            "cells": [{"row": c["row"], "col": c["col"], "text": c["text"], "is_header": c["header"],
-                                       "span_origin": [c["row"], c["col"]]} for c in st["cells"]], "_key": k})
+                            "cells": [{"row": c["row"], "col": c["col"], "text": c["text"], "is_header": bool(c.get("header")),
+                                       "span_origin": [c["row"], c["col"]]} for c in st["cells"]
+                                      if c.get("text_source") == "pdf_text_layer"], "_key": k})
     for t in tab_src:
         key = t.get("_key") or label_key(t["label"])
         rec = {"id": key, "label": t["label"][:60] or key, "table_label": t["label"], "caption": t["caption"],
@@ -432,6 +434,10 @@ def main() -> int:
         csv_path = w / "parsed" / "tables" / f"{key}.csv"
         csv_path.parent.mkdir(parents=True, exist_ok=True)
         grid: dict[int, dict[int, str]] = {}
+        # a cell outside the stated size widens the grid rather than being dropped
+        t["n_rows"] = max([t["n_rows"]] + [c["row"] + 1 for c in t["cells"]])
+        t["n_cols"] = max([t["n_cols"]] + [c["col"] + 1 for c in t["cells"]])
+        rec["n_rows"], rec["n_cols"] = t["n_rows"], t["n_cols"]
         for c in t["cells"]:
             grid.setdefault(c["row"], {})[c["col"]] = c["text"]
         with open(csv_path, "w", newline="") as fh:
@@ -574,20 +580,44 @@ def main() -> int:
         frag["references"].append(rec)
 
     if not jats.get("references"):  # no JATS: the PDF's reference list, numbered as printed
-        for i, b in enumerate((b for b in blocks if b["kind"] == "reference"), 1):
+        rb = [b for b in blocks if b["kind"] == "reference"]
+        nums = []
+        for i, b in enumerate(rb, 1):
             m = re.match(r"^\[?(\d{1,3})[\].]?\s+", b["text"])
-            num = int(m.group(1)) if m else i
-            if any(r["id"] == f"ref{num}" for r in frag["references"]):
-                continue  # a second "[n]" (a reference cited inside another entry): keep the first
-            cr = cr_by_num.get(num, {})
-            rec = {"id": f"ref{num}", "label": f"[{num}]", "ref_number": str(num), "raw_text": b["text"],
-                   "generated_by": run}
+            nums.append(int(m.group(1)) if m else i)
+        # an entry is in sequence when its number follows the one before it or precedes the one after it; when a
+        # number is printed twice, an out-of-sequence copy is a wrapped line of the entry above ("...2013;" /
+        # "8. https://doi...") or, before the list starts, a body sentence opening with "[20]"; a list that
+        # restarts (1, 2, 3 again) is in sequence and keeps every entry
+        in_seq = [(k > 0 and nums[k] == nums[k - 1] + 1) or (k + 1 < len(nums) and nums[k] + 1 == nums[k + 1])
+                  for k in range(len(nums))]
+        dup = {n for n in nums if nums.count(n) > 1}
+        not_refs = 0
+        for k, (b, num) in enumerate(zip(rb, nums)):
+            if num in dup and not in_seq[k]:
+                if frag["references"]:
+                    last = frag["references"][-1]
+                    last["raw_text"] += " " + b["text"]
+                    if "doi" not in last and (dm := DOI_RE.search(b["text"])):
+                        last.update(doi=dm.group(0).rstrip(".").lower(), resolution_status="resolved",
+                                    resolution_source="pdf_text")
+                else:
+                    not_refs += 1
+                continue
+            rid = f"ref{num}"
+            n_same = sum(1 for r in frag["references"] if r["id"] == rid or r["id"].startswith(rid + "_"))
+            cr = cr_by_num.get(num, {}) if not n_same else {}
+            rec = {"id": rid if not n_same else f"{rid}_{n_same + 1}", "label": f"[{num}]", "ref_number": str(num),
+                   "raw_text": b["text"], "generated_by": run}
             doi = cr.get("DOI") or (DOI_RE.search(b["text"]).group(0).rstrip(".") if DOI_RE.search(b["text"]) else None)
             if doi:
                 rec["doi"] = doi.lower()
             rec["resolution_status"] = "resolved" if doi else "unresolved"
             rec["resolution_source"] = ("crossref_reference_list" if cr.get("DOI") else "pdf_text") if doi else "none"
             frag["references"].append(rec)
+        if not_refs:
+            print(f"references: {not_refs} block(s) opening with a repeated reference number before the list were "
+                  "taken as body text, not entries")
 
     # ---------- publication entities (JATS front matter)
     front_ids = publication_entities(frag, jats.get("front") or {}, jats.get("keywords") or [], ev, jver)
@@ -645,9 +675,9 @@ def main() -> int:
                               "context": text[max(0, m.start() - 160): m.end() + 160]})
     write_json(w / "parsed" / "links.json", {"links": links, "at": now_iso()})
     write_json(w / "extractions" / "02_components.json", frag)
-    # every page, not only those with a located figure: a model can read a page whose figure or table the text
+    # a PDF-only paper: every page, not only those with a located figure: a model can read a page whose figure or table the text
     # layer missed, and a reviewer can check a value against the page it came from
-    if pdf_path and pdf_path.exists():
+    if pdf_path and pdf_path.exists() and not jats.get("blocks"):  # a JATS paper's text needs no page reading
         for i in range(1, len(sizes) + 1):
             render_page(pdf_path, i, w / "parsed" / "pages" / f"page-{i:02d}.png")
     no_image = [f["id"] for f in frag["figures"] if not f.get("image_path")]

@@ -34,6 +34,9 @@ REFERENCE_RE = re.compile(r"^\[\d+\]\s+")
 REF_ENTRY_RE = re.compile(r"^(\[\d+\]|\d{1,3}\.)\s+\S")
 REF_HEADING_RE = re.compile(r"^((\d+|[IVX]+)\.?\s*)?(references|bibliography|literature cited|references and notes)\b", re.I)
 DOTTED_NUMBER = re.compile(r"^((\d+\.)+\d*|[IVX]+\.|[A-H]\.)\s")
+# "2 Methods": a numbered line that is only a section name is a heading at body size, bold or not
+NAMED_SECTION = re.compile(r"^(\d+\.?|[IVX]+\.?)\s+(abstract|introduction|background|methods?|materials and methods|"
+                           r"results|results and discussion|discussion|conclusions?|references|acknowledg(e)?ments?|appendix)\s*$", re.I)
 NUMBERED_HEADINGS = re.compile(r"^(abstract|index terms|keywords|references|acknowledg(e)?ments?|appendix|conclusions?|introduction|methods?|results|discussion)\b", re.I)
 
 
@@ -324,7 +327,7 @@ def blocks_from_lines(lines: list[dict], page_no: int, body_size: float, state: 
         elif REFERENCE_RE.match(t) or (state.get("in_refs") and REF_ENTRY_RE.match(t)):
             kind = "reference"
         elif (HEADING_RE.match(t) or NUMBERED_HEADINGS.match(t)) and len(t) < 90 and ln["size"] >= body_size - 0.6 and (
-                ln["bold"] or ln["size"] > body_size + 0.5 or t.isupper() or DOTTED_NUMBER.match(t)):
+                ln["bold"] or ln["size"] > body_size + 0.5 or t.isupper() or DOTTED_NUMBER.match(t) or NAMED_SECTION.match(t)):
             # a numbered footnote ("1 The slight dependence ...") is set smaller than body text and is not bold
             kind = "heading"
             state["in_refs"] = bool(REF_HEADING_RE.match(t))

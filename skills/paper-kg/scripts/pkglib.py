@@ -256,7 +256,7 @@ def normalize_text(s: str) -> str:
     return s.strip().lower()
 
 
-FLOAT_NUMBER = re.compile(r"^\s*(?:supplementary\s+)?(?:fig(?:ure)?s?|tab(?:le)?s?)\.?\s*([A-Z]?\d+|[IVX]+\b)", re.I)
+FLOAT_NUMBER = re.compile(r"^\s*(?:supplementary\s+)?(?:fig(?:ure)?(?:s(?=[\s.]))?|tab(?:le)?(?:s(?=[\s.]))?)\.?\s*([A-Z]?\d+|[IVX]+\b)", re.I)
 
 
 def float_key(label: str, kind: str | None = None) -> str:
@@ -267,6 +267,29 @@ def float_key(label: str, kind: str | None = None) -> str:
     k = kind or ("table" if re.match(r"\s*(supplementary\s+)?tab", s, re.I) else "fig")
     m = FLOAT_NUMBER.match(s) or re.search(r"([A-Z]?\d+)", s)
     return f"{k}{m.group(1) if m else s}"
+
+
+def load_structure(work: Path, pdf_blocks: dict | None) -> dict:
+    """parsed/pdf_structure.json when it belongs to the current parsed PDF (same source and version) and is well
+    formed, else {} with a warning: a file left from an earlier PDF, or of another shape, is never used."""
+    p = Path(work) / "parsed" / "pdf_structure.json"
+    if not p.exists() or not pdf_blocks:
+        return {}
+    try:
+        st = json.loads(p.read_text())
+        ok = (isinstance(st, dict) and st.get("source") == pdf_blocks.get("source")
+              and st.get("version") == pdf_blocks.get("version")
+              and all(isinstance(st.get(k, []), list) for k in ("tables", "figures", "formulas")))
+        for t in st.get("tables", []) if ok else []:
+            ok = ok and all(k in t for k in ("page", "bbox", "n_rows", "n_cols", "cells")) and all(
+                all(k in c for k in ("row", "col", "text")) for c in t["cells"])
+    except (OSError, ValueError, TypeError, AttributeError):
+        ok = False
+    if not ok:
+        print("warning: parsed/pdf_structure.json does not match the parsed PDF or is malformed; layout layer not used",
+              file=sys.stderr)
+        return {}
+    return st
 
 
 def normalize_loose(s: str) -> str:

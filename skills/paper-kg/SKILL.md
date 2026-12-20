@@ -128,8 +128,9 @@ says StandardEncoding), captions (label plus delimiter, continued past the first
 headings, the reference list, and a render of every page. Tables, figure regions and display formulas come from
 the optional layout layer: `structure_pdf.py` runs Docling (OCR off) when it is importable or
 `PAPERKG_DOCLING_PYTHON` names a Python that has it (a separate environment: `uv venv --python 3.13 D && uv pip
-install --python D/bin/python docling`). Quotes still come only from the PDF's own positioned text: a table cell's
-text is the PDF's, and its cells join the corpus as `table_cell` blocks. Without Docling the stage is skipped and
+install --python D/bin/python docling`; `PAPERKG_DOCLING_TIMEOUT` seconds, default 1800). Quotes still come only from the
+PDF's own positioned text: Docling's cell text is discarded and each cell is rebuilt from the PDF's words inside
+its box; those cells join the corpus as `table_cell` blocks. A structure file from an earlier PDF is never used. Without Docling the stage is skipped and
 a PDF-only paper has no tables or equations. Symbol fonts with private glyph names (some ±, ×, − in older
 journals) stay undecoded: read those values from the page render. `python scripts/pdf_eval.py --dir DIR`
 measures what the PDF route recovers (counts only), against the JATS route when a paper has both.

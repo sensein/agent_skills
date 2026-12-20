@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import NORMALIZATION, mark_stage, normalize_loose, normalize_text, now_iso, read_json, write_json  # noqa: E402
+from pkglib import NORMALIZATION, load_structure, mark_stage, normalize_loose, normalize_text, now_iso, read_json, write_json  # noqa: E402
 
 
 def align_pages(jats_blocks: list[dict], pdf_blocks: list[dict]) -> int:
@@ -58,11 +58,15 @@ def main() -> int:
         extra.extend(read_json(f, {}).get("blocks", []))
     # no JATS tables: the cells of the tables found in the PDF layout (structure_pdf.py) join the corpus as table_cell
     # blocks, as JATS cells do, so a value quoted from a cell is verified against that cell
-    struct = read_json(w / "parsed" / "pdf_structure.json", {}) or {}
+    struct = load_structure(w, pdf)
     pdf_tables = [t for t in struct.get("tables", []) if t.get("label_key")] if not jats.get("tables") else []
+    seen_cells: set[str] = set()
     for t in pdf_tables:
         for c in t["cells"]:
-            if c.get("text", "").strip():
+            bid = f"pdf:{t['label_key']}c{c['row']},{c['col']}"
+            # only text rebuilt from the PDF's own words (structure_pdf.py) is quotable; one block per grid position
+            if c.get("text", "").strip() and c.get("text_source") == "pdf_text_layer" and bid not in seen_cells:
+                seen_cells.add(bid)
                 extra.append({"block_id": f"pdf:{t['label_key']}c{c['row']},{c['col']}", "version": pdf.get("version"),
                               "kind": "table_cell", "page": t["page"], "bbox": c.get("bbox"), "table_label": t["label_key"],
                               "cell": f"{c['row']},{c['col']}", "text": c["text"], "text_norm": normalize_text(c["text"])})
