@@ -211,7 +211,23 @@ def enum_values(name: str) -> list[str]:
 
 
 class LLMError(RuntimeError):
-    pass
+    """A model call that gave no usable reply. `kind` is a short fixed category written by this code (never text
+    from the paper or the model), so confidential mode can still say why a step failed."""
+
+    def __init__(self, msg: str = "", kind: str = ""):
+        super().__init__(msg)
+        self.kind = kind
+
+
+# fixed phrases of the orcd_llm client's own errors -> category (the client never quotes model output)
+CLIENT_ERRORS = [("whole input in one request", "input-over-budget"), ("not JSON", "not-json-or-cut-off"),
+                 ("too large", "input-over-budget"), ("Connection refused", "server-unreachable"),
+                 ("not running", "server-unreachable"), ("no tunnel", "server-unreachable"),
+                 ("timed out", "timeout")]
+
+
+def client_error_kind(stderr: str, code: int) -> str:
+    return next((k for phrase, k in CLIENT_ERRORS if phrase in stderr), f"client-exit-{code}")
 
 
 class Backend:
@@ -245,7 +261,8 @@ class OrcdBackend(Backend):
         res = subprocess.run(self.argv(*args), capture_output=True, text=True)
         if check and res.returncode:
             # the client's own messages name debug files; they never quote model output
-            raise LLMError(f"orcd_llm {args[0]} exited {res.returncode}: {res.stderr.strip()[-600:]}")
+            raise LLMError(f"orcd_llm {args[0]} exited {res.returncode}: {res.stderr.strip()[-600:]}",
+                           kind=client_error_kind(res.stderr, res.returncode))
         return res
 
     def chat_json(self, model, prompt, files, schema, schema_name, out, max_tokens, temperature, think):
@@ -304,15 +321,17 @@ class OpenAIBackend(Backend):
             with urllib.request.urlopen(req, timeout=3600) as r:
                 reply = json.loads(r.read())
         except OSError as e:
-            raise LLMError(f"{self.base}: {e.__class__.__name__} {getattr(e, 'code', '')}")
+            raise LLMError(f"{self.base}: {e.__class__.__name__} {getattr(e, 'code', '')}",
+                           kind=f"http-{getattr(e, 'code', '') or e.__class__.__name__}")
         choice = reply["choices"][0]
         if choice.get("finish_reason") not in (None, "stop"):
-            raise LLMError(f"reply ended with finish_reason={choice.get('finish_reason')} (raise --max-tokens?)")
+            raise LLMError(f"reply ended with finish_reason={choice.get('finish_reason')} (raise --max-tokens?)",
+                           kind=f"finish-{choice.get('finish_reason')}")
         content = choice["message"].get("content") or ""
         try:
             data = json.loads(content)
         except json.JSONDecodeError:
-            raise LLMError("reply is not JSON")
+            raise LLMError("reply is not JSON", kind="not-json")
         out.write_text(json.dumps(data, indent=1, ensure_ascii=False))
         os.chmod(out, 0o600)
         self._prov = {"backend": "openai", "base_url": self.base, "model": model,
@@ -420,21 +439,22 @@ class AnthropicBackend(Backend):
             body = e.body if isinstance(getattr(e, "body", None), dict) else {}
             err = body.get("error") if isinstance(body.get("error"), dict) else {}
             raise LLMError(f"anthropic: request rejected ({e.status_code}, {err.get('type') or 'no error type'}); e.g. "
-                           "an unknown model, a prompt too long for it, or a schema structured outputs do not accept")
+                           "an unknown model, a prompt too long for it, or a schema structured outputs do not accept",
+                           kind=f"rejected-{e.status_code}")
         except sdk.APIStatusError as e:
-            raise LLMError(f"anthropic: API error {e.status_code}")
+            raise LLMError(f"anthropic: API error {e.status_code}", kind=f"api-{e.status_code}")
         except sdk.APIConnectionError as e:
-            raise LLMError(f"anthropic: connection failed ({e.__class__.__name__})")
+            raise LLMError(f"anthropic: connection failed ({e.__class__.__name__})", kind="connection")
         if msg.stop_reason == "refusal":
-            raise LLMError("anthropic: the model declined the request (stop_reason refusal)")
+            raise LLMError("anthropic: the model declined the request (stop_reason refusal)", kind="refusal")
         if msg.stop_reason == "max_tokens":
-            raise LLMError("reply ended at max_tokens (raise --max-tokens?)")
+            raise LLMError("reply ended at max_tokens (raise --max-tokens?)", kind="finish-length")
         reply = next((b.text for b in msg.content if getattr(b, "type", "") == "text"), "")
         reply = re.sub(r"^```(?:json)?\s*|\s*```$", "", reply.strip())
         try:
             data = json.loads(reply)
         except json.JSONDecodeError:
-            raise LLMError("reply is not JSON")
+            raise LLMError("reply is not JSON", kind="not-json")
         out.write_text(json.dumps(data, indent=1, ensure_ascii=False))
         os.chmod(out, 0o600)
         usage = getattr(msg, "usage", None)
@@ -741,7 +761,8 @@ class Runner:
             except (LLMError, json.JSONDecodeError) as e:
                 last = e
                 print(f"  {name}: attempt {attempt + 1} failed (...{redact(e)[-300:]})", file=sys.stderr)
-        raise LLMError(f"{name}: no valid reply after {self.a.attempts} attempts: {last}")
+        raise LLMError(f"{name}: no valid reply after {self.a.attempts} attempts: {last}",
+                       kind=getattr(last, "kind", "") or type(last).__name__)
 
     def fragment(self, w: Path, model: str, base_prompt: str, files: list[Path], schema: dict, name: str,
                  dest: Path, run_id: str, label: str, stage: str, split=None) -> dict:
@@ -1145,7 +1166,7 @@ def split_pass(a, runner: Runner, w: Path, p: str, plan: dict, k: int) -> dict:
     fragment and validated like any other."""
     groups = section_parts(w, k)
     if len(groups) < 2:
-        raise LLMError(f"pass {p}: cannot split (fewer than two sections)")
+        raise LLMError(f"pass {p}: cannot split (fewer than two sections)", kind="cannot-split")
     figs = figure_files(w, a.figures) if p == "D" and a.figures else []
     parts, sides = [], []
     for i, secs in enumerate(groups, 1):
