@@ -51,13 +51,15 @@ modes, not this one.
 1. `run.py ingest ... --privacy public`, then Read `parsed/fulltext.md`, the figure crops and the table grids.
 2. Write `extractions/profile.json` (classify), the id plan and the `extractions/10…50_*.json` fragments (flow),
    then `run.py verify WORK`. Then write `25_gap.json` if Methods sentences are uncited, and verify again.
-3. Optionally, `entities.py plan WORK`, then write `entities/types.json` and `entities/mentions.json`.
+3. Optionally, `entities.py plan WORK` (it writes `entities/types.seed.json`), then write `entities/types.json` and
+   `entities/mentions.json`.
 4. Write `checks/check_requests.json`, `checklists.json` and `judgment.json` (assess), then `run.py audit WORK`.
-5. Write `checks/_review.json` (review), then `run.py audit WORK` again.
+5. Write `checks/_review.json` (review), then `run.py audit WORK` again (its review stage applies it).
 
 Small generator scripts that help you write long fragments (for example, a 120-item checklist file) are fine. Keep
 them in a scratch directory outside the skill and the work dir. With one agent, the review is a self-review: record
-it as `agent:self-review`, as `prompts/judge_review.md` says. A separate agent gives an independent review.
+it as `agent:self-review` and follow `prompts/judge_review.md` (re-read only its listed inputs, and say the review is
+weaker than an independent one). A separate agent gives an independent review.
 
 ## Workflow
 

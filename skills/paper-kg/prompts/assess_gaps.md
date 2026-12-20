@@ -189,15 +189,15 @@ What to look for (use the profile's `robustness_flags` and `why` fields as promp
 
 When an absence matters to the rubric or a finding (no data availability statement, no code
 link, no preregistration, no software versions), record it. The artifact probe (`run.py audit`) writes its own
-negative facts and reserves their ids: `nf:no-data-statement`, `nf:no-code-statement`, `nf:no-repository-link`,
+negative facts (each only when it applies) and reserves their ids: `nf:no-data-statement`, `nf:no-code-statement`, `nf:no-repository-link`,
 `nf:no-software-versions`, `nf:no-registration`. Do not reuse them; record a different absence, or none when the
 probe covers it:
 
 ```json
-{"id": "nf:no-code", "label": "no code availability statement",
- "statement_text": "The paper does not state whether analysis code is available.",
+{"id": "nf:no-sample-size-justification", "label": "no sample-size justification",
+ "statement_text": "The paper does not say how the sample size was chosen (no power analysis or rationale).",
  "searched_sections": ["sec:5", "sec:12", "sec:20"], "searched_sources": ["dv:jats", "dv:user_pdf"],
- "extraction_method": "computed", "rationale": "Searched for code, GitHub, repository, available, request."}
+ "extraction_method": "computed", "rationale": "Searched for power, sample size, effect size, justified, determined."}
 ```
 
 ## Before you finish
