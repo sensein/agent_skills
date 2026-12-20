@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import NORMALIZATION, mark_stage, normalize_loose, now_iso, read_json, write_json  # noqa: E402
+from pkglib import NORMALIZATION, load_structure, mark_stage, normalize_loose, normalize_text, now_iso, read_json, write_json  # noqa: E402
 
 
 def align_pages(jats_blocks: list[dict], pdf_blocks: list[dict]) -> int:
@@ -56,6 +56,20 @@ def main() -> int:
     extra = []
     for f in sorted((w / "parsed").glob("supp_*_blocks.json")):
         extra.extend(read_json(f, {}).get("blocks", []))
+    # no JATS tables: the cells of the tables found in the PDF layout (structure_pdf.py) join the corpus as table_cell
+    # blocks, as JATS cells do, so a value quoted from a cell is verified against that cell
+    struct = load_structure(w, pdf)
+    pdf_tables = [t for t in struct.get("tables", []) if t.get("label_key")] if not jats.get("tables") else []
+    seen_cells: set[str] = set()
+    for t in pdf_tables:
+        for c in t["cells"]:
+            bid = f"pdf:{t['label_key']}c{c['row']},{c['col']}"
+            # only text rebuilt from the PDF's own words (structure_pdf.py) is quotable; one block per grid position
+            if c.get("text", "").strip() and c.get("text_source") == "pdf_text_layer" and bid not in seen_cells:
+                seen_cells.add(bid)
+                extra.append({"block_id": f"pdf:{t['label_key']}c{c['row']},{c['col']}", "version": pdf.get("version"),
+                              "kind": "table_cell", "page": t["page"], "bbox": c.get("bbox"), "table_label": t["label_key"],
+                              "cell": f"{c['row']},{c['col']}", "text": c["text"], "text_norm": normalize_text(c["text"])})
     doc = {"normalization": NORMALIZATION, "versions": sorted({b["version"] for b in jb + pb + extra}),
            "n_pages": pdf.get("n_pages"), "blocks": jb + pb + extra, "jats_blocks_with_page": aligned,
            "built_at": now_iso()}
@@ -87,6 +101,16 @@ def main() -> int:
                 lines.append("| " + " | ".join(grid.get(r, {}).get(c, "") for c in range(t["n_cols"])) + " |")
             if t.get("foot"):
                 lines.append(f"Note: {t['foot']}")
+            lines.append("")
+    if pdf_tables:
+        lines += ["", "## Tables (cell grids from the PDF layout; cell text is the PDF's own)", ""]
+        for t in pdf_tables:
+            lines.append(f"### {t['label_key']} (p.{t['page']}) {t.get('caption') or ''}".rstrip())
+            grid = {}
+            for c in t["cells"]:
+                grid.setdefault(c["row"], {})[c["col"]] = c["text"]
+            for r in range(t["n_rows"]):
+                lines.append("| " + " | ".join(grid.get(r, {}).get(c, "") for c in range(t["n_cols"])) + " |")
             lines.append("")
     if jb and pb:
         # PDF material with no JATS counterpart (e.g., front-matter footnotes, publisher statements)

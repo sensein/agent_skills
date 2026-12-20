@@ -22,9 +22,21 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pkglib import NORMALIZATION, mark_stage, normalize_text, now_iso, read_json, say, write_json  # noqa: E402
 
-CAPTION_RE = re.compile(r"^(fig\.?|figure|table|supplementary (fig\.?|figure|table))\s*[A-Z]?\d+[a-z]?\b", re.I)
+FLOAT_LABEL = r"^(fig\.?|figs\.?|figure|tab\.?|table|supplementary (fig\.?|figure|table))\s*([A-Z]?\d+[a-z]?|[IVX]+)\b"
+# a caption starts with its label and a delimiter ("FIG. 2.", "Figure 1:", "Table 1 |", "TABLE II."): a body sentence
+# that starts with a figure reference ("Figure 4 shows ...") has no delimiter
+CAPTION_RE = re.compile(FLOAT_LABEL + r"\s*[.:|\u2014\u2013]", re.I)
+# a caption set without a delimiter ("Figure 1 Response rates ...") is recognized only in a smaller font than body text
+CAPTION_LOOSE_RE = re.compile(FLOAT_LABEL + r"\s+[A-Z(]", re.I)
 HEADING_RE = re.compile(r"^((\d+(\.\d+)*\.?)|([IVX]+\.)|([A-H]\.))\s+[A-Z][A-Za-z]")
 REFERENCE_RE = re.compile(r"^\[\d+\]\s+")
+# inside a reference list (after its heading), "12. Author ..." also starts an entry
+REF_ENTRY_RE = re.compile(r"^(\[\d+\]|\d{1,3}\.)\s+\S")
+REF_HEADING_RE = re.compile(r"^((\d+|[IVX]+)\.?\s*)?(references|bibliography|literature cited|references and notes)\b", re.I)
+DOTTED_NUMBER = re.compile(r"^((\d+\.)+\d*|[IVX]+\.|[A-H]\.)\s")
+# "2 Methods": a numbered line that is only a section name is a heading at body size, bold or not
+NAMED_SECTION = re.compile(r"^(\d+\.?|[IVX]+\.?)\s+(abstract|introduction|background|methods?|materials and methods|"
+                           r"results|results and discussion|discussion|conclusions?|references|acknowledg(e)?ments?|appendix)\s*$", re.I)
 NUMBERED_HEADINGS = re.compile(r"^(abstract|index terms|keywords|references|acknowledg(e)?ments?|appendix|conclusions?|introduction|methods?|results|discussion)\b", re.I)
 
 
@@ -77,8 +89,143 @@ def drop_rotated(words: list[dict]) -> tuple[list[dict], list[dict]]:
     return [w for w in words if w.get("upright", True)], rotated
 
 
-def page_lines(page, dropped: list[dict] | None = None) -> list[dict]:
-    words = page.extract_words(extra_attrs=["size", "fontname"], keep_blank_chars=False, x_tolerance=1.5, y_tolerance=2)
+CID_RE = re.compile(r"\(cid:(\d+)\)")
+
+
+def standard_encoded_fonts(pdf) -> set[str]:
+    """Names of Type1 fonts whose glyph codes pdfminer cannot map ("(cid:48)") although they are recoverable: no
+    ToUnicode map and no /Encoding in the font dictionary, and an embedded font program that declares
+    StandardEncoding, which pdfminer ignores. A font with its own glyph names (dup ... put: symbol fonts such as
+    MathematicalPi with private names) is not in the set, and its codes stay undecoded."""
+    from pdfminer.pdftypes import resolve1
+
+    names: set[str] = set()
+    seen: set[str] = set()
+    for page in pdf.pages:
+        try:
+            fonts = resolve1(resolve1(page.page_obj.resources or {}).get("Font") or {})
+        except Exception:  # noqa: BLE001  a damaged resource dictionary: nothing decoded on that page
+            continue
+        for ref in fonts.values():
+            try:
+                spec = resolve1(ref)
+                base = str(spec.get("BaseFont") or "").strip("/'")
+                if not base or base in seen:
+                    continue
+                seen.add(base)
+                if str(spec.get("Subtype") or "").strip("/'") != "Type1" or "ToUnicode" in spec or "Encoding" in spec:
+                    continue
+                ff = resolve1(resolve1(spec.get("FontDescriptor") or {}).get("FontFile") or {})
+                head = ff.get_data()[:6000].decode("latin-1") if hasattr(ff, "get_data") else ""
+                if re.search(r"/Encoding\s+StandardEncoding\s+def", head):
+                    names.add(base)
+            except Exception:  # noqa: BLE001  one unreadable font is skipped, never guessed
+                continue
+    return names
+
+
+def decode_char(c: dict, std_fonts: set[str]) -> str:
+    t = c["text"]
+    m = CID_RE.fullmatch(t)
+    if m and c.get("fontname") in std_fonts:
+        from pdfminer.encodingdb import EncodingDB
+        return EncodingDB.std2unicode.get(int(m.group(1)), t)
+    return t
+
+
+def _script_of(w: dict, ln: list[dict]) -> bool:
+    """A sub- or superscript of the line: set smaller than the line's first word, and most of its height inside
+    the line's vertical band."""
+    base = ln[0]
+    if w["size"] >= 0.9 * base["size"]:
+        return False
+    overlap = min(w["bottom"], base["bottom"]) - max(w["top"], base["top"])
+    return overlap >= 0.5 * (w["bottom"] - w["top"]) and abs(w["x0"] - max(x["x1"] for x in ln)) < 3 * base["size"]
+
+
+ACCENTS = set("\u02d9\u00a8\u02c6\u02dc\u00b4`\u00af\u02d8\u02c7\u02da\u2032\u0307\u0308\u0302\u0303\u0301\u0300\u0304")
+
+
+def _stray_marks(ln: list[dict]) -> bool:
+    """A line of at most a few marks and no letter or digit (a raised dot, a lone operator set a little off its line)."""
+    text = "".join(w["text"] for w in ln)
+    return len(text) <= 3 and not any(ch.isalnum() for ch in text) and "(cid:" not in text
+
+
+def _fold_accents(raw: list[list[dict]]) -> list[list[dict]]:
+    """A line made only of accents (the dot of a time derivative set above its letter) or of a few stray marks belongs
+    to the line just below it; on its own it would cut the paragraph or caption it sits in."""
+    out: list[list[dict]] = []
+    pending: list[list[dict]] = []
+    for ln in raw:
+        if all(set(w["text"]) <= ACCENTS for w in ln) or _stray_marks(ln):
+            pending.append(ln)
+            continue
+        for acc in pending:
+            if 0 <= ln[0]["top"] - acc[0]["top"] <= 1.2 * max(ln[0]["size"], acc[0]["size"]):
+                ln = sorted(ln + acc, key=lambda x: x["x0"])
+            else:
+                out.append(acc)
+        pending = []
+        out.append(ln)
+    return out + pending
+
+
+def _fold_scripts(raw: list[list[dict]]) -> list[list[dict]]:
+    """A line of only small words (superscripts or subscripts that formed a line of their own because they start
+    above, or end below, the line they belong to) joins the neighbouring full-size line it overlaps vertically and
+    horizontally."""
+    def size(ln):
+        return max(w["size"] for w in ln)
+
+    def overlaps(a, b):
+        v = min(max(w["bottom"] for w in a), max(w["bottom"] for w in b)) - max(min(w["top"] for w in a), min(w["top"] for w in b))
+        h = min(max(w["x1"] for w in a), max(w["x1"] for w in b)) - max(min(w["x0"] for w in a), min(w["x0"] for w in b))
+        return v > 0.25 * (max(w["bottom"] for w in a) - min(w["top"] for w in a)) and h > 0
+
+    out = list(raw)
+    i = 0
+    while i < len(out):
+        ln = out[i]
+        host = None
+        # the other column's lines sit between a script line and its host in reading order: look a few lines away
+        for j in sorted(range(i - 4, i + 5), key=lambda j: (abs(j - i), -j)):
+            if j != i and 0 <= j < len(out) and size(ln) < 0.85 * size(out[j]) and overlaps(ln, out[j]):
+                host = j
+                break
+        if host is None:
+            i += 1
+            continue
+        out[host] = sorted(out[host] + ln, key=lambda x: x["x0"])
+        del out[i]
+        i = max(0, min(i, host) - 1) if host < i else i
+    return out
+
+
+def _spans_gutter(ln: list[dict], gutter: float) -> bool:
+    """A line whose words meet at the gutter with only a word space between them is one line across the page (a
+    single-column page whose figure panels side by side made a gutter appear), not two column lines."""
+    left = [w for w in ln if w["x1"] <= gutter + 1]
+    right = [w for w in ln if w["x0"] >= gutter - 1]
+    if not left or not right:
+        return False
+    gap = min(w["x0"] for w in right) - max(w["x1"] for w in left)
+    return gap < 0.6 * statistics.median(w["size"] for w in ln)
+
+
+def page_lines(page, dropped: list[dict] | None = None, std_fonts: set[str] | None = None,
+               stats: dict | None = None) -> list[dict]:
+    # words split by size only: TeX sets the "." of "8.2" in a math font, so splitting by font name broke numbers
+    words = page.extract_words(extra_attrs=["size"], keep_blank_chars=False, x_tolerance=1.5, y_tolerance=2,
+                               return_chars=True)
+    for w in words:
+        chars = w.pop("chars", [])
+        w["fontname"] = Counter(c.get("fontname") or "" for c in chars).most_common(1)[0][0] if chars else ""
+        if "(cid:" in w["text"] and chars:
+            text = "".join(decode_char(c, std_fonts or set()) for c in chars)
+            if stats is not None:
+                stats["cid_decoded"] = stats.get("cid_decoded", 0) + len(CID_RE.findall(w["text"])) - len(CID_RE.findall(text))
+            w["text"] = text
     words, gone = drop_rotated(words)
     if dropped is not None and gone:  # kept, with page and box, for diagnostics and quote lookup
         # words of vertical text come out with their letters scrambled: rebuild the text from the page's rotated
@@ -92,35 +239,66 @@ def page_lines(page, dropped: list[dict] | None = None) -> list[dict]:
     raw: list[list[dict]] = []
     for w in words:
         for ln in reversed(raw[-6:]):
-            if abs(ln[0]["top"] - w["top"]) <= 2.5 or abs(ln[0]["bottom"] - w["bottom"]) <= 1.5:
+            if abs(ln[0]["top"] - w["top"]) <= 2.5 or abs(ln[0]["bottom"] - w["bottom"]) <= 1.5 or _script_of(w, ln):
                 ln.append(w)
                 break
         else:
             raw.append([w])
     for ln in raw:
         ln.sort(key=lambda x: x["x0"])
+    raw = _fold_scripts(_fold_accents(raw))
     gutter = find_gutter(raw, page.width)
     out = []
+    all_segs: list[tuple[str, list[dict]]] = []
     for ln in raw:
         if gutter is None:
             segs = [("full", ln)]
-        elif any(w["x0"] < gutter - 1 and w["x1"] > gutter + 1 for w in ln):
+        elif any(w["x0"] < gutter - 1 and w["x1"] > gutter + 1 for w in ln) or _spans_gutter(ln, gutter):
             segs = [("full", ln)]
         else:
             left = [w for w in ln if w["x1"] <= gutter + 1]
             right = [w for w in ln if w["x0"] >= gutter - 1]
             segs = [(c, s) for c, s in (("left", left), ("right", right)) if s]
-        for col, seg in segs:
-            out.append({"text": " ".join(w["text"] for w in seg), "x0": min(w["x0"] for w in seg),
-                        "x1": max(w["x1"] for w in seg), "top": min(w["top"] for w in seg),
-                        "bottom": max(w["bottom"] for w in seg),
-                        "size": statistics.median(w["size"] for w in seg),
-                        "bold": sum("bold" in (w.get("fontname") or "").lower() for w in seg) > len(seg) / 2,
-                        "col": col})
+        all_segs.extend(segs)
+    # script lines split off at the gutter join a full-size line of their own column
+    by_col: dict[str, list[list[dict]]] = {}
+    for col, seg in all_segs:
+        by_col.setdefault(col, []).append(seg)
+    all_segs = [(col, seg) for col, segs_ in by_col.items()
+                for seg in _fold_scripts(_fold_accents(sorted(segs_, key=lambda sg: min(w["top"] for w in sg))))]
+    all_segs.sort(key=lambda cs: min(w["top"] for w in cs[1]))
+    for col, seg in all_segs:
+        out.append({"text": " ".join(w["text"] for w in seg), "x0": min(w["x0"] for w in seg),
+                    "x1": max(w["x1"] for w in seg), "top": min(w["top"] for w in seg),
+                    "bottom": max(w["bottom"] for w in seg),
+                    "size": statistics.median(w["size"] for w in seg if w["size"] >= 0.9 * max(x["size"] for x in seg)),
+                    "bold": sum("bold" in (w.get("fontname") or "").lower() for w in seg) > len(seg) / 2,
+                    "col": col, "line_top": min(w["top"] for w in seg if w["size"] >= 0.9 * max(x["size"] for x in seg)),
+                    # gaps wider than two word spaces: the columns of a table row, not running text
+                    "wide_gaps": sum(1 for a, b in zip(seg, seg[1:]) if b["x0"] - a["x1"] > 1.5 * max(a["size"], b["size"]))})
     return out
 
 
-def blocks_from_lines(lines: list[dict], page_no: int, body_size: float) -> list[dict]:
+def _next_line(prev: dict, ln: dict) -> bool:
+    """ln is the line after prev's last line: a small gap below prev, or (when sub- and superscripts make the line
+    boxes overlap) one line pitch below the top of prev's last full-size line."""
+    if 0 <= ln["top"] - prev["bottom"] <= max(4.0, 0.9 * ln["size"]):
+        return True
+    pitch = ln.get("line_top", ln["top"]) - prev.get("last_top", prev["bbox"][1])
+    return 0.6 * ln["size"] <= pitch <= 1.8 * ln["size"]
+
+
+def caption_continues(cap: dict, ln: dict) -> bool:
+    """The next line of a caption: same size, directly below, and inside the caption's horizontal extent. A
+    caption whose first line spans the gutter is "full" while its shorter lines fall in one column, so the column
+    tag alone would cut it at the first line break."""
+    return (abs(cap["size"] - ln["size"]) < 0.8 and not ln.get("wide_gaps")
+            and _next_line(cap, ln)
+            and ln["x0"] >= cap["bbox"][0] - 3 and ln["x1"] <= cap["bbox"][2] + 3)
+
+
+def blocks_from_lines(lines: list[dict], page_no: int, body_size: float, state: dict | None = None) -> list[dict]:
+    state = state if state is not None else {}
     order = {"full": 0, "left": 1, "right": 2}
     # bands: full-width lines split the page into vertical bands; within a band read left then right
     lines = sorted(lines, key=lambda l: l["top"])
@@ -144,18 +322,23 @@ def blocks_from_lines(lines: list[dict], page_no: int, body_size: float) -> list
         if not t:
             continue
         kind = "paragraph"
-        if CAPTION_RE.match(t):
+        if CAPTION_RE.match(t) or (CAPTION_LOOSE_RE.match(t) and ln["size"] < body_size - 0.5):
             kind = "caption"
-        elif REFERENCE_RE.match(t):
+        elif REFERENCE_RE.match(t) or (state.get("in_refs") and REF_ENTRY_RE.match(t)):
             kind = "reference"
-        elif (HEADING_RE.match(t) or NUMBERED_HEADINGS.match(t)) and len(t) < 90 and (ln["bold"] or ln["size"] > body_size + 0.5 or t.isupper() or HEADING_RE.match(t)):
+        elif (HEADING_RE.match(t) or NUMBERED_HEADINGS.match(t)) and len(t) < 90 and ln["size"] >= body_size - 0.6 and (
+                ln["bold"] or ln["size"] > body_size + 0.5 or t.isupper() or DOTTED_NUMBER.match(t) or NAMED_SECTION.match(t)):
+            # a numbered footnote ("1 The slight dependence ...") is set smaller than body text and is not bold
             kind = "heading"
+            state["in_refs"] = bool(REF_HEADING_RE.match(t))
         elif ln["size"] < body_size - 1.2:
             kind = "small"
         prev = blocks[-1] if blocks else None
         same_flow = (prev is not None and prev["col"] == ln["col"] and prev["kind"] in ("paragraph", "caption", "small", "reference")
                      and kind in ("paragraph", "small") and abs(prev["size"] - ln["size"]) < 0.8
-                     and 0 <= ln["top"] - prev["bottom"] <= max(4.0, 0.9 * ln["size"]))
+                     and _next_line(prev, ln) and not (prev["kind"] == "caption" and ln.get("wide_gaps")))
+        if not same_flow and prev is not None and prev["kind"] == "caption" and kind in ("paragraph", "small"):
+            same_flow = caption_continues(prev, ln)
         if same_flow and not (prev["kind"] == "reference" and REFERENCE_RE.match(t)):
             sep = "" if prev["text"].endswith("-") else " "
             prev["text"] = (prev["text"][:-1] if prev["text"].endswith("-") and re.match(r"[a-z]", t) else prev["text"]) + \
@@ -163,10 +346,41 @@ def blocks_from_lines(lines: list[dict], page_no: int, body_size: float) -> list
             prev["lines"].append(t)
             prev["bbox"] = [min(prev["bbox"][0], ln["x0"]), prev["bbox"][1], max(prev["bbox"][2], ln["x1"]), ln["bottom"]]
             prev["bottom"] = ln["bottom"]
+            prev["last_top"] = ln.get("line_top", ln["top"])
         else:
             blocks.append({"page": page_no, "col": ln["col"], "kind": kind, "size": round(ln["size"], 2),
-                           "text": t, "lines": [t], "bbox": [ln["x0"], ln["top"], ln["x1"], ln["bottom"]], "bottom": ln["bottom"]})
+                           "text": t, "lines": [t], "bbox": [ln["x0"], ln["top"], ln["x1"], ln["bottom"]], "bottom": ln["bottom"],
+                           "last_top": ln.get("line_top", ln["top"])})
     return blocks
+
+
+def heading_depth(t: str) -> int:
+    """1 for "2 Methods", "II. METHODS", "Results"; 2 for "2.1 Stimuli" or "A. Stimuli"; 3 for "2.1.3"."""
+    m = re.match(r"^(\d+(?:\.\d+)*)\.?\s", t)
+    if m:
+        return min(3, m.group(1).count(".") + 1)
+    return 2 if re.match(r"^[A-H]\.\s", t) else 1
+
+
+def assign_sections(blocks: list[dict]) -> None:
+    """Give every block the path of the headings above it in reading order ("2 Methods > 2.1 Stimuli") and the
+    section's role, as JATS blocks carry them, so section-aware steps (Methods coverage, searched sections, the
+    gap pass) work on a paper with only a PDF. Blocks before the first heading get no section."""
+    from parse_jats import ROLE_PATTERNS
+
+    path: list[tuple[int, str]] = []
+    role = None
+    for b in blocks:
+        if b["kind"] == "heading":
+            t = b["text"].strip()
+            d = heading_depth(t)
+            path = [p for p in path if p[0] < d] + [(d, t)]
+            names = [p[1] for p in path]
+            role = "references" if REF_HEADING_RE.match(names[0]) else next(
+                (r for n in names for r, pat in ROLE_PATTERNS if re.search(pat, n, re.I)), "other")
+        if path:
+            b["section_path"] = " > ".join(p[1] for p in path)
+            b["section_role"] = role
 
 
 def parse(pdf: Path, version_id: str) -> dict:
@@ -178,7 +392,9 @@ def parse(pdf: Path, version_id: str) -> dict:
 
     with pdfplumber.open(str(pdf)) as doc:
         rotated: list[dict] = []
-        pages = [page_lines(p, rotated) for p in doc.pages]
+        std_fonts = standard_encoded_fonts(doc)
+        stats: dict = {}
+        pages = [page_lines(p, rotated, std_fonts, stats) for p in doc.pages]
         dims = [(p.width, p.height) for p in doc.pages]
     n = len(pages)
     keys = Counter()
@@ -194,6 +410,7 @@ def parse(pdf: Path, version_id: str) -> dict:
             sizes.append(round(l["size"], 1))
     body = Counter(sizes).most_common(1)[0][0] if sizes else 10.0
     blocks = []
+    flow: dict = {}  # carried across pages: inside the reference list or not
     for i, pl in enumerate(pages, 1):
         kept = []
         for l in pl:
@@ -202,16 +419,22 @@ def parse(pdf: Path, version_id: str) -> dict:
                 removed[l["text"][:80]] += 1
                 continue
             kept.append(l)
-        for j, b in enumerate(blocks_from_lines(kept, i, body)):
+        for j, b in enumerate(blocks_from_lines(kept, i, body, flow)):
             b["block_id"] = f"pdf:p{i}b{j + 1}"
             b["version"] = version_id
             b["text_norm"] = normalize_text(b["text"])
             b.pop("bottom", None)
+            b.pop("last_top", None)
             b["bbox"] = [round(x, 1) for x in b["bbox"]]
             blocks.append(b)
+    assign_sections(blocks)
     return {"version": version_id, "source": str(pdf), "n_pages": n, "page_sizes": dims, "body_font_size": body,
             "normalization": NORMALIZATION, "removed_repeated_lines": dict(removed),
-            "removed_rotated_words": sum(r["words"] for r in rotated), "removed_rotated": rotated, "blocks": blocks,
+            "removed_rotated_words": sum(r["words"] for r in rotated), "removed_rotated": rotated,
+            # glyph ids decoded through a font's built-in StandardEncoding, and those left undecoded (symbol fonts
+            # with private glyph names: their numbers and signs need OCR or a page render)
+            "cid_decoded": stats.get("cid_decoded", 0), "cid_undecoded": sum(len(CID_RE.findall(b["text"])) for b in blocks),
+            "blocks": blocks,
             "parsed_at": now_iso()}
 
 

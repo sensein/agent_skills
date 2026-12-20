@@ -35,7 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from claim_refs import link_claim_references  # noqa: E402
-from pkglib import (GEN_DIR, NORMALIZATION, mark_stage, normalize_loose, normalize_text, now_iso,  # noqa: E402
+from pkglib import (GEN_DIR, NORMALIZATION, float_key, mark_stage, normalize_loose, normalize_text, now_iso,  # noqa: E402
                     number_tokens, read_json, say, write_json)
 
 RDFMAP = read_json(GEN_DIR / "rdf_map.json")
@@ -45,8 +45,7 @@ VERIFIED = {"verified_exact", "verified_normalized", "judge_confirmed"}
 
 
 def table_key(label: str) -> str:
-    m = re.search(r"([A-Z]?\d+|[IVX]+)", label or "")
-    return f"table{m.group(1)}" if m else (label or "")
+    return float_key(label, "table") if label else ""
 
 
 class Corpus:

@@ -122,6 +122,19 @@ page-aligned and used for figure crops; the next ingest also picks up a PDF, or 
 without a PDF, acquire records a `deferred:pdf` item: the run has no page numbers, and figures without a
 publisher graphic have no image (the components stage warns with their ids).
 
+**A paper with only a PDF.** The text layer gives located blocks (words grouped by size, so a number set in two
+math fonts stays whole; sub- and superscripts kept on their line; glyph ids decoded where the font's own program
+says StandardEncoding), captions (label plus delimiter, continued past the first line), section paths from the
+headings, the reference list, and a render of every page. Tables, figure regions and display formulas come from
+the optional layout layer: `structure_pdf.py` runs Docling (OCR off) when it is importable or
+`PAPERKG_DOCLING_PYTHON` names a Python that has it (a separate environment: `uv venv --python 3.13 D && uv pip
+install --python D/bin/python docling`; `PAPERKG_DOCLING_TIMEOUT` seconds, default 1800). Quotes still come only from the
+PDF's own positioned text: Docling's cell text is discarded and each cell is rebuilt from the PDF's words inside
+its box; those cells join the corpus as `table_cell` blocks. A structure file from an earlier PDF is never used. Without Docling the stage is skipped and
+a PDF-only paper has no tables or equations. Symbol fonts with private glyph names (some ±, ×, − in older
+journals) stay undecoded: read those values from the page render. `python scripts/pdf_eval.py --dir DIR`
+measures what the PDF route recovers (counts only), against the JATS route when a paper has both.
+
 ## Running the whole pipeline in one command
 
 When the user asks for a full run (a PMID, DOI or PDF, on ORCD or through a hosted API), call the
@@ -226,5 +239,5 @@ person's check.
 
 ## Tests
 
-`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes tests.test_refinements tests.test_runner tests.test_entities`
+`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes tests.test_refinements tests.test_runner tests.test_entities tests.test_pdf_sources tests.test_pdf_layer tests.test_privacy tests.test_ledger`
 (includes a lint that fails if paper-specific words enter the core).

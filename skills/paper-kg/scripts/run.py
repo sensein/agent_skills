@@ -39,6 +39,7 @@ import pkglib  # noqa: E402,F401  (reads --quiet-text / PAPERKG_CONFIDENTIAL; th
 STAGES = {
     "acquire": ["acquire_source.py", "{w}"],
     "parse_pdf": ["parse_pdf.py", "{w}"],
+    "structure": ["structure_pdf.py", "{w}"],
     "parse_jats": ["parse_jats.py", "{w}"],
     "segment": ["segment.py", "{w}"],
     "components": ["extract_components.py", "{w}"],
@@ -62,7 +63,7 @@ STAGES = {
     "ledger": ["ledger.py", "{w}"],
     "report": ["render_report.py", "{w}"],
 }
-INGEST = ["acquire", "inbox", "parse_pdf", "parse_jats", "segment", "components", "supplements", "merge", "verify", "detect"]
+INGEST = ["acquire", "inbox", "parse_pdf", "structure", "parse_jats", "segment", "components", "supplements", "merge", "verify", "detect"]
 VERIFY = ["merge", "verify", "coverage"]
 AUDIT = ["select", "tables", "checks", "artifacts", "rubric", "review", "entities", "quotes", "coverage", "ledger", "build", "validate",
          "cqs", "report"]
@@ -80,7 +81,7 @@ def offline_work(w: Path) -> bool:
 
 
 def run_stage(name: str, w: Path, extra: list[str] | None = None) -> int:
-    if name == "parse_pdf" and not any((w / "source").glob("*.pdf")):
+    if name in ("parse_pdf", "structure") and not any((w / "source").glob("*.pdf")):
         print(f"[{name}] skipped: no PDF in source/")
         return 0
     if name == "inbox" and not any(p.is_file() for p in (w / "inbox").glob("**/*")):
