@@ -161,6 +161,14 @@ def whose_move(item: dict, speakers: list[dict], login: str, now_t: datetime) ->
 
 def thread_events(gh, config: dict, login: str, start: str, state: dict, now_t: datetime, members: set[str] | None,
                   budget: Budget, move_state: bool = True, goals: list[dict] | None = None) -> dict:
+    """_thread_events, with the budget's deadline (the inbox's) also bounding the client's retries and sleeps."""
+    from colab_sync import bounded  # noqa: PLC0415
+    with bounded(gh, deadline=budget.deadline):
+        return _thread_events(gh, config, login, start, state, now_t, members, budget, move_state, goals)
+
+
+def _thread_events(gh, config: dict, login: str, start: str, state: dict, now_t: datetime, members: set[str] | None,
+                   budget: Budget, move_state: bool = True, goals: list[dict] | None = None) -> dict:
     """New `commented` and `reviewed` events on the items the caller is involved in, since `start` and since what was
     already reported per item (state["threads"]), plus whose move it is on each open thread. The caller's own comments
     are not events. With move_state, state["threads"] advances to what was reported and drops closed or old entries.

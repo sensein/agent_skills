@@ -5,6 +5,7 @@ or stop the run cleanly with its progress kept. No network: in-memory fakes only
 """
 from __future__ import annotations
 
+import base64
 import http.client
 import io
 import json
@@ -39,7 +40,7 @@ def board_node(n, repo="sensein/proj", spaces=(), labels=(), kind="Issue", priva
                last=None):
     return {"id": f"PVTI_{n}", "isArchived": False,
             "content": {"__typename": kind, "id": f"I_{n}", "number": n, "url": f"u{n}", "state": state,
-                        "repository": {"nameWithOwner": repo, "isPrivate": private},
+                        "repository": {"id": f"R_{repo.lower()}", "nameWithOwner": repo, "isPrivate": private},
                         "labels": {"nodes": [{"name": x} for x in labels]}},
             "spaces": {"options": [{"name": s} for s in spaces]} if spaces else None,
             "lastActivity": {"date": last} if last else None,
@@ -50,8 +51,12 @@ class SpacesGH(pp.FakeSyncGH):
     """FakeSyncGH plus the board (in pages, with cursors c1, c2...), board items read by id, renamed repos, the
     Project's workflows, and item deletion."""
 
-    def __init__(self, board=(), pages=None, renamed=None, workflows=(), pitems=None, **kw):
+    def __init__(self, board=(), pages=None, renamed=None, workflows=(), pitems=None, node_ids=None, meta_spaces=None,
+                 board_error=None, **kw):
         super().__init__(**kw)
+        self.node_ids = dict(node_ids or {})  # full name -> repository node id, when not R_<current name>
+        self.meta_spaces = meta_spaces  # [spaces] in the meta repo's config.toml (None: unreadable)
+        self.board_error = board_error  # a GraphQLError for the board's Spaces read
         self.pages = pages if pages is not None else [list(board)]
         self.renamed = dict(renamed or {})
         self.workflows = list(workflows)
@@ -62,7 +67,15 @@ class SpacesGH(pp.FakeSyncGH):
         reply = super().get(path, cache, conditional)
         full = path.split("?")[0][len("/repos/"):] if path.startswith("/repos/") else ""
         if isinstance(reply, dict) and full.count("/") == 1 and "visibility" in reply:
-            reply = {**reply, "full_name": self.renamed.get(full, full)}
+            now = self.renamed.get(full, full)
+            reply = {**reply, "full_name": now, "node_id": self.node_ids.get(full, f"R_{now.lower()}")}
+        if path.startswith("/repos/sensein/lab-colab/contents/.colab/config.toml"):
+            self.gets.append(path)
+            if self.meta_spaces is None:
+                return None
+            text = "[org]\nname = \"sensein\"\n[spaces]\n" + "".join(
+                f"{k} = {{ repos = {json.dumps(v)} }}\n" for k, v in self.meta_spaces.items())
+            return {"content": base64.b64encode(text.encode()).decode()}
         return reply
 
     def graphql(self, query, variables=None):
@@ -73,6 +86,9 @@ class SpacesGH(pp.FakeSyncGH):
         if "... on ProjectV2Item {" in query:
             self.pitem_reads.append(variables["id"])
             return {"node": self.pitems.get(variables["id"])}
+        if "items(first: 100" in query and self.board_error is not None and "isArchived content" in query:
+            self.board_reads.append(variables.get("after"))
+            raise self.board_error
         if "items(first: 100" in query:
             self.board_reads.append(variables.get("after"))
             i = 0 if not variables.get("after") else int(variables["after"][1:])
@@ -228,38 +244,111 @@ class MembershipTests(unittest.TestCase):
             self.assertEqual([n for n, _ in gh.mutations][:1], ["addProjectV2ItemById"])
 
 
+def spaces_of(cfg):
+    return {k: v["repos"] for k, v in cfg["spaces"].items()}
+
+
 class PruneOutOfSpaceTests(unittest.TestCase):
-    def setup(self):
+    def setup(self, board=None, **kw):
         cfg = pp.pcfg(project_add=["issue", "pull_request"])
         cfg["spaces"]["infra"]["repos"].append("oldname")
-        repos = {**pp.FakeSyncGH().repos, "sensein/oldname": "public"}
-        board = [board_node(1, spaces=["proj"]),
-                 board_node(2, repo="other/x", contributions="me: fix"),
-                 board_node(9, repo="Other/X", kind="PullRequest", state="MERGED"),
-                 board_node(3, repo="sensein/newname", private=False),
-                 {"id": "PVTI_draft", "content": {"__typename": "DraftIssue"}},
-                 {"id": "PVTI_hidden", "content": None}]
+        repos = {**pp.FakeSyncGH().repos, "sensein/oldname": "public", **kw.pop("repos", {})}
+        board = board if board is not None else [
+            board_node(1, spaces=["proj"]),
+            board_node(2, repo="other/x", private=False, contributions="me: fix"),  # credit: never removed
+            board_node(9, repo="Other/X", private=False, kind="PullRequest", state="MERGED"),
+            board_node(3, repo="sensein/newname", private=False),  # oldname, renamed
+            board_node(4, repo="priv/y", private=True),  # a non-public repo outside the org: counts only
+            {"id": "PVTI_draft", "content": {"__typename": "DraftIssue"}},
+            {"id": "PVTI_hidden", "content": None}] + [board_node(100 + i, spaces=["proj"]) for i in range(30)]
+        kw.setdefault("meta_spaces", spaces_of(cfg))
         return cfg, SpacesGH(repos=repos, renamed={"sensein/oldname": "sensein/newname"}, board=board,
-                             workflows=["Auto-add sub-issues to project"])
+                             workflows=["Auto-add sub-issues to project"], **kw)
 
-    def test_lists_then_removes_items_from_repos_in_no_space(self) -> None:
+    def prune(self, gh, cfg, yes=False, state=None, **kw):
+        return sync.prune_board(gh, cfg, "me", {} if state is None else state, yes=yes, now_t=NOW, sleep=lambda s: None, **kw)
+
+    def test_lists_then_removes_items_from_repos_in_no_space_keeping_credit(self) -> None:
         cfg, gh = self.setup()
-        dry = sync.prune_board(gh, cfg, "me", {}, yes=False, now_t=NOW, sleep=lambda s: None)
-        self.assertEqual([(r["item"], r["contributions"]) for r in dry["remove"]], [("other/x#2", "me: fix"), ("other/x#9", "")])
-        self.assertEqual(dry["out_of_space"], {"other/x": 2})
+        dry = self.prune(gh, cfg)
+        self.assertEqual([r["item"] for r in dry["remove"]], ["other/x#9"])
+        self.assertEqual([k["item"] for k in dry["kept"]], ["other/x#2"])  # it holds Contributions
+        self.assertEqual((dry["out_of_space"], dry["out_of_space_restricted"], dry["remove_restricted"]),
+                         ({"other/x": 2}, 1, 1))  # priv/y is a count, never a name
+        self.assertNotIn("priv/y", json.dumps(dry))
         self.assertTrue(any("oldname -> sensein/newname" in n for n in dry["notes"]))  # renamed: kept, noted
         self.assertTrue(any("Auto-add sub-issues to project" in n and "Item closed" not in n for n in dry["notes"]))
         self.assertEqual(gh.writes, [])
-        done = sync.prune_board(gh, cfg, "me", {}, yes=True, now_t=NOW, sleep=lambda s: None)
-        self.assertEqual(done["removed"], ["other/x#2", "other/x#9"])
-        self.assertEqual([v["item"] for k, v in gh.writes if k == "delete"], ["PVTI_2", "PVTI_9"])
+        done = self.prune(gh, cfg, yes=True)
+        self.assertEqual((done["removed"], done["removed_restricted"]), (["other/x#9"], 1))
+        self.assertEqual(sorted(v["item"] for k, v in gh.writes if k == "delete"), ["PVTI_4", "PVTI_9"])
         self.assertEqual(gh.sent, [])  # the issues themselves are never touched
+
+    def test_a_stale_cached_name_never_removes_in_space_items(self) -> None:
+        cfg, gh = self.setup()
+        state = {"visibility": {"oldname": {"v": "public", "at": NOW.isoformat(), "name": "sensein/oldname"}}}
+        res = self.prune(gh, cfg, yes=True, state=state)
+        self.assertNotIn("PVTI_3", [v["item"] for k, v in gh.writes if k == "delete"])  # read live, not from the state
+        self.assertNotIn("sensein/newname", res["out_of_space"])
+
+    def test_a_repo_matched_by_node_id_counts_as_itself(self) -> None:
+        # GitHub's current name for oldname is not the board's (moved again since), but the node id is the same
+        cfg, gh = self.setup(node_ids={"sensein/oldname": "R_sensein/newname"})
+        gh.renamed = {"sensein/oldname": "elsewhere/third"}
+        res = self.prune(gh, cfg)
+        self.assertNotIn("sensein/newname", res["out_of_space"])
+
+    def test_an_unreadable_configured_repo_keeps_every_candidate(self) -> None:
+        cfg, gh = self.setup(repos={"sensein/oldname": None})
+        res = self.prune(gh, cfg, yes=True)
+        self.assertEqual([k for k, _ in gh.writes if k == "delete"], [])
+        self.assertTrue(any("could not be read" in n for n in res["notes"]))
+
+    def test_empty_spaces_remove_nothing(self) -> None:
+        cfg, gh = self.setup()
+        cfg["spaces"] = {}
+        res = self.prune(gh, cfg, yes=True)
+        self.assertEqual((res["remove"], res["remove_restricted"], gh.writes), ([], 0, []))
+        self.assertTrue(any("lists no repos" in n for n in res["notes"]))
+
+    def test_a_local_config_that_differs_from_the_meta_repo_refuses(self) -> None:
+        cfg, gh = self.setup(meta_spaces={"proj": ["proj", "other/x"]})
+        err = io.StringIO()
+        rc = colab.cmd_sync(cfg, prune=True, yes=True, client=(sync, gh), login="me", out=io.StringIO(), err=err, now_t=NOW)
+        self.assertEqual(rc, 1)
+        self.assertIn("differs from sensein/lab-colab", err.getvalue())
+        self.assertEqual([k for k, _ in gh.writes if k == "delete"], [])
+        _, gh = self.setup(meta_spaces=None)  # unreadable: refused too
+        self.assertIn("could not be read", self.prune(gh, cfg, yes=True)["refused"])
+
+    def test_many_removals_need_force_many(self) -> None:
+        board = [board_node(1, spaces=["proj"])] + [board_node(200 + i, repo="gone/z", private=False) for i in range(30)]
+        cfg, gh = self.setup(board=board)
+        dry = self.prune(gh, cfg)
+        self.assertTrue(dry["needs_force_many"])
+        res = self.prune(gh, cfg, yes=True)
+        self.assertIn("--force-many", res["refused"])
+        self.assertEqual([k for k, _ in gh.writes if k == "delete"], [])
+        res = self.prune(gh, cfg, yes=True, force_many=True)
+        self.assertEqual(len(res["removed"]), 30)
+
+    def test_a_resent_delete_that_finds_nothing_counts_as_removed(self) -> None:
+        cfg, gh = self.setup()
+        real = gh.graphql
+
+        def gone(query, variables=None):
+            if "deleteProjectV2Item" in query:
+                raise sync.GraphQLError('[{"type": "NOT_FOUND", "message": "Could not resolve to a node"}]')
+            return real(query, variables)
+        gh.graphql = gone
+        res = self.prune(gh, cfg, yes=True)
+        self.assertEqual((res["removed"], res["failed"]), (["other/x#9"], []))
 
     def test_cmd_sync_prune_says_how_many_come_from_repos_in_no_space(self) -> None:
         cfg, gh = self.setup()
         err = io.StringIO()
         colab.cmd_sync(cfg, prune=True, client=(sync, gh), login="me", out=io.StringIO(), err=err, now_t=NOW)
-        self.assertIn("2 item(s) would be removed from the board (2 from repos in no space", err.getvalue())
+        self.assertIn("2 item(s) would be removed from the board (3 from repos in no space", err.getvalue())
 
 
 class ResponseStub:
@@ -343,6 +432,88 @@ class ClientResilienceTests(unittest.TestCase):
         with mock.patch.object(urllib.request, "urlopen", side_effect=[http_error(503), ResponseStub(b'{"data": {}}')]) as op:
             gh.graphql(sync.M_SET, {})
         self.assertEqual(op.call_count, 2)  # setting a field value twice is harmless: retried
+
+
+class BoundedRetryTests(unittest.TestCase):
+    def client(self, now=100.0):
+        sleeps: list = []
+        gh = sync.GitHub("t", {}, sleep=sleeps.append)
+        gh._clock = lambda: now
+        return gh, sleeps
+
+    def test_cheap_paths_retry_once_never_on_a_timeout_and_stop_at_the_deadline(self) -> None:
+        gh, sleeps = self.client()
+        with mock.patch.object(urllib.request, "urlopen", side_effect=http_error(502)) as op:
+            with sync.bounded(gh, retries=1, retry_timeouts=False):
+                with self.assertRaises(sync.GitHubUnavailable):
+                    gh.get("/x")
+        self.assertEqual((op.call_count, sleeps), (2, [sync.RETRY_DELAYS[0]]))
+        self.assertEqual((gh.max_retries, gh.retry_timeouts, gh.deadline), (None, None, None))  # settings come back
+        sleeps.clear()
+        with mock.patch.object(urllib.request, "urlopen", side_effect=urllib.error.URLError(TimeoutError("timed out"))) as op:
+            with sync.bounded(gh, retries=1, retry_timeouts=False), self.assertRaises(urllib.error.URLError):
+                gh.get("/x")
+        self.assertEqual((op.call_count, sleeps), (1, []))
+        with mock.patch.object(urllib.request, "urlopen", side_effect=http_error(502)) as op:
+            with sync.bounded(gh, deadline=101.0), self.assertRaises(sync.GitHubUnavailable):  # 1 s left: no 2 s sleep
+                gh.get("/x")
+        self.assertEqual((op.call_count, sleeps), (1, []))
+        gh.deadline = 99.0  # already past: no request at all
+        with mock.patch.object(urllib.request, "urlopen") as op, self.assertRaises(sync.GitHubUnavailable):
+            gh.get("/x")
+        self.assertEqual(op.call_count, 0)
+
+    def test_a_tighter_deadline_already_set_is_kept(self) -> None:
+        gh, _ = self.client()
+        with sync.bounded(gh, deadline=150.0, retries=2):
+            with sync.bounded(gh, deadline=200.0, retries=3):
+                self.assertEqual((gh.deadline, gh.max_retries), (150.0, 2))
+            self.assertEqual(gh.deadline, 150.0)
+        self.assertIsNone(gh.deadline)
+
+    def test_auto_sync_and_the_version_check_are_bounded(self) -> None:
+        gh, _ = self.client()
+        seen = []
+        rec = lambda *a, **k: seen.append((gh.max_retries, gh.retry_timeouts, gh.deadline is not None)) or 0  # noqa: E731
+        with mock.patch.object(colab, "cmd_sync", rec):
+            colab.auto_sync(pp.pcfg(), err=io.StringIO(), client=(sync, gh), login="me")
+        import colab_version  # noqa: PLC0415
+        with mock.patch.object(colab_version, "cached_check", lambda *a, **k: rec() or {"state": "current"}):
+            colab.cmd_version(pp.pcfg(), quiet=True, client=(sync, gh), out=io.StringIO())
+        self.assertEqual(seen, [(1, False, True), (1, False, True)])
+        self.assertIsNone(gh.deadline)
+
+    def test_the_inbox_deadline_bounds_the_client(self) -> None:
+        gh, _ = self.client(now=0.0)
+        seen = []
+
+        def urlopen(req, timeout=0):
+            seen.append(gh.deadline)
+            raise http_error(404)
+        import time  # noqa: PLC0415
+        end = time.monotonic() + 600
+        budget = sync.Budget(20, deadline=end)
+        with mock.patch.object(urllib.request, "urlopen", urlopen):
+            sync.inbox_events(gh, pp.pcfg(), [{"topic": "repo:proj"}], "2026-11-01T00:00:00Z", budget=budget)
+        self.assertTrue(seen and all(d == end for d in seen))
+        self.assertIsNone(gh.deadline)
+
+
+class BackfillErrorTests(unittest.TestCase):
+    def test_an_unreadable_board_drops_the_cursor_and_the_sync_goes_on(self) -> None:
+        gh = SpacesGH(issues={"sensein/proj": [pp.issue(1)]}, board_error=sync.GraphQLError("boom"))
+        state = {"spaces_scan": {"project": "PVT", "after": "c9"}}
+        report, state = run(gh, state=state, backfill=True)
+        self.assertNotIn("spaces_scan", state)
+        self.assertTrue(any("starts again from the top" in n for n in report["notes"]))
+        self.assertEqual(report["added"], ["sensein/proj#1"])  # the repos were still synced
+
+    def test_items_redacted_for_this_login_are_skipped_and_counted(self) -> None:
+        data = {"organization": {"projectV2": {"items": {"pageInfo": {"hasNextPage": False}, "nodes": [
+            {"id": "PVTI_x", "content": None}, board_node(1)]}}}}
+        gh = SpacesGH(board_error=sync.GraphQLError("FORBIDDEN", data=data))
+        report, _ = run(gh, backfill=True)
+        self.assertEqual((gh.spaces_writes(), report["board_unreadable"]), ({"PVTI_1": ["o_proj"]}, 1))
 
 
 class CleanStopTests(unittest.TestCase):

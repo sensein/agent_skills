@@ -249,11 +249,11 @@ class ReviewFixTests(unittest.TestCase):
         res = sync.prune_aged(gh, cfg, "me", yes=False, now_t=NOW, sleep=lambda s: None)
         self.assertEqual((res["archive"], res["archive_restricted"]), ([], 1))
 
-    def test_the_per_item_guard_needs_six_calls(self) -> None:
+    def test_the_per_item_guard_needs_seven_calls(self) -> None:
         cfg = pp.pcfg()
         cfg["spaces"] = {"infra": {"stewards": ["me"], "repos": ["tools"]}}
         base = sync.LOOKUP_CALLS + 2  # the field lookup, then the repo's visibility and its listing
-        for left, handled in ((5, False), (6, True)):  # read, board read, add, Spaces, Last activity, Contributions
+        for left, handled in ((6, False), (7, True)):  # read, board reads, add, Spaces, Last activity, Contributions
             gh = WindowGH(issues={"sensein/tools": [pp.issue(1)]})
             report = sync.sync_once(gh, cfg, "Me", {}, now_t=NOW, sleep=lambda s: None, budget_calls=base + left)
             self.assertEqual(("I_1" in gh.read_ids, "tools" in report["carried"]), (handled, not handled))

@@ -5241,7 +5241,7 @@ def _sync_mode(config: dict, me: bool, group: str | None, fetch=None) -> tuple[s
 def cmd_sync(config: dict, me: bool = False, group: str | None = None, space: str | None = None, since: str | None = None,
              dry_run: bool = False, budget: int | None = None, auto: bool = False, client=None, login: str | None = None,
              out=None, err=None, now_t: datetime | None = None, fetch=None, backfill_status: bool = False,
-             prune: bool = False, yes: bool = False) -> int:
+             prune: bool = False, yes: bool = False, force_many: bool = False) -> int:
     """`colab.py sync`: put what the caller can see onto the Project, under the caller's own login (colab_sync.sync_once).
     With auto (the start of `next` and `inbox`), a short budget, at most every [sync] auto_min_minutes, one plain line.
     With prune, only the board's upkeep: the PRs that don't belong on it (colab_sync.prune_board: listed, removed with
@@ -5272,15 +5272,20 @@ def cmd_sync(config: dict, me: bool = False, group: str | None = None, space: st
         if yes and dry_run:
             print("sync: --prune --yes removes and archives items; drop --dry-run, or drop --yes to list them", file=err)
             return 2
-        res = sync.prune_board(gh, config, login, state, yes=yes, budget_calls=budget or 400, now_t=now_t)
+        res = sync.prune_board(gh, config, login, state, yes=yes, budget_calls=budget or 400, now_t=now_t,
+                               force_many=force_many)
         sync.save_state(path, state)  # the Goals read, cached for a day (refs and branch names only)
         res["age"] = sync.prune_aged(gh, config, login, yes=yes, budget_calls=budget or 400, now_t=now_t)
         print(json.dumps(res, indent=2), file=out)
-        if not yes and res["remove"]:
-            out_of_space = sum((res.get("out_of_space") or {}).values())
-            print(f"sync: {len(res['remove'])} item(s) would be removed from the board ({out_of_space} from repos in no "
-                  "space; their other field values go with them, the issues and PRs stay); run again with --yes to "
-                  "remove them", file=err)
+        total = len(res["remove"]) + res.get("remove_restricted", 0)
+        if not yes and total:
+            out_of_space = sum((res.get("out_of_space") or {}).values()) + res.get("out_of_space_restricted", 0)
+            print(f"sync: {total} item(s) would be removed from the board ({out_of_space} from repos in no space, those "
+                  "holding Contributions kept; their other field values go with them, the issues and PRs stay); run "
+                  "again with --yes to remove them" + (" (with --force-many: that many from repos in no space)"
+                                                       if res.get("needs_force_many") else ""), file=err)
+        if yes and res.get("refused"):
+            print(f"sync: nothing was removed for being in no space: {res['refused']}", file=err)
         counts = res["age"].get("counts") or {}
         if not yes and (counts.get("archive") or counts.get("set_date")):
             busy = counts.get("open_with_status_archived", 0)
@@ -5289,7 +5294,7 @@ def cmd_sync(config: dict, me: bool = False, group: str | None = None, space: st
                   + (f"; {busy} of them are open with a Status a person set (such as Ready or In progress): check those "
                      "first" if busy else "")
                   + f"; {counts.get('set_date', 0)} would get Last activity; run again with --yes to do it", file=err)
-        return 0 if not res["failed"] and not res["age"]["failed"] else 1
+        return 0 if not res["failed"] and not res["age"]["failed"] and not (yes and res.get("refused")) else 1
     if backfill_status:  # one-shot: Status from GitHub state for the whole board (a dry run first), nothing else
         try:
             res = status_step(sync, gh, config, state, now_t, dry_run, backfill=True,
@@ -5369,7 +5374,13 @@ def auto_sync(config: dict, err=None, **kw) -> None:
     """The cheap sync at the start of `next` and `inbox`; never fails the command that calls it."""
     err = err or sys.stderr
     try:
-        cmd_sync(config, auto=True, err=err, **kw)
+        if kw.get("client") is None:
+            kw["client"] = _sync_client()
+        import colab_sync as cs  # noqa: PLC0415
+        gh = kw["client"][1]
+        # a cheap step: one retry, none on a timeout, a few seconds in all (the client's earlier settings come back)
+        with cs.bounded(gh, seconds=cs.QUICK_SECONDS, retries=1, retry_timeouts=False):
+            cmd_sync(config, auto=True, err=err, **kw)
     except Exception as e:  # noqa: BLE001 - bookkeeping must never break the caller's command
         print(f"sync skipped: {str(e)[:200]}", file=err)
 
@@ -5942,8 +5953,10 @@ def cmd_version(config: dict, quiet: bool = False, fresh: bool = False, client=N
     import colab_version as cv  # noqa: PLC0415
     out = out or sys.stdout
     try:
+        import colab_sync as cs  # noqa: PLC0415
         _, gh = client or _sync_client()
-        res = cv.cached_check(gh, config, fresh=fresh)
+        with cs.bounded(gh, seconds=cs.QUICK_SECONDS, retries=1, retry_timeouts=False):  # never holds up the skill
+            res = cv.cached_check(gh, config, fresh=fresh)
     except BaseException as e:  # noqa: BLE001  a version check never stops the skill
         res = cv.remember_failure(f"version check failed: {str(e)[:160]}")
     if not isinstance(res, dict):
@@ -6512,6 +6525,9 @@ def _main(argv: list[str] | None = None) -> int:
                         "--yes, remove those items from the Project (moving a piece's Contributions to its Goal first), "
                         "archive the aged items, and fill in Last activity")
     p.add_argument("--yes", action="store_true", help="with --prune: remove, archive and set what it lists")
+    p.add_argument("--force-many", action="store_true",
+                   help="with --prune --yes: remove items from repos in no space even when they are more than 25 or 10%% "
+                        "of the board")
     p = sub.add_parser("inbox", help="what is waiting on you (asks, reviews, votes) and what you could pick up")
     p.add_argument("--events", action="store_true", help=argparse.SUPPRESS)  # the older inbox: new events since your last look
     p.add_argument("--json", action="store_true", help="every event and open thread as JSON (for agents)")
@@ -6708,7 +6724,8 @@ def _main(argv: list[str] | None = None) -> int:
         return cmd_next(config, args.items, args.limit, args.me, args.group, args.org, no_sync=args.no_sync)
     if args.cmd == "sync":
         return cmd_sync(config, args.me, args.group, args.space, args.since, args.dry_run, args.budget,
-                        backfill_status=args.backfill_status, prune=args.prune, yes=args.yes)
+                        backfill_status=args.backfill_status, prune=args.prune, yes=args.yes,
+                        force_many=args.force_many)
     if args.cmd == "inbox":
         cfg_path = args.config or (Path(env_cfg) if env_cfg else None)
         if args.seen:
