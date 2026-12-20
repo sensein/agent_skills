@@ -9,6 +9,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1]
@@ -240,6 +241,84 @@ class ChecklistTest(unittest.TestCase):
         self.assertEqual(failed, [])
         recs = json.loads((w / "checks" / "checklists.json").read_text())["checklist_assessments"]
         self.assertEqual(sorted(r["id"] for r in recs), ["ca:core:a", "ca:core:b", "ca:core:c"])
+
+
+class ReviewSplitTest(unittest.TestCase):
+    def test_kg_parts_divide_records_and_share_metadata(self):
+        kg = {"title": "t", "claims": [{"id": f"c{i}"} for i in range(3)], "findings": [{"id": "f0"}]}
+        parts = L.kg_parts(kg, 2)
+        self.assertEqual([L.kg_records(p) for p in parts], [2, 2])
+        self.assertTrue(all(p["title"] == "t" for p in parts))
+        self.assertEqual([r["id"] for p in parts for k in ("claims", "findings") for r in p.get(k, [])],
+                         ["c0", "c1", "c2", "f0"])
+
+    def run_review(self, replies):
+        w = workdir()
+        (w / "extractions" / "verified.json").write_text(json.dumps(
+            {"claims": [{"id": f"cl:{i}", "statement": "s"} for i in range(3)]}))
+        (w / "checks" / "_s1_checks.json").write_text(json.dumps({"items": [{"id": "s1marker-zq7"}]}))
+        be = FakeBackend(replies)
+        a = args(work=w, chat="gemma4", same_model=False)
+        with mock.patch.object(L, "make_backend", return_value=be):
+            rc = L.cmd_review(a)
+        return w, be, rc
+
+    def test_over_budget_review_is_split_until_each_part_fits(self):
+        over = L.LLMError("too long", kind="input-over-budget")
+        gap = {"section": "Methods", "missing": "m"}
+        w, be, rc = self.run_review([over, {"operations": [{"op": "confirm", "target": "cl:0", "note": "n"}],
+                                            "coverage_gaps": [gap]},
+                                     {"operations": [{"op": "confirm", "target": "cl:2", "note": "n"}],
+                                      "coverage_gaps": [gap]}])
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(be.calls), 3)  # one try of the whole (no retries: retrying cannot fit it), two halves
+        self.assertIn("s1marker-zq7", be.calls[1]["prompt"])      # SystemOne items go to the first part only
+        self.assertNotIn("s1marker-zq7", be.calls[2]["prompt"])
+        rev = json.loads((w / "checks" / "_review.json").read_text())
+        self.assertEqual([o["target"] for o in rev["operations"]], ["cl:0", "cl:2"])
+        self.assertEqual(rev["coverage_gaps"], [gap])  # deduplicated
+        self.assertEqual(rev["reviewer"]["id"], "agent:judge")
+        self.assertTrue((w / "llm" / "review.raw.part1.json").exists())
+
+    def test_parts_merge_duplicates_and_route_s1_items(self):
+        over = L.LLMError("too long", kind="input-over-budget")
+        fin = {"op": "add_finding", "target": "", "note": "n", "record": {"id": "finding:r1", "label": "x"}}
+        same = {"op": "confirm", "target": "cl:0", "note": "a"}
+        w = workdir()
+        (w / "extractions" / "verified.json").write_text(json.dumps(
+            {"claims": [{"id": f"cl:{i}", "statement": "s"} for i in range(4)]}))
+        (w / "checks" / "_s1_checks.json").write_text(json.dumps(
+            {"counts": {"x": 2}, "strength": [{"claim": "cl:3", "tag": "zq-late"}, {"sentence": "zq-free"}]}))
+        be = FakeBackend([over, {"operations": [same, fin]}, {"operations": [{**same, "note": "b"}, {**fin, "record": {"id": "finding:r1", "label": "y"}}]}])
+        with mock.patch.object(L, "make_backend", return_value=be):
+            self.assertEqual(L.cmd_review(args(work=w, chat="gemma4", same_model=False)), 0)
+        p1, p2 = be.calls[1]["prompt"], be.calls[2]["prompt"]
+        self.assertIn("zq-free", p1)       # names no record: first part
+        self.assertNotIn("zq-late", p1)    # names cl:3, which is in the second part
+        self.assertIn("zq-late", p2)
+        self.assertNotIn("zq-free", p2)
+        ops = json.loads((w / "checks" / "_review.json").read_text())["operations"]
+        self.assertEqual([o["op"] for o in ops], ["confirm", "add_finding", "add_finding"])  # confirm once
+        self.assertEqual([o["record"]["id"] for o in ops if o["op"] == "add_finding"], ["finding:r1", "finding:r1-p2"])
+
+    def test_a_rerun_reuses_parts_already_answered(self):
+        over = L.LLMError("too long", kind="input-over-budget")
+        w = workdir()
+        (w / "extractions" / "verified.json").write_text(json.dumps(
+            {"claims": [{"id": f"cl:{i}", "statement": "s"} for i in range(2)]}))
+        (w / "llm" / "review.raw.part1.json").write_text(json.dumps({"operations": [
+            {"op": "confirm", "target": "cl:0", "note": "saved"}]}))
+        be = FakeBackend([over, {"operations": [{"op": "confirm", "target": "cl:1", "note": "new"}]}])
+        with mock.patch.object(L, "make_backend", return_value=be):
+            self.assertEqual(L.cmd_review(args(work=w, chat="gemma4", same_model=False)), 0)
+        self.assertEqual(len(be.calls), 2)  # the whole (over budget), then part 2 only
+        ops = json.loads((w / "checks" / "_review.json").read_text())["operations"]
+        self.assertEqual([o["target"] for o in ops], ["cl:0", "cl:1"])
+
+    def test_other_failures_are_not_split(self):
+        bad = L.LLMError("loop", kind="finish-length")
+        with self.assertRaises(L.LLMError):
+            self.run_review([bad] * 3)
 
 
 class ReviewSchemaTest(unittest.TestCase):
