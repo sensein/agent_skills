@@ -145,7 +145,7 @@ class PlanTests(unittest.TestCase):
         dbid = lambda f: f"<field dbid of {f} on project 7>"  # noqa: E731
         self.assertEqual(bodies["Overview"]["sort_by"], [[dbid("Last activity"), "desc"]])
         self.assertEqual(bodies["Overview"]["group_by"], [dbid("Repository")])
-        self.assertEqual(bodies["By space"]["group_by"], [dbid("Repository")])
+        self.assertEqual(bodies["By space"]["group_by"], [dbid("Spaces")])  # multi-select: one group per space
         self.assertEqual(bodies["Pick up work"]["group_by"], [dbid("Repository")])
         self.assertEqual(bodies["Pull requests"]["sort_by"], [[dbid("Last activity"), "desc"]])
         self.assertEqual(bodies["Agent queue"]["sort_by"], [[dbid("Last activity"), "desc"]])
@@ -178,6 +178,8 @@ class PlanTests(unittest.TestCase):
     def test_plan_without_spaces_does_not_create_empty_spaces_field(self) -> None:
         actions = colab.build_plan(CONFIG, snapshot(projects=[{"number": 7, "title": "Lab portfolio"}], project_views={"7": []}))
         self.assertFalse(any("Spaces" in a["desc"] for a in actions if a["kind"] == "gh"))
+        by_space = next(a for a in actions if a["desc"].startswith("Create Project view 'By space'"))
+        self.assertEqual(json.loads(by_space["input"])["group_by"], ["<field dbid of Repository on project 7>"])
 
     def test_plan_leaves_a_persons_filter_and_adds_missing_spaces_options(self) -> None:
         cfg = config_with_spaces()
@@ -3917,6 +3919,50 @@ class ViewLayoutTests(unittest.TestCase):
         self.assertEqual(self.view_steps(actions), [])  # a person's grouping: never recreated
         self.assertTrue(any(a["desc"].startswith("View 'Pick up work' has a name the plan uses") for a in actions))
 
+    def test_by_space_grouped_by_repository_is_recreated_grouped_by_spaces(self) -> None:
+        cfg = config_with_spaces()
+        views = self.settled(cfg, **{"By space": {"group": ["Repository"]}})  # what the earlier plan made
+        actions = colab.build_plan(cfg, self.snap(views))
+        steps = self.view_steps(actions)
+        self.assertEqual(steps, ["Recreate Project view 'By space' (TABLE_LAYOUT, at the end): filter is:issue is:open; "
+                                 "group by Spaces",
+                                 "Order the fields of view 'By space': Title, Repository, Spaces, Status, Assignees, Lead, "
+                                 "Last activity",
+                                 "Delete Project view 'By space': the plan made it and nobody changed it; its new copy above "
+                                 "has the name, filter, sort or grouping the plan wants (GitHub sets sort and grouping only "
+                                 "when a view is created)"])
+        create = next(a for a in actions if a["desc"].startswith("Recreate Project view 'By space'"))
+        self.assertEqual(json.loads(create["input"])["group_by"], ["<field dbid of Spaces on project 7>"])
+        delete = next(a for a in actions if a["desc"].startswith("Delete Project view 'By space'"))
+        self.assertIn("view=PVTV_2", delete["cmd"])  # the old copy, by its observed id
+        self.assertEqual(sum("deleteProjectV2View" in " ".join(a["cmd"] or []) for a in actions), 1)  # nothing else
+        manual = [a["desc"] for a in actions if a["kind"] == "manual"]
+        tabs = [d for d in manual if d.startswith("Tab order")]  # the new copy lands last: one drag puts it back
+        self.assertEqual(len(tabs), 1)
+        self.assertIn("Overview, By space, Pull requests, My work", tabs[0])
+        self.assertTrue(any("Slice by Repository" in d and "grouped by Spaces" in d for d in manual))
+        # after apply: settled, nothing more
+        views[2] = {**views[2], "group": ["Spaces"]}
+        views.append(views.pop(2))
+        later = colab.build_plan(cfg, self.snap(views))
+        self.assertEqual(self.view_steps(later), [])
+
+    def test_by_space_a_person_regrouped_is_left_alone(self) -> None:
+        cfg = config_with_spaces()
+        actions = colab.build_plan(cfg, self.snap(self.settled(cfg, **{"By space": {"group": ["Status"]}})))
+        self.assertEqual(self.view_steps(actions), [])
+        self.assertTrue(any(a["desc"].startswith("View 'By space' has a name the plan uses") for a in actions))
+
+    def test_multi_select_group_field_resolves_to_its_database_id(self) -> None:
+        from unittest import mock
+        info = {"id": "P", "views": [], "fields": [{"id": "F1", "databaseId": 441956295, "name": "Repository",
+                                                    "dataType": "REPOSITORY"},
+                                                   {"id": "F2", "databaseId": 442098361, "name": "Spaces",
+                                                    "dataType": "MULTI_SELECT"}]}
+        with mock.patch.object(colab, "_project_info", return_value=info):
+            out = colab._resolve_field_id('{"group_by": ["<field dbid of Spaces on project 7>"]}', "sensein")
+        self.assertEqual(json.loads(out), {"group_by": [442098361]})
+
     def test_a_dragged_tab_is_kept_with_only_a_note(self) -> None:
         cfg = config_with_spaces()
         views = self.settled(cfg)
@@ -4033,7 +4079,7 @@ class ViewLayoutTests(unittest.TestCase):
         self.assertIn("shortDescription: $text", next(p for p in about[0]["cmd"] if p.startswith("query=")))
         self.assertIn("project=<project id of 7>", about[0]["cmd"])
         readme = next(p for p in about[1]["cmd"] if p.startswith("text="))
-        self.assertIn("**Tabs:** Overview (what's live) · By space (pick your area in the side panel) · Pull requests · My work · "
+        self.assertIn("**Tabs:** Overview (what's live) · By space (one group per space; slice by repo in the side panel) · Pull requests · My work · "
                       "Pick up work · Triage · Proposals · Agent queue.", readme)
         self.assertIn("**Status:** Proposed → Accepted → Ready → In progress → Review → Done (Blocked / Parked / Dropped).", readme)
         self.assertIn("Restricted projects are not on this board.", readme)

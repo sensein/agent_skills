@@ -1092,12 +1092,12 @@ WORK_FIELDS = ("Title", "Repository", "Spaces", "Status", "Assignees", "Lead", "
 PROPOSALS_VIEW, PROPOSALS_OLD = "Proposals", "Proposals inbox"  # the old name is renamed when its filter is the plan's
 SIDE_STATUSES = ("Blocked", "Parked", "Dropped")
 # What a view tab is for, in the Project README's tab list.
-VIEW_HINTS = {"Overview": "what's live", "By space": "pick your area in the side panel"}
+VIEW_HINTS = {"Overview": "what's live", "By space": "one group per space; slice by repo in the side panel"}
 
 
 def space_views_on(config: dict) -> bool:
-    """[sync] space_views: also make one `Space: <x>` view per space and the "Older" view (off by default; "By space"
-    with the web UI's slice by Repository replaces them)."""
+    """[sync] space_views: also make one `Space: <x>` view per space and the "Older" view (off by default; "By space",
+    grouped by Spaces, replaces them)."""
     value = (config.get("sync") or {}).get("space_views", False)
     if not isinstance(value, bool):
         raise SystemExit(f"[sync] space_views must be true or false, not {value!r}")
@@ -1105,18 +1105,20 @@ def space_views_on(config: dict) -> bool:
 
 
 def desired_views(config: dict) -> list[dict]:
-    """The views the Project should have, in tab order: what is live, every open issue (sliced by Repository in the
-    web UI), open PRs, the caller's work, the queues. With [sync] space_views also one per space and "Older". A view's
+    """The views the Project should have, in tab order: what is live, every open issue (grouped by Spaces, sliced
+    by Repository in the web UI), open PRs, the caller's work, the queues. With [sync] space_views also one per space and "Older". A view's
     `fields` are its visible fields, in order (absent: left as they are); `sort` ([field, asc|desc]), `group` and
     `vgroup` (a board's columns) are set when the view is created, the only time GitHub takes them; `was` lists the
-    names and filters earlier versions of the plan gave it."""
+    names, filters and groupings earlier versions of the plan gave it."""
     import colab_sync as _csy  # noqa: PLC0415
     recent, _board = _csy.window_days(config)
     work = list(WORK_FIELDS)
     views = [
         {"name": "Overview", "layout": "TABLE_LAYOUT", "filter": f"is:issue is:open {recent_filter(recent)}", "fields": work,
          "sort": [["Last activity", "desc"]], "group": ["Repository"]},
-        {"name": "By space", "layout": "TABLE_LAYOUT", "filter": "is:issue is:open", "fields": work, "group": ["Repository"]},
+        # Spaces is multi-select: an item in two spaces shows in both groups; one in none, under "No Spaces".
+        {"name": "By space", "layout": "TABLE_LAYOUT", "filter": "is:issue is:open", "fields": work, "group": ["Spaces"],
+         "was": {"groups": [["Repository"]]}},
         {"name": "Pull requests", "layout": "TABLE_LAYOUT", "filter": "is:pr is:open",
          "fields": ["Title", "Repository", "Assignees", "Reviewers", "Linked pull requests", "Last activity"],
          "sort": [["Last activity", "desc"]]},
@@ -1259,7 +1261,7 @@ def view_manual_steps(names: list[str], tab_note: bool, others: bool) -> list[di
     if others:
         out += [
             _action("manual", 0, "View settings with no API, set once in the web UI and saved: By space: Slice by Repository "
-                                 "(side panel); Triage and Proposals: sort by Created, oldest first"),
+                                 "(side panel; it is grouped by Spaces already); Triage and Proposals: sort by Created, oldest first"),
             _action("manual", 0, "Optional Insights charts (no API), in the web UI: e.g. open issues by Status, grouped by Spaces"),
             _action("manual", 0, "Project workflows (no API to turn them on): Project settings > Workflows: turn on 'Item closed' "
                                  "and 'Pull request merged', both setting Status to Done"),
@@ -1290,8 +1292,9 @@ def _untouched(have: dict, layout: str, fields=None, sort=(), group=(), vgroup=(
 
 def _adoptable(want: dict, have: dict, fields: list[str]) -> bool | None:
     """Whether the plan may delete an existing view and create `want` in its place: the plan made it (its name, or an
-    earlier name for it, and its filter, now or earlier, any window) and nobody changed its other settings; or it is
-    an untouched view of that name (no filter, GitHub's default fields, no sort or grouping). None: settings not read."""
+    earlier name for it, and its filter, now or earlier, any window) and nobody changed its other settings (its
+    grouping may be one an earlier plan gave it, `was.groups`); or it is an untouched view of that name (no filter,
+    GitHub's default fields, no sort or grouping). None: settings not read."""
     was = want.get("was") or {}
     if have["name"] != want["name"] and have["name"] not in was.get("names", []):
         return False
@@ -1300,7 +1303,9 @@ def _adoptable(want: dict, have: dict, fields: list[str]) -> bool | None:
         return _untouched(have, want["layout"])
     if flt not in {_window_neutral(f) for f in [want["filter"], *was.get("filters", [])]}:
         return False
-    return _untouched(have, want["layout"], fields, want.get("sort", ()), want.get("group", ()), want.get("vgroup", ()))
+    verdicts = [_untouched(have, want["layout"], fields, want.get("sort", ()), group, want.get("vgroup", ()))
+                for group in [want.get("group", ()), *was.get("groups", [])]]
+    return True if True in verdicts else (None if None in verdicts else False)
 
 
 def _view_settled(want: dict, have: dict, fields: list[str] | None = None) -> bool:
@@ -1504,6 +1509,8 @@ def build_plan(config: dict, snapshot: dict, today: date | None = None) -> list[
     last, created = -1, False
     for v in desired_views(config) if views_known else []:
         wanted = [f for f in v.get("fields") or [] if f in can_show]
+        if not set(v.get("group", ())) <= can_show:  # e.g. Spaces before [spaces]: an earlier grouping until it exists
+            v = {**v, "group": next((g for g in (v.get("was") or {}).get("groups", []) if set(g) <= can_show), [])}
         # Every copy under the view's name or an earlier name (a partial apply can leave an old copy beside a new one).
         copies = [c for c in observed if c["name"] == v["name"] or c["name"] in (v.get("was") or {}).get("names", [])]
         settled = [c for c in copies if _view_settled(v, c, wanted)]
