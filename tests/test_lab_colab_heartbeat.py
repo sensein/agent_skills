@@ -484,6 +484,134 @@ class MarkerValidationTests(Base):
         self.assertEqual(h["state"], "stale")
 
 
+class FollowupTests(Base):
+    """Review follow-ups: a partial read never drops a live hold, the lock never hangs a hook, discussions cost no
+    calls, an adopted lapsed hold is not revived, and a bad beat state file is treated as empty."""
+
+    def test_a_partial_first_read_keeps_a_live_hold_found_by_the_strict_read(self) -> None:
+        lease = {"id": 41, "user": {"login": "me"}, "updated_at": "2026-12-20T12:00:00Z",
+                 "body": "Picking this up.\n\n" + colab.compose_lease("me", 0.75, T0)}
+        calls = []
+
+        def gh(args):
+            if args[-1].startswith("repos/sensein/proj/issues/3/comments"):
+                calls.append(args[-1])
+                return None if len(calls) == 1 else [lease]  # the first read fails part way; the strict one succeeds
+            return self.gh_json(args)
+
+        cc.add_claim("P1", "sensein/proj#3", None, T0)
+        with mock.patch.object(colab, "_gh_json", side_effect=gh), \
+                mock.patch.object(colab, "_gh_send", side_effect=self.send), \
+                mock.patch.object(colab, "gate_status", return_value={"state": "ok", "reason": ""}), \
+                mock.patch.object(colab, "slurm_end", return_value=None), \
+                mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(colab.cmd_beat(self.cfg, "P1", None, None, False, False, now=T0 + timedelta(minutes=30)), 0)
+        self.assertEqual(len(calls), 2)  # one partial read, one strict read: no third read for the decision
+        patched = [b["body"] for m, p, b in self.sent if p.endswith("/issues/comments/41")]
+        self.assertEqual(len(patched), 1)
+        self.assertIn("until=2026-12-20T13:15:00Z", patched[0])
+        self.assertEqual([c["item"] for c in cc.load("P1")["claims"]], ["sensein/proj#3"])  # kept, not released
+        self.assertEqual(cc.load("P1")["released"], [])
+
+    def test_a_busy_registry_lock_skips_the_beat_quietly(self) -> None:
+        import fcntl
+        import time
+        wt = self.root / "wt"
+        subprocess.run(["git", "init", "-q", str(wt)], check=True)
+        (wt / ".git" / "colab-claim").write_text("sensein/proj#3\n")
+        lock = cc._path("K1").with_name("K1.lock")
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        with open(lock, "a") as held, mock.patch.object(cc, "LOCK_SECONDS", 0.3), \
+                mock.patch.object(colab, "_gh_json", side_effect=AssertionError("network")), \
+                mock.patch.object(colab, "_gh_send", side_effect=AssertionError("write")):
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX)  # another beat, pick or report is writing
+            t = time.monotonic()
+            with mock.patch("sys.stdin", io.StringIO(json.dumps({"session_id": "K1", "cwd": str(wt)}))):
+                self.assertEqual(colab.cmd_beat(self.cfg, None, None, None, True, False, now=T0), 0)
+            self.assertLess(time.monotonic() - t, 3)
+            err = io.StringIO()
+            with mock.patch("sys.stderr", err):  # by hand it says so
+                self.assertEqual(colab.cmd_beat(self.cfg, "K1", None, None, False, False, now=T0, waits=["job:5"]), 1)
+            self.assertIn("busy", err.getvalue())
+            with self.assertRaises(cc.LockTimeout):
+                cc.add_claim("K1", "sensein/proj#4", None, T0)
+        self.assertEqual(cc.load("K1")["claims"], [])
+        cc.add_claim("K1", "sensein/proj#4", None, T0)  # free again
+        self.assertEqual([c["item"] for c in cc.load("K1")["claims"]], ["sensein/proj#4"])
+
+    def test_a_discussion_claim_is_never_renewed_and_costs_no_calls_after_the_first(self) -> None:
+        cc.add_claim("D1", "sensein/proj#12", None, T0)
+        calls = []
+        base = self.gh_json
+
+        def gh(args):
+            calls.append(args)
+            if args == ["api", "repos/sensein/proj/issues/12"]:
+                return None
+            if args[:2] == ["api", "graphql"]:
+                return {"data": {"repository": {"discussion": {"id": "D_kw1"}}}}
+            return base(args)
+
+        self.gh_json = gh
+        reads = []
+        self.own_comment = lambda path, *a, **k: (reads.append(path) if "/proj/" in path else None) or None
+        self.recent = None
+        with mock.patch("sys.stderr", io.StringIO()):
+            self.beat(session="D1", now=T0)
+            first = len(calls)
+            self.beat(session="D1", now=T0 + timedelta(minutes=20))
+        later = calls[first:]
+        self.assertEqual(reads, [])  # no comment reads, no gate check, no renewal
+        self.assertFalse(any(a[:2] == ["api", "graphql"] or a[-1].endswith("/issues/12") for a in later))
+        self.assertFalse(any("/proj/issues/" in p for _, p, _ in self.sent))
+        self.assertEqual([c["item"] for c in cc.load("D1")["claims"]], ["sensein/proj#12"])  # kept, not "unreadable"
+        [s] = colab.parse_sessions([{"id": 1, "body": self.session_body()}])
+        self.assertEqual(s["items"], ["sensein/proj#12"])
+        self.assertNotIn("lease_until", s["progress"][0])
+
+    def test_an_adopted_claim_file_never_revives_a_lapsed_hold(self) -> None:
+        # a hold released by the older report: expired, and no released marker
+        wt = self.root / "old"
+        subprocess.run(["git", "init", "-q", str(wt)], check=True)
+        (wt / ".git" / "colab-claim").write_text("sensein/p#9\n")
+        old = colab.compose_lease("me", 0.75, T0 - timedelta(hours=2))
+        self.leases["sensein/p#9"] = {"id": 90, "body": old}
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            self.beat({"session_id": "A1", "cwd": str(wt)}, now=T0)
+        self.assertEqual(self.leases["sensein/p#9"]["body"], old)
+        self.assertFalse(any(p.endswith("/comments/90") for _, p, _ in self.sent))
+        self.assertIn("lapsed before", err.getvalue())
+        data = cc.load("A1")
+        self.assertEqual((data["claims"], data["released"]), ([], []))  # forgotten, not reported as released
+        self.assertFalse((wt / ".git" / "colab-claim").exists())
+        # a claim this session picked itself is still renewed after a lapse when nobody else holds the item
+        cc.add_claim("A2", "sensein/p#10", None, T0)
+        self.leases["sensein/p#10"] = {"id": 91, "body": colab.compose_lease("me", 0.75, T0 - timedelta(hours=2))}
+        self.beat(session="A2", now=T0)
+        self.assertIn("until=2026-12-20T12:45:00Z", self.leases["sensein/p#10"]["body"])
+        # an adopted claim whose hold is live is renewed once, then counts as the session's own
+        wt3 = self.root / "live"
+        subprocess.run(["git", "init", "-q", str(wt3)], check=True)
+        (wt3 / ".git" / "colab-claim").write_text("sensein/p#11\n")
+        self.leases["sensein/p#11"] = {"id": 92, "body": colab.compose_lease("me", 0.75, T0)}
+        self.beat({"session_id": "A3", "cwd": str(wt3)}, now=T0 + timedelta(minutes=10))
+        self.assertIn("until=2026-12-20T12:55:00Z", self.leases["sensein/p#11"]["body"])
+        self.assertNotIn("adopted", cc.load("A3")["claims"][0])
+
+    def test_a_corrupt_beat_state_file_is_treated_as_empty(self) -> None:
+        cc.add_claim("C1", "sensein/proj#3", None, T0)
+        self.leases["sensein/proj#3"] = {"id": 31, "body": colab.compose_lease("me", 0.75, T0)}
+        beats = self.root / "cache" / "colab" / "beats"
+        beats.mkdir(parents=True)
+        for bad in ('{"at": "2026-12-20T1', "[]", '{"at": "yesterday"}'):
+            (beats / "C1.json").write_text(bad)
+            self.assertEqual(self.beat(session="C1", now=T0), 0)
+            data = json.loads((beats / "C1.json").read_text())
+            self.assertEqual((data["at"], data["items"]), (T0.isoformat(), ["sensein/proj#3"]))
+        self.assertEqual(sorted(f.name for f in beats.iterdir()), ["C1.json"])  # no temp files left behind
+
+
 class SessionKeyTests(unittest.TestCase):
     def test_colab_session_is_not_a_registry_key(self) -> None:
         self.assertIsNone(cc.session_from_env({"COLAB_SESSION": "x"}))

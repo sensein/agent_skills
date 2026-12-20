@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -3990,19 +3991,24 @@ def _own_comment(path: str, marker: re.Pattern, match, author: str | None = None
     """The comment on `path` whose marker satisfies `match`, posted by `author` when given. A cached comment id is
     tried first (one call); otherwise the issue is searched, newest first, including comments updated since `since`."""
     gh = gh or _gh_json
-
-    def ok(c) -> bool:
-        if not isinstance(c, dict):
-            return False
-        m = marker.search(c.get("body") or "")
-        return bool(m and match(m) and (not author or _author(c) == author.lower()))
-
     if cached_id:
         repo = path.split("/issues/")[0]
         c = gh(["api", f"{repo}/issues/comments/{cached_id}"])
-        if ok(c) and str(c.get("issue_url") or path).rstrip("/").endswith(path):
+        if _own_match(c, marker, match, author) and str(c.get("issue_url") or path).rstrip("/").endswith(path):
             return c
-    found = [c for c in issue_comments(path, gh, since=since) if ok(c)]
+    return _newest_own(issue_comments(path, gh, since=since), marker, match, author)
+
+
+def _own_match(c, marker: re.Pattern, match, author: str | None) -> bool:
+    if not isinstance(c, dict):
+        return False
+    m = marker.search(c.get("body") or "")
+    return bool(m and match(m) and (not author or _author(c) == author.lower()))
+
+
+def _newest_own(comments: list[dict], marker: re.Pattern, match, author: str | None = None) -> dict | None:
+    """The newest comment in `comments` whose marker satisfies `match` (posted by `author` when given)."""
+    found = [c for c in comments or [] if _own_match(c, marker, match, author)]
     found.sort(key=lambda c: (str(c.get("updated_at") or ""), c.get("id") or 0), reverse=True)
     return found[0] if found else None
 
@@ -4013,15 +4019,41 @@ def _running_jobs(ids: set[str]) -> set[str]:
     return running_jobs(ids)
 
 
+Q_ITEM_DISCUSSION = ("query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) { "
+                     "discussion(number: $n) { id } } }")
+
+
+def _item_kind(item: str, gh=None) -> str | None:
+    """`issue` (issues and PRs), `discussion`, or None when neither read answered. The caller caches the answer, so
+    this costs one or two calls per item, once."""
+    gh = gh or _gh_json
+    m = ITEM.match(item or "")
+    if not m:
+        return None
+    it = gh(["api", f"repos/{m['repo']}/issues/{m['number']}"])
+    if isinstance(it, dict) and it.get("number"):
+        return "issue"
+    owner, _, name = m["repo"].partition("/")
+    d = gh(["api", "graphql", "-f", f"query={Q_ITEM_DISCUSSION}", "-f", f"owner={owner}", "-f", f"name={name}",
+            "-F", f"n={m['number']}"])
+    disc = ((((d or {}).get("data") or {}).get("repository") or {}).get("discussion")) if isinstance(d, dict) else None
+    return "discussion" if isinstance(disc, dict) and disc.get("id") else None
+
+
 def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | None, block_for,
-                 cached_id=None) -> tuple[datetime | None, str | None, object]:
+                 cached_id=None, kind: str | None = None,
+                 adopted: bool = False) -> tuple[datetime | None, str | None, object]:
     """Renew this member's own lease on `item` (never create one: pick does that), and refresh the status block on
-    that same comment. A hold comment `report` released is never renewed. Returns (until, why not renewed, the
-    comment id, cached by the caller so the next renewal is one read and one write)."""
+    that same comment. A hold comment `report` released is never renewed. A discussion is never renewed: pick places
+    and report releases holds on issues and PRs only, so a beat makes no call for it. An `adopted` claim (taken from a
+    claim file, not picked by this session) whose hold has already lapsed is not renewed either. Returns (until, why
+    not renewed, the comment id, cached by the caller so the next renewal is one read and one write)."""
     cc = _claims_mod()
     m = ITEM.match(item or "")
     if not (m and user):
         return None, None, None
+    if kind == "discussion":
+        return None, "discussion", None
     gate = gate_status(config, item, acting_for=user, require_seen=False)
     blocked = gate_blocks(gate, item) if gate else None
     if blocked:
@@ -4032,14 +4064,24 @@ def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | N
     path = f"repos/{m['repo']}/issues/{m['number']}"
     mine = lambda x: x["user"].lower() == user.lower() and not cc.is_released(x.string)  # noqa: E731
     lease = _own_comment(path, LEASE, mine, author=user, cached_id=cached_id)
+    whole = None
     if not lease:
-        # no live hold comment of ours: released (from another worktree or machine) or gone. Only when the comments
-        # were read whole is that certain; an unreadable item keeps the claim for the next beat.
-        return None, ("no hold" if recent_comments(path) is not None else "unreadable"), None
+        # the first read may have missed a page: only a whole (strict) read can say our hold is gone, and our hold is
+        # looked for in that same read. Gone means released (from another worktree or machine) or deleted; an
+        # unreadable item keeps the claim for the next beat.
+        whole = recent_comments(path)
+        if whole is None:
+            return None, "unreadable", None
+        lease = _newest_own(whole, LEASE, mine, author=user)
+        if not lease:
+            return None, "no hold", None
     old = LEASE.search(lease["body"])
     old_until = _parse_time(old["until"]) if old else None
-    if old_until and old_until <= now:  # lapsed: renew only if nobody else has picked it up since
-        held = live_lease(recent_comments(path) or [], now)
+    if old_until and old_until <= now:  # lapsed
+        if adopted:  # from a claim file this session did not write: maybe a hold released before release markers
+            return None, "lapsed before this session adopted it", None
+        # renew only if nobody else has picked it up since
+        held = live_lease((whole if whole is not None else recent_comments(path)) or [], now)
         if held and held["user"].lower() != user.lower():
             return None, f"held by {held['user']}", None
     sess_cfg = config.get("sessions", {})
@@ -4092,10 +4134,52 @@ def _details_allowed(config: dict, src_repo: str | None, dest_repo: str, state: 
     return colab_sync.may_deliver(_repo_tier(config, src_repo, state, now), _repo_tier(config, dest_repo, state, now, dest=True))
 
 
+def _read_beat_state(path: Path) -> dict | None:
+    """The last beat's state, or None when there is none or it is unreadable (a truncated or corrupt file is
+    treated as empty, so one bad write never fails every later beat)."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    try:
+        datetime.fromisoformat(str(data.get("at")))
+    except ValueError:
+        return None
+    return data
+
+
+def _write_beat_state(path: Path, data: dict) -> None:
+    """Write the beat state atomically: a temp file in the same directory, fsync, then os.replace."""
+    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    try:
+        with open(tmp, "w") as fh:
+            fh.write(json.dumps(data))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+
+
 def cmd_beat(config: dict, session: str | None, item: str | None, job: str | None,
              from_hook: bool, background: bool, now: datetime | None = None, waits: list[str] | None = None,
              clear_wait: bool = False, force: bool = False, use_cwd: bool = True) -> int:
     cc = _claims_mod()
+    try:
+        return _beat(cc, config, session, item, job, from_hook, background, now, waits, clear_wait, force, use_cwd)
+    except cc.LockTimeout as e:
+        if from_hook:
+            return 0  # hooks never hang and never fail: the next beat tries again
+        print(f"beat: skipped ({e}); try again in a moment", file=sys.stderr)
+        return 1
+
+
+def _beat(cc, config: dict, session: str | None, item: str | None, job: str | None, from_hook: bool,
+          background: bool, now: datetime | None, waits: list[str] | None, clear_wait: bool, force: bool,
+          use_cwd: bool) -> int:
     cwd = None
     explicit = bool(session or job or item or waits or clear_wait)
     if from_hook:
@@ -4122,7 +4206,7 @@ def cmd_beat(config: dict, session: str | None, item: str | None, job: str | Non
     sess_cfg = config.get("sessions", {})
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "colab" / "beats"
     state_file = cache / f"{re.sub(r'[^A-Za-z0-9._-]', '-', session)[:64]}.json"
-    last = json.loads(state_file.read_text()) if state_file.exists() else None
+    last = _read_beat_state(state_file)
     had = bool((last or {}).get("items") or (last or {}).get("item") or (last or {}).get("waiting"))
     if not (explicit or items or waiting or had):
         return 0  # a session that claimed nothing, waits on nothing and named nothing is not lab work: no GitHub write
@@ -4142,21 +4226,36 @@ def cmd_beat(config: dict, session: str | None, item: str | None, job: str | Non
     safe = lambda text: not any(scan_text(text, patterns).values())  # noqa: E731 - a branch name the scan flags is never shown
     state = {"visibility": dict((last or {}).get("visibility") or {})}
     lease_ids = dict((last or {}).get("lease_ids") or {})
+    kinds = dict((last or {}).get("kinds") or {})  # item -> issue | discussion, read once per item
     entries = []
     for c in claims:
         p = cc.progress(c.get("worktree"), gh_json=_gh_json, safe=safe) if c.get("worktree") else {}
         src = p.get("repo")
         item_repo = ITEM.match(c["item"])["repo"]
         on_item = cc.public(p, details=_details_allowed(config, src, item_repo, state, now)) if p else {}
+        if c["item"] not in kinds:
+            kind = _item_kind(c["item"])
+            if kind:
+                kinds[c["item"]] = kind
         until, why, lid = _renew_lease(config, c["item"], user, now, first_job,
                                        lambda u, q=on_item: cc.status_block(q, now, waiting, u) if q else None,
-                                       cached_id=lease_ids.get(c["item"]))
+                                       cached_id=lease_ids.get(c["item"]), kind=kinds.get(c["item"]),
+                                       adopted=bool(c.get("adopted")))
         if lid:
             lease_ids[c["item"]] = lid
         else:
             lease_ids.pop(c["item"], None)
+        if why == "unreadable":
+            kinds.pop(c["item"], None)  # read its kind again next time (an issue may have become a discussion)
         if until:
             p["lease_until"] = _iso(until)
+            if c.get("adopted"):
+                cc.confirm_claim(session, c["item"])
+        elif why and why.startswith("lapsed before"):
+            # adopted from a claim file, and its hold had already lapsed: never revived by a beat (pick it again)
+            cc.forget_claim(session, c["item"])
+            print(f"beat: {c['item']}: hold {why}; not renewed, dropped from this session's claims", file=sys.stderr)
+            continue
         elif why and (why.startswith("held by") or why == "no hold"):
             # someone else picked it up after our hold lapsed, or our hold was released or is gone: drop the claim
             cc.drop_claim(c["item"], now, session=session)
@@ -4183,13 +4282,13 @@ def cmd_beat(config: dict, session: str | None, item: str | None, job: str | Non
             sent = _gh_send("POST", f"{path}/comments", {"body": body})
         comment_id = (sent or {}).get("id") or (mine or {}).get("id")
     out = {"at": now.isoformat(), "user": user, "job": first_job, "item": entries[0]["item"] if entries else None,
-           "items": [e["item"] for e in entries], "waiting": waiting, "lease_ids": lease_ids,
+           "items": [e["item"] for e in entries], "waiting": waiting, "lease_ids": lease_ids, "kinds": kinds,
            "visibility": state["visibility"]}
     if issue and user and comment_id:
         out["comment_id"] = comment_id  # the session's own comment: edited in place next time, no search
     elif (last or {}).get("comment_id"):
         out["comment_id"] = last["comment_id"]
-    state_file.write_text(json.dumps(out))
+    _write_beat_state(state_file, out)
     return 0
 
 
@@ -4198,7 +4297,11 @@ def announce_release(config: dict, item: str, session: str | None = None, now: d
     delete its claim file in each recorded worktree, and post the change to each session's comment at once, so
     readers see `released`, not `stopped`. The reporter's own cwd is never read for claims here."""
     cc = _claims_mod()
-    hit = cc.drop_claim(item, now, session=session)
+    try:
+        hit = cc.drop_claim(item, now, session=session)
+    except cc.LockTimeout as e:  # the release itself already happened on the item; the next beat sees it
+        print(f"report: session registry not updated ({e})", file=sys.stderr)
+        return []
     for s in hit:
         try:
             cmd_beat(config, s, None, None, False, False, now=now, force=True, use_cwd=False)
