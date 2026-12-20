@@ -18,7 +18,7 @@ Use it when:
 
 | backend | what it reaches | steps |
 |---|---|---|
-| `orcd` (default when `ORCD_LLM` or `--orcd-llm` is set) | MIT ORCD/Engaging through the [orcd-llm](https://github.com/sensein/orcd-llm) client: chat models (`qwen4`, `gemma4`, `qwen3.8`) and SystemOne models (`clef-flash`, `clef` for decisions) | all |
+| `orcd` (default when `ORCD_LLM` or `--orcd-llm` is set) | MIT ORCD/Engaging through the [orcd-llm](https://github.com/sensein/orcd-llm) client: chat models (`muse-glimmer-bf16`, the default extractor; `gemma4`; `qwen4`; `qwen3.8`) and SystemOne models (`clef-flash`, `clef` for decisions) | all |
 | `openai` (`--base-url` or `PAPER_KG_LLM_BASE_URL`; key in `PAPER_KG_LLM_API_KEY`) | any OpenAI-compatible server with `response_format: json_schema` (vLLM, SGLang) | chat steps only (no `s1check`); local only on loopback, a private address, a bare cluster node name or a host in `PAPERKG_LOCAL_LLM_HOSTS`, otherwise remote and refused in confidential mode like `anthropic` |
 | `anthropic` (remote) | the Anthropic Messages API through the official `anthropic` SDK, with structured JSON output (`output_config.format`); credentials from the SDK's own resolution | chat steps only (no `s1check`); refused in confidential mode unless `PAPERKG_ALLOW_REMOTE_CONFIDENTIAL=1` |
 
@@ -30,8 +30,12 @@ for plain JSON when a schema has an open object. `scripts/paperkg.py` drives eve
 either backend (SKILL.md, "Running the whole pipeline in one command").
 
 The orcd backend needs an orcd-llm checkout that has `ask --json-schema`. Check with
-`python scripts/local_llm.py check`. Bring servers up with orcd-llm (`orcd_llm.py up qwen4`,
+`python scripts/local_llm.py check`. Bring servers up with orcd-llm (`orcd_llm.py up muse-glimmer-bf16`,
 `up clef-flash`, `up gemma4`) and take them down when finished.
+
+Muse Glimmer cannot switch reasoning off. On the orcd backend `--no-think` sets low reasoning effort, not
+none. On the openai backend the reasoning level is set by the server or chat template; `--think` does not
+change it.
 
 ## The run
 

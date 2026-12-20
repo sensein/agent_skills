@@ -9,7 +9,7 @@ model wrote it: quotes are still located by `verify_quotes.py`, arithmetic is st
 
 Backends
   orcd    MIT ORCD/Engaging via the orcd-llm client (`orcd_llm.py ask --json-schema`, `batch`):
-          chat models (qwen4, gemma4, qwen3.8) and SystemOne models (clef, clef-flash for
+          chat models (muse-glimmer-bf16, gemma4, qwen4, qwen3.8) and SystemOne models (clef, clef-flash for
           decisions; clairic, clairic-flash for typed extraction). Path: --orcd-llm or $ORCD_LLM.
   openai  any OpenAI-compatible server with structured outputs (vLLM, SGLang): --base-url or
           $PAPER_KG_LLM_BASE_URL, key in $PAPER_KG_LLM_API_KEY. Chat steps only.
@@ -2353,7 +2353,7 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check")
 
-    def common(sp, chat_default="qwen4", env="PAPERKG_CHAT_MODEL"):
+    def common(sp, chat_default="muse-glimmer-bf16", env="PAPERKG_CHAT_MODEL"):
         sp.add_argument("work", type=Path)
         sp.add_argument("--chat", default=None, help=f"chat model (default ${env}, else {chat_default} on the orcd "
                         "and openai backends; required for anthropic)")
