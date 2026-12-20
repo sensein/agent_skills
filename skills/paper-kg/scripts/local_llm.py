@@ -1913,7 +1913,7 @@ def cmd_assess(a) -> int:
                             "properties": {"requests": {"type": "array", "items": req_item}}},
          "Write checks/check_requests.json only (section 1): check requests whose inputs are located numbers.",
          w / "checks" / "check_requests.json", False),
-        ("judgment", quoted(sub_schema(["findings", "negative_facts"])),
+        ("judgment", require_concerns(quoted(sub_schema(["findings", "negative_facts"]))),
          "Write checks/judgment.json only: findings that need reading (not arithmetic) and negative facts.",
          w / "checks" / "judgment.json", True),
     ]
@@ -2148,11 +2148,23 @@ def cap_strings(node, limit: int = 4000):
     return node
 
 
+def require_concerns(schema: dict) -> dict:
+    """A Finding must name the node(s) it concerns (SHACL I8): make `concerns` a required, non-empty array in the
+    grammar, or a constrained model can leave it out (seen: every judgment finding of one run had none)."""
+    d = schema.get("$defs", {}).get("Finding")
+    if d and "concerns" in d.get("properties", {}):
+        c = d["properties"]["concerns"]
+        c["type"] = "array"
+        c["minItems"] = 1
+        d["required"] = sorted(set(d.get("required", [])) | {"concerns"})
+    return schema
+
+
 def review_schema() -> dict:
     """The judge review's reply: operations on the extraction and coverage gaps. Every free-text string is capped
     (cap_strings), including the Finding and Evidence records an add_finding or correct operation carries: gemma4 was
     seen looping inside an operation note and inside a finding's suggested_verification."""
-    fs = quoted(sub_schema(["findings"]))
+    fs = require_concerns(quoted(sub_schema(["findings"])))
     op = {"type": "object", "additionalProperties": False, "required": ["op", "target", "note"],
           "properties": {"op": {"type": "string", "enum": ["confirm", "set_status", "set_severity", "note", "correct",
                                                           "drop", "add_finding"]},

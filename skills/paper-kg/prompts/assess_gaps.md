@@ -67,7 +67,8 @@ Rules that `run_checks.py` enforces (a violating request is rejected, not run):
   `percent_sum_100` → `percents_sum`. `cross_mention_equality` and `dangling_crossrefs` run
   automatically; for the first, link the two `StatisticValue` records with `same_quantity_as`.
 - `concerns` are ids that exist: your records (`par:fps`, `R7`), table cells
-  (`table4/cell/3,1`), tables, figures.
+  (`table4/cell/3,1`), tables, figures. Every finding names at least one; a finding about the
+  paper as a whole names `pub`.
 - **Every number in `args` must be locatable** in the verified quotes, numeric slots or cell
   text of the records in `concerns`. Pass printed values as text where precision matters
   (`"accuracy_text": "78.3%"`, `"reported_p_text": "p < .001"`).
