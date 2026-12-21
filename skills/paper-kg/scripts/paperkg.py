@@ -627,19 +627,23 @@ def cmd_privacy(a) -> int:
 
 def set_title(w: Path, title: str) -> None:
     """Record a title the user gave on an existing work directory: the source metadata and the publication record
-    the resolve stage wrote (the report and the graph read them)."""
+    the resolve stage wrote, and the merged and verified documents built from it (the report and the graph read
+    them)."""
     title = title.strip()
+    if not title:
+        return
     mp = w / "source" / "metadata.json"
     meta = read_json(mp, {}) or {}
-    if meta.get("title") == title and meta.get("title_source") == "user":
-        return
-    meta["title"], meta["title_source"] = title, "user"
-    write_json(mp, meta)
-    fp = w / "extractions" / "00_metadata.json"
-    frag = read_json(fp, None)
-    if isinstance(frag, dict) and isinstance(frag.get("publication"), dict):
-        frag["publication"]["title"], frag["publication"]["label"] = title, title[:60]
-        write_json(fp, frag)
+    if meta.get("title") != title or meta.get("title_source") != "user":
+        meta["title"], meta["title_source"] = title, "user"
+        write_json(mp, meta)
+    for name in ("00_metadata.json", "merged.json", "verified.json"):
+        fp = w / "extractions" / name
+        frag = read_json(fp, None)
+        pub = frag.get("publication") if isinstance(frag, dict) else None
+        if isinstance(pub, dict) and pub.get("title") != title:
+            pub["title"], pub["label"] = title, title[:60]
+            write_json(fp, frag)
 
 def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)

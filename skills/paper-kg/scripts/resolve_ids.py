@@ -178,7 +178,7 @@ def main() -> int:
             ic = ic or idconv(s, doi)
     given = {"pmid": a.pmid, "pmcid": a.pmcid.upper() if a.pmcid else None, "arxiv_id": a.arxiv}
     meta = summarize(doi, cr, oa, ic, given)
-    if a.title:
+    if a.title and a.title.strip():
         meta["title"], meta["title_source"] = a.title.strip(), "user"
     pdf_sha = sha256_file(a.pdf) if a.pdf else None
     meta["paper_id"] = paper_id_from(meta, pdf_sha)
@@ -190,6 +190,9 @@ def main() -> int:
         print(f"error: {a.out / meta['paper_id']} already holds a different PDF (sha256 {prev['sha256'][:12]}, "
               f"this one {pdf_sha[:12]}); use another --out, or move that directory away first", file=sys.stderr)
         return 3
+    old = read_json(a.out / meta["paper_id"] / "source" / "metadata.json", {}) or {}
+    if not (a.title and a.title.strip()) and old.get("title_source") == "user" and old.get("title"):
+        meta["title"], meta["title_source"] = old["title"], "user"  # a rerun keeps a title the user gave
     w = workdir(a.out, meta["paper_id"])
     pdf_rec = None
     if a.pdf:

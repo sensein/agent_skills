@@ -41,7 +41,7 @@ class CountsTest(unittest.TestCase):
         lims = [{"author_stated": True}, {"author_stated": False}, {}]
         self.assertEqual(render_report.limitation_counts(lims), "3 limitations (2 stated by the authors)")
         self.assertEqual(render_report.limitation_counts([{"author_stated": True}]),
-                         "1 limitations (all stated by the authors)")
+                         "1 limitation (all stated by the authors)")
         self.assertEqual(render_report.limitation_counts([]), "0 limitations")
 
     def test_refuted_only_counts_review_when_review_refuted(self):
@@ -51,6 +51,9 @@ class CountsTest(unittest.TestCase):
         self.assertEqual(render_report.refuted_text(f), "2 refuted (1 on review)")
         self.assertEqual(render_report.refuted_text(f[:1]), "1 refuted on review")
         self.assertEqual(render_report.refuted_text(f[2:]), "0 refuted")
+        corrected = {"finding_status": "refuted", "notes": 'review (run:review): finding_status corrected from '
+                                                           '"candidate" to "refuted". wrong table'}
+        self.assertEqual(render_report.refuted_text([corrected]), "1 refuted on review")
 
     def test_guideline_counts_split_profile_items(self):
         todo = {"guidelines": ["core", "ARRIVE-2.0"], "n_items": 6,
@@ -71,6 +74,16 @@ class HypothesisRollupTest(unittest.TestCase):
         self.assertEqual([r["link_subject"] for r in res], ["res:1"])
         self.assertEqual(verdict, "supports")
         self.assertEqual(render_report.hypothesis_rollup("hyp:2", links)[2], "contradicts")
+
+    def test_result_addressing_hypothesis_is_a_result_and_counted_once(self):
+        links = [{"link_subject": "res:1", "link_relation": "addresses", "link_object": "hyp:1"},
+                 {"link_subject": "cl:1", "link_relation": "addresses", "link_object": "hyp:1"},
+                 {"link_subject": "cl:1", "link_relation": "addresses", "link_object": "hyp:1"},
+                 {"link_subject": "res:2", "link_relation": "supports", "link_object": "hyp:1"},
+                 {"link_subject": "res:2", "link_relation": "supports", "link_object": "cl:1"}]
+        claims, res, _ = render_report.hypothesis_rollup("hyp:1", links, {"cl:1"})
+        self.assertEqual(claims, ["cl:1"])
+        self.assertEqual(sorted(r["link_subject"] for r in res), ["res:1", "res:2"])
 
     def test_claims_without_results_say_so(self):
         links = [{"link_subject": "cl:1", "link_relation": "addresses", "link_object": "hyp:1"}]
@@ -95,6 +108,9 @@ class TitleTest(unittest.TestCase):
             self.assertEqual((meta["title"], meta["title_source"]), ("My Title", "user"))
             frag = json.loads((w / "extractions" / "00_metadata.json").read_text())
             self.assertEqual(frag["publication"]["title"], "My Title")
+            r = run("resolve_ids.py", "--doi", "10.1234/x.y", "--out", d, "--offline")  # a rerun keeps it
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads((w / "source" / "metadata.json").read_text())["title"], "My Title")
 
     def test_set_title_on_existing_work_dir(self):
         import paperkg
@@ -102,7 +118,11 @@ class TitleTest(unittest.TestCase):
             w = Path(d)
             write(w / "source" / "metadata.json", {"paper_id": "pdf-abc"})
             write(w / "extractions" / "00_metadata.json", {"publication": {"id": "pub", "label": "publication"}})
+            write(w / "extractions" / "verified.json", {"publication": {"id": "pub", "label": "publication"}})
             paperkg.set_title(w, "A Real Title")
+            self.assertEqual(json.loads((w / "extractions" / "verified.json").read_text())["publication"]["title"],
+                             "A Real Title")
+            paperkg.set_title(w, "   ")  # blank: nothing changes
             self.assertEqual(json.loads((w / "source" / "metadata.json").read_text())["title"], "A Real Title")
             pub = json.loads((w / "extractions" / "00_metadata.json").read_text())["publication"]
             self.assertEqual((pub["title"], pub["label"]), ("A Real Title", "A Real Title"))
@@ -166,10 +186,13 @@ class RuleScoreTest(unittest.TestCase):
 class GroundingSourceTest(unittest.TestCase):
     def test_imported_term_names_its_own_ontology(self):
         from entities import source_label
-        c = {"source": "structsense:trusted:uberon.obo", "curie": "CHEBI:15377"}
-        self.assertEqual(source_label(c), "structsense:trusted:uberon.obo (a CHEBI term found in that file)")
-        self.assertEqual(source_label({"source": "structsense:trusted:chebi.obo", "curie": "CHEBI:1"}),
-                         "structsense:trusted:chebi.obo")
+        c = {"source": "structsense:trusted:uberon", "curie": "CHEBI:15377", "source_prefix": "UBERON"}
+        self.assertEqual(source_label(c), "structsense:trusted:uberon (a CHEBI term found in that lexicon)")
+        self.assertEqual(source_label({"source": "structsense:trusted:chebi", "curie": "CHEBI:1"}),
+                         "structsense:trusted:chebi")
+        # a lexicon whose own terms use another prefix than its name
+        self.assertEqual(source_label({"source": "structsense:trusted:cell_taxonomy", "curie": "BKE:1",
+                                       "source_prefix": "BKE"}), "structsense:trusted:cell_taxonomy")
         self.assertEqual(source_label({"source": "structsense:curated", "curie": "CL:1"}), "structsense:curated")
         self.assertEqual(source_label({"source": "wikidata", "curie": "wikidata:Q1"}), "wikidata")
 
@@ -177,18 +200,54 @@ class GroundingSourceTest(unittest.TestCase):
 class GapDuplicateTest(unittest.TestCase):
     def test_restated_records_fold_into_existing(self):
         from local_llm import drop_gap_duplicates
-        kg = {"materials": [{"id": "mat:booth", "label": "Sound booth",
-                             "evidence": [{"quote": "Rats were tested in a sound booth."}]}]}
+        q = "Rats were tested in a sound booth."
+        kg = {"materials": [{"id": "mat:booth", "label": "Sound booth", "evidence": [{"quote": q}]}]}
         frag = {"materials": [
             {"id": "mat:g1", "label": "sound booth", "evidence": [{"quote": "another sentence"}]},
             {"id": "mat:g2", "label": "booth", "evidence": [{"quote": "Rats were tested in a  sound booth."}]},
-            {"id": "mat:g3", "label": "speaker", "evidence": [{"quote": "Rats were tested in a sound booth."}]},
-            {"id": "mat:g4", "label": "Speaker", "evidence": [{"quote": "x"}]}],
-            "methods": [{"id": "meth:g1", "label": "testing", "uses_materials": ["mat:g1", "mat:g2", "mat:g3"]}]}
+            {"id": "mat:g3", "label": "speaker", "evidence": [{"quote": q}]},
+            {"id": "mat:g4", "label": "Speaker", "evidence": [{"quote": q}]}],
+            "process_steps": [{"id": "step:g1", "label": "testing", "uses_materials": ["mat:g2", "mat:booth", "mat:g4"],
+                               "notes": "mat:g2", "order_hint": ["a", "a"]}]}
         out, dups = drop_gap_duplicates(frag, kg)
-        self.assertEqual(dups, {"mat:g1": "mat:booth", "mat:g2": "mat:booth", "mat:g4": "mat:g3"})
-        self.assertEqual([r["id"] for r in out["materials"]], ["mat:g3"])
-        self.assertEqual(out["methods"][0]["uses_materials"], ["mat:booth", "mat:g3"])
+        # g1: same label, other quote (a second booth sentence is not proof of one record); g3: shared quote only
+        self.assertEqual(dups, {"mat:g2": "mat:booth", "mat:g4": "mat:g3"})
+        self.assertEqual([r["id"] for r in out["materials"]], ["mat:g1", "mat:g3"])
+        st = out["process_steps"][0]
+        self.assertEqual(st["uses_materials"], ["mat:booth", "mat:g3"])
+        self.assertEqual(st["notes"], "mat:g2")  # free text is never rewritten
+        self.assertEqual(st["order_hint"], ["a", "a"])  # a list with nothing remapped keeps its repeats
+
+    def test_same_label_other_value_is_kept(self):
+        from local_llm import drop_gap_duplicates
+        kg = {"parameters": [{"id": "par:1", "label": "Temperature", "numeric_value": 37,
+                              "evidence": [{"quote": "incubated at 37 C"}]}]}
+        frag = {"parameters": [{"id": "par:g1", "label": "temperature", "numeric_value": 4,
+                                "evidence": [{"quote": "stored at 4 C"}]},
+                               {"id": "par:g2", "label": "temperature", "numeric_value": 22,
+                                "evidence": [{"quote": "kept at 22 C"}]}]}
+        out, dups = drop_gap_duplicates(frag, kg)
+        self.assertEqual(dups, {})
+        self.assertEqual(len(out["parameters"]), 2)
+
+    def test_earlier_gap_records_are_not_targets(self):
+        from local_llm import drop_gap_duplicates
+        q = "Rats were tested in a sound booth."
+        kg = {"materials": [{"id": "mat:g9", "label": "booth", "evidence": [{"quote": q}], "generated_by": "run:local-gap"},
+                            {"id": "mat:g8", "label": "booth", "evidence": [{"quote": q}]}]}
+        frag = {"materials": [{"id": "mat:g1", "label": "booth", "evidence": [{"quote": q}]}]}
+        out, dups = drop_gap_duplicates(frag, kg, {"mat:g8"})
+        self.assertEqual(dups, {})
+
+    def test_no_self_loop_after_folding(self):
+        from local_llm import drop_gap_duplicates
+        q = "q"
+        kg = {"materials": [{"id": "mat:1", "label": "booth", "evidence": [{"quote": q}]}]}
+        frag = {"materials": [{"id": "mat:g1", "label": "booth", "evidence": [{"quote": q}]}],
+                "evidence_links": [{"id": "lk:g1", "link_subject": "mat:g1", "link_relation": "part_of",
+                                    "link_object": "mat:1"}]}
+        out, _ = drop_gap_duplicates(frag, kg)
+        self.assertEqual(out["evidence_links"], [])
 
 
 @unittest.skipUnless(HAVE_RDF, "rdflib not installed")

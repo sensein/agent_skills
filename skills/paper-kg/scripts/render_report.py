@@ -36,16 +36,20 @@ ORIGIN_NAMES = {"this_study": "this study", "prior_literature": "earlier work", 
 def limitation_counts(lims: list[dict]) -> str:
     """'N limitations (M stated by the authors)': a limitation the extraction inferred (author_stated false) is not
     the authors' own."""
+    lims = [x for x in lims if isinstance(x, dict)]
     n = len(lims)
     own = sum(1 for x in lims if x.get("author_stated") is not False)
-    return f"{n} limitations" + (f" ({own} stated by the authors)" if own != n else (" (all stated by the authors)" if n else ""))
+    word = "limitation" if n == 1 else "limitations"
+    return f"{n} {word}" + (f" ({own} stated by the authors)" if own != n else (" (all stated by the authors)" if n else ""))
 
 
 def refuted_text(findings: list[dict]) -> str:
     """Refuted findings, with those the review refuted counted apart (apply_review.py notes 'review (...): status ...
-    -> refuted'); a finding the extractor or a check set to refuted was not refuted on review."""
+    -> refuted', or 'finding_status corrected from ... to "refuted"'); a finding the extractor or a check set to
+    refuted was not refuted on review."""
     ref = [f for f in findings if f.get("finding_status") == "refuted"]
-    by_review = sum(1 for f in ref if re.search(r"review \([^)]*\): status \S+ -> refuted", f.get("notes") or ""))
+    by_review = sum(1 for f in ref if re.search(r'review \([^)]*\): status \S+ -> refuted|finding_status corrected '
+                                                r'from \S+ to "refuted"', f.get("notes") or ""))
     if not ref:
         return "0 refuted"
     return f"{len(ref)} refuted ({by_review} on review)" if by_review != len(ref) else f"{len(ref)} refuted on review"
@@ -57,14 +61,22 @@ def mermaid_ends(edge: str) -> tuple[str, ...]:
     return (toks[0], toks[-1]) if len(toks) >= 3 else ()
 
 
-def hypothesis_rollup(hid: str, links: list[dict]) -> tuple[list[str], list[dict], str]:
+def hypothesis_rollup(hid: str, links: list[dict], claim_ids: set | None = None) -> tuple[list[str], list[dict], str]:
     """(claims that address the hypothesis, result links that bear on it, status). Results bear on a hypothesis
-    directly (result -> hypothesis) or through a claim that addresses it (result -> claim -> hypothesis)."""
+    directly (result -> hypothesis, including a result that 'addresses' it) or through a claim that addresses it
+    (result -> claim -> hypothesis); each result is counted once, its direct link first."""
     rel_ok = ("supports", "partially_supports", "contradicts", "does_not_address")
-    claims_ = [l["link_subject"] for l in links if l.get("link_object") == hid and l.get("link_relation") == "addresses"]
-    direct = [l for l in links if l.get("link_object") == hid and l.get("link_relation") in rel_ok]
+    addr = [l for l in links if l.get("link_object") == hid and l.get("link_relation") == "addresses"]
+    is_claim = (lambda i: i in claim_ids) if claim_ids is not None else (lambda i: True)
+    claims_ = list(dict.fromkeys(l["link_subject"] for l in addr if is_claim(l.get("link_subject"))))
+    direct = [l for l in links if l.get("link_object") == hid and l.get("link_relation") in rel_ok] + \
+             [l for l in addr if not is_claim(l.get("link_subject"))]
     via = [l for l in links if l.get("link_object") in claims_ and l.get("link_relation") in rel_ok]
-    res = direct + via
+    res, seen = [], set()
+    for l in direct + via:
+        if l.get("link_subject") not in seen:
+            seen.add(l.get("link_subject"))
+            res.append(l)
     if res:
         verdict = Counter(r["link_relation"] for r in res).most_common(1)[0][0]
     else:
@@ -75,7 +87,7 @@ def hypothesis_rollup(hid: str, links: list[dict]) -> tuple[list[str], list[dict
 def guideline_counts(todo: dict) -> str:
     """Each guideline with its own item count, and the profile items apart ('core (43), ARRIVE-2.0 (38), and 14
     profile items; 95 in all')."""
-    items = todo.get("items") or []
+    items = [i for i in todo.get("items") or [] if isinstance(i, dict)]
     if not items:
         return f"{', '.join(todo.get('guidelines', []))} ({todo.get('n_items', 0)} items)"
     c = Counter(i.get("checklist") for i in items)
@@ -333,7 +345,8 @@ def main() -> int:
               "|---|---|---|---|---|---|"]
         for h in kg["hypotheses"]:
             tests = [l["link_subject"] for l in links if l.get("link_object") == h["id"] and l.get("link_relation") == "tests"]
-            claims_, res, verdict = hypothesis_rollup(h["id"], links)
+            claims_, res, verdict = hypothesis_rollup(h["id"], links, {c.get("id") for c in kg.get("claims", [])
+                                                                       if isinstance(c, dict)})
             res_txt = ", ".join(f"{lab(r['link_subject'])} ({r['link_relation']}"
                                 + (f" {lab(r['link_object'])}" if r.get("link_object") != h["id"] else "") + ")"
                                 for r in res) or "—"
@@ -451,7 +464,7 @@ def main() -> int:
     L.append("")
 
     # 7 reproducibility
-    rule = {t.get("dimension"): t for t in rub.get("table") or []}
+    rule = {t.get("dimension"): t for t in rub.get("table") or [] if isinstance(t, dict)}
     L += ["## 7. Reproducibility", "", "| dimension | score | rule score | basis |", "|---|---|---|---|"]
     for r in kg.get("rubric_scores", []):
         sc_ = "n/a" if r.get("not_applicable") else f"{r.get('score')}/3"
