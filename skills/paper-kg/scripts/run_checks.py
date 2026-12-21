@@ -235,7 +235,7 @@ class KGIndex:
                     for e in v or []:
                         # text printed inside a figure (visual_region / visual_transcription) is a
                         # transcription of the paper too: locatable for figure_read records
-                        if e.get("verification") in ("verified_exact", "verified_normalized", "judge_confirmed") or e.get("cell") \
+                        if e.get("verification") in ("verified_exact", "verified_normalized", "verified_ocr", "judge_confirmed") or e.get("cell") \
                                 or (e.get("figure") and e.get("verification") in ("visual_region", "visual_transcription")):
                             out.append(str(e.get("quote", "")))
                     continue

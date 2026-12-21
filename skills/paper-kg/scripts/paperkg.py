@@ -67,9 +67,9 @@ from pkglib import (CONFIDENTIAL_ENV, PRIVACY_FILE, PRIVACY_VALUES, confidential
 
 ALLOW_REMOTE_ENV = "PAPERKG_ALLOW_REMOTE_CONFIDENTIAL"
 MODEL_ENV = {"chat": "PAPERKG_CHAT_MODEL", "review": "PAPERKG_REVIEW_MODEL", "decider": "PAPERKG_DECIDER_MODEL"}
-STEPS = ["ingest", "classify", "flow", "verify", "gap", "requote", "s1check", "assess", "audit", "entities",
+STEPS = ["ingest", "glyphs", "classify", "flow", "verify", "gap", "requote", "s1check", "assess", "audit", "entities",
          "introspect", "review", "final"]
-SHARED = ["ingest", "classify"]  # done once when --repeat N > 1
+SHARED = ["ingest", "glyphs", "classify"]  # done once when --repeat N > 1
 NONCONFORMING = 3  # run.py audit: report written, the graph does not conform
 ADVISORY_FAILED = 4  # run.py audit: report written, another advisory stage (coverage, cqs, entities...) failed
 STATE_FILE = "runner.json"
@@ -303,6 +303,19 @@ class Pipeline:
     def run_step(self, step: str, w: Path, st: dict) -> str:
         """Run one step; return 'done', 'skipped' or 'partial'."""
         a, m = self.a, self.models
+        if step == "glyphs":
+            # symbol-font glyphs the text layer could not decode: read each from the page image, then parse again
+            if not (read_json(w / "parsed" / "pdf_blocks.json", {}) or {}).get("cid_undecoded"):
+                return "skipped"
+            second = ["--second", m["review"]] if m.get("review") and m["review"] != m["chat"] else []
+            rc = self.call(step, self.local("glyphs", w, *second, chat=m["chat"]), ok=(0, 1))
+            if rc:  # a glyph whose reading failed stays undecoded; never partial, which would reopen every later step
+                print("  glyphs: some readings failed; those glyphs stay undecoded "
+                      f"(retry: python scripts/local_llm.py glyphs {w}, then python scripts/run.py reparse {w})")
+            if not (read_json(w / "parsed" / "glyph_map.json", {}) or {}).get("glyphs"):
+                return "skipped"
+            self.call(step, self.script("run.py", "reparse", str(w)))
+            return "done"
         if step == "classify":
             prof = read_json(w / "extractions" / "profile.json", {}) or {}
             if prof.get("status") == "confirmed":

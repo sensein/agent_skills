@@ -69,7 +69,9 @@ def main() -> int:
                 seen_cells.add(bid)
                 extra.append({"block_id": f"pdf:{t['label_key']}c{c['row']},{c['col']}", "version": pdf.get("version"),
                               "kind": "table_cell", "page": t["page"], "bbox": c.get("bbox"), "table_label": t["label_key"],
-                              "cell": f"{c['row']},{c['col']}", "text": c["text"], "text_norm": normalize_text(c["text"])})
+                              "cell": f"{c['row']},{c['col']}", "text": c["text"], "text_norm": normalize_text(c["text"]),
+                              **({"ocr_glyphs": c["ocr_glyphs"], "ocr_offsets": c.get("ocr_offsets", [])}
+                                 if c.get("ocr_glyphs") else {})})
     doc = {"normalization": NORMALIZATION, "versions": sorted({b["version"] for b in jb + pb + extra}),
            "n_pages": pdf.get("n_pages"), "blocks": jb + pb + extra, "jats_blocks_with_page": aligned,
            "built_at": now_iso()}

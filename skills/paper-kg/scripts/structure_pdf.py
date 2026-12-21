@@ -114,11 +114,14 @@ def attach_labels(res: dict, blocks: list[dict]) -> None:
                 used.add(best[1])
 
 
-def cells_from_text_layer(res: dict, pdf: Path) -> int:
+def cells_from_text_layer(res: dict, pdf: Path, work: Path | None = None) -> int:
     """Replace each table cell's text with the PDF's words whose centre lies inside the cell box, in reading
     order (lines by top, then x). Returns the number of cells with no words (kept, empty)."""
     import pdfplumber
+    from glyph_ocr import GlyphMap
     from parse_pdf import decode_char, standard_encoded_fonts
+
+    glyphs = GlyphMap.load(work, pdf)
 
     empty = 0
     by_page: dict[int, list[dict]] = {}
@@ -135,7 +138,7 @@ def cells_from_text_layer(res: dict, pdf: Path) -> int:
             for w in words:
                 chars = w.pop("chars", [])
                 if "(cid:" in w["text"] and chars:
-                    w["text"] = "".join(decode_char(c, std) for c in chars)
+                    w["text"] = "".join(decode_char(c, std, glyphs) for c in chars)
             for t in tabs:
                 for c in t["cells"]:
                     b = c.get("bbox")
@@ -152,6 +155,10 @@ def cells_from_text_layer(res: dict, pdf: Path) -> int:
                         else:
                             lines.append([w])
                     c["text"] = " ".join(" ".join(x["text"] for x in sorted(ln, key=lambda x: x["x0"])) for ln in lines)
+                    if glyphs is not None:  # glyphs read from the page image: the cell's quotes are verified_ocr
+                        c["text"], read, offs = glyphs.resolve(c["text"])
+                        if read:
+                            c["ocr_glyphs"], c["ocr_offsets"] = read, offs
                     c["text_source"] = "pdf_text_layer"
                     empty += not c["text"]
     return empty
@@ -258,7 +265,7 @@ def main() -> int:
         res = json.loads(out.read_text())
     attach_labels(res, pdfp.get("blocks", []))
     union_panels(res, pdfp.get("blocks", []))
-    empty = cells_from_text_layer(res, pdf)
+    empty = cells_from_text_layer(res, pdf, w)
     res.update(source=pdfp.get("source"), version=pdfp.get("version"), made_at=now_iso())
     write_json(out_path, res)
     mark_stage(w, "structure", "done", empty_cells=empty, tables=len(res["tables"]), figures=len(res["figures"]),

@@ -55,7 +55,7 @@ import unicodedata
 from pathlib import Path
 
 LITERATURE = {"prior_literature", "mixed"}
-SPAN_VERIFIED = {"verified_exact", "verified_normalized", "judge_confirmed"}
+SPAN_VERIFIED = {"verified_exact", "verified_normalized", "verified_ocr", "judge_confirmed"}
 MAX_RANGE = 40  # a printed citation range "[4-44]" is already unusual; longer ones are not citations
 MIN_STYLE_MARKERS = 3  # bracket markers a document must print before brackets are read as its citation style
 

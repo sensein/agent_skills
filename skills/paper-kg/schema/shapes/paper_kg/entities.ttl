@@ -29,7 +29,7 @@ pkgs:MentionLocated a sh:NodeShape ;
     sh:property [ sh:path ( pkg:hasEvidence oa:start ) ; sh:minCount 1 ; sh:message "E1: a mention's evidence has character offsets." ] ;
     sh:property [ sh:path ( pkg:hasEvidence oa:end ) ; sh:minCount 1 ; sh:message "E1: a mention's evidence has character offsets." ] ;
     sh:property [ sh:path ( pkg:hasEvidence pkg:verification ) ;
-                  sh:in ( pkgv:VerificationStatus_verified_exact pkgv:VerificationStatus_verified_normalized pkgv:VerificationStatus_judge_confirmed ) ;
+                  sh:in ( pkgv:VerificationStatus_verified_exact pkgv:VerificationStatus_verified_normalized pkgv:VerificationStatus_verified_ocr pkgv:VerificationStatus_judge_confirmed ) ;
                   sh:message "E1: a mention's span is verified in the source." ] .
 
 # E2. An entity has at least one mention and a type from the paper's inventory.

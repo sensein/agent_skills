@@ -6,6 +6,7 @@
     python scripts/run.py verify WORK          # merge + verify quotes after the model's flow passes
     python scripts/run.py audit WORK           # select, checks, artifacts, rubric, review, claim evidence, graph, CQs, report
     python scripts/run.py stage NAME WORK      # one stage (see STAGES)
+    python scripts/run.py reparse WORK         # the ingest stages from parse_pdf on (after glyphs were read: glyph_ocr.py)
     python scripts/status.py WORK              # what is done and what to do next
 
 A failing blocking stage stops the run with its exit code; earlier outputs stay in place. Advisory stages
@@ -126,6 +127,8 @@ def main() -> int:
     ing.add_argument("--offline", action="store_true")
     ing.add_argument("--allow-network", action="store_true",
                      help="a private PDF: look up the identifiers found in it (default: not looked up)")
+    rp = sub.add_parser("reparse", help="rerun the ingest stages from parse_pdf on (no new download)")
+    rp.add_argument("work", type=Path)
     for name in ("verify", "audit"):
         sp = sub.add_parser(name)
         sp.add_argument("work", type=Path)
@@ -199,6 +202,14 @@ def main() -> int:
               "python scripts/paperkg.py privacy WORK private|public", file=sys.stderr)
     if a.cmd == "stage":
         return run_stage(a.name, w, a.extra)
+    if a.cmd == "reparse":
+        for s in INGEST[INGEST.index("parse_pdf"):]:
+            rc = run_stage(s, w, [])
+            if rc:
+                return rc
+        print("reparse: block text changed; if the flow passes or the audit already ran, run "
+              f"`python scripts/run.py verify {w}` and `python scripts/run.py audit {w}` again")
+        return 0
     from pkglib import load_state, mark_stage, now_iso  # noqa: E402
     advisory_failed = []
     for s in (VERIFY if a.cmd == "verify" else AUDIT):

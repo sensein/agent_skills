@@ -113,7 +113,8 @@ def coverage(doc: dict, kg: dict) -> tuple[dict, list[dict]]:
     quotes: dict[str, list[str]] = defaultdict(list)
     for e in evidence_items(kg, []):
         bid = e["block_id"]
-        if e.get("char_start") is not None and e.get("char_end") is not None and e.get("verification") != "verified_normalized":
+        if (e.get("char_start") is not None and e.get("char_end") is not None and e.get("verification") != "verified_normalized"
+                and not e.get("normalization")):  # offsets of a normalized match count in normalized text
             spans[bid].append((int(e["char_start"]), int(e["char_end"])))
         elif e.get("quote"):
             quotes[bid].append(normalize_text(e["quote"]))
