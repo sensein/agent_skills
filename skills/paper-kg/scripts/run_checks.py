@@ -127,7 +127,7 @@ BODY_ROLES = {"abstract", "introduction", "background", "methods", "results", "d
               "conclusion", "limitations", "caption", "appendix", "other"}
 
 NUM = r"[-−–]?\d+(?:\.\d+)?|[-−–]?\.\d+"
-P = r"p\s*(?P<cmp><=|>=|≤|≥|<|>|=)\s*(?P<p>0?\.\d+|1(?:\.0+)?|\d(?:\.\d+)?\s*[x×]\s*10\s*[-−–]\s*\d+|\d(?:\.\d+)?e-\d+)"
+P = r"p\s*(?P<cmp><=|>=|≤|≥|<|>|=)\s*(?P<p>\d(?:\.\d+)?\s*[x×]\s*10\s*[-−–]\s*\d+|\d(?:\.\d+)?\s*[eE]\s*[-−–]\s*\d+|0?\.\d+|1(?:\.0+)?)(?!\d|\.\d)"
 SEP = r"\s*[,;]\s*"
 STAT_PATTERNS = [
     ("t", re.compile(rf"\bt\s*\(\s*(?P<df1>\d+(?:\.\d+)?)\s*\)\s*=\s*(?P<stat>{NUM}){SEP}{P}", re.I)),
@@ -794,11 +794,16 @@ def run_requests(reqs: list[dict], kg: KGIndex, em: Emitter) -> list[dict]:
 
 
 # --------------------------------------------------------------------------- statements that must agree
+# words that make two printings of one statistic, or a declared alpha, legitimately different
+QUALIFIED = re.compile(r"one[- ](?:tailed|sided)|adjust|correct|bonferroni|holm|fdr|false discovery|welch|multiple compar", re.I)
+TREND = re.compile(r"trend|marginal|tendenc|approach", re.I)
 MARK = r"(?P<mark>\*{1,4}|†{1,3}|‡{1,3}|#{1,3}|§{1,3})"
 LEGEND_RE = re.compile(MARK + r"\s*[,:]?\s*p\s*(?P<cmp><=|≤|<)\s*(?P<thr>0?\.\d+|\d(?:\.\d+)?\s*[x×]\s*10\s*-\s*\d+)", re.I)
 ALPHA_RES = [
-    re.compile(r"(?:significance|alpha|α)(?:\s+(?:level|threshold|criterion))?\s+(?:was|were|is|of)?\s*(?:set\s+(?:at|to)\s*)?"
-               r"(?:α\s*=\s*|p\s*(?:<|≤|<=|=)\s*)?(?P<a>0?\.\d+)", re.I),
+    re.compile(r"significance(?:\s+(?:level|threshold|criterion))?\s+(?:was|were|is|of)?\s*(?:set\s+(?:at|to)\s*|assessed\s+at\s*)?"
+               r"(?:α\s*=\s*|alpha\s*=\s*|p\s*(?:<|≤|<=|=)\s*)?(?P<a>0?\.\d+)", re.I),
+    re.compile(r"(?:alpha|α)(?:\s+level)?\s*(?:=|of|was set at|set at)\s*(?P<a>0?\.\d+)\s+(?:was\s+used\s+)?(?:for|as|to\s+(?:determine|assess|define))\s+"
+               r"(?:statistical\s+)?significan", re.I),
     re.compile(r"\bp\s*(?:<|≤|<=)\s*(?P<a>0?\.\d+)\s+(?:was|were|is)\s+(?:considered|deemed|regarded|taken|accepted)"
                r"\s+(?:as\s+)?(?:to\s+be\s+|to\s+indicate\s+)?(?:statistical(?:ly)?\s+)?significan", re.I),
 ]
@@ -826,7 +831,14 @@ def is_caption(b: dict) -> bool:
 
 def is_methods(b: dict) -> bool:
     return b.get("section_role") == "methods" or bool(
-        re.search(r"method|statistic|analys", (b.get("section_path") or "").split(" > ")[0], re.I))
+        re.search(r"method|statistic|data analys", (b.get("section_path") or "").split(" > ")[0], re.I))
+
+
+# a spread statement is the paper's convention when it says so ("all data", "unless otherwise stated",
+# "throughout") or is a plain "Data are ..." in the statistics section; "Western blot data are presented as
+# mean ± SD" describes one assay
+GLOBAL_SCOPE = re.compile(r"\ball\s+(?:data|values|results|measurements)\b|unless\s+(?:otherwise\s+)?(?:stated|noted|indicated|"
+                          r"specified)|throughout", re.I)
 
 
 def float_id(b: dict, kg: KGIndex) -> str | None:
@@ -870,27 +882,41 @@ def auto_agreement_checks(blocks: list[dict], kg: KGIndex, sec_ids: dict, em: Em
         for b in bs:
             out += [float_id(b, kg) if is_caption(b) else None, sec_ids.get(b.get("section_path") or "")]
             out += cites.get(b["block_id"], [])
-        return [c for c in dict.fromkeys(out) if c]
+        return [c for c in dict.fromkeys(out) if c and c in kg.records]
+
+    def add(check, res, concerns, title, ev):
+        # a finding needs a record to attach to; one with none would be dropped later without a trace
+        if not concerns:
+            em.counts[check]["no_record_to_attach"] += 1
+            return
+        em.add(check, res, concerns, title, ev)
 
     # one statistic, printed more than once
     seen: dict[tuple, list[tuple[dict, re.Match]]] = defaultdict(list)
     for b in blocks:
         t = clean(b["text"])
         for test, rx in STAT_PATTERNS:
+            if test == "z":  # no df: two z values that round alike are too often different tests
+                continue
             for m in rx.finditer(t):
                 g = m.groupdict()
                 try:
-                    key = (test, g.get("df1") and fnum(g["df1"]), g.get("df2") and fnum(g["df2"]), fnum(g["stat"]))
+                    key = (test, g.get("df1") and fnum(g["df1"]), g.get("df2") and fnum(g["df2"]), g["stat"].strip())
                 except ValueError:
                     continue
                 seen[key].append((b, m))
     for key, hits in seen.items():
         ps = {clean(m["cmp"] + m["p"]).replace(" ", "") for _, m in hits}
-        if len(hits) < 2 or len(ps) < 2:
+        if len({b["block_id"] for b, _ in hits}) < 2 or len(ps) < 2:
+            continue
+        # one-tailed, corrected or Welch next to either printing: the two p-values may both be right
+        if any(QUALIFIED.search(clean(b["text"])[max(0, m.start() - 80):m.end() + 80]) for b, m in hits):
+            em.counts["same_test_same_p"]["qualified_skip"] += 1
             continue
         res = sc.same_test_same_p([m["cmp"] + m["p"] for _, m in hits]).to_dict()
-        em.add("same_test_same_p", res, concerns_of(*[b for b, _ in hits]), f"{key[0]} = {key[3]:g} printed with different p",
-               [text_ev(b, m.start(), m.end()) for b, m in hits])
+        res["inputs"]["statistic"] = f"{key[0]}({key[1]}{', ' + str(key[2]) if key[2] else ''}) = {key[3]}"
+        add("same_test_same_p", res, concerns_of(*[b for b, _ in hits]), f"{key[0]} = {key[3]} printed with different p",
+            [text_ev(b, m.start(), m.end()) for b, m in hits])
 
     # the significance level the Methods declare
     alphas: dict[float, tuple[dict, re.Match]] = {}
@@ -900,8 +926,10 @@ def auto_agreement_checks(blocks: list[dict], kg: KGIndex, sec_ids: dict, em: Em
         t = clean(b["text"])
         for rx in ALPHA_RES:
             for m in rx.finditer(t):
-                # Cronbach's or Krippendorff's alpha is a reliability coefficient, not a significance level
-                if re.search(r"cronbach|krippendorff|reliab|coefficient", t[max(0, m.start() - 40):m.start()], re.I):
+                # a reliability coefficient, or a level after correction for multiple tests, is not the per-test
+                # significance level a figure legend uses
+                if re.search(r"cronbach|krippendorff|reliab|coefficient", sentence_at(t, m.start()), re.I) or \
+                        QUALIFIED.search(sentence_at(t, m.start())):
                     continue
                 a = fnum(m["a"])
                 if 0 < a < 0.5:
@@ -914,31 +942,37 @@ def auto_agreement_checks(blocks: list[dict], kg: KGIndex, sec_ids: dict, em: Em
         if not is_caption(b):
             continue
         t = clean(b["text"])
+        defs: dict[str, set[float]] = defaultdict(set)
         legend: dict[str, str] = {}
         hits = []
         for m in LEGEND_RE.finditer(t):
+            if TREND.search(t[m.end():m.end() + 40]):  # "† p < 0.10, trend": not called significant
+                continue
+            defs[m["mark"]].add(sc.parse_p(m["cmp"] + m["thr"])[1])
             legend.setdefault(m["mark"], m["cmp"] + m["thr"])
             marks[m["mark"]].append((b, m))
             hits.append(m)
         if not legend:
             continue
-        span = (hits[0].start(), hits[-1].end())
-        ev = [text_ev(b, *span)]
+        if any(len(v) > 1 for v in defs.values()):  # one mark, two thresholds in one caption (per panel): ambiguous
+            em.counts["significance_legend_order"]["ambiguous_skip"] += 1
+            continue
+        ev = [text_ev(b, m.start(), m.end()) for m in hits]
         if len(legend) > 1:
-            em.add("significance_legend_order", sc.significance_legend_order(legend).to_dict(), concerns_of(b),
-                   "significance marks ordered by threshold", ev)
+            add("significance_legend_order", sc.significance_legend_order(legend).to_dict(), concerns_of(b),
+                "significance marks ordered by threshold", ev)
         if alpha:
             (a, (ab, am)) = alpha
             res = sc.legend_vs_alpha(legend, am["a"]).to_dict()
-            em.add("legend_vs_alpha", res, concerns_of(b, ab), f"legend thresholds vs alpha {am['a']}",
-                   ev + [text_ev(ab, am.start(), am.end())])
+            add("legend_vs_alpha", res, concerns_of(b, ab), f"legend thresholds vs alpha {am['a']}",
+                ev + [text_ev(ab, am.start(), am.end())])
     multi = {mk: hs for mk, hs in marks.items() if len({h[0]["block_id"] for h in hs}) > 1}
     for mk, hs in multi.items():
         defs = [h[1]["cmp"] + h[1]["thr"] for h in hs]
         res = sc.significance_marker_consistent({mk: defs}).to_dict()
         if res["passed"] is False:
-            em.add("significance_marker_consistent", res, concerns_of(*[h[0] for h in hs]), f"mark {mk} across captions",
-                   [text_ev(b, m.start(), m.end()) for b, m in hs])
+            add("significance_marker_consistent", res, concerns_of(*[h[0] for h in hs]), f"mark {mk} across captions",
+                [text_ev(b, m.start(), m.end()) for b, m in hs])
         else:
             em.counts["significance_marker_consistent"]["pass"] += 1
 
@@ -946,8 +980,13 @@ def auto_agreement_checks(blocks: list[dict], kg: KGIndex, sec_ids: dict, em: Em
     declared: dict[str, tuple[dict, re.Match]] = {}
     for b in blocks:
         if is_methods(b) and not is_caption(b):
-            for m in GLOBAL_SPREAD_RE.finditer(clean(b["text"])):
-                declared.setdefault(spread_kind(m["d"]), (b, m))
+            t = clean(b["text"])
+            for m in GLOBAL_SPREAD_RE.finditer(t):
+                sent = sentence_at(t, m.start())
+                # paper-wide: said so, or a plain "Data are ..." (no assay named) in the statistics section
+                if GLOBAL_SCOPE.search(sent) or (re.match(r"\s*(?:the\s+)?(?:data|values|results|measurements)\b", sent, re.I)
+                                                 and re.search(r"statistic", b.get("section_path") or "", re.I)):
+                    declared.setdefault(spread_kind(m["d"]), (b, m))
     if len(declared) == 1:
         kind, (db, dm) = next(iter(declared.items()))
         for b in blocks:
@@ -962,7 +1001,7 @@ def auto_agreement_checks(blocks: list[dict], kg: KGIndex, sec_ids: dict, em: Em
                 continue
             sk, m = next(iter(found.items()))
             res = sc.dispersion_convention(kind, sk).to_dict()
-            em.add("dispersion_convention", res, concerns_of(b, db), f"error bars ({sk}) vs Methods ({kind})",
+            add("dispersion_convention", res, concerns_of(b, db), f"error bars ({sk}) vs Methods ({kind})",
                    [text_ev(b, m.start(), m.end()), text_ev(db, dm.start(), dm.end())])
 
 

@@ -105,5 +105,66 @@ class AgreementChecksTest(unittest.TestCase):
         self.assertEqual(set(f["concerns"]), {"fig1", "fig2"})
 
 
+class ReviewScenariosTest(unittest.TestCase):
+    """False alarms an independent review found; each must stay silent."""
+    FIG = ("Figure", {"id": "fig2", "figure_label": "Figure 2"})
+
+    def confirmed(self, blocks, *recs):
+        em = run(blocks, kg_with(self.FIG, *recs))
+        return [f for f in em.findings if f["finding_status"] == "confirmed"], em
+
+    def test_scientific_p_is_read_whole(self):
+        import re
+        t = rc.clean("t(18) = 2.50, p = 1e-5. Also t(18) = 2.50, p = 1.2 × 10-6, and t(9) = 3.1, p = .02.")
+        ps = [m["p"] for _, rx in rc.STAT_PATTERNS for m in rx.finditer(t)]
+        self.assertEqual([re.sub(r"\s", "", p) for p in ps], ["1e-5", "1.2×10-6", ".02"])
+        a = blk("jats:b4", "The groups differed, t(18) = 2.50, p = 1e-5.")
+        b = blk("jats:b9", "Figure 2. Group difference, t(18) = 2.50, p < .001.", role="caption", kind="caption",
+                figure_label="Figure 2")
+        self.assertEqual(self.confirmed([a, b])[0], [])
+
+    def test_one_tailed_or_corrected_printing_is_not_a_contradiction(self):
+        a = blk("jats:b4", "Responses differed, t(18) = 1.80, p = .09.")
+        b = blk("jats:b9", "Figure 2. As predicted, a one-tailed test gave t(18) = 1.80, p = .045.", role="caption",
+                kind="caption", figure_label="Figure 2")
+        found, em = self.confirmed([a, b])
+        self.assertEqual(found, [])
+        self.assertEqual(em.counts["same_test_same_p"]["qualified_skip"], 1)
+
+    def test_corrected_alpha_trend_marks_and_regularization_alpha(self):
+        cap = blk("jats:b9", "Figure 2. † p < 0.10 (trend); *p < 0.05.", role="caption", kind="caption",
+                  figure_label="Figure 2")
+        for methods in ("With Bonferroni correction, the significance level was set at 0.0125.",
+                        "A regularization alpha of 0.01 was used in ridge regression."):
+            self.assertEqual(self.confirmed([blk("jats:b2", methods, role="methods"), cap])[0], [], methods)
+        met = blk("jats:b2", "The significance level was set at 0.05.", role="methods")
+        found, em = self.confirmed([met, cap])
+        self.assertEqual(found, [])
+        self.assertEqual(em.counts["legend_vs_alpha"]["pass"], 1)  # the trend mark is not compared
+
+    def test_assay_specific_spread_is_not_the_convention(self):
+        met = blk("jats:b2", "Western blot data are presented as mean ± SD.", role="methods")
+        cap = blk("jats:b9", "Figure 2. Error bars show SEM.", role="caption", kind="caption", figure_label="Figure 2")
+        self.assertEqual(self.confirmed([met, cap])[0], [])
+        stats = blk("jats:b3", "Data are presented as mean ± SD.", role="methods", section_path="Methods > Statistical analysis")
+        found, _ = self.confirmed([stats, cap])
+        self.assertEqual([f["check_id"] for f in found], ["dispersion_convention"])
+
+    def test_mark_defined_twice_in_one_caption_is_skipped(self):
+        cap = blk("jats:b9", "Figure 2. (A) *p < 0.05 vs control. (B) *p < 0.01 vs treatment.", role="caption",
+                  kind="caption", figure_label="Figure 2")
+        met = blk("jats:b2", "Statistical significance was set at p < 0.01.", role="methods")
+        found, em = self.confirmed([met, cap])
+        self.assertEqual(found, [])
+        self.assertEqual(em.counts["significance_legend_order"]["ambiguous_skip"], 1)
+
+    def test_finding_without_a_record_is_counted_not_lost(self):
+        cap = blk("jats:b9", "Panel legend. *p < 0.05.", role="caption", kind="caption")
+        met = blk("jats:b2", "Statistical significance was set at p < 0.01.", role="methods", section_path="")
+        em = run([met, cap], kg_with())
+        self.assertEqual(em.findings, [])
+        self.assertEqual(em.counts["legend_vs_alpha"]["no_record_to_attach"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
