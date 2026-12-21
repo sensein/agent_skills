@@ -74,6 +74,7 @@
 <https://brainkb.org/paper-kg/RubricScore> rdfs:subClassOf <https://brainkb.org/paper-kg/EvidencedNode> .
 <https://brainkb.org/paper-kg/RubricScore> rdfs:subClassOf <https://brainkb.org/paper-kg/Node> .
 <https://brainkb.org/paper-kg/ReproducibilityAssessment> rdfs:subClassOf <https://brainkb.org/paper-kg/Node> .
+<https://brainkb.org/paper-kg/ClaimEvidence> rdfs:subClassOf <https://brainkb.org/paper-kg/Node> .
 <https://brainkb.org/paper-kg/NegativeFact> rdfs:subClassOf <https://brainkb.org/paper-kg/EvidencedNode> .
 <https://brainkb.org/paper-kg/NegativeFact> rdfs:subClassOf <https://brainkb.org/paper-kg/Node> .
 <https://brainkb.org/paper-kg/DeferredItem> rdfs:subClassOf <https://brainkb.org/paper-kg/Node> .

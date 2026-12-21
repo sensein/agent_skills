@@ -1921,6 +1921,45 @@
     skos:definition "Proposed for this paper with a justification quoted from it."@en .
 <https://brainkb.org/paper-kg/vocab/TypeOrigin> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/TypeOrigin_proposed> .
 
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind> a skos:ConceptScheme ; skos:prefLabel "UncertaintyKind"@en ; skos:definition "How a result expresses uncertainty, read from its StatisticValues: dispersion of the data (sd, iqr, range) or precision of an estimate (se, ci), plus p_value for a test. A point estimate, count, percent or test statistic alone is not uncertainty."@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/UncertaintyKind> .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind_sd> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/UncertaintyKind> ;
+    skos:prefLabel "sd"@en ;
+    skos:notation "sd" ;
+    skos:definition "A value of kind sd."@en .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/UncertaintyKind_sd> .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind_se> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/UncertaintyKind> ;
+    skos:prefLabel "se"@en ;
+    skos:notation "se" ;
+    skos:definition "A value of kind se."@en .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/UncertaintyKind_se> .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind_iqr> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/UncertaintyKind> ;
+    skos:prefLabel "iqr"@en ;
+    skos:notation "iqr" ;
+    skos:definition "A value of kind iqr."@en .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/UncertaintyKind_iqr> .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind_range> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/UncertaintyKind> ;
+    skos:prefLabel "range"@en ;
+    skos:notation "range" ;
+    skos:definition "A value of kind range, or both a min and a max in one result."@en .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/UncertaintyKind_range> .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind_ci> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/UncertaintyKind> ;
+    skos:prefLabel "ci"@en ;
+    skos:notation "ci" ;
+    skos:definition "A confidence interval: a value carrying ci_low and ci_high."@en .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/UncertaintyKind_ci> .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind_p_value> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/UncertaintyKind> ;
+    skos:prefLabel "p value"@en ;
+    skos:notation "p_value" ;
+    skos:definition "A value of kind p_value."@en .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/UncertaintyKind_p_value> .
+
 <https://brainkb.org/paper-kg/vocab/VariableRole> a skos:ConceptScheme ; skos:prefLabel "VariableRole"@en .
 <https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/VariableRole> .
 <https://brainkb.org/paper-kg/vocab/VariableRole_outcome> a skos:Concept ;
