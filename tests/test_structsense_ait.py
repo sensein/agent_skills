@@ -769,6 +769,34 @@ class ParseArtifactsAndLocation(unittest.TestCase):
             e = {x["mention_id"]: x for x in tables.load_dir(out)["entities.csv"]}["P1:M003"]
             self.assertEqual(e["extraction_flag"], "uncertain")
 
+    def test_tool_set_flag_records_its_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, _, ents = self.run_it(tmp)
+            prov = tables.parse_provenance(ents["P1:M003"]["field_provenance"])
+            self.assertEqual(prov["extraction_flag"][-1], "code:text_quality")
+
+    def test_curator_set_flag_survives_a_rerun(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, _, _ = self.run_it(tmp)
+            data = tables.load_dir(out)
+            for e in data["entities.csv"]:
+                if e["mention_id"] == "P1:M004":  # a clean entity a curator holds back by hand
+                    e["extraction_flag"] = "parse_artifact"
+                    e["field_provenance"] = tables.add_provenance(e["field_provenance"], "extraction_flag",
+                                                                  "human:curator")
+                if e["mention_id"] == "P1:M001":  # hand-set with no recorded source
+                    e["extraction_flag"] = "parse_artifact"
+                if e["mention_id"] == "P1:M003":  # tool-set, then confirmed by a curator; fixed since
+                    e["field_provenance"] = tables.add_provenance(e["field_provenance"], "extraction_flag",
+                                                                  "human:curator")
+                    e["label_verbatim"] = "Sst Chodl"
+                    e["evidence_sentence"] = "We identified a population of Sst Chodl interneurons"
+            tables.write_table(out / "entities.csv", "entities.csv", data["entities.csv"])
+            ev.verify_dir(out, JUNK_TEXT, layout=dl.build_layout(JUNK_TEXT, page_texts=JUNK_PAGES))
+            ents = {x["mention_id"]: x for x in tables.load_dir(out)["entities.csv"]}
+            for mid in ("P1:M001", "P1:M003", "P1:M004"):
+                self.assertEqual(ents[mid]["extraction_flag"], "parse_artifact", mid)
+
     def test_evidence_that_does_not_contain_the_phrase_is_held_back(self):
         # Reported in a real run (doi 10.64898/2026.02.03.703645): "STR SST GABA" was
         # returned with evidence that is figure text and does not contain the phrase.

@@ -37,8 +37,12 @@ Two more checks run in the same pass, because both need the verified offsets:
   garbage. Each entity's label and evidence are checked; the codes go to
   `quality_issues`, and an entity with a hard issue (garbled label, a label that
   occurs nowhere in the paper, or only junk evidence) is held back as
-  `extraction_flag = parse_artifact`. A held-back entity whose issues have since
-  been fixed is reset to `uncertain`, for a curator to confirm.
+  `extraction_flag = parse_artifact`, recorded as `extraction_flag=code:text_quality`
+  in `field_provenance`. A held-back entity whose issues have since been fixed is
+  reset to `uncertain`, for a curator to confirm, but only when this check set the
+  flag (the last source of `extraction_flag` is `code:text_quality`): a flag a
+  curator set (`extraction_flag=human:curator`), or one with no recorded source, is
+  kept.
 
     python -m scripts.ait_evidence out/ --text paper.txt --layout paper.layout.json
 """
@@ -351,14 +355,29 @@ def judge_quality(row: Dict[str, str], results: List[Dict[str, object]], *, junk
         junk_spans=junk_spans, boiler_spans=boiler_spans, doc_text=doc_text)
     row["quality_issues"] = tables.join_multi(verdict["issues"])
     flag = row.get("extraction_flag", "")
-    if verdict["hold_back"] and flag != "unverified_evidence":
+    flag_sources = tables.parse_provenance(row.get("field_provenance", "")).get("extraction_flag", [])
+    set_here = bool(flag_sources) and flag_sources[-1] == TEXT_QUALITY
+    if verdict["hold_back"] and flag not in ("unverified_evidence", "parse_artifact"):
         row["extraction_flag"] = "parse_artifact"
-    elif not verdict["hold_back"] and flag == "parse_artifact":
+    elif not verdict["hold_back"] and flag == "parse_artifact" and set_here:
         row["extraction_flag"] = "uncertain"  # was junk; fixed since — a curator confirms
+    if row["extraction_flag"] != flag:
+        _set_last_source(row, "extraction_flag", TEXT_QUALITY)
     if row["extraction_flag"] != flag or verdict["issues"]:
         row["field_provenance"] = tables.add_provenance(row.get("field_provenance", ""),
                                                         "quality_issues", "code:text_quality")
     return verdict
+
+
+TEXT_QUALITY = "code:text_quality"
+
+
+def _set_last_source(row: Dict[str, str], field: str, label: str) -> None:
+    """Record `label` as the latest source of `field` in field_provenance (moved to
+    the end if already listed, so the last label is whoever set the value last)."""
+    prov = tables.parse_provenance(row.get("field_provenance", ""))
+    prov[field] = [x for x in prov.get(field, []) if x != label] + [label]
+    row["field_provenance"] = tables.format_provenance(prov)
 
 
 def verify_dir(out_dir: Path, text: str, *, threshold: float = FUZZY_THRESHOLD,

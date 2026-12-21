@@ -20,8 +20,23 @@
     held back (`label_not_in_evidence`), and `validate` rejects such an entity left
     unflagged. In the match, a space, hyphen or slash between words are
     interchangeable (`Sst Chodl` = `Sst-Chodl` = `Sst/Chodl`); a comma is not (`Sst,
-    Chodl` is two genes). The Turtle mention keeps the paper's own characters. Reported case (doi 10.64898/2026.02.03.703645): "STR SST GABA"
-    returned with figure text that does not contain the phrase.
+    Chodl` is two genes). The phrase must occur as whole words (`Sst` is not in
+    `Sstr2`; two-letter all-caps labels such as `IT`, `PT`, `ET` keep their case),
+    and simple plurals, a leading article and a line-break hyphen that lost its
+    newline are tolerated (`chandelier cells` is in `a chandelier cell`). The Turtle
+    mention keeps the paper's own characters, anchored on whole words too. Reported
+    case (doi 10.64898/2026.02.03.703645): "STR SST GABA" returned with figure text
+    that does not contain the phrase.
+  - fewer false junk calls: gene symbols may carry Greek letters (`IL-1β`, `Gαq`) or
+    be a full name with the symbol in parentheses (`Somatostatin (SST)`); layer
+    labels (`L2/3`) and bare cluster ids (`14`) are not low-alpha; initials (`M.
+    musculus`) are not sentence ends; primer, sgRNA and peptide sequences are not
+    fused words; supplementary gene lists printed one symbol per line are not
+    fragmented columns.
+  - `parse_artifact` set by this check is recorded as
+    `extraction_flag=code:text_quality` in `field_provenance`, and only such a flag
+    is reset to `uncertain` once fixed. A curator's flag
+    (`extraction_flag=human:curator`), or one with no recorded source, is kept.
 - **Provenance is computed, not reported.** New `scripts/doc_layout.py` maps
   `paper.txt` to sections, figure captions, tables (with their rows), the reference
   list, appended supplements (`[SUPPLEMENTARY FILE: <name>]` marker) and physical PDF
@@ -34,7 +49,9 @@
   general gaps, now fixed:
   - manuscript line numbers (`1947    ...` on every line) broke quotes that cross a
     line break (only `fuzzy`); they are now ignored when matching, when the text is
-    line-numbered (a rising sequence of line-start numbers), and offsets still index
+    line-numbered (rising runs of line-start numbers, each rising by at most the
+    lines since the previous one; numbering may restart per page, and an isolated
+    number such as a leading year or volume stays text), and offsets still index
     the raw text;
   - legends written `1947    Figure 1 Title` (line number, no period) and a
     `FIGURE LEGEND` heading were not recognised; they are now captions and a
@@ -49,11 +66,26 @@
   with `validate_ttl`. Mapping edges are `ner:TaxonomyMappingAssertion` nodes to
   shared `ner:TaxonomyNode`s, so "which papers map to this AIT node, on what evidence,
   where" is one query. Held-back entities and `none` rows stay out and are listed in
-  the export report. `json_to_ttl.result_to_ttl` gains `source_text` and an `extend`
-  hook for mode-specific triples.
+  the export report. Each evidence mention is matched to its own entity, so a gene
+  and a cell type with one surface on one span stay apart. Taxonomy and node IRIs
+  are minted from the catalog's preferred id (`AIT33`, `ait33`, its CCN and its
+  title give one IRI); a taxonomy not in the catalog keeps its raw id and is listed
+  under `unresolved_taxonomies` in the report. Raw strings are plain literals, like
+  the rest of `json_to_ttl` output, so SPARQL with a plain `"..."` matches them.
+  `json_to_ttl.result_to_ttl` gains `source_text` and an `extend` hook for
+  mode-specific triples.
 - **Contract change.** The AIT tables have 156 columns (was 147): `entities.csv` 33,
   `methods.csv` 34, `entity_cards.csv` 25. Outputs written before this change fail
   `ait_tables validate` on the header; re-run `ait_tables init` and Pass 2.
+- **Migration: re-run `ait_evidence`.** `ait_tables validate` now rejects an entity
+  none of whose found evidence sentences contains its label or an alias ("no
+  evidence sentence contains ... the returned evidence must contain the phrase"),
+  so output folders written before this check fail it. Re-run
+  `python -m scripts.ait_evidence <out> --text paper.txt --layout paper.layout.json`:
+  it writes `quality_issues` and holds such entities back as `parse_artifact`. Then
+  re-derive the cards and the review sheet. A `parse_artifact` flag written by an
+  earlier run has no recorded source and is kept on re-run; clear it by hand if
+  its issues are gone.
 - **Named Entity Ontology 2.6.0.** Adds `CellTypeTaxonomy`, `TaxonomyNode`,
   `TaxonomyMappingAssertion` and their properties, plus `onPage`, `inDocumentPart`,
   `documentPartLabel`, `evidenceLocatorTypeRaw`; SHACL shapes for each. Additive: graphs
