@@ -905,6 +905,7 @@ enums:
     permissible_values:
       verified_exact: {description: Quote is a literal substring of the source text.}
       verified_normalized: {description: Quote matches after the declared normalization.}
+      verified_ocr: {description: "Quote matches source text in which a glyph the PDF text layer could not decode was read from the page image (parsed/glyph_map.json); located, but never counted as exact."}
       visual_region: {description: "Read from a figure/table image region; checked by the independent reviewer, not by substring."}
       judge_confirmed: {description: Re-read and confirmed by the independent reviewer.}
       unverified: {description: Not located; records relying only on this are dropped.}

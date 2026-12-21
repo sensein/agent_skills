@@ -39,14 +39,14 @@ pkgs:VerifiedEvidence a sh:NodeShape ;
     rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/core/evidence> ;
     sh:targetSubjectsOf pkg:extractionMethod ;
     sh:sparql [ a sh:SPARQLConstraint ;
-        sh:message "I2: a text/table/caption-stated record has no verified evidence (verified_exact, verified_normalized or judge_confirmed)." ;
+        sh:message "I2: a text/table/caption-stated record has no verified evidence (verified_exact, verified_normalized, verified_ocr or judge_confirmed)." ;
         sh:prefixes <https://brainkb.org/paper-kg/shapes/core/evidence> ;
         sh:select """SELECT $this WHERE {
             $this pkg:extractionMethod ?m .
             FILTER (?m IN (pkgv:ExtractionMethod_text_stated, pkgv:ExtractionMethod_table_cell, pkgv:ExtractionMethod_caption_stated))
             FILTER NOT EXISTS {
                 $this pkg:hasEvidence ?e . ?e pkg:verification ?v .
-                FILTER (?v IN (pkgv:VerificationStatus_verified_exact, pkgv:VerificationStatus_verified_normalized, pkgv:VerificationStatus_judge_confirmed))
+                FILTER (?v IN (pkgv:VerificationStatus_verified_exact, pkgv:VerificationStatus_verified_normalized, pkgv:VerificationStatus_verified_ocr, pkgv:VerificationStatus_judge_confirmed))
             }
         }""" ] .
 

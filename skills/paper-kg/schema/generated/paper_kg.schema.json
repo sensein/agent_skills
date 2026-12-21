@@ -7035,6 +7035,7 @@
             "enum": [
                 "verified_exact",
                 "verified_normalized",
+                "verified_ocr",
                 "visual_region",
                 "judge_confirmed",
                 "unverified"

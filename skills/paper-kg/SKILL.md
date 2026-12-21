@@ -127,8 +127,15 @@ publisher graphic have no image (the components stage warns with their ids).
 
 **A paper with only a PDF.** The text layer gives located blocks (words grouped by size, so a number set in two
 math fonts stays whole; sub- and superscripts kept on their line; glyph ids decoded where the font's own program
-says StandardEncoding), captions (label plus delimiter, continued past the first line), section paths from the
-headings, the reference list, and a render of every page. Tables, figure regions and display formulas come from
+says StandardEncoding; glyphs of symbol fonts with private names, which stay "(cid:N)", are read from the page
+image, see below), captions (label plus delimiter, continued past the first line), section paths from the
+headings, the reference list, and a render of every page. **Undecoded glyphs** (`cid_undecoded` in
+`parsed/pdf_blocks.json`): `python scripts/glyph_ocr.py WORK` crops each distinct glyph (font and code) from a few of
+its occurrences, alone and in its line; a reader writes `parsed/glyph_map.json` (`local_llm.py glyphs WORK` with a
+local vision model, the glyph alone and in its line, plus `--second MODEL`; agentic: look at `parsed/glyphs/*.png`
+yourself and write the map, format in the script's docstring); a glyph is used only when every reading agrees;
+then `python scripts/run.py reparse WORK`. A quote that holds a read glyph is `verified_ocr`, never
+`verified_exact`; blocks keep the read characters and offsets (`ocr_glyphs`, `ocr_offsets`). Tables, figure regions and display formulas come from
 the optional layout layer: `structure_pdf.py` runs Docling (OCR off) when it is importable or
 `PAPERKG_DOCLING_PYTHON` names a Python that has it (a separate environment: `uv venv --python 3.13 D && uv pip
 install --python D/bin/python docling`; `PAPERKG_DOCLING_TIMEOUT` seconds, default 1800). Quotes still come only from the
@@ -146,7 +153,8 @@ runner instead of stepping through the stages yourself:
 `python scripts/paperkg.py run INPUT --privacy private|public --models CHAT [--backend orcd|remote] [--out ROOT] [--repeat N] [--title "..."]`
 
 INPUT is a PMID, PMCID, DOI, arXiv id, PDF path or an existing work directory (`--title` records a title no lookup gave, also on an existing one). It runs ingest,
-classify, the flow passes, verify, the gap pass on uncited Methods sentences, requote, s1check
+glyphs (only when the PDF text layer left glyphs undecoded: read them, then reparse; the review model is the second
+reader when it differs from the chat model), classify, the flow passes, verify, the gap pass on uncited Methods sentences, requote, s1check
 (orcd with a decider model), assess, audit, the entity-layer hook (skipped until that layer is
 installed), the independent review and a final audit, then prints a summary of counts. Each step is
 recorded in `WORK/runner.json`; the same command resumes at the first unfinished step after a
@@ -242,5 +250,5 @@ person's check.
 
 ## Tests
 
-`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes tests.test_refinements tests.test_runner tests.test_entities tests.test_pdf_sources tests.test_pdf_layer tests.test_privacy tests.test_ledger tests.test_agreement_checks tests.test_numread`
+`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes tests.test_refinements tests.test_runner tests.test_entities tests.test_pdf_sources tests.test_pdf_layer tests.test_privacy tests.test_ledger tests.test_agreement_checks tests.test_numread tests.test_glyph_ocr`
 (includes a lint that fails if paper-specific words enter the core).

@@ -921,6 +921,83 @@ def cmd_classify(a) -> int:
     return subprocess.call([PY, str(HERE / "select_checklists.py"), "select", str(w)])
 
 
+def cmd_glyphs(a) -> int:
+    """Read each glyph the PDF text layer could not decode (glyph_ocr.py) from its page crops, one request per
+    glyph, and write parsed/glyph_map.json; `run.py reparse WORK` then parses with it."""
+    import glyph_ocr
+    from parse_pdf import source_pdf
+
+    w = a.work
+    runner = Runner(a, make_backend(a))
+    src = source_pdf(w)
+    if src is None:
+        print("glyphs: no PDF (JATS-only): nothing to read")
+        return 0
+    pend = glyph_ocr.find_glyphs(w, src[0], a.samples)
+    if not pend["glyphs"]:
+        print("glyphs: the text layer decoded every glyph")
+        return 0
+    if not sees_images(runner.backend):
+        print(f"glyphs: this backend sends no images; {len(pend['glyphs'])} glyph(s) stay undecoded", file=sys.stderr)
+        return 0
+    schema = {"type": "object", "additionalProperties": False, "required": ["readable", "char"],
+              "properties": {"readable": {"type": "boolean"},
+                             "char": {"type": "string", "minLength": 1, "maxLength": 1}}}
+    ask_glyph = ("Each attached image shows one printed symbol from a scientific paper, enlarged. Every image is the "
+                 "same symbol. Which single character is it? Give exactly that character in `char`, as it would be "
+                 "typed (a Unicode character, not a description). If you cannot tell, set readable false.")
+    ask_line = ("Each attached image is a crop of one line of a scientific paper; the same symbol is boxed in red in "
+                "every crop. Which single character is the boxed symbol? Give exactly that character in `char`, as "
+                "it would be typed (a Unicode character, not a description). If you cannot tell, set readable false.")
+    readers = [("glyph", a.chat, ask_glyph, "zooms"), ("line", a.chat, ask_line, "crops")]
+    if getattr(a, "second", None) and a.second != a.chat:
+        readers.append(("second", a.second, ask_glyph, "zooms"))
+    out = read_json(w / "parsed" / "glyph_map.json", {}) or {}
+    glyphs, unresolved = out.setdefault("glyphs", {}), out.setdefault("unresolved", {})
+    read = disagreed = failed = kept = 0
+    for g in pend["glyphs"]:
+        if not a.reread and (g["key"] in glyphs or g["key"] in unresolved):
+            kept += 1  # read (or found ambiguous) on an earlier call; asking again until readings agree would bias it
+            read += g["key"] in glyphs
+            disagreed += g["key"] in unresolved
+            continue
+        readings, by, err = {}, [], False
+        for view, model, prompt, kind in readers:
+            safe = re.sub(r"[^A-Za-z0-9_.-]", "_", g["key"])
+            try:
+                data, prov = runner.ask(model, prompt, [w / c for c in g[kind]], schema, f"glyph_{g['code']}_{view}",
+                                        w / "llm" / "glyphs" / f"{safe}.{view}.json", 16384)  # room to think on a look-alike
+            except LLMError as e:
+                err = True
+                print(f"  glyph {g['key']} ({view}): {redact(e)}", file=sys.stderr)
+                continue
+            readings[view] = data["char"] if data.get("readable") else None
+            by.append(agent_record(runner.backend, model, prov)["id"])
+        chars = set(readings.values())
+        if err:
+            failed += 1
+        elif len(chars) == 1 and None not in chars:
+            read += 1
+            glyphs[g["key"]] = {"char": chars.pop(), "by": sorted(set(by)), "readings": readings,
+                                "samples": len(g["crops"]), "occurrences": g["occurrences"], "read_at": now_iso()}
+            unresolved.pop(g["key"], None)
+            continue
+        else:
+            disagreed += 1
+            unresolved[g["key"]] = {"readings": readings, "occurrences": g["occurrences"], "read_at": now_iso()}
+        glyphs.pop(g["key"], None)
+    out["method"] = ("each glyph read from its page crops by a vision model (local_llm.py glyphs): the glyph alone and "
+                     "in its line" + (", and by a second model" if len(readers) > 2 else "") +
+                     "; used only when every reading agrees")
+    write_json(w / "parsed" / "glyph_map.json", out)
+    n_occ = sum(g["occurrences"] for g in pend["glyphs"] if g["key"] in glyphs)
+    print(f"parsed/glyph_map.json: {read} of {len(pend['glyphs'])} glyph(s) read ({n_occ} occurrence(s)); "
+          f"{disagreed} left undecoded (readings disagree or unreadable); {failed} failed"
+          + (f"; {kept} kept from an earlier call (--reread asks again)" if kept else "") + ". "
+          f"Next: python scripts/run.py reparse {w}")
+    return 0 if not failed else 1
+
+
 def idplan(a, runner: Runner, w: Path) -> dict:
     item = {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["id", "description"],
                                        "properties": {"id": {"type": "string"}, "description": {"type": "string"}}}}
@@ -2881,6 +2958,10 @@ def main() -> int:
         return sp
 
     common(sub.add_parser("classify"))
+    gl = common(sub.add_parser("glyphs"))
+    gl.add_argument("--samples", type=int, default=3, help="crops per glyph shown to the model")
+    gl.add_argument("--second", default=None, help="a second vision model whose reading must agree too")
+    gl.add_argument("--reread", action="store_true", help="ask again about glyphs read or found ambiguous before")
     fl = common(sub.add_parser("flow"))
     fl.add_argument("--passes", default="A,B,C,D,E", help="A-E, and F (figures; runs with D unless --figures 0)")
     fl.add_argument("--replan", action="store_true", help="rewrite extractions/_idplan.json")
@@ -2928,7 +3009,7 @@ def main() -> int:
         a.work = a.work.resolve()
         (a.work / "llm").mkdir(exist_ok=True)
         os.chmod(a.work / "llm", 0o700)
-    fn = {"check": cmd_check, "classify": cmd_classify, "flow": cmd_flow, "gap": cmd_gap, "links": cmd_links, "requote": cmd_requote,
+    fn = {"check": cmd_check, "classify": cmd_classify, "glyphs": cmd_glyphs, "flow": cmd_flow, "gap": cmd_gap, "links": cmd_links, "requote": cmd_requote,
           "s1check": cmd_s1check, "introspect": cmd_introspect, "origin": cmd_origin, "assess": cmd_assess, "review": cmd_review,
           "entities": cmd_entities}[a.cmd]
     t0 = time.time()

@@ -926,6 +926,7 @@
    "unverified": "https://brainkb.org/paper-kg/vocab/VerificationStatus_unverified",
    "verified_exact": "https://brainkb.org/paper-kg/vocab/VerificationStatus_verified_exact",
    "verified_normalized": "https://brainkb.org/paper-kg/vocab/VerificationStatus_verified_normalized",
+   "verified_ocr": "https://brainkb.org/paper-kg/vocab/VerificationStatus_verified_ocr",
    "visual_region": "https://brainkb.org/paper-kg/vocab/VerificationStatus_visual_region"
   },
   "VersionType": {

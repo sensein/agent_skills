@@ -156,12 +156,16 @@ class Corpus:
         if i < 0:
             i = _word_find(raw, text, 0)
         if i >= 0:
-            return {"block": b, "start": i, "end": i + len(text), "quote": raw[i:i + len(text)],
-                    "verification": "verified_exact"}
+            q = raw[i:i + len(text)]
+            ocr = any(i <= o < i + len(text) for o in b.get("ocr_offsets") or [])  # a glyph read from the page image
+            return {"block": b, "start": i, "end": i + len(text), "quote": q,
+                    "verification": "verified_ocr" if ocr else "verified_exact"}
         qn = normalize_text(text)
         j = _word_find(norm, qn, 0)
         if j >= 0:
-            return {"block": b, "start": j, "end": j + len(qn), "quote": text, "verification": "verified_normalized"}
+            ocr = any(normalize_text(g) and normalize_text(g) in qn for g in b.get("ocr_glyphs") or [])
+            return {"block": b, "start": j, "end": j + len(qn), "quote": text,
+                    "verification": "verified_ocr" if ocr else "verified_normalized"}
         return None
 
 
@@ -700,7 +704,7 @@ def link_records(ents: list[dict], kg: dict) -> int:
                         links.setdefault((r["id"], "names_entity"), {"linked_record": r["id"], "link_basis": "names_entity",
                                                                      "linked_slot": s})
                 for ev in r.get("evidence") or []:
-                    if ev.get("verification") not in ("verified_exact", "verified_normalized", "judge_confirmed"):
+                    if ev.get("verification") not in ("verified_exact", "verified_normalized", "verified_ocr", "judge_confirmed"):
                         continue
                     q = normalize_text(ev.get("quote") or "")
                     if any(ev.get("block_id") == b and re.search(rf"(?<!\w){re.escape(t)}(?!\w)", q) for b, t in spans):

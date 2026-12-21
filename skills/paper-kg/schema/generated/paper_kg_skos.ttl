@@ -2032,6 +2032,12 @@
     skos:notation "verified_normalized" ;
     skos:definition "Quote matches after the declared normalization."@en .
 <https://brainkb.org/paper-kg/vocab/VerificationStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VerificationStatus_verified_normalized> .
+<https://brainkb.org/paper-kg/vocab/VerificationStatus_verified_ocr> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VerificationStatus> ;
+    skos:prefLabel "verified ocr"@en ;
+    skos:notation "verified_ocr" ;
+    skos:definition "Quote matches source text in which a glyph the PDF text layer could not decode was read from the page image (parsed/glyph_map.json); located, but never counted as exact."@en .
+<https://brainkb.org/paper-kg/vocab/VerificationStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VerificationStatus_verified_ocr> .
 <https://brainkb.org/paper-kg/vocab/VerificationStatus_visual_region> a skos:Concept ;
     skos:inScheme <https://brainkb.org/paper-kg/vocab/VerificationStatus> ;
     skos:prefLabel "visual region"@en ;

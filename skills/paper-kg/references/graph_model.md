@@ -130,7 +130,7 @@ Each `EvidencedNode` has `extraction_method` (`text_stated`, `table_cell`, `capt
 `figure_read`, `equation`, `computed`, `inferred`, `external_metadata`), `confidence`, and
 `evidence` items (quote, source version, page, section path, block id, character offsets,
 figure, table, cell, bounding box) with a `verification` status set by `verify_quotes.py`
-(`verified_exact`, `verified_normalized`, `visual_region`, `judge_confirmed`). Text
+(`verified_exact`, `verified_normalized`, `verified_ocr`, `visual_region`, `judge_confirmed`). Text
 normalization `pkg-norm-v1` is the only transformation allowed between a quote and its source.
 
 ### Numbers in quotes

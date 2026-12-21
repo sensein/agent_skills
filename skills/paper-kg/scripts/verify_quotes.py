@@ -5,6 +5,7 @@ For each evidence item with a quote:
   - literal substring of a block's raw text           -> verified_exact
   - substring after pkg-norm-v1 normalization          -> verified_normalized
     (also tried across adjacent blocks of one version, for quotes spanning a break)
+  - either one, where the quote holds a glyph read from the page image (parsed/glyph_map.json) -> verified_ocr
   - evidence pointing at a table cell is checked against THAT cell
   - evidence pointing at a figure whose quote is not in any text layer
     (printed text inside an image)                      -> visual_region (reviewer checks it)
@@ -41,7 +42,25 @@ from pkglib import (GEN_DIR, NORMALIZATION, float_key, mark_stage, normalize_loo
 RDFMAP = read_json(GEN_DIR / "rdf_map.json")
 TEXTUAL = {"text_stated", "table_cell", "caption_stated"}
 NUMERIC_SLOTS = ("value", "n", "numeric_value", "total_n", "ci_low", "ci_high", "n_screened", "n_enrolled", "n_analyzed")
-VERIFIED = {"verified_exact", "verified_normalized", "judge_confirmed"}
+VERIFIED = {"verified_exact", "verified_normalized", "verified_ocr", "judge_confirmed"}
+
+
+def ocr_dependent(quote: str | None, b: dict, normalized: bool, start: int | None = None) -> bool:
+    """Whether a quote located in block b relies on a glyph read from the page image (b["ocr_glyphs"] and
+    b["ocr_offsets"], set by parse_pdf/structure_pdf from parsed/glyph_map.json): such a quote is verified_ocr,
+    never verified_exact. An exact match at `start` is checked against the read offsets; any other match (after
+    normalization, across blocks) counts when it holds a read character at all (a read "−" matches a quoted "-")."""
+    read = b.get("ocr_glyphs") or []
+    if not read:
+        return False
+    q = quote if quote is not None else b["text"]
+    offs = b.get("ocr_offsets")
+    if not normalized and offs is not None and start is not None and start >= 0:
+        return any(start <= o < start + len(q) for o in offs)
+    if any(g in q for g in read):
+        return True
+    qn = normalize_text(q)
+    return normalized and any(normalize_text(g) and normalize_text(g) in qn for g in read)
 
 
 def table_key(label: str) -> str:
@@ -131,7 +150,10 @@ def verify_evidence(ev: dict, corpus: Corpus, stats: Counter, notes: list) -> No
         b = corpus.cells[(ev["table"], ev["cell"])]
         # the quote must be the cell text or a part of it; a short cell ("3", "NA") never vouches for a longer quote
         if q is None or normalize_text(q) in b["text_norm"]:
-            ev["verification"] = "verified_exact" if (q is None or q in b["text"]) else "verified_normalized"
+            exact = q is None or q in b["text"]
+            at = 0 if q is None else b["text"].find(q)
+            ev["verification"] = ("verified_ocr" if ocr_dependent(q, b, not exact, at) else
+                                  "verified_exact" if exact else "verified_normalized")
             ev.setdefault("quote", b["text"])
             ev["block_id"], ev["source_version"] = b["block_id"], b["version"]
             if b.get("page"):
@@ -153,6 +175,10 @@ def verify_evidence(ev: dict, corpus: Corpus, stats: Counter, notes: list) -> No
         stats["visual_transcription"] += 1
         return
     status, b, s, e, n = corpus.find(q, ev.get("source_version"))
+    if b is not None and ocr_dependent(q, b, status == "verified_normalized", s):
+        if status == "verified_normalized":
+            ev["normalization"] = NORMALIZATION
+        status = "verified_ocr"
     if b is not None:
         ev["verification"] = status
         ev["block_id"], ev["source_version"] = b["block_id"], b["version"]
@@ -304,7 +330,7 @@ def main() -> int:
                                        read_json(w / "parsed" / "jats.json", None))
     write_json(w / "extractions" / "verified.json", out)
     by_class = Counter(d["class"] for d in dropped)
-    total_ev = sum(stats[k] for k in ("verified_exact", "verified_normalized", "cell_verified", "unverified", "visual_transcription", "region_only", "empty"))
+    total_ev = sum(stats[k] for k in ("verified_exact", "verified_normalized", "verified_ocr", "cell_verified", "unverified", "visual_transcription", "region_only", "empty"))
     rep = {"at": now_iso(), "normalization": NORMALIZATION, "evidence": dict(stats), "evidence_total": total_ev,
            "dropped_records": len(dropped), "dropped_by_class": dict(by_class), "dropped": dropped,
            "references_removed": cleaned, "citation_links": cite_links, "notes": notes}

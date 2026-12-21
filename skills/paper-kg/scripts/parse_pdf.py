@@ -124,12 +124,16 @@ def standard_encoded_fonts(pdf) -> set[str]:
     return names
 
 
-def decode_char(c: dict, std_fonts: set[str]) -> str:
+def decode_char(c: dict, std_fonts: set[str], glyphs=None) -> str:
+    """A character's text, with glyph codes decoded through the font's StandardEncoding, or, for a glyph read from
+    the page image (glyph_ocr.GlyphMap), a sentinel that GlyphMap.resolve turns into the read character."""
     t = c["text"]
     m = CID_RE.fullmatch(t)
     if m and c.get("fontname") in std_fonts:
         from pdfminer.encodingdb import EncodingDB
         return EncodingDB.std2unicode.get(int(m.group(1)), t)
+    if m and glyphs is not None:
+        return glyphs.sentinel(c.get("fontname") or "", int(m.group(1))) or t
     return t
 
 
@@ -214,7 +218,7 @@ def _spans_gutter(ln: list[dict], gutter: float) -> bool:
 
 
 def page_lines(page, dropped: list[dict] | None = None, std_fonts: set[str] | None = None,
-               stats: dict | None = None) -> list[dict]:
+               stats: dict | None = None, glyphs=None) -> list[dict]:
     # words split by size only: TeX sets the "." of "8.2" in a math font, so splitting by font name broke numbers
     words = page.extract_words(extra_attrs=["size"], keep_blank_chars=False, x_tolerance=1.5, y_tolerance=2,
                                return_chars=True)
@@ -222,9 +226,11 @@ def page_lines(page, dropped: list[dict] | None = None, std_fonts: set[str] | No
         chars = w.pop("chars", [])
         w["fontname"] = Counter(c.get("fontname") or "" for c in chars).most_common(1)[0][0] if chars else ""
         if "(cid:" in w["text"] and chars:
-            text = "".join(decode_char(c, std_fonts or set()) for c in chars)
+            text = "".join(decode_char(c, std_fonts or set(), glyphs) for c in chars)
             if stats is not None:
-                stats["cid_decoded"] = stats.get("cid_decoded", 0) + len(CID_RE.findall(w["text"])) - len(CID_RE.findall(text))
+                read = sum(1 for ch in text if ord(ch) >= 0xF0000)  # read from the page image, counted as cid_ocr
+                stats["cid_decoded"] = (stats.get("cid_decoded", 0) + len(CID_RE.findall(w["text"]))
+                                        - len(CID_RE.findall(text)) - read)
             w["text"] = text
     words, gone = drop_rotated(words)
     if dropped is not None and gone:  # kept, with page and box, for diagnostics and quote lookup
@@ -383,7 +389,7 @@ def assign_sections(blocks: list[dict]) -> None:
             b["section_role"] = role
 
 
-def parse(pdf: Path, version_id: str) -> dict:
+def parse(pdf: Path, version_id: str, glyphs=None) -> dict:
     import logging
 
     import pdfplumber
@@ -394,7 +400,7 @@ def parse(pdf: Path, version_id: str) -> dict:
         rotated: list[dict] = []
         std_fonts = standard_encoded_fonts(doc)
         stats: dict = {}
-        pages = [page_lines(p, rotated, std_fonts, stats) for p in doc.pages]
+        pages = [page_lines(p, rotated, std_fonts, stats, glyphs) for p in doc.pages]
         dims = [(p.width, p.height) for p in doc.pages]
     n = len(pages)
     keys = Counter()
@@ -421,6 +427,11 @@ def parse(pdf: Path, version_id: str) -> dict:
             kept.append(l)
         for j, b in enumerate(blocks_from_lines(kept, i, body, flow)):
             b["block_id"] = f"pdf:p{i}b{j + 1}"
+            if glyphs is not None:  # glyphs read from the page image: OCR text, so quotes on them are verified_ocr
+                b["text"], read, offs = glyphs.resolve(b["text"])
+                if read:
+                    b["ocr_glyphs"], b["ocr_offsets"] = read, offs
+                    stats["cid_ocr"] = stats.get("cid_ocr", 0) + len(offs)
             b["version"] = version_id
             b["text_norm"] = normalize_text(b["text"])
             b.pop("bottom", None)
@@ -434,8 +445,31 @@ def parse(pdf: Path, version_id: str) -> dict:
             # glyph ids decoded through a font's built-in StandardEncoding, and those left undecoded (symbol fonts
             # with private glyph names: their numbers and signs need OCR or a page render)
             "cid_decoded": stats.get("cid_decoded", 0), "cid_undecoded": sum(len(CID_RE.findall(b["text"])) for b in blocks),
+            # glyph codes read from the page image (parsed/glyph_map.json; glyph_ocr.py): blocks list them in ocr_glyphs
+            "cid_ocr": stats.get("cid_ocr", 0),
             "blocks": blocks,
             "parsed_at": now_iso()}
+
+
+def source_pdf(work: Path, pdf: Path | None = None, version_id: str = "dv:user_pdf") -> tuple[Path, str] | None:
+    """The PDF this work directory parses, and its version id: the one given, the user's, one dropped in inbox/, or
+    the open-access copy acquire fetched; None when there is no PDF."""
+    given = pdf
+    pdf = pdf or (work / "source" / "user_supplied.pdf")
+    if not pdf.is_absolute():
+        pdf = work / pdf
+    if not given and not pdf.exists():  # a PDF the user dropped in inbox/ (moved to source/ by reprocess_inbox.py)
+        frag = read_json(work / "extractions" / "01_sources.json", {}) or {}
+        inbox = [v for v in frag.get("document_versions", []) if v.get("id") == "dv:inbox_pdf" and v.get("local_path")]
+        if inbox and (work / inbox[-1]["local_path"]).exists():
+            pdf, version_id = work / inbox[-1]["local_path"], "dv:inbox_pdf"
+    if not pdf.exists():
+        man = read_json(work / "source" / "manifest.json", {})
+        cand = [v for v in man.get("versions", []) if v["kind"] == "pdf"]
+        if not cand:
+            return None
+        pdf, version_id = work / cand[0]["path"], "dv:oa_pdf"
+    return pdf, version_id
 
 
 def main() -> int:
@@ -444,22 +478,14 @@ def main() -> int:
     ap.add_argument("--pdf", type=Path)
     ap.add_argument("--version-id", default="dv:user_pdf")
     a = ap.parse_args()
-    pdf = a.pdf or (a.work / "source" / "user_supplied.pdf")
-    if not pdf.is_absolute():
-        pdf = a.work / pdf
-    if not a.pdf and not pdf.exists():  # a PDF the user dropped in inbox/ (moved to source/ by reprocess_inbox.py)
-        frag = read_json(a.work / "extractions" / "01_sources.json", {}) or {}
-        inbox = [v for v in frag.get("document_versions", []) if v.get("id") == "dv:inbox_pdf" and v.get("local_path")]
-        if inbox and (a.work / inbox[-1]["local_path"]).exists():
-            pdf, a.version_id = a.work / inbox[-1]["local_path"], "dv:inbox_pdf"
-    if not pdf.exists():
-        man = read_json(a.work / "source" / "manifest.json", {})
-        cand = [v for v in man.get("versions", []) if v["kind"] == "pdf"]
-        if not cand:
-            print("no PDF to parse (JATS-only is fine)")
-            return 0
-        pdf, a.version_id = a.work / cand[0]["path"], "dv:oa_pdf"
-    out = parse(pdf, a.version_id)
+    src = source_pdf(a.work, a.pdf, a.version_id)
+    if src is None:
+        print("no PDF to parse (JATS-only is fine)")
+        return 0
+    pdf, a.version_id = src
+    from glyph_ocr import GlyphMap
+
+    out = parse(pdf, a.version_id, GlyphMap.load(a.work))
     write_json(a.work / "parsed" / "pdf_blocks.json", out)
     kinds = Counter(b["kind"] for b in out["blocks"])
     mark_stage(a.work, "parse_pdf", "done", blocks=len(out["blocks"]))
