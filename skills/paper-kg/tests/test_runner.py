@@ -748,7 +748,7 @@ class RunnerPipelineTest(unittest.TestCase):
             self.assertEqual(paperkg.cmd_run(run_args(self.w), execute=ex2), 0)
         self.assertEqual(ex2.keys()[0], "local_llm.py:flow")  # the next call retries it
         flow = ex2.calls[0][1]
-        self.assertEqual(flow[flow.index("--passes") + 1], "A,B,C,D,E")
+        self.assertEqual(flow[flow.index("--passes") + 1], "A,B,C,D,E,F")  # the figure pass goes with D
 
     def test_pass_recorded_done_without_its_fragment_is_not_done(self):
         from pkglib import mark_pass

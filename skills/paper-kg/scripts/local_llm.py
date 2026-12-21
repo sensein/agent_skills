@@ -72,6 +72,8 @@ PASSES = {
     "C": ("30_analyses", ["analyses"], []),
     "D": ("40_results", ["results"], ["read_figure.md"]),
     "E": ("50_argument", ["research_questions", "hypotheses", "claims", "limitations", "evidence_links"], []),
+    # F reads one figure per request (figure_pass), not through run_pass
+    "F": ("45_figures", ["figures", "results"], ["read_figure.md"]),
 }
 # record types every empirical paper has at least one of (an empty pass is a failed read, not a finding)
 NONEMPTY = {"A": ["study_designs", "sample_sets"], "B": ["variables", "process_steps"], "C": ["analyses"],
@@ -1105,7 +1107,7 @@ def run_pass(a, runner: Runner, w: Path, p: str, plan: dict, scope: str = "", pa
               + "\n## Id plan (extractions/_idplan.json)\n```json\n" + json.dumps(plan, ensure_ascii=False) + "\n```\n"
               "\n## Existing ids\n" + existing_ids(w) + (f"\n\n## Scope of this request\n\n{scope}\n" if scope else ""))
     files = [w / "parsed" / "fulltext.md"]
-    if p == "D" and a.figures:
+    if p == "D" and a.figures and not getattr(a, "figure_pass", False):
         files += figure_files(w, a.figures) if figures is None else figures
     if not part:
         PASS_INPUTS[p] = (prompt, files, schema)
@@ -1206,7 +1208,7 @@ def split_pass(a, runner: Runner, w: Path, p: str, plan: dict, k: int) -> dict:
     groups = section_parts(w, k)
     if len(groups) < 2:
         raise LLMError(f"pass {p}: cannot split (fewer than two sections)", kind="cannot-split")
-    figs = figure_files(w, a.figures) if p == "D" and a.figures else []
+    figs = figure_files(w, a.figures) if p == "D" and a.figures and not getattr(a, "figure_pass", False) else []
     parts, sides = [], []
     for i, secs in enumerate(groups, 1):
         share = figs[(i - 1) * len(figs) // len(groups): i * len(figs) // len(groups)]
@@ -1371,12 +1373,121 @@ def resolve_links(a, runner: Runner, w: Path) -> dict | None:
     return {"fragment": str(dest), "records": len(links), "problems": len(problems), "side": unresolved}
 
 
+def sees_images(backend) -> bool:
+    """Whether this backend sends images to its model (a test or a custom backend may say so itself)."""
+    if hasattr(backend, "sees_images"):
+        return bool(backend.sees_images)
+    return isinstance(backend, (OrcdBackend, AnthropicBackend, OpenAIBackend))
+
+
+def figure_targets(w: Path) -> list[dict]:
+    """The figures pass F reads: each figure record with an image on disk (the publisher's graphic or the PDF crop)."""
+    comp = read_json(w / "extractions" / "02_components.json", {}) or {}
+    out = []
+    for f in comp.get("figures", []) or []:
+        img = f.get("image_path")
+        if f.get("id") and img and (w / img).exists():
+            out.append({"id": f["id"], "caption": f.get("caption") or "", "page": f.get("page"),
+                        "label": f.get("figure_label") or f.get("label") or f["id"], "image": w / img})
+    return out
+
+
+def figure_schema(fig_id: str) -> dict:
+    """Pass F's reply: exactly one Figure record, this figure, with at least one panel; and the readings as Results.
+    Evidence quotes are optional here: a digitized value has no printed text (read_figure.md)."""
+    schema = sub_schema(["figures", "results"])
+    figs = schema["properties"]["figures"]
+    figs.update(minItems=1, maxItems=1)
+    fd = schema["$defs"]["Figure"]
+    fd["properties"]["id"] = {"type": "string", "enum": [fig_id]}
+    fd["properties"]["panels"]["type"] = "array"
+    fd["properties"]["panels"]["minItems"] = 1
+    fd["required"] = sorted(set(fd.get("required", [])) | {"panels"})
+    sv = schema["$defs"].get("StatisticValue")
+    if sv and "evidence" in sv.get("properties", {}):
+        sv["properties"]["evidence"]["type"] = "array"
+        sv["properties"]["evidence"]["minItems"] = 1
+        sv["required"] = sorted(set(sv.get("required", [])) | {"evidence", "raw_text", "reading_tier"})
+    return schema
+
+
+def figure_pass(a, runner: Runner, w: Path, plan: dict) -> dict:
+    """Pass F: read each figure image on its own (read_figure.md): its panels, printed annotations, visible trends
+    and, for simple plots, digitized values. One request per figure, so every figure is read whole and a failure
+    costs one figure. The replies combine into extractions/45_figures.json, the fragment the agentic route writes;
+    merge adds the panels to the figure records."""
+    targets = figure_targets(w)
+    dest = w / "extractions" / "45_figures.json"
+    if not targets or not sees_images(runner.backend):
+        if targets:
+            print(f"  pass F: this backend sends no images; {len(targets)} figure(s) stay unread (the coverage ledger "
+                  "lists them as not examined)", file=sys.stderr)
+        else:
+            print("  pass F: no figure images (02_components.json lists none on disk)")
+        write_json(dest, {})  # the pass ran: nothing to read, or nothing this backend can read
+        return {"fragment": str(dest), "records": 0, "figures": len(targets), "unread": len(targets)}
+    if 0 <= a.figures < len(targets):
+        print(f"  pass F: reading {a.figures} of {len(targets)} figure(s) (--figures); the rest stay unread",
+              file=sys.stderr)
+        targets = targets[:a.figures]
+    base = (prompt_text("extraction_contract.md", "read_figure.md") + "\n\n" + LOCAL_RULES +
+            "\n## Your task: pass F, ONE figure\n\nThe attached image is the figure named below; the full text is attached "
+            "for context and ids. Write `figures` with exactly one record (this figure's id, extraction_method figure_read) "
+            "and its `panels` (every panel you see, each with panel_label, plot_type, axes, series and reading_tiers; "
+            "panel ids are '<figure id>:<label>', e.g. fig2:A). Write `results` for what the figure shows: printed "
+            "annotations (exact text, reading_tier printed_annotation), visible trends (qualitative_trend, in the "
+            "statement_text) and, only for simple axis-aligned plots, digitized values with value_low/value_high. Every "
+            "evidence item names the figure (`figure`: its id) and the page. Result ids are 'R<figure id>_<n>' and "
+            "value ids 'sv:<figure id>_<n>'; refer to analyses, groups and variables only by the planned or existing ids. "
+            "If the figure is a micrograph, photo or diagram with nothing to digitize, describe it (reading_tier "
+            "descriptive) and write no values.\n"
+            "\n## Id plan (extractions/_idplan.json)\n```json\n" + json.dumps(plan, ensure_ascii=False) + "\n```\n"
+            "\n## Existing ids\n" + existing_ids(w))
+    (w / "llm").mkdir(parents=True, exist_ok=True)
+
+    def one(k: int, t: dict) -> dict:
+        prompt = base + (f"\n\n## This figure\n\nid: {t['id']}  label: {t['label']}  page: {t['page']}\n"
+                         f"caption: {t['caption']}\n")
+        files = [w / "parsed" / "fulltext.md", readable_image(w, t["image"])]
+        dest = w / "llm" / f"45_figures.part{k}.json"
+        return runner.fragment(w, a.chat, prompt, files, figure_schema(t["id"]), f"pass_F_{t['id']}", dest,
+                               "run:local-flow-F", f"read figures ({a.chat})", "extract")
+
+    parts, failed = [], []
+    with cf.ThreadPoolExecutor(max_workers=max(1, a.concurrency)) as ex:
+        futs = {ex.submit(one, k, t): t["id"] for k, t in enumerate(targets, 1)}
+        for f in cf.as_completed(futs):
+            try:
+                parts.append(read_json(Path(f.result()["fragment"]), {}) or {})
+            except LLMError as e:
+                failed.append(futs[f])
+                print(f"  pass F: {futs[f]}: {redact(e)}", file=sys.stderr)
+    conflicts: list[str] = []
+    frag = combine_parts(parts, set(), conflicts) if parts else {}
+    if parts:
+        write_json(dest, frag)
+    errs = (validate(dest, w) + contract_problems(frag)) if parts else []
+    panels = sum(len(f.get("panels") or []) for f in frag.get("figures", []) or [])
+    print(f"extractions/45_figures.json: {len(parts)} of {len(targets)} figure(s) read, {panels} panel(s), "
+          f"{len(frag.get('results') or [])} result(s); {len(errs)} validation problem(s)"
+          + (f"; failed: {failed}" if failed else ""))
+    out = {"fragment": str(dest), "figures": len(targets), "read": len(parts), "panels": panels,
+           "records": panels + len(frag.get("results") or []), "problems": len(errs)}
+    if failed:
+        out["error"] = f"{len(failed)} figure(s) not read: {', '.join(failed)}"
+    return out
+
+
 def cmd_flow(a) -> int:
     w = a.work
     runner = Runner(a, make_backend(a))
     plan = read_json(w / "extractions" / "_idplan.json") if (w / "extractions" / "_idplan.json").exists() and not a.replan \
         else idplan(a, runner, w)
     passes = [p.strip().upper() for p in a.passes.split(",") if p.strip()]
+    # pass F (figures) runs with pass D unless --figures 0, or alone when named
+    fig_pass = "F" in passes or ("D" in passes and a.figures != 0)
+    passes = [p for p in passes if p != "F"]
+    a.figure_pass = fig_pass  # pass F reads the figures; pass D then reads the text and tables only
     report = {}
     with cf.ThreadPoolExecutor(max_workers=max(1, a.concurrency)) as ex:
         futs = {ex.submit(run_pass, a, runner, w, p, plan): p for p in passes}
@@ -1400,6 +1511,14 @@ def cmd_flow(a) -> int:
             else:
                 mark_pass(w, p, "done", records=report[p].get("records"), problems=report[p].get("problems"),
                           **({"split": report[p]["split"]} if report[p].get("split") else {}))
+    if fig_pass:
+        report["F"] = figure_pass(a, runner, w, plan)
+        if report["F"].get("error"):
+            mark_pass(w, "F", "failed", error_class="LLMError", reason=report["F"]["error"][-300:],
+                      recover=f"python scripts/local_llm.py flow {w} --passes F")
+        else:
+            mark_pass(w, "F", "done", records=report["F"].get("records"), problems=report["F"].get("problems"))
+        passes = passes + ["F"]
     report["cross_check"] = cross_check(a, runner, w)
     if "E" in passes or "D" in passes:
         try:
@@ -2627,11 +2746,12 @@ def main() -> int:
 
     common(sub.add_parser("classify"))
     fl = common(sub.add_parser("flow"))
-    fl.add_argument("--passes", default="A,B,C,D,E")
+    fl.add_argument("--passes", default="A,B,C,D,E", help="A-E, and F (figures; runs with D unless --figures 0)")
     fl.add_argument("--replan", action="store_true", help="rewrite extractions/_idplan.json")
     fl.add_argument("--concurrency", type=int, default=3, help="passes in flight (the server runs <= 4 at once)")
     fl.add_argument("--figures", type=int, default=-1,
-                    help="pass D: attach figure images (-1: every figure; N: the first N, logged; 0: none)")
+                    help="figure images: pass F reads each one on its own (-1: every figure; N: the first N, logged; "
+                         "0: none, and pass D reads text and tables only)")
     fl.add_argument("--split-retry", type=int, default=2,
                     help="a pass that fails after --attempts is retried as N smaller requests by section (0: off)")
     common(sub.add_parser("links"))

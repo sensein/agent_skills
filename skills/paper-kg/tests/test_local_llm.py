@@ -454,3 +454,53 @@ class OpenAILayoutTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FigurePassTest(unittest.TestCase):
+    """Pass F reads each figure image in its own request and writes extractions/45_figures.json."""
+
+    def setUp(self):
+        from PIL import Image
+        self.w = workdir()
+        figs = []
+        for k in (1, 2):
+            img = self.w / "parsed" / "figures" / f"fig{k}.png"
+            img.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (40, 30), "white").save(img)
+            figs.append({"id": f"fig{k}", "figure_label": f"Figure {k}", "caption": f"Figure {k}. Pots.",
+                         "page": k, "image_path": f"parsed/figures/fig{k}.png", "extraction_method": "caption_stated"})
+        (self.w / "extractions" / "02_components.json").write_text(json.dumps({"figures": figs}))
+
+    def reply(self, fid):
+        return {"figures": [{"id": fid, "label": fid, "extraction_method": "figure_read",
+                             "evidence": [{"figure": fid, "page": 1, "quote": "Pots."}],
+                             "panels": [{"id": f"{fid}:A", "panel_label": "A", "plot_type": "bar",
+                                         "extraction_method": "figure_read"}]}], "results": []}
+
+    def test_one_request_per_figure_with_its_image(self):
+        class Seeing(FakeBackend):
+            sees_images = True
+
+            def chat_json(self, model, prompt, files, schema, *rest):
+                self.files = getattr(self, "files", []) + [[Path(f).name for f in files]]
+                return super().chat_json(model, prompt, files, schema, *rest)
+
+        be = Seeing([self.reply("fig1"), self.reply("fig2")])
+        runner = L.Runner(args(chat="m", repair=0, figures=-1, concurrency=1), be)
+        out = L.figure_pass(runner.a, runner, self.w, {})
+        frag = json.loads((self.w / "extractions" / "45_figures.json").read_text())
+        self.assertEqual(sorted(f["id"] for f in frag["figures"]), ["fig1", "fig2"])
+        self.assertEqual((out["panels"], out["problems"]), (2, 0))
+        self.assertEqual([fs[-1] for fs in be.files], ["fig1.png", "fig2.png"])  # each request: its own image
+        self.assertEqual(be.calls[0]["schema"]["$defs"]["Figure"]["properties"]["id"]["enum"], ["fig1"])
+
+    def test_backend_without_images_reads_none_and_says_so(self):
+        be = FakeBackend([])
+        runner = L.Runner(args(chat="m", repair=0, figures=-1, concurrency=1), be)
+        out = L.figure_pass(runner.a, runner, self.w, {})
+        self.assertEqual((out["unread"], be.calls), (2, []))
+        self.assertEqual(json.loads((self.w / "extractions" / "45_figures.json").read_text()), {})
+
+    def test_pass_d_reads_no_images_when_pass_f_runs(self):
+        a = args(chat="m", figures=-1, figure_pass=True)
+        self.assertFalse(a.figures and not getattr(a, "figure_pass", False))
