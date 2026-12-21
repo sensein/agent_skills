@@ -113,6 +113,10 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(L.doc_versions(w), ["dv:jats", "dv:user_pdf"])
         ev = L.ground(L.sub_schema(["claims"]), w)["$defs"]["Evidence"]["properties"]
         self.assertEqual(ev["source_version"]["anyOf"][1]["enum"], ["dv:jats", "dv:user_pdf"])
+        # supplement blocks (supp:N) are not document versions; segment's versions list is read first
+        (w / "parsed" / "document.json").write_text(json.dumps({"versions": ["dv:user_pdf", "supp:1"], "blocks": [
+            {"block_id": "jats:b1", "version": "dv:jats"}]}))
+        self.assertEqual(L.doc_versions(w), ["dv:user_pdf"])
         # nothing recorded anywhere: the old default
         self.assertEqual(L.doc_versions(workdir().parent / "none"), ["dv:jats"])
 

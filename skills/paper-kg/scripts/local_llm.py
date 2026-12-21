@@ -718,10 +718,12 @@ def doc_versions(w: Path) -> list[str]:
     versions), else dv:jats. Reading 01_sources alone left a PDF-only paper with dv:jats as its only allowed
     version, so every quote named a version the paper does not have."""
     doc = read_json(w / "parsed" / "document.json", {}) or {}
+    doc = doc if isinstance(doc, dict) else {}
     seen: list[str] = []
-    for b in doc.get("blocks", []) if isinstance(doc, dict) else []:
-        v = b.get("version")
-        if v and v not in seen:
+    # segment.py writes the corpus's versions; scan the blocks only when that list is absent. Supplement blocks
+    # carry their SupplementItem id (supp:N), which is not a DocumentVersion, so only dv: ids are offered.
+    for v in doc.get("versions") or [b.get("version") for b in doc.get("blocks", [])]:
+        if isinstance(v, str) and v.startswith("dv:") and v not in seen:
             seen.append(v)
     if seen:
         return seen
