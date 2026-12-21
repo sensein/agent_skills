@@ -4049,14 +4049,33 @@ def _item_kind(item: str, gh=None) -> str | None:
     return "discussion" if isinstance(disc, dict) and disc.get("id") else None
 
 
+def _comments_since(path: str, since: datetime) -> list[dict] | None:
+    """The comments on `path` updated since `since`: one page. A full page may hide more, so the whole thread is read
+    then (recent_comments). None when they could not be read."""
+    page = _gh_json(["api", f"{path}/comments?per_page=100&since={_iso(since)}"])
+    if not isinstance(page, list):
+        return None
+    if len(page) >= 100:
+        return recent_comments(path)
+    return [c for c in page if isinstance(c, dict)]
+
+
 def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | None, block_for,
-                 cached_id=None, kind: str | None = None,
-                 adopted: bool = False) -> tuple[datetime | None, str | None, object]:
+                 cached_id=None, kind: str | None = None, adopted: bool = False,
+                 renewed: datetime | None = None, members_of=None) -> tuple[datetime | None, str | None, object]:
     """Renew this member's own lease on `item` (never create one: pick does that), and refresh the status block on
     that same comment. A hold comment `report` released is never renewed. A discussion is never renewed: pick places
     and report releases holds on issues and PRs only, so a beat makes no call for it. An `adopted` claim (taken from a
-    claim file, not picked by this session) whose hold has already lapsed is not renewed either. Returns (until, why
-    not renewed, the comment id, cached by the caller so the next renewal is one read and one write)."""
+    claim file, not picked by this session) whose hold has already lapsed is not renewed either.
+
+    Takeovers are looked for in the comments since this item's last renewal (`renewed`, from the beat state) less
+    colab_parts.MARK_SKEW: a marker counts only in an unedited comment dated within MARK_SKEW of its creation, so an
+    older one was already seen by that renewal. That is one page; the whole thread is read only when there is no
+    previous renewal, the hold has lapsed (whose live hold it is needs every comment), the cached comment id missed,
+    or the page is full. So a renewal with a cached comment id is three calls: the hold comment, the recent comments,
+    and the write (plus the item and, at most daily, the member list when a takeover marker is present).
+    `members_of()` gives the lab's members for those markers (None: unknown, so assignees' markers count).
+    Returns (until, why not renewed, the comment id, cached by the caller for the next renewal)."""
     cc = _claims_mod()
     m = ITEM.match(item or "")
     if not (m and user):
@@ -4087,10 +4106,12 @@ def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | N
     old = LEASE.search(lease["body"])
     old_until = _parse_time(old["until"]) if old else None
     if whole is None:
-        whole = recent_comments(path)
+        import colab_parts as cp  # noqa: PLC0415
+        lapsed = bool(old_until and old_until <= now)
+        whole = recent_comments(path) if renewed is None or lapsed else _comments_since(path, renewed - cp.MARK_SKEW)
         if whole is None:
             return None, "unreadable", None
-    taker = _takeover_on(path, whole, now)
+    taker = _takeover_on(path, whole, now, members_of)
     if taker and taker != user.lower():
         # someone took it over to finish it (a steward's override included): this hold is no longer ours to keep.
         # Say so on the hold comment once, so this person's agent and anyone reading the item see it.
@@ -4119,17 +4140,48 @@ def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | N
     return until, None, lease.get("id")
 
 
-def _takeover_on(path: str, comments: list[dict], now: datetime) -> str:
-    """Who holds `path` through an active takeover, "" when nobody does. The member list is not read on a beat, so only
-    an assignee's marker counts (colab_parts.active_takeover); the item is read only when a marker is present."""
+def _takeover_on(path: str, comments: list[dict], now: datetime, members_of=None) -> str:
+    """Who holds `path` through an active takeover, "" when nobody does. Only a lab member's marker counts
+    (`members_of()`, the beat's cached member list); when that list can't be read, an assignee's marker counts instead
+    (colab_parts.active_takeover). The members and the item are read only when a marker is present."""
     import colab_parts as cp  # noqa: PLC0415
     if not any(cp.TAKEOVER.search(str(c.get("body") or "")) for c in comments if isinstance(c, dict)):
         return ""
-    it = _gh_json(["api", path])
-    assignees = {str(a.get("login") or "").lower() for a in (it or {}).get("assignees") or [] if isinstance(a, dict)} \
-        if isinstance(it, dict) else set()
-    taken = cp.active_takeover(comments, None, now, assignees=assignees)
+    members = members_of() if members_of else None
+    assignees = None
+    if members is None:
+        it = _gh_json(["api", path])
+        assignees = {str(a.get("login") or "").lower() for a in (it or {}).get("assignees") or []
+                     if isinstance(a, dict)} if isinstance(it, dict) else set()
+    taken = cp.active_takeover(comments, members, now, assignees=assignees)
     return taken["user"] if taken else ""
+
+
+MEMBERS_SECONDS = 24 * 3600
+
+
+class _GhGet:
+    """colab_sync.org_members' client interface over the gh CLI the beat uses (no retry pauses: the hook has 30 s)."""
+
+    @staticmethod
+    def get(path: str, cache: bool = False) -> object | None:
+        return _gh_json(["api", path.lstrip("/")])
+
+
+def _beat_members(config: dict, state: dict, now: datetime) -> set[str] | None:
+    """The lab's members (lower-cased logins), cached a day in the beat state; None when they can't be read."""
+    hit = state.get("members")
+    if isinstance(hit, dict) and isinstance(hit.get("logins"), list) and \
+            now.timestamp() - float(hit.get("t", 0)) < MEMBERS_SECONDS:
+        return {str(x).lower() for x in hit["logins"]}
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import colab_sync  # noqa: PLC0415
+    got = colab_sync.org_members(_GhGet(), config["org"]["name"])
+    if not got:  # unreadable (or an empty list, which no lab has): assignees stand in, and the next beat asks again
+        state.pop("members", None)
+        return None
+    state["members"] = {"logins": sorted(got), "t": now.timestamp()}
+    return got
 
 
 VISIBILITY_SECONDS = 24 * 3600
@@ -4260,6 +4312,9 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
     patterns = config.get("scan", {}).get("patterns", {})
     safe = lambda text: not any(scan_text(text, patterns).values())  # noqa: E731 - a branch name the scan flags is never shown
     state = {"visibility": dict((last or {}).get("visibility") or {})}
+    if isinstance((last or {}).get("members"), dict):
+        state["members"] = dict(last["members"])
+    renewed_at = dict((last or {}).get("renewed") or {})  # item -> when this session last renewed its hold
     lease_ids = dict((last or {}).get("lease_ids") or {})
     kinds = dict((last or {}).get("kinds") or {})  # item -> issue | discussion, read once per item
     entries = []
@@ -4275,11 +4330,16 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
         until, why, lid = _renew_lease(config, c["item"], user, now, first_job,
                                        lambda u, q=on_item: cc.status_block(q, now, waiting, u) if q else None,
                                        cached_id=lease_ids.get(c["item"]), kind=kinds.get(c["item"]),
-                                       adopted=bool(c.get("adopted")))
+                                       adopted=bool(c.get("adopted")), renewed=_parse_time(renewed_at.get(c["item"])),
+                                       members_of=lambda: _beat_members(config, state, now))
         if lid:
             lease_ids[c["item"]] = lid
         else:
             lease_ids.pop(c["item"], None)
+        if until:
+            renewed_at[c["item"]] = _iso(now)
+        else:
+            renewed_at.pop(c["item"], None)
         if why == "unreadable":
             kinds.pop(c["item"], None)  # read its kind again next time (an issue may have become a discussion)
         if until:
@@ -4318,7 +4378,9 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
         comment_id = (sent or {}).get("id") or (mine or {}).get("id")
     out = {"at": now.isoformat(), "user": user, "job": first_job, "item": entries[0]["item"] if entries else None,
            "items": [e["item"] for e in entries], "waiting": waiting, "lease_ids": lease_ids, "kinds": kinds,
-           "visibility": state["visibility"]}
+           "visibility": state["visibility"], "renewed": {i: t for i, t in renewed_at.items() if i in items}}
+    if state.get("members"):
+        out["members"] = state["members"]
     if issue and user and comment_id:
         out["comment_id"] = comment_id  # the session's own comment: edited in place next time, no search
     elif (last or {}).get("comment_id"):

@@ -472,7 +472,7 @@ def list_parts(gh, config: dict, members: set[str] | None, space: str | None = N
                 vis[full] = None
         tier = colab.repo_tier(config, key, vis[full])
         part = parse_part(it.get("body"), config) or {}
-        sp = part.get("space") or next(iter(sorted(colab.repo_spaces(config).get(key, []))), "")
+        sp = governing_space(config, full, part.get("space") or "")  # the space part_view shows, from the config
         if space and sp != space:
             continue
         if tier == "restricted":
