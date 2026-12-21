@@ -290,6 +290,8 @@ class Pipeline:
         argv = self.script("run.py", "ingest", f"--{kind}", ident, "--out", str(self.a.out), "--privacy", privacy)
         if self.a.proxy:
             argv.append("--proxy")
+        if getattr(self.a, "title", None):
+            argv += ["--title", self.a.title]
         res = subprocess.run(argv, capture_output=True, text=True)
         sys.stderr.write(res.stderr)
         work = next((ln.split(":", 1)[1].strip() for ln in res.stdout.splitlines() if ln.startswith("work dir:")), None)
@@ -520,6 +522,8 @@ def cmd_run(a, execute=None) -> int:
         st.setdefault("steps", {})["ingest"] = {"status": "done", "at": now_iso()}
         save_runner(w, st)
     apply_privacy(a, w)
+    if getattr(a, "title", None):
+        set_title(w, a.title)
     steps = [s for s in STEPS if s != "ingest"]
     try:
         if a.repeat <= 1:
@@ -576,6 +580,8 @@ def build_parser() -> argparse.ArgumentParser:
                    "nothing from the paper on the console) or public; required for a new paper, recorded in "
                    f"WORK/{PRIVACY_FILE}")
     r.add_argument("--confidential", action="store_true", help="the older spelling of --privacy private")
+    r.add_argument("--title", help="the paper's title, when no lookup gives it (a manuscript, an offline run); also "
+                   "sets it on an existing work directory")
     r.add_argument("--allow-remote-confidential", action="store_true",
                    help="send a confidential manuscript to the remote backend anyway (data owner approved)")
     p = sub.add_parser("plan", help="show which steps are done and which runs next")
@@ -617,6 +623,23 @@ def cmd_privacy(a) -> int:
                                                   "; declare it: paperkg.py privacy WORK private|public"))
     return 0
 
+
+
+def set_title(w: Path, title: str) -> None:
+    """Record a title the user gave on an existing work directory: the source metadata and the publication record
+    the resolve stage wrote (the report and the graph read them)."""
+    title = title.strip()
+    mp = w / "source" / "metadata.json"
+    meta = read_json(mp, {}) or {}
+    if meta.get("title") == title and meta.get("title_source") == "user":
+        return
+    meta["title"], meta["title_source"] = title, "user"
+    write_json(mp, meta)
+    fp = w / "extractions" / "00_metadata.json"
+    frag = read_json(fp, None)
+    if isinstance(frag, dict) and isinstance(frag.get("publication"), dict):
+        frag["publication"]["title"], frag["publication"]["label"] = title, title[:60]
+        write_json(fp, frag)
 
 def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)

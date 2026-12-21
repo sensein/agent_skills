@@ -116,6 +116,7 @@ def main() -> int:
     for k in ("--pdf", "--doi", "--pmid", "--pmcid", "--arxiv"):
         ing.add_argument(k)
     ing.add_argument("--out", required=True, type=Path)
+    ing.add_argument("--title", help="the paper's title, when no lookup gives it")
     ing.add_argument("--privacy", choices=pkglib.PRIVACY_VALUES, required=True,
                      help="private: local models only, nothing from the paper on the console, no host-agent reading "
                           "(SKILL.md, Privacy); public: any backend")
@@ -139,7 +140,7 @@ def main() -> int:
         if a.privacy == "private":
             os.environ[pkglib.CONFIDENTIAL_ENV] = "1"  # from the first stage on, including the id lookup's output
         cmd = [PY, str(HERE / "resolve_ids.py"), "--out", str(a.out)]
-        for k in ("pdf", "doi", "pmid", "pmcid", "arxiv"):
+        for k in ("pdf", "doi", "pmid", "pmcid", "arxiv", "title"):
             if getattr(a, k):
                 cmd += [f"--{k}", str(getattr(a, k))]
         # a private manuscript's own content (a DOI read from the supplied PDF) is not looked up; an identifier the

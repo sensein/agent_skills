@@ -161,6 +161,8 @@ def main() -> int:
     ap.add_argument("--arxiv")
     ap.add_argument("--out", type=Path, required=True, help="root directory for paper work directories")
     ap.add_argument("--offline", action="store_true", help="skip network lookups")
+    ap.add_argument("--title", help="the paper's title, when no lookup gives it (a manuscript, an offline run); "
+                    "it replaces a looked-up title")
     a = ap.parse_args()
     if not (a.pdf or a.doi or a.pmid or a.pmcid or a.arxiv):
         ap.error("give --pdf or an identifier")
@@ -176,6 +178,8 @@ def main() -> int:
             ic = ic or idconv(s, doi)
     given = {"pmid": a.pmid, "pmcid": a.pmcid.upper() if a.pmcid else None, "arxiv_id": a.arxiv}
     meta = summarize(doi, cr, oa, ic, given)
+    if a.title:
+        meta["title"], meta["title_source"] = a.title.strip(), "user"
     pdf_sha = sha256_file(a.pdf) if a.pdf else None
     meta["paper_id"] = paper_id_from(meta, pdf_sha)
     meta["resolved_at"] = now_iso()
