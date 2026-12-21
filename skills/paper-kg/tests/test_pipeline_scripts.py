@@ -347,5 +347,29 @@ class DomainLeakTest(unittest.TestCase):
         self.assertEqual(hits, [], "\n".join(hits))
 
 
+
+
+class ScrubTest(unittest.TestCase):
+    """A review drop removes the record and the references to it; an inlined link to it goes too."""
+
+    def test_inline_link_to_dropped_record_is_removed(self):
+        from merge import scrub
+        kg = {"claims": [{"id": "C1"}, {"id": "C2"}],
+              "entities": [{"id": "ent:a", "record_links": [{"id": "rl:1", "linked_record": "C2", "link_basis": "evidence_overlap"},
+                                                            {"id": "rl:2", "linked_record": "C1", "link_basis": "names"}],
+                            "evidence": [{"quote": "q", "block_id": "b1"}]},
+                           {"id": "ent:b", "record_links": [{"linked_record": "C2", "link_basis": "names"}]}],
+              "sample_sets": [{"id": "ss1", "group_counts": [{"group": "g2", "n": 3}, {"group": "g1", "n": 4}]}],
+              "groups": [{"id": "g1"}, {"id": "g2"}],
+              "evidence_links": [{"id": "lk1", "link_subject": "r1", "link_object": "C2"}]}
+        scrub(kg, {"C2", "g2"})
+        self.assertEqual([c["id"] for c in kg["claims"]], ["C1"])
+        self.assertEqual(kg["entities"][0]["record_links"], [{"id": "rl:2", "linked_record": "C1", "link_basis": "names"}])
+        self.assertEqual(kg["entities"][0]["evidence"], [{"quote": "q", "block_id": "b1"}])
+        self.assertNotIn("record_links", kg["entities"][1])
+        self.assertEqual(kg["sample_sets"][0]["group_counts"], [{"group": "g1", "n": 4}])
+        self.assertNotIn("evidence_links", kg)
+
+
 if __name__ == "__main__":
     unittest.main()

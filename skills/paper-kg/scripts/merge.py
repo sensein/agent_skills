@@ -233,22 +233,36 @@ def merge_fragments(frags: list[tuple[str, dict]], paper_id: str) -> tuple[dict,
     return out, problems
 
 
+EVIDENCE_KEYS = {"quote", "block_id", "bbox", "char_start", "source_version"}  # an Evidence object, not a link
+
+
 def scrub(kg: dict, dropped: set[str]) -> None:
-    """Remove records whose id is in `dropped` and every reference to them (review drops)."""
-    def clean(rec):
+    """Remove records whose id is in `dropped` and every reference to them (review drops). An inlined object
+    in a list (an entity's record link, a group count) that pointed at a dropped record in one of its own slots
+    goes with it: without that reference it states nothing, and a required slot would be left empty. Evidence
+    objects keep their place: they are where a record is stated, not a reference to another record."""
+    def clean(rec) -> bool:
+        """Clean in place; True when `rec` itself lost a single-valued reference."""
+        lost = False
         for k in list(rec):
             v = rec[k]
             if isinstance(v, str) and v in dropped and k != "id":
                 del rec[k]
+                lost = True
             elif isinstance(v, list):
-                rec[k] = [x for x in v if not (isinstance(x, str) and x in dropped)]
-                for x in rec[k]:
-                    if isinstance(x, dict):
-                        clean(x)
+                kept = []
+                for x in v:
+                    if isinstance(x, str) and x in dropped:
+                        continue
+                    if isinstance(x, dict) and clean(x) and not EVIDENCE_KEYS & set(x):
+                        continue  # an inlined link whose target is gone
+                    kept.append(x)
+                rec[k] = kept
                 if not rec[k]:
                     del rec[k]
             elif isinstance(v, dict):
                 clean(v)
+        return lost
     for key, val in list(kg.items()):
         if isinstance(val, list):
             kg[key] = [r for r in val if not (isinstance(r, dict) and r.get("id") in dropped)]
