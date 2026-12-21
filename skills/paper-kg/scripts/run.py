@@ -4,7 +4,7 @@
     python scripts/run.py ingest --pdf paper.pdf --out WORK_ROOT --privacy private|public  # S0-S3 + detect
     python scripts/run.py ingest --doi 10.xxxx/yyy --out WORK_ROOT --privacy private|public [--proxy]
     python scripts/run.py verify WORK          # merge + verify quotes after the model's flow passes
-    python scripts/run.py audit WORK           # select, checks, artifacts, rubric, review, claim evidence, graph, CQs, report
+    python scripts/run.py audit WORK           # select, checks, artifacts, review, claim evidence, rubric, graph, CQs, report
     python scripts/run.py stage NAME WORK      # one stage (see STAGES)
     python scripts/run.py reparse WORK         # the ingest stages from parse_pdf on (after glyphs were read: glyph_ocr.py)
     python scripts/status.py WORK              # what is done and what to do next
@@ -67,8 +67,10 @@ STAGES = {
 }
 INGEST = ["acquire", "inbox", "parse_pdf", "structure", "parse_jats", "segment", "components", "supplements", "merge", "verify", "detect"]
 VERIFY = ["merge", "verify", "coverage"]
-AUDIT = ["select", "tables", "checks", "artifacts", "rubric", "review", "claim_evidence", "entities", "quotes", "coverage", "ledger", "build", "validate",
-         "cqs", "report"]
+# review before the stages that read its overlay (claim_evidence, rubric) so its corrections reach them in the same
+# pass; it runs after the checks and artifact probes whose findings it reviews
+AUDIT = ["select", "tables", "checks", "artifacts", "review", "claim_evidence", "rubric", "entities", "quotes", "coverage", "ledger",
+         "build", "validate", "cqs", "report"]
 # stages whose failure is information for the report, not a reason to withhold it
 # entities: the optional entity step; claim_evidence: derived inputs per claim that nothing downstream depends on
 ADVISORY = {"coverage", "ledger", "quotes", "validate", "cqs", "entities", "claim_evidence"}

@@ -1014,6 +1014,14 @@
     "uri": "http://www.w3.org/2004/02/skos/core#note",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
    },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
+   },
    "version": {
     "identifier": false,
     "kind": "literal",
@@ -1151,6 +1159,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "sidedness": {
     "identifier": false,
@@ -1346,6 +1362,14 @@
     "uri": "https://brainkb.org/paper-kg/repoFeature",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
    },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
+   },
    "target_url": {
     "identifier": false,
     "kind": "literal",
@@ -1467,6 +1491,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "searched_sections": {
     "identifier": false,
@@ -1597,6 +1629,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "scope": {
     "identifier": false,
@@ -1768,6 +1808,14 @@
     "uri": "https://brainkb.org/paper-kg/randomized",
     "xsd": null
    },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
+   },
    "sample_sizes": {
     "identifier": false,
     "kind": "literal",
@@ -1857,6 +1905,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/observed",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "script": {
     "identifier": false,
@@ -1988,6 +2044,14 @@
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
    },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
+   },
    "source_url": {
     "identifier": false,
     "kind": "literal",
@@ -2069,6 +2133,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/reprocessPath",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "target_url": {
     "identifier": false,
@@ -2159,6 +2231,14 @@
     "range": "datetime",
     "uri": "https://brainkb.org/paper-kg/retrievedAt",
     "xsd": "http://www.w3.org/2001/XMLSchema#dateTime"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "sha256": {
     "identifier": false,
@@ -2273,6 +2353,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "text": {
     "identifier": false,
@@ -2427,6 +2515,14 @@
     "range": "uri",
     "uri": "http://www.w3.org/2004/02/skos/core#relatedMatch",
     "xsd": "http://www.w3.org/2001/XMLSchema#anyURI"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    }
   },
   "EntityGrounding": {
@@ -2557,6 +2653,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/resourceVersion",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    }
   },
   "EntityMention": {
@@ -2647,6 +2751,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    }
   },
   "EntityRecordLink": {
@@ -2705,6 +2817,14 @@
     "range": "string",
     "uri": "http://www.w3.org/2004/02/skos/core#note",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    }
   },
   "EntityType": {
@@ -2779,6 +2899,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/profile",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "type_origin": {
     "identifier": false,
@@ -2894,6 +3022,14 @@
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
    },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
+   },
    "symbols": {
     "identifier": false,
     "kind": "literal",
@@ -3007,6 +3143,14 @@
     "range": "string",
     "uri": "http://www.w3.org/ns/oa#exact",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "section_path": {
     "identifier": false,
@@ -3137,6 +3281,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    }
   },
   "EvidencedNode": {
@@ -3211,6 +3363,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    }
   },
   "ExtractionRun": {
@@ -3246,6 +3406,14 @@
     "uri": "https://brainkb.org/paper-kg/id",
     "xsd": "http://www.w3.org/2001/XMLSchema#anyURI"
    },
+   "informed_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInformedBy",
+    "xsd": null
+   },
    "label": {
     "identifier": false,
     "kind": "literal",
@@ -3261,6 +3429,14 @@
     "range": "string",
     "uri": "http://www.w3.org/2004/02/skos/core#note",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "run_parameters": {
     "identifier": false,
@@ -3415,6 +3591,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    }
   },
   "FigurePanel": {
@@ -3520,6 +3704,14 @@
     "multivalued": true,
     "range": "ReadingTier",
     "uri": "https://brainkb.org/paper-kg/readingTier",
+    "xsd": null
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
     "xsd": null
    },
    "series": {
@@ -3684,6 +3876,14 @@
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
    },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
+   },
    "severity": {
     "identifier": false,
     "kind": "enum",
@@ -3813,6 +4013,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    }
   },
   "Group": {
@@ -3919,6 +4127,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    }
   },
   "GroupCount": {
@@ -3969,6 +4185,14 @@
     "range": "string",
     "uri": "http://www.w3.org/2004/02/skos/core#note",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    }
   },
   "Hypothesis": {
@@ -4100,6 +4324,14 @@
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
    },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
+   },
    "statement_text": {
     "identifier": false,
     "kind": "literal",
@@ -4173,6 +4405,14 @@
     "range": "string",
     "uri": "http://www.w3.org/2004/02/skos/core#note",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    }
   },
   "Limitation": {
@@ -4263,6 +4503,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "statement_text": {
     "identifier": false,
@@ -4386,6 +4634,14 @@
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
    },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
+   },
    "source_url": {
     "identifier": false,
     "kind": "literal",
@@ -4476,6 +4732,14 @@
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
    },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
+   },
    "searched_sections": {
     "identifier": false,
     "kind": "literal",
@@ -4533,6 +4797,14 @@
     "range": "string",
     "uri": "http://www.w3.org/2004/02/skos/core#note",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    }
   },
   "Organization": {
@@ -4655,6 +4927,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "ror": {
     "identifier": false,
@@ -5140,6 +5420,14 @@
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
    },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
+   },
    "unit": {
     "identifier": false,
     "kind": "literal",
@@ -5309,6 +5597,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    }
   },
   "Population": {
@@ -5447,6 +5743,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/recruitment",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    }
   },
   "ProcessStep": {
@@ -5569,6 +5873,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "step_type": {
     "identifier": false,
@@ -5812,6 +6124,14 @@
     "uri": "https://brainkb.org/paper-kg/receivedDate",
     "xsd": "http://www.w3.org/2001/XMLSchema#date"
    },
+   "reference_list": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "Reference",
+    "uri": "http://purl.org/spar/biro/references",
+    "xsd": null
+   },
    "related_articles": {
     "identifier": false,
     "kind": "literal",
@@ -5819,6 +6139,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/relatedArticle",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "subjects": {
     "identifier": false,
@@ -5990,6 +6318,14 @@
     "uri": "https://brainkb.org/paper-kg/retractionStatus",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
    },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
+   },
    "title": {
     "identifier": false,
     "kind": "literal",
@@ -6071,6 +6407,14 @@
     "range": "string",
     "uri": "http://www.w3.org/2004/02/skos/core#note",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "robustness_flags": {
     "identifier": false,
@@ -6177,6 +6521,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "statement_text": {
     "identifier": false,
@@ -6290,6 +6642,14 @@
     "multivalued": true,
     "range": "Node",
     "uri": "https://brainkb.org/paper-kg/reportedIn",
+    "xsd": null
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
     "xsd": null
    },
    "sample_set": {
@@ -6422,6 +6782,14 @@
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
    },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
+   },
    "score": {
     "identifier": false,
     "kind": "literal",
@@ -6520,6 +6888,14 @@
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
    },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
+   },
    "total_n": {
     "identifier": false,
     "kind": "literal",
@@ -6616,6 +6992,14 @@
     "multivalued": false,
     "range": "Section",
     "uri": "https://brainkb.org/paper-kg/parentSection",
+    "xsd": null
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
     "xsd": null
    },
    "section_role": {
@@ -6732,6 +7116,14 @@
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
    },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
+   },
    "source_url": {
     "identifier": false,
     "kind": "literal",
@@ -6845,6 +7237,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "statement_type": {
     "identifier": false,
@@ -7014,6 +7414,14 @@
     "multivalued": true,
     "range": "Node",
     "uri": "https://brainkb.org/paper-kg/reportedIn",
+    "xsd": null
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
     "xsd": null
    },
    "same_quantity_as": {
@@ -7186,6 +7594,14 @@
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
    },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
+   },
    "setting": {
     "identifier": false,
     "kind": "literal",
@@ -7323,6 +7739,14 @@
     "range": "boolean",
     "uri": "https://brainkb.org/paper-kg/retrieved",
     "xsd": "http://www.w3.org/2001/XMLSchema#boolean"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "sha256": {
     "identifier": false,
@@ -7494,6 +7918,14 @@
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
    },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
+   },
    "table_label": {
     "identifier": false,
     "kind": "literal",
@@ -7591,6 +8023,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rawText",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "row": {
     "identifier": false,
@@ -7697,6 +8137,14 @@
     "range": "string",
     "uri": "https://brainkb.org/paper-kg/rationale",
     "xsd": "http://www.w3.org/2001/XMLSchema#string"
+   },
+   "revised_by": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "ExtractionRun",
+    "uri": "http://www.w3.org/ns/prov#wasInfluencedBy",
+    "xsd": null
    },
    "unit": {
     "identifier": false,

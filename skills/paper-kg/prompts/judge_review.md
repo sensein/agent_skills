@@ -15,7 +15,13 @@ independent. Local runs use a different model instead (`local_llm.py review --ch
 
 Write `checks/_review.json` (underscore: it is an instruction file, not a fragment). Then run
 `python scripts/apply_review.py WORK`, which applies the operations, logs each one in
-`checks/review_log.json`, and records the review as its own `ExtractionRun`.
+`checks/review_log.json`, and records the review as its own `ExtractionRun`. A changed record
+keeps the run that generated it and gains `revised_by: run:review`; the review run is
+`informed_by` the runs whose records your operations name. `run.py audit` applies the review
+before it derives claim evidence, scores the rubric and grounds entities, so those stages see
+your corrections; their own records (`rubric_scores`, `claim_evidence`, `entities`,
+`entity_mentions`) are rebuilt afterwards and cannot be targets (adjust the rubric in
+`checks/_rubric.json`).
 
 ```json
 {"reviewer": {"id": "agent:judge", "label": "independent judge", "agent_kind": "language_model"},

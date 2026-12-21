@@ -14,6 +14,15 @@ Nothing in extractions/ or checks/ is edited. The result is checks/zz_review.jso
 marked `_overlay` (its records replace earlier ones with the same id) with `_drop` ids and its
 own ExtractionRun and reviewer Agent, so the graph records who changed what. Every operation,
 applied or refused, is logged in checks/review_log.json.
+
+Provenance (PROV-O): a changed record keeps generated_by (the run that first generated it) and
+gains revised_by run:review (prov:wasInfluencedBy). run:review is informed_by (prov:wasInformedBy)
+the runs that generated the records its operations name (targets, and the concerns of added
+findings); when no operation names a known record, by every run of the graph it reviewed.
+
+The review runs before the rubric, claim evidence and entity stages (run.py AUDIT), which rebuild
+their records afterwards: an operation on one of those records is refused (an overlay would replace
+the rebuilt record with a stale copy). Adjust the rubric through checks/_rubric.json.
 """
 from __future__ import annotations
 
@@ -31,6 +40,9 @@ RUN = "run:review"
 
 
 MAX_LABEL = 60  # shapes/paper_kg/naming.ttl, I11
+# containers rebuilt by stages that run after the review (run.py AUDIT: rubric, claim_evidence, entities)
+LATER_STAGE_KEYS = {"rubric_scores": "rubric", "reproducibility": "rubric", "claim_evidence": "claim_evidence",
+                    "entities": "entities", "entity_mentions": "entities", "entity_types": "entities"}
 
 
 def main() -> int:
@@ -56,6 +68,15 @@ def main() -> int:
     changed: dict[str, tuple[str, dict]] = {}
     drops, added, log = [], [], []
 
+    named: set[str] = set()  # known record ids the operations name (for informed_by)
+    revised: set[str] = set()  # ids an applied operation changed
+
+    def later(tid):
+        if tid in index and index[tid][0] in LATER_STAGE_KEYS:
+            raise ValueError(f"{index[tid][0]} records are rebuilt by the {LATER_STAGE_KEYS[index[tid][0]]} stage "
+                             "after the review" + (" (use checks/_rubric.json)" if index[tid][0] in
+                                                   ("rubric_scores", "reproducibility") else ""))
+
     def rec_for(tid):
         if tid in changed:
             return changed[tid]
@@ -71,7 +92,11 @@ def main() -> int:
     for i, op in enumerate(rev.get("operations", [])):
         kind, tid = op.get("op"), op.get("target")
         entry = {"i": i, "op": kind, "target": tid, "note": op.get("note")}
+        if isinstance(tid, str) and tid in index:
+            named.add(tid)
         try:
+            if kind != "add_finding":  # a new finding may concern any record
+                later(tid)
             if kind == "add_finding":
                 r = dict(op["record"])
                 r.setdefault("generated_by_kind", "reviewer")
@@ -82,6 +107,7 @@ def main() -> int:
                     if tid not in index:
                         raise ValueError("add_finding needs concerns (I8): the record(s) the finding is about")
                     r["concerns"] = [tid]
+                named.update(c for c in r["concerns"] if isinstance(c, str) and c in index)
                 if len(str(r.get("label") or "")) > MAX_LABEL:
                     raise ValueError(f"label longer than {MAX_LABEL} characters (I11): a label is a name; put the "
                                      "sentence in title or rationale")
@@ -149,19 +175,29 @@ def main() -> int:
                             f"{json.dumps(op.get('value'), ensure_ascii=False)}. {op['note']}")
                 else:
                     raise ValueError(f"unknown op {kind!r}")
+                revised.add(tid)
                 entry["status"] = "applied"
         except (ValueError, KeyError, TypeError) as ex:
             entry["status"] = "refused"
             entry["reason"] = str(ex)
         log.append(entry)
 
-    frag: dict = {"_overlay": True, "_drop": drops,
-                  "extraction_runs": [{"id": RUN, "label": "independent review", "stage": "review",
-                                       "started_at": now_iso(), "associated_agent": [reviewer["id"]]}],
-                  "agents": [reviewer]}
+    def runs_of(ids):
+        return {index[t][1]["generated_by"] for t in ids if isinstance(index[t][1].get("generated_by"), str)}
+
+    run_ids = {r.get("id") for r in kg.get("extraction_runs", []) if isinstance(r, dict)}
+    informed = runs_of(named) or runs_of(index)  # nothing named: the review read the whole graph
+    informed = sorted(x for x in informed if x in run_ids and x != RUN)
+    run = {"id": RUN, "label": "independent review", "stage": "review", "started_at": now_iso(),
+           "associated_agent": [reviewer["id"]]}
+    if informed:
+        run["informed_by"] = informed
+    frag: dict = {"_overlay": True, "_drop": drops, "extraction_runs": [run], "agents": [reviewer]}
     for tid, (key, r) in changed.items():
-        if tid in drops:
+        if tid in drops or tid not in revised:  # a refused operation changes nothing
             continue
+        if RUN not in (r.get("revised_by") or []):
+            r["revised_by"] = list(r.get("revised_by") or []) + [RUN]
         frag.setdefault(key, []).append(r)
     if added:
         frag.setdefault("findings", []).extend(added)

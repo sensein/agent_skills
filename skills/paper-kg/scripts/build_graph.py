@@ -240,7 +240,20 @@ def out_path(stem: Path, suffix: str) -> Path:
     return stem.with_name(stem.name + suffix)
 
 
+def link_reference_list(kg: dict) -> None:
+    """The publication lists every Reference in its reference list (biro:references), so a reference no
+    located sentence cites is still connected to the paper. Replaces any value: the list is derived."""
+    pub = kg.get("publication")
+    refs = [r["id"] for r in kg.get("references") or [] if isinstance(r, dict) and isinstance(r.get("id"), str)]
+    if isinstance(pub, dict) and pub.get("id"):
+        if refs:
+            pub["reference_list"] = refs
+        else:
+            pub.pop("reference_list", None)
+
+
 def build(kg: dict, out_stem: Path, allow_dangling: bool = False) -> dict:
+    link_reference_list(kg)
     paper_key = (kg.get("publication") or {}).get("doi") or kg["paper_id"]
     b = Builder(paper_key)
     g = b.build(kg)
@@ -321,6 +334,7 @@ def main() -> int:
     a = ap.parse_args()
     kg = load_kg_inputs(a.work, a.inputs)
     stem = a.out_stem or (a.work / "graph" / kg["paper_id"])
+    link_reference_list(kg)
     write_json(a.work / "graph" / f"{kg['paper_id']}.paperkg.json", kg)
     try:
         rep = build(kg, stem, a.allow_dangling)
