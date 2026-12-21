@@ -27,7 +27,7 @@ import urllib.error
 
 from colab_policy import _norm, group_leads, matches_release, release_paths, scope_of, space_leads
 
-BLOCK = re.compile(r"```stack[ \t]*\n(?P<body>.*?)```", re.S)
+BLOCK = re.compile(r"```stack[ \t]*\r?\n(?P<body>.*?)```", re.S)
 PIECE_MARK = re.compile(r"(?m)^<!-- colab-piece-review verdict=(?P<verdict>pass|changes) sha=(?P<sha>[0-9a-f]{40})"
                         r" base=(?P<base>[A-Za-z0-9._/-]{1,200})(?: session=(?P<session>[A-Za-z0-9_.:-]{1,80}))? -->\s*\Z")
 SESSION_MARK = re.compile(r"<!-- colab-session=(?P<session>[A-Za-z0-9_.:-]{1,80}) -->")

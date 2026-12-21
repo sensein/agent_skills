@@ -7,12 +7,14 @@ desired config and the rollout state, and proposes the next actions.
 Group + agents teamwork (people ask their assistant; the assistant runs these with their own login)
   setup    Check (and fix what it can of) a member's setup; every use also checks for the latest skill.
   inbox    What is waiting on you (asks, reviews, votes, ranked by who they hold up) and what you could pick up.
-  pick     Pick up a task, or with none named the next open one; say so on it and hold it.
-  report   Post the outputs back where the task came from; --handoff when it isn't finished.
-  post     Something new: an idea, question, task, knowledge finding, critical issue or lab review agenda item.
-  vote     Vote on a knowledge finding (accept, reject, fast-path) or review a stack piece (pass, changes).
+  pick     Pick up a task, or with none named the next open one; say so on it and hold it. --takeover takes an
+           item, part or stack over to finish it.
+  report   Post the outputs back where the task came from; --handoff when it isn't finished (--reason on work
+           you took over or lead; --ask names what goes back to others).
+  post     Something new: an idea, question, task, part, knowledge finding, critical issue or lab review agenda item.
+  vote     Vote on a knowledge finding (accept, reject, fast-path), accept a part, or review a stack piece (pass, changes).
   brief    What's happening across the org; --post is the nightly digest, --agenda the lab review agenda,
-           --knowledge the findings and their votes.
+           --knowledge the findings and their votes, --parts the parts of each space.
 
 For maintainers
   plan     Diff the config, the org and the rollout into ordered actions (dry run); apply runs them (--yes).
@@ -4084,12 +4086,25 @@ def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | N
             return None, "no hold", None
     old = LEASE.search(lease["body"])
     old_until = _parse_time(old["until"]) if old else None
+    if whole is None:
+        whole = recent_comments(path)
+        if whole is None:
+            return None, "unreadable", None
+    taker = _takeover_on(path, whole, now)
+    if taker and taker != user.lower():
+        # someone took it over to finish it (a steward's override included): this hold is no longer ours to keep.
+        # Say so on the hold comment once, so this person's agent and anyone reading the item see it.
+        block = (f"<!-- colab-status -->\n**Status**: taken over by {taker} at {_iso(now)} or before; this session's "
+                 "hold is no longer renewed.\n<!-- /colab-status -->")
+        _gh_send("PATCH", f"repos/{m['repo']}/issues/comments/{lease['id']}",
+                 {"body": cc.with_status(lease["body"], block, LEASE)})
+        return None, f"taken over by {taker}", None
     if old_until and old_until <= now:  # lapsed
         if adopted:  # from a claim file this session did not write: maybe a hold released before release markers
             return None, "lapsed before this session adopted it", None
-        # renew only if nobody else has picked it up since
-        held = live_lease((whole if whole is not None else recent_comments(path)) or [], now)
-        if held and held["user"].lower() != user.lower():
+        # renew only if nobody else has picked it up since (the taker's own hold renews even over an overridden one)
+        held = live_lease(whole or [], now)
+        if held and held["user"].lower() != user.lower() and taker != user.lower():
             return None, f"held by {held['user']}", None
     sess_cfg = config.get("sessions", {})
     until = now + timedelta(minutes=float(sess_cfg.get("lease_minutes", 45)))
@@ -4102,6 +4117,19 @@ def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | N
         text = cc.with_status(text, block, LEASE)
     _gh_send("PATCH", f"repos/{m['repo']}/issues/comments/{lease['id']}", {"body": text})
     return until, None, lease.get("id")
+
+
+def _takeover_on(path: str, comments: list[dict], now: datetime) -> str:
+    """Who holds `path` through an active takeover, "" when nobody does. The member list is not read on a beat, so only
+    an assignee's marker counts (colab_parts.active_takeover); the item is read only when a marker is present."""
+    import colab_parts as cp  # noqa: PLC0415
+    if not any(cp.TAKEOVER.search(str(c.get("body") or "")) for c in comments if isinstance(c, dict)):
+        return ""
+    it = _gh_json(["api", path])
+    assignees = {str(a.get("login") or "").lower() for a in (it or {}).get("assignees") or [] if isinstance(a, dict)} \
+        if isinstance(it, dict) else set()
+    taken = cp.active_takeover(comments, None, now, assignees=assignees)
+    return taken["user"] if taken else ""
 
 
 VISIBILITY_SECONDS = 24 * 3600
@@ -4263,7 +4291,7 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
             cc.forget_claim(session, c["item"])
             print(f"beat: {c['item']}: hold {why}; not renewed, dropped from this session's claims", file=sys.stderr)
             continue
-        elif why and (why.startswith("held by") or why == "no hold"):
+        elif why and (why.startswith("held by") or why.startswith("taken over by") or why == "no hold"):
             # someone else picked it up after our hold lapsed, or our hold was released or is gone: drop the claim
             cc.drop_claim(c["item"], now, session=session)
             print(f"beat: {c['item']}: {why}; dropped from this session's claims", file=sys.stderr)
@@ -5697,9 +5725,9 @@ def cmd_brief_org(config: dict, since: str | None = None, peek: bool = False, bo
 
 def cmd_unblock(config: dict, board: bool = True, text: bool = False, limit: int = 25, client=None, login: str | None = None,
                 out=None, err=None, now_t: datetime | None = None, board_items=None, seconds: float | None = None,
-                record: bool = True) -> int:
+                record: bool = True, parts: dict | None = None) -> int:
     """`colab.py unblock`: what is waiting on you, ranked by what it holds up, with a suggested way to unblock each,
-    read now with your own login. Writes nothing (lab-colab#37)."""
+    read now with your own login. Writes nothing (lab-colab#37). `parts`: the org's parts when already listed."""
     import colab_unblock  # noqa: PLC0415
     out, err = out or sys.stdout, err or sys.stderr
     sync, gh = client or _sync_client()
@@ -5714,7 +5742,7 @@ def cmd_unblock(config: dict, board: bool = True, text: bool = False, limit: int
             print(f"unblock: board not read ({str(e)[:120]})", file=err)
             board_items = None
     view = colab_unblock.gather(gh, config, login, now_t=now_t, board_items=board_items,
-                                members=sync.org_members(gh, config["org"]["name"]),
+                                members=sync.org_members(gh, config["org"]["name"]), parts=parts,
                                 budget=sync.Budget(sync.sync_settings(config)["budget_calls"],
                                                    None if seconds is None else __import__("time").monotonic() + seconds))
     if text:
@@ -6023,6 +6051,28 @@ def cmd_stack(config: dict, action: str, args, client=None, login: str | None = 
     return 0
 
 
+def cmd_parts(config: dict, space: str | None = None, text: bool = False, client=None, out=None, err=None) -> int:
+    """`brief --parts [--space S]`: the parts of each space, with lead, state and open interaction points
+    (colab_parts). Read-only, with your own login; restricted parts are counts only."""
+    import colab_parts as cp  # noqa: PLC0415
+    out, err = out or sys.stdout, err or sys.stderr
+    sync, gh = client or _sync_client()
+    if space and space not in (config.get("spaces") or {}):
+        print(f"brief: no space {space!r} in [spaces]", file=err)
+        return 2
+    try:
+        budget = sync.Budget(150)
+        view = cp.list_parts(gh, config, sync.org_members(gh, config["org"]["name"]), space=space, budget=budget)
+    except sync.DetailBudget:
+        print("brief: the call budget ran out listing parts; try one space (--space)", file=err)
+        return 1
+    if text:
+        print("\n".join(cp.part_lines(view)), file=out)
+    else:
+        print(json.dumps(view, indent=2, default=str), file=out)
+    return 0
+
+
 def cmd_verb(config: dict, args, client=None, login: str | None = None, out=None, err=None) -> int:
     """`pick`, `report`, `post`, `vote`: the teamwork verbs (colab_verbs), each one ordinary GitHub record."""
     import colab_verbs as cv  # noqa: PLC0415
@@ -6035,16 +6085,21 @@ def cmd_verb(config: dict, args, client=None, login: str | None = None, out=None
         return f.read_text() if f else (getattr(args, "text", "") or "")
     try:
         if args.cmd == "pick":
-            res = cv.pick(config, args.item, gh, login, session=args.session)
+            res = cv.pick(config, args.item, gh, login, session=args.session, takeover=getattr(args, "takeover", False),
+                          reason=getattr(args, "reason", "") or "", prev=getattr(args, "prev", None),
+                          override=getattr(args, "override", False))
         elif args.cmd == "report":
             if getattr(args, "item", None) == "agenda":  # a lab review was held: the next agenda starts after it
                 import colab_knowledge as kn  # noqa: PLC0415
                 res = kn.agenda_close(gh, config, login, text_of(), sync.org_members(gh, config["org"]["name"]))
             else:
-                res = cv.report(config, args.item, text_of(), gh, login, handoff=args.handoff, session=args.session)
+                res = cv.report(config, args.item, text_of(), gh, login, handoff=args.handoff, session=args.session,
+                                reason=getattr(args, "reason", "") or "", asks=getattr(args, "ask", None) or [],
+                                release_lead=getattr(args, "release_lead", False))
         elif args.cmd == "post":
             members = sync.org_members(gh, config["org"]["name"])
-            res = cv.post(config, args.kind, args.title, text_of(), gh, login, args.repo, args.space, members, args.yes)
+            res = cv.post(config, args.kind, args.title, text_of(), gh, login, args.repo, args.space, members, args.yes,
+                          lead=getattr(args, "lead", None), needs=getattr(args, "need", None) or [])
         else:
             members = sync.org_members(gh, config["org"]["name"])
             res = cv.vote(config, args.target, args.verdict, args.reason, gh, login, members, args.sha)
@@ -6257,8 +6312,17 @@ def candidates(items: list[dict]) -> list[dict]:
                     "assignees": sorted(str(a.get("login") if isinstance(a, dict) else a).lower() for a in assignees),
                     "lead": str(field_value(it, "Lead") or "").strip().lstrip("@").lower(),
                     "contributors": sorted(parse_contributions(field_value(it, "Contributions"))),
-                    "project_security": security or "(none)"})
+                    "project_security": security or "(none)", "part_lead": _part_lead(content.get("body"))})
     return out
+
+
+def _part_lead(body) -> str:
+    """The lead named in an item's ```part block ("" when it is no part or names none). It counts only once the opener
+    and the lead are known to be members (`pick_next`)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import colab_parts  # noqa: PLC0415
+    part = colab_parts.parse_part(body, {"org": {"name": ""}, "spaces": {}})
+    return (part or {}).get("lead") or ""
 
 
 def _owners(c: dict) -> set[str]:
@@ -6286,17 +6350,32 @@ def org_match(c: dict, ctx: dict, home: str) -> bool:
 
 def pick_next(cands: list[dict], comments: dict[str, list[dict]], blocked: dict[str, bool],
               now: datetime | None = None, limit: int = 10, me: str | None = None,
-              contexts: list[tuple[str, object]] | None = None, home: str | None = None) -> list[dict]:
-    """Drop items with an open blocker or someone else's live lease, then order them by context.
+              contexts: list[tuple[str, object]] | None = None, home: str | None = None,
+              members: set[str] | None = None) -> list[dict]:
+    """Drop items with an open blocker, someone else's live lease, or someone else's ownership through to merge (they
+    took it over, or it is a part they lead), then order them by context. Items you own that way are marked `owned`
+    and count as yours.
 
     `contexts` is a list of (label, match) where match(c, lease_user) -> bool; items take the first label
     that matches, in order, and items matching none are dropped. Without contexts every item is kept."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import colab_parts  # noqa: PLC0415
+    mine = (me or "").lower()
     keep = []
     for c in cands:
         lease = live_lease(comments.get(c["url"], []), now)
-        if blocked.get(c["url"]) or (lease and not (me and lease["user"].lower() == me.lower())):
+        if blocked.get(c["url"]) or (lease and not (me and lease["user"].lower() == mine)):
             continue
-        keep.append((c, lease["user"] if lease else None))
+        # members unknown: only an assignee's takeover counts, and no part lead does
+        taken = colab_parts.active_takeover(comments.get(c["url"], []), members, now, assignees=c.get("assignees"))
+        lead = c.get("part_lead") or ""
+        led = lead if members is not None and lead in members and c.get("part_opener") in members else ""
+        owner = taken["user"] if taken else led
+        if owner and owner != mine:
+            continue  # owned through to merge by someone else: never offered to others
+        if owner:
+            c = {**c, "owned": "taken over" if taken else "lead", "owned_note": "yours through to merge or close"}
+        keep.append((c, mine if owner else (lease["user"] if lease else None)))
     out = []
     for label, match in contexts or [(None, lambda c, u: True)]:
         for c, user in keep:
@@ -6375,7 +6454,18 @@ def cmd_next(config: dict, items_path: Path | None, limit: int, me: bool = False
         comments[c["url"]] = read or []
         blockers = _gh_json(["api", f"{path}/dependencies/blocked_by"]) or []
         blocked[c["url"]] = any(b.get("state") == "open" for b in blockers if isinstance(b, dict))
-    picks = pick_next(cands[: limit * 3], comments, blocked, limit=limit, me=login or None, contexts=contexts, home=home)
+    for c in cands[: limit * 3]:  # a part's lead counts only when its opener is a member: read who opened it
+        if c.get("part_lead"):
+            it = _gh_json(["api", f"repos/{c['repo']}/issues/{c['number']}"])
+            c["part_opener"] = str(((it or {}).get("user") or {}).get("login") or "").lower() if isinstance(it, dict) else ""
+    lab_logins = None  # read only when a takeover marker or a part lead is there to check (members only count)
+    if any(c.get("part_lead") for c in cands[: limit * 3]) or \
+            any("colab-takeover" in str(x.get("body") or "") for cm in comments.values() for x in cm if isinstance(x, dict)):
+        lab_logins = resolve_context(config, group="lab", fetch=fetch).get("logins")
+        if lab_logins is None:
+            lab_logins = []  # unreadable: no takeover counts, and the items stay listed (marked by the claim's own check)
+    picks = pick_next(cands[: limit * 3], comments, blocked, limit=limit, me=login or None, contexts=contexts, home=home,
+                      members=set(lab_logins) if lab_logins is not None else None)
     cache: dict = {}
     for c in picks:  # the gate, decided now for each listed item (marking, not blocking: claim and run enforce it)
         gate = gate_status(config, f"{c['repo']}#{c['number']}", gh, acting_for=login or None, cache=cache)
@@ -6468,13 +6558,26 @@ def _main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("pick", help="pick up a task (or, with none named, the next open one) and say so on it")
     p.add_argument("item", nargs="?")
     p.add_argument("--session", help="the agent session to record the claim for (default: the runtime's, e.g. Claude Code's)")
+    p.add_argument("--takeover", action="store_true", help="take the item, part or stack over to finish it (you then own it "
+                   "through to merge or close)")
+    p.add_argument("--override", action="store_true", help="--takeover by a steward of the item's space over a live hold "
+                   "(needs --reason; the note says so)")
+    p.add_argument("--reason", default="", help="--takeover: why (needed when it was someone else's)")
+    p.add_argument("--from", dest="prev", help="--takeover: the previous owner, when it can't be read from the item")
     p = sub.add_parser("report", help="post the outputs back where the task came from; --handoff if unfinished")
     p.add_argument("item", nargs="?"); p.add_argument("--file", type=Path); p.add_argument("--text", default="")
     p.add_argument("--handoff", action="store_true"); p.add_argument("--session")
+    p.add_argument("--reason", default="", help="why it isn't finished (needed on an item you took over or a part you lead)")
+    p.add_argument("--ask", action="append", default=[], metavar="'KIND @login: what'",
+                   help="an interaction point that goes back to someone (decision, review, shared, data, other); repeatable")
+    p.add_argument("--release-lead", action="store_true", help="with --handoff --reason: give the lead up (the takeover ends)")
     p = sub.add_parser("post", help="something new: an idea, question, task, knowledge finding, critical issue or agenda item")
-    p.add_argument("kind", choices=("idea", "question", "task", "knowledge", "critical", "agenda"))
+    p.add_argument("kind", choices=("idea", "question", "task", "part", "knowledge", "critical", "agenda"))
     p.add_argument("title", nargs="?", default=""); p.add_argument("--file", type=Path); p.add_argument("--text", default="")
     p.add_argument("--repo"); p.add_argument("--space"); p.add_argument("--yes", action="store_true", help="critical: post it (default: show it)")
+    p.add_argument("--lead", help="part: its one lead (default: you)")
+    p.add_argument("--need", action="append", default=[], metavar="'KIND TARGET: what'",
+                   help="part: an interaction point (decision, review, shared, data, other; @login, space:<name> or org/repo)")
     p = sub.add_parser("vote", help="vote on a knowledge finding (accept, reject, fast-path) or review a stack piece (pass, changes)")
     p.add_argument("target"); p.add_argument("verdict", choices=("accept", "reject", "fast-path", "pass", "changes"))
     p.add_argument("--reason", required=True); p.add_argument("--sha", help="a stack piece: the commit you reviewed")
@@ -6547,7 +6650,8 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--post", action="store_true", help="post it as the nightly digest issue (what the digest workflow runs)")
     p.add_argument("--agenda", action="store_true", help="the next lab review's agenda")
     p.add_argument("--knowledge", action="store_true", help="knowledge findings and where their votes stand")
-    p.add_argument("--space", help="with --knowledge: a space's own knowledge repo")
+    p.add_argument("--space", help="with --knowledge: a space's own knowledge repo; with --parts: that space's parts")
+    p.add_argument("--parts", action="store_true", help="the parts of each space: lead, state, open interaction points")
     p.add_argument("--since", help="ISO date or 7d (default: your last look, else 7 days)")
     p.add_argument("--peek", action="store_true", help="do not move your last look")
     p.add_argument("--no-board", action="store_true", help="skip the Project (no Blocked counts)")
@@ -6746,6 +6850,8 @@ def _main(argv: list[str] | None = None) -> int:
             return cmd_review_agenda(config, None, argparse.Namespace(text=True))
         if args.knowledge:
             return cmd_knowledge(config, "status", argparse.Namespace(number=None, space=args.space))
+        if args.parts:
+            return cmd_parts(config, args.space, args.text)
         return cmd_brief_org(config, args.since, args.peek, not args.no_board, args.text)
     if args.cmd == "unblock":
         return cmd_unblock(config, not args.no_board, args.text, args.limit)
