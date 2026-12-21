@@ -1493,7 +1493,7 @@ pkg:raw_text a owl:DatatypeProperty ;
 pkg:reading_tier a owl:ObjectProperty ;
 	rdfs:label "reading_tier" ;
 	rdfs:range pkg:ReadingTier ;
-	skos:definition "How this value was read from its figure." ;
+	skos:definition "How this value was read from its figure: printed_annotation or digitized_value. A qualitative trend or a description has no number, so it is a Result statement with figure evidence, not a StatisticValue." ;
 	skos:inScheme pkg:schema .
 pkg:reading_tiers a owl:ObjectProperty ;
 	rdfs:label "reading_tiers" ;
@@ -2572,7 +2572,7 @@ pkgv:PlotType_violin a owl:Class ;
 pkgv:ReadingTier_descriptive a owl:Class ;
 	rdfs:label "descriptive" ;
 	rdfs:subClassOf pkg:ReadingTier ;
-	skos:definition "Description only (images without axes)." .
+	skos:definition "Description only (images without axes). Like qualitative_trend, a Result statement, never a StatisticValue." .
 pkgv:ReadingTier_digitized_value a owl:Class ;
 	rdfs:label "digitized_value" ;
 	rdfs:subClassOf pkg:ReadingTier ;
@@ -2584,7 +2584,7 @@ pkgv:ReadingTier_printed_annotation a owl:Class ;
 pkgv:ReadingTier_qualitative_trend a owl:Class ;
 	rdfs:label "qualitative_trend" ;
 	rdfs:subClassOf pkg:ReadingTier ;
-	skos:definition "Direction, ordering, crossing, saturation." .
+	skos:definition "Direction, ordering, crossing, saturation. Written as a Result statement_text with figure evidence (the figure region suffices) and listed in the panel reading_tiers; never a StatisticValue, which has a number." .
 pkgv:ResolutionStatus_ambiguous a owl:Class ;
 	rdfs:label "ambiguous" ;
 	rdfs:subClassOf pkg:ResolutionStatus .

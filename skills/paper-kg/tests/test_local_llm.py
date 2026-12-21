@@ -5,6 +5,7 @@ Run: python -m unittest tests.test_local_llm   (from the skill directory)
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import sys
 import tempfile
@@ -520,6 +521,21 @@ class FigurePassTest(unittest.TestCase):
         props = L.figure_schema("fig1")["$defs"]["Figure"]["properties"]
         self.assertFalse({"caption", "page", "image_path", "figure_label", "label"} & set(props))
         self.assertIn("panels", props)
+
+    def test_schema_offers_values_only_numeric_tiers(self):
+        # a qualitative trend or description has no number: it is a Result statement, never a value (refs #192)
+        defs = L.figure_schema("fig1")["$defs"]
+        self.assertEqual(defs["StatisticValue"]["properties"]["reading_tier"]["enum"],
+                         ["printed_annotation", "digitized_value"])
+        # the panel tiers on their own: follow the items' $ref, if any, to the enum a panel may use
+        items = defs["FigurePanel"]["properties"]["reading_tiers"]["items"]
+        if "$ref" in items:
+            items = defs[items["$ref"].rsplit("/", 1)[-1]]
+        self.assertTrue({"qualitative_trend", "descriptive"} <= set(items["enum"]), items)
+        self.assertIn("reading tier `descriptive` (in the panel's reading_tiers)", inspect.getsource(L.figure_pass))
+        prompt = (SKILL / "prompts" / "read_figure.md").read_text()
+        self.assertIn("never a StatisticValue", prompt)
+        self.assertNotIn("| omit | omit |", prompt)
 
     def test_resume_of_d_alone_keeps_figures_with_done_f(self):
         from pkglib import mark_pass

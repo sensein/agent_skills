@@ -6289,7 +6289,7 @@
                             "type": "null"
                         }
                     ],
-                    "description": "How this value was read from its figure."
+                    "description": "How this value was read from its figure: printed_annotation or digitized_value. A qualitative trend or a description has no number, so it is a Result statement with figure evidence, not a StatisticValue."
                 },
                 "reported_in": {
                     "description": "Figure, Table or Section ids.",

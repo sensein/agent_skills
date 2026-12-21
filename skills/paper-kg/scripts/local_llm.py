@@ -1508,6 +1508,8 @@ def figure_targets(w: Path) -> list[dict]:
     return out
 
 
+# the reading tiers a StatisticValue may have; qualitative_trend and descriptive are panel tiers stated in a Result
+VALUE_TIERS = ("printed_annotation", "digitized_value")
 F_FIGURE_SLOTS = {"id", "extraction_method", "evidence", "panels", "confidence", "rationale", "notes"}
 
 
@@ -1530,6 +1532,10 @@ def figure_schema(fig_id: str) -> dict:
         sv["properties"]["evidence"]["type"] = "array"
         sv["properties"]["evidence"]["minItems"] = 1
         sv["required"] = sorted(set(sv.get("required", [])) | {"evidence", "raw_text", "reading_tier"})
+    if sv and "reading_tier" in sv.get("properties", {}):
+        # a value is a printed annotation or a digitized reading; a trend or a description has no number and goes in a
+        # Result's statement_text (read_figure.md), so SHACL I5 never sees a figure_read value with neither quote nor band
+        sv["properties"]["reading_tier"] = {"type": "string", "enum": list(VALUE_TIERS)}
     return schema
 
 
@@ -1561,13 +1567,15 @@ def figure_pass(a, runner: Runner, w: Path, plan: dict) -> dict:
             "and its `panels` (every panel you see, each with panel_label, plot_type, axes, series and reading_tiers; "
             "panel ids are '<figure id>:<label>', e.g. fig2:A). Write `results` for what the figure shows: printed "
             "annotations (exact text, reading_tier printed_annotation), visible trends (qualitative_trend, in the "
-            "statement_text) and, only for simple axis-aligned plots, digitized values with value_low/value_high. Every "
+            "statement_text with figure evidence, never as a value) and, only for simple axis-aligned plots, "
+            "digitized values with value_low/value_high. Every "
             "evidence item names the figure (`figure`: its id) and the page. Result ids are 'R<figure id>_<n>' and "
             "value ids 'sv:<figure id>_<n>'; refer to analyses, groups and variables only by the planned or existing ids. "
             "Every result names the analysis that produced it (produced_by, a planned or existing id) or says in "
             "`rationale` why the paper describes none. "
-            "If the figure is a micrograph, photo or diagram with nothing to digitize, describe it (reading_tier "
-            "descriptive) and write no values.\n"
+            "If the figure is a micrograph, photo or diagram with nothing to digitize, give its panels the panel "
+            "reading tier `descriptive` (in the panel's reading_tiers), describe it in a Result's statement_text, and "
+            "write no values.\n"
             "\n## Id plan (extractions/_idplan.json)\n```json\n" + json.dumps(plan, ensure_ascii=False) + "\n```\n"
             "\n## Existing ids\n" + existing_ids(w))
     (w / "llm").mkdir(parents=True, exist_ok=True)

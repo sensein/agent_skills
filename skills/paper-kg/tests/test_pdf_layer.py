@@ -90,6 +90,65 @@ class CaptionTest(unittest.TestCase):
         self.assertTrue(blocks[0]["text"].endswith("shorter."))
         self.assertEqual(len(blocks), 2)
 
+    def test_a_smaller_set_body_sentence_starting_with_a_label_is_not_a_caption(self):
+        # body 10 pt; a box or abstract set at 9 pt: the label is followed by lower-case text, not a caption title
+        ks = self.kinds([line({"text": "Table 1 lists the parameters used.", "size": 9}),
+                         line({"text": "Figure 4 (left) shows the rates.", "top": 140, "bottom": 149, "size": 9}),
+                         line({"text": "Figure 2 (A) Response rates by group", "top": 180, "bottom": 189, "size": 9}),
+                         line({"text": "FIG. 3 Rates by group", "top": 220, "bottom": 229, "size": 9})])
+        self.assertEqual([k for k, _ in ks], ["paragraph", "paragraph", "caption", "caption"])
+
+    def test_a_dotted_footnote_slightly_smaller_than_body_is_not_a_heading(self):
+        ks = self.kinds([line({"text": "1. The data are available on request.", "size": 9.5}),
+                         line({"text": "2.1 Stimuli", "top": 140, "bottom": 150}),
+                         line({"text": "3. RESULTS", "top": 180, "bottom": 189, "size": 9.5})])
+        self.assertEqual([k for k, _ in ks], ["paragraph", "heading", "heading"])
+
+    def test_a_label_with_a_panel_letter_or_lower_case_numeral_and_a_delimiter_is_a_caption(self):
+        # the number is part of the case-insensitive label: "2A", "3B", "S2A", "iv" (refs #194 review)
+        texts = ["Figure 2A. Rates by group.", "Fig. 3B: Rates by group.", "Table S2A. Parameters.", "Table iv. Doses.",
+                 "FIGURE 5b | Maps.", "Supplementary Table S1: Cohorts."]
+        for t in texts:
+            self.assertEqual(self.kinds([line({"text": t})])[0][0], "caption", t)
+            self.assertEqual(self.kinds([line({"text": t, "size": 9})])[0][0], "caption", t)
+
+    def test_a_smaller_set_caption_without_delimiter_takes_any_title_word(self):
+        # a lower-case panel label, a word with an internal capital, a non-ASCII capital or a Greek letter
+        texts = ["Figure 2 (a) Rates by group", "Figure 3 mRNA levels by group", "Table 2 fMRI contrasts",
+                 "Figure 4 \u00c9volution des taux", "Figure 5 \u03b1-Synuclein levels", "FIG. 6B \u0394F/F traces",
+                 "Fig. 7 (B) Rates"]
+        for t in texts:
+            self.assertEqual(self.kinds([line({"text": t, "size": 9})])[0][0], "caption", t)
+        # body sentences that start with a label stay text, smaller-set or not
+        for t in ["Figure 2 shows the rates.", "Figure 4 (left) shows the rates.", "Table 1 lists the doses.",
+                  "Figure 2 a shows the rates.", "Table iv lists the doses.", "Figure 3 and Table 2 agree."]:
+            self.assertEqual(self.kinds([line({"text": t, "size": 9})])[0][0], "paragraph", t)
+            self.assertEqual(self.kinds([line({"text": t})])[0][0], "paragraph", t)
+
+    def test_a_heading_just_below_body_size_stays_a_heading(self):
+        # body 10 pt: a regular-weight heading at 9.5 pt is a heading unless it reads like a footnote
+        ks = self.kinds([line({"text": "2.1 Stimuli", "size": 9.5}),
+                         line({"text": "2. Methods", "top": 140, "bottom": 150, "size": 9.5}),
+                         line({"text": "A. Participants", "top": 180, "bottom": 190, "size": 9.5}),
+                         line({"text": "1. The data are available on request.", "top": 220, "bottom": 230, "size": 9.5}),
+                         line({"text": "3 Our sample was drawn from two sites.", "top": 260, "bottom": 270, "size": 9.5}),
+                         line({"text": "3. Experimental design", "top": 300, "bottom": 310, "size": 9.5}),
+                         line({"text": "4. Data analysis", "top": 340, "bottom": 350, "size": 9.5})])
+        self.assertEqual([k for k, _ in ks], ["heading", "heading", "heading", "paragraph", "paragraph", "heading",
+                                              "heading"])
+
+    def test_body_size_within_measurement_precision_is_not_smaller(self):
+        self.assertFalse(parse_pdf.smaller_than_body(9.97, 10.0))
+        self.assertTrue(parse_pdf.smaller_than_body(9.9, 10.0))
+        self.assertFalse(parse_pdf.smaller_than_body(10.0, 10.0))
+
+    def test_semibold_medium_and_tex_bold_extended_fonts_are_bold(self):
+        for name in ["Helvetica-Bold", "ABCDEF+MinionPro-Semibold", "Roboto-Medium", "XYZABC+CMBX10", "CMSSBX10",
+                     "SourceSansPro-DemiBold", "Arial-BoldMT"]:
+            self.assertTrue(parse_pdf.is_bold_font(name), name)
+        for name in ["Times-Roman", "ABCDEF+CMR10", "CMMI10", "MinionPro-Regular", "", None]:
+            self.assertFalse(parse_pdf.is_bold_font(name), name)
+
     def test_a_footnote_is_not_a_heading(self):
         ks = self.kinds([line({"text": "1 The slight dependence is due to geomagnetic effects.", "size": 7.5}),
                          line({"text": "2. Methods", "top": 140, "bottom": 151, "bold": True})])

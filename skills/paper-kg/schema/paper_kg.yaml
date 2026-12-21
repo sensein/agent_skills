@@ -601,7 +601,7 @@ slots:
   x_axis: {slot_uri: pkg:xAxis, description: "label [unit] (range)"}
   y_axis: {slot_uri: pkg:yAxis}
   series: {slot_uri: pkg:series, multivalued: true}
-  reading_tier: {slot_uri: pkg:readingTier, range: ReadingTier, description: How this value was read from its figure.}
+  reading_tier: {slot_uri: pkg:readingTier, range: ReadingTier, description: 'How this value was read from its figure: printed_annotation or digitized_value. A qualitative trend or a description has no number, so it is a Result statement with figure evidence, not a StatisticValue.'}
   reading_tiers: {slot_uri: pkg:readingTier, range: ReadingTier, multivalued: true, description: Reading tiers used for a figure panel.}
   table_label: {slot_uri: pkg:tableLabel}
   csv_path: {slot_uri: pkg:csvPath}
@@ -976,9 +976,9 @@ enums:
   ReadingTier:
     permissible_values:
       printed_annotation: {description: Text or numbers printed inside the figure.}
-      qualitative_trend: {description: "Direction, ordering, crossing, saturation."}
+      qualitative_trend: {description: "Direction, ordering, crossing, saturation. Written as a Result statement_text with figure evidence (the figure region suffices) and listed in the panel reading_tiers; never a StatisticValue, which has a number."}
       digitized_value: {description: Value estimated from axis calibration; always with an uncertainty band.}
-      descriptive: {description: Description only (images without axes).}
+      descriptive: {description: "Description only (images without axes). Like qualitative_trend, a Result statement, never a StatisticValue."}
   ResolutionStatus:
     permissible_values:
       resolved: {}
