@@ -126,7 +126,7 @@ ALIASES = {"percent_sum_100": "percents_sum"}
 BODY_ROLES = {"abstract", "introduction", "background", "methods", "results", "discussion",
               "conclusion", "limitations", "caption", "appendix", "other"}
 
-NUM = r"[-−–]?\d+(?:\.\d+)?|[-−–]?\.\d+"
+NUM = r"[-−–]?\s?\d+(?:\.\d+)?|[-−–]?\s?\.\d+"  # a sign set apart ("t(18) = − 2.10") is the sign
 P = r"p\s*(?P<cmp><=|>=|≤|≥|<|>|=)\s*(?P<p>\d(?:\.\d+)?\s*[x×]\s*10\s*[-−–]\s*\d+|\d(?:\.\d+)?\s*[eE]\s*[-−–]\s*\d+|0?\.\d+|1(?:\.0+)?)(?!\d|\.\d)"
 SEP = r"\s*[,;]\s*"
 STAT_PATTERNS = [
@@ -901,7 +901,7 @@ def auto_agreement_checks(blocks: list[dict], kg: KGIndex, sec_ids: dict, em: Em
             for m in rx.finditer(t):
                 g = m.groupdict()
                 try:
-                    key = (test, g.get("df1") and fnum(g["df1"]), g.get("df2") and fnum(g["df2"]), g["stat"].strip())
+                    key = (test, g.get("df1") and fnum(g["df1"]), g.get("df2") and fnum(g["df2"]), g["stat"].replace(" ", ""))
                 except ValueError:
                     continue
                 seen[key].append((b, m))

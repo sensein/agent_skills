@@ -239,5 +239,5 @@ person's check.
 
 ## Tests
 
-`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes tests.test_refinements tests.test_runner tests.test_entities tests.test_pdf_sources tests.test_pdf_layer tests.test_privacy tests.test_ledger tests.test_agreement_checks`
+`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes tests.test_refinements tests.test_runner tests.test_entities tests.test_pdf_sources tests.test_pdf_layer tests.test_privacy tests.test_ledger tests.test_agreement_checks tests.test_numread`
 (includes a lint that fails if paper-specific words enter the core).
