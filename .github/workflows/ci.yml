@@ -58,6 +58,8 @@ jobs:
         run: python -m pip install --quiet 'rdflib>=7,<8' 'pyshacl>=0.26' 'jsonschema>=4' 'pytest>=8'
       - name: Test source-backed resource conversion
         run: python -m pytest skills/structsense/scripts/tests/test_resource_catalog.py -q
+      - name: Test the AIT mapping mode (incl. the Turtle export)
+        run: python -m pytest tests/test_structsense_ait.py -q
       - name: Test semantic candidates and the relation judge
         run: |
           python -m pip install --quiet 'numpy>=1.26'
