@@ -4145,9 +4145,15 @@ def _takeover_on(path: str, comments: list[dict], now: datetime, members_of=None
     (`members_of()`, the beat's cached member list); when that list can't be read, an assignee's marker counts instead
     (colab_parts.active_takeover). The members and the item are read only when a marker is present."""
     import colab_parts as cp  # noqa: PLC0415
-    if not any(cp.TAKEOVER.search(str(c.get("body") or "")) for c in comments if isinstance(c, dict)):
+    marked = [c for c in comments if isinstance(c, dict) and
+              (cp.TAKEOVER.search(str(c.get("body") or "")) or cp.TAKEOVER_END.search(str(c.get("body") or "")))]
+    if not any(cp.TAKEOVER.search(str(c.get("body") or "")) for c in marked):
         return ""
     members = members_of() if members_of else None
+    if members is not None and any(cp._author(c) not in members for c in marked):
+        # a marker by someone the cached list lacks (joined today, or a stale list): ask GitHub once this beat, since
+        # the marker leaves the `since` window and would never be looked at again
+        members = members_of(refresh=True)
     assignees = None
     if members is None:
         it = _gh_json(["api", path])
@@ -4161,26 +4167,38 @@ MEMBERS_SECONDS = 24 * 3600
 
 
 class _GhGet:
-    """colab_sync.org_members' client interface over the gh CLI the beat uses (no retry pauses: the hook has 30 s)."""
+    """colab_sync.org_members' client interface over the gh CLI the beat uses (no retry pauses: the hook has 30 s).
+    A failed page raises, so org_members answers None instead of the pages read before it: a partial list is never
+    cached."""
 
     @staticmethod
     def get(path: str, cache: bool = False) -> object | None:
-        return _gh_json(["api", path.lstrip("/")])
+        import urllib.error  # noqa: PLC0415
+        page = _gh_json(["api", path.lstrip("/")])
+        if not isinstance(page, list):
+            raise urllib.error.URLError(f"could not read {path.split('?')[0]}")
+        return page
 
 
-def _beat_members(config: dict, state: dict, now: datetime) -> set[str] | None:
-    """The lab's members (lower-cased logins), cached a day in the beat state; None when they can't be read."""
+def _beat_members(config: dict, state: dict, now: datetime, refresh: bool = False) -> set[str] | None:
+    """The lab's members (lower-cased logins), cached a day in the beat state for this org; None when they can't be
+    read. `refresh` reads them again unless this beat already did (at most one read per beat)."""
+    org = config["org"]["name"]
     hit = state.get("members")
-    if isinstance(hit, dict) and isinstance(hit.get("logins"), list) and \
-            now.timestamp() - float(hit.get("t", 0)) < MEMBERS_SECONDS:
+    fresh = isinstance(hit, dict) and isinstance(hit.get("logins"), list) and hit.get("org") == org and \
+        now.timestamp() - float(hit.get("t", 0)) < MEMBERS_SECONDS
+    if fresh and (not refresh or state.get("members_read") == org):
         return {str(x).lower() for x in hit["logins"]}
+    if state.get("members_read") == org and not fresh:
+        return None  # this beat's read already failed
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import colab_sync  # noqa: PLC0415
-    got = colab_sync.org_members(_GhGet(), config["org"]["name"])
+    state["members_read"] = org  # transient: never written to the beat state file
+    got = colab_sync.org_members(_GhGet(), org)
     if not got:  # unreadable (or an empty list, which no lab has): assignees stand in, and the next beat asks again
         state.pop("members", None)
         return None
-    state["members"] = {"logins": sorted(got), "t": now.timestamp()}
+    state["members"] = {"org": org, "logins": sorted(got), "t": now.timestamp()}
     return got
 
 
@@ -4331,7 +4349,7 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
                                        lambda u, q=on_item: cc.status_block(q, now, waiting, u) if q else None,
                                        cached_id=lease_ids.get(c["item"]), kind=kinds.get(c["item"]),
                                        adopted=bool(c.get("adopted")), renewed=_parse_time(renewed_at.get(c["item"])),
-                                       members_of=lambda: _beat_members(config, state, now))
+                                       members_of=lambda refresh=False: _beat_members(config, state, now, refresh))
         if lid:
             lease_ids[c["item"]] = lid
         else:
