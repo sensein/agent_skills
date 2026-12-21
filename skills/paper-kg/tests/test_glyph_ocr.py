@@ -205,6 +205,20 @@ class ReadGlyphsTest(unittest.TestCase):
         (entry,) = json.loads((w / "parsed" / "glyph_map.json").read_text())["glyphs"].values()
         self.assertEqual(entry["char"], "×")
 
+    def test_a_run_cut_short_keeps_its_readings(self):
+        w, be, _ = self.run_glyphs([{"readable": True, "char": "±"}] * 2)
+        (w / "parsed" / "glyph_map.json").unlink()  # as if the run had stopped before writing the map
+
+        class Seeing(FakeBackend):
+            sees_images = True
+
+        be2 = Seeing([])
+        with mock.patch.object(L, "make_backend", lambda _a: be2):
+            L.cmd_glyphs(args(work=w, chat="m", samples=3, reread=False))
+        self.assertEqual(be2.calls, [])  # both readings came from parsed/glyph_readings.json
+        (entry,) = json.loads((w / "parsed" / "glyph_map.json").read_text())["glyphs"].values()
+        self.assertEqual(entry["char"], "±")
+
     def test_a_second_model_must_agree_too(self):
         w = work_with_pdf()
 

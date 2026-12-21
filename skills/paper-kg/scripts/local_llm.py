@@ -41,6 +41,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures as cf
 import copy
+import hashlib
 import json
 import os
 import re
@@ -955,6 +956,8 @@ def cmd_glyphs(a) -> int:
         readers.append(("second", a.second, ask_glyph, "zooms"))
     out = read_json(w / "parsed" / "glyph_map.json", {}) or {}
     glyphs, unresolved = out.setdefault("glyphs", {}), out.setdefault("unresolved", {})
+    cache_path = w / "parsed" / "glyph_readings.json"  # every reading, keyed by the crops and model it saw
+    cache = read_json(cache_path, {}) or {}
     read = disagreed = failed = kept = 0
     if out.get("pdf_sha256") and out["pdf_sha256"] != pend["pdf_sha256"]:
         glyphs.clear()  # read from another PDF
@@ -969,8 +972,15 @@ def cmd_glyphs(a) -> int:
         readings, by, err = {}, [], False
         for view, model, prompt, kind in readers:
             safe = f"g{n}_" + re.sub(r"[^A-Za-z0-9_.-]", "_", g["key"])  # the index keeps names distinct
+            files = [w / c for c in g[kind]]
+            # thinking stays on (--no-think turns it off): without it, readings in the line named a neighbour
+            seen = hashlib.sha256(b"".join(f.read_bytes() for f in files) + f"{model}|think={a.think}".encode()).hexdigest()
+            hit = cache.get(g["key"], {}).get(view)
+            if hit and hit.get("input") == seen and not a.reread:  # the same crops already read by this model
+                readings[view], by = hit["char"], by + [hit["by"]]
+                continue
             try:
-                data, prov = runner.ask(model, prompt, [w / c for c in g[kind]], schema, f"glyph_{g['code']}_{view}",
+                data, prov = runner.ask(model, prompt, files, schema, f"glyph_{g['code']}_{view}",
                                         w / "llm" / "glyphs" / f"{safe}.{view}.json", 16384)  # room to think on a look-alike
             except LLMError as e:
                 err = True
@@ -978,6 +988,8 @@ def cmd_glyphs(a) -> int:
                 continue
             readings[view] = data["char"] if data.get("readable") and glyph_ocr.plausible(data.get("char")) else None
             by.append(agent_record(runner.backend, model, prov)["id"])
+            cache.setdefault(g["key"], {})[view] = {"input": seen, "char": readings[view], "by": by[-1]}
+            write_json(cache_path, cache)  # each reading kept at once: a run cut short loses none
         chars = set(readings.values())
         if err:
             failed += 1
