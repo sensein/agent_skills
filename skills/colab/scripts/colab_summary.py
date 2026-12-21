@@ -39,7 +39,7 @@ def _space_of(e: dict) -> str:
 
 
 def _item_key(e: dict) -> str:
-    m = re.match(r"^(.*?:(?:issue|pull_request|release):[^:]+)", str(e.get("id") or ""))
+    m = re.match(r"^(.*?:(?:issue|pull_request|discussion|release):[^:]+)", str(e.get("id") or ""))
     return m.group(1) if m else str(e.get("source") or e.get("id"))
 
 

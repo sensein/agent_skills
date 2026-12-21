@@ -24,7 +24,7 @@ def tearDownModule() -> None:
     t.tearDownModule()
 
 
-class UnblockGH(t.ThreadGH):
+class UnblockGH(t.DiscussionGH):
     """ThreadGH plus review-request search and single-comment reads (for decision lists)."""
 
     def __init__(self, review_requested=(), bodies=None, **kw):
@@ -137,6 +137,15 @@ class UnblockTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertTrue(out.getvalue().startswith("1. proj#20: Blocked, you lead it"))
         self.assertIn("unblock: 1 asks waiting on me", err.getvalue())
+
+
+class DiscussionAskTests(unittest.TestCase):
+    def test_a_discussion_that_names_you_is_your_move(self) -> None:
+        gh = UnblockGH(discussions=[t.discussion(100, body="Thoughts?", comments=[
+            t.post("b", "2026-11-23T00:00:00Z", "@me what do you think?")])])
+        view = gather(gh)
+        [a] = [a for a in view["asks"] if "/discussions/" in a["url"]]
+        self.assertEqual((a["kind"], a["item"], a["who"]), ("your_move", "proj#100", ["b"]))
 
 
 if __name__ == "__main__":
