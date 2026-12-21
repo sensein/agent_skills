@@ -104,8 +104,12 @@ High-yield requests to look for (any domain):
 
 Already automatic (no request needed): statcheck on printed test statistics, k/n (%) in text
 and in tables with an N header or total row, CIs containing estimates, zero SDs, mixed decimal
-precision per column, cross-references to missing floats, uncited floats, float numbering, and
-table route discrepancies.
+precision per column, cross-references to missing floats, uncited floats, float numbering,
+table route discrepancies, and statements printed in two places that must agree: the same test
+statistic with different p-values, a caption's significance legend against the significance level the
+Methods declare (and its own ordering, and one mark across captions), and a caption's error bars against
+the spread the Methods say all data use. These are findings about the paper, linked to the figure and to
+the results and claims whose evidence cites the blocks; do not request them again.
 
 ## 2. Checklist assessments
 
