@@ -81,29 +81,27 @@ def _aligned(row: Dict[str, str], col: str, n: int) -> List[str]:
     return vals + [""] * (n - len(vals))
 
 
-_SEP_CLASS = r"[\s\-/\u2010-\u2015\u2212]+"
 # Not inside a word: no letter or digit right before or after ("Sst" is not in "Sstr2").
 _WORD_START, _WORD_END = r"(?<![^\W_])", r"(?![^\W_])"
 
 
 def find_surface(text: str, start: int, end: int, surfaces: Sequence[str]) -> Optional[Tuple[int, int]]:
-    """Raw [start, end) of the first surface found as a whole word inside
-    text[start:end]; exact case first, then case-insensitive (a label capitalised at
-    the start of a sentence), then with space, hyphen and slash interchangeable ("Sst
-    Chodl" finds "Sst-Chodl"). Every pass needs word boundaries, so "Sst" never
-    anchors inside "Sstr2". The span returned is the paper's own characters, so the
-    mention's surface form is what the paper printed."""
+    """Raw [start, end) of a surface found as whole words inside text[start:end]: the
+    exact characters first, then the matcher the quality check and `validate` use
+    (`text_quality.find_label`: case, typography and space/hyphen/slash folded,
+    simple plurals, a leading article and lost line-break hyphens tolerated), so an
+    entity that passes the check is never dropped here for want of an anchor. The
+    span returned is the paper's own characters, so the mention's surface form is
+    what the paper printed ("Sst-Chodl", "chandelier cell")."""
+    from scripts.text_quality import find_label
     span = text[start:end]
-    passes = [(re.escape(surf), 0) for surf in surfaces] + [(re.escape(surf), re.IGNORECASE) for surf in surfaces]
     for surf in surfaces:
-        tokens = [t for t in re.split(_SEP_CLASS, surf) if t]
-        if tokens:
-            passes.append((_SEP_CLASS.join(re.escape(t) for t in tokens), re.IGNORECASE))
-    for pattern, flags in passes:
-        m = re.search(_WORD_START + pattern + _WORD_END, span, flags)
-        if m:
-            return start + m.start(), start + m.end()
-    return None
+        if surf:
+            m = re.search(_WORD_START + re.escape(surf) + _WORD_END, span)
+            if m:
+                return start + m.start(), start + m.end()
+    hit = find_label(surfaces, span)
+    return None if hit is None else (start + hit[0], start + hit[1])
 
 
 def load_concepts(out_dir: Path) -> Dict[str, Dict[str, str]]:
@@ -190,10 +188,10 @@ def canonical_taxonomy(mapping: Dict[str, str], entity: Dict[str, str],
                        catalog: Optional[Path] = None) -> Tuple[Optional[dict], str]:
     """(catalog entry or None, the id to mint the taxonomy and node IRIs from).
 
-    `AIT33`, `ait33`, the CCN, the taxonomy_name and the title "Whole Mouse Brain"
-    all name one taxonomy, so they must give one IRI: `ait_id`, then
-    `ait_taxonomy_used`, is looked up with `ait_taxonomy.find`, then as a title
-    (parenthetical dropped; a prefix of exactly one title counts), and the IRI is
+    `AIT33`, `ait33`, the CCN, the taxonomy_name and the title "Whole Mouse Brain
+    Consensus" all name one taxonomy, so they must give one IRI: `ait_id`, then
+    `ait_taxonomy_used`, is looked up with `ait_taxonomy.find`, then as an exact
+    catalog title (parenthetical and case ignored; no partial titles), and the IRI is
     minted from `ait_taxonomy.preferred_id`. A multi-species taxonomy keeps the
     per-species AIT number the row gave, or takes the experimental species'.
     Nothing resolves -> the raw id (`unknown-taxonomy` when there is none), listed in
@@ -208,8 +206,6 @@ def canonical_taxonomy(mapping: Dict[str, str], entity: Dict[str, str],
             if not key:
                 continue
             hits = [t for t in ait_taxonomy.taxonomies(catalog) if _title_key(t.get("title", "")) == key]
-            hits = hits or [t for t in ait_taxonomy.taxonomies(catalog)
-                            if (_title_key(t.get("title", "")) + " ").startswith(key + " ")]
             if len(hits) == 1:
                 entry = hits[0]
                 break

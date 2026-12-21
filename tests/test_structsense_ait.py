@@ -216,13 +216,43 @@ class EvidenceVerification(unittest.TestCase):
 
     def test_isolated_numbers_are_not_line_numbers(self):
         body = "".join(f"{n}    line {n} of the manuscript text continues here\n" for n in range(300, 360))
-        text = body + "57\n" + "360    the numbering carries on past a stray value\n361    and ends here.\n"
+        # stray rising numbers far apart in an unnumbered stretch: "5  mg/kg" on its
+        # line 50 and "6  mice" on its line 120 (reviewer's case)
+        prose = [f"unnumbered supplementary prose, line {i}" for i in range(130)]
+        prose[50], prose[120] = "5    mg/kg were injected", "6    mice were excluded"
+        tail = "\n".join(prose) + "\n"
+        text = body + "57\n" + "360    the numbering carries on past a stray value\n361    and ends here.\n" + tail
         doc = ev.Normalized(text)
         self.assertIn(" 57 ", doc.text)
         self.assertNotIn("360", doc.text)
         self.assertNotIn("361", doc.text)
+        self.assertIn("5 mg/kg were injected", doc.text)
+        self.assertIn("6 mice were excluded", doc.text)
         # a column of lone values with no running sequence is not numbering at all
         self.assertEqual(ev.line_number_spans("\n".join(str((i * 7919) % 1000) for i in range(200))), [])
+
+    def test_page_numbers_do_not_make_a_document_numbered(self):
+        page = "".join(f"Ordinary unnumbered prose on this page, sentence {i}.\n" for i in range(40))
+        text = "".join(page + f"\n{p}\n\f" for p in range(1, 61))
+        self.assertEqual(ev.line_number_spans(text), [])
+        self.assertFalse(ev.Normalized(text).line_numbered)
+        # nor does a list of bare cluster ids after numbered text
+        body = "".join(f"{n}    line {n} of the manuscript text continues here\n" for n in range(1, 81))
+        text = body + "Supplementary Table 1. Clusters\n" + "".join(f"{c}\n" for c in range(1, 30))
+        doc = ev.Normalized(text)
+        self.assertTrue(doc.line_numbered)
+        self.assertIn("Clusters 1 2 3", doc.text)
+        self.assertTrue(tq.label_in_text(["12"], doc.text))
+        verdict = tq.entity_quality(label="12", aliases=[], entity_type="cell_type", sentences=[],
+                                    spans=[], statuses=[], locator_types=[], junk_spans=[], boiler_spans=[],
+                                    doc_text=doc.text)
+        self.assertNotIn("label_not_in_text", verdict["issues"])
+
+    def test_numbering_with_a_step_of_two(self):
+        # an extraction that merged pairs of lines: every line's number rises by 2
+        text = "".join(f"{n}    merged lines {n} and {n + 1} of the manuscript\n" for n in range(1, 200, 2))
+        self.assertEqual(len(ev.line_number_spans(text)), 100)
+        self.assertIn("manuscript merged lines 3", ev.Normalized(text).text)
 
     def test_typography_differences_still_exact(self):
         r = ev.verify_sentence('We identified a population of "Sst Chodl" interneurons', self.doc, None, None,
@@ -591,6 +621,29 @@ class TextQuality(unittest.TestCase):
         self.assertFalse(tq.label_in_sentence(["Sst"], "Sstr2 was high."))
         self.assertTrue(tq.label_in_sentence(["SST"], "Sst neurons were rare."))  # longer acronyms ignore case
 
+    def test_article_is_dropped_only_before_a_lowercase_word(self):
+        self.assertTrue(tq.label_in_sentence(["the chandelier cells"], "a chandelier cell"))
+        self.assertFalse(tq.label_in_sentence(["A cells"], "These cells were rare."))
+        self.assertTrue(tq.label_in_sentence(["A cells"], "A cells were rare."))
+        self.assertFalse(tq.label_in_sentence(["A-type"], "This type was rare."))
+        self.assertFalse(tq.label_in_sentence(["The Sst cells"], "Sst cells were rare."))
+
+    def test_short_caps_rule_applies_per_token(self):
+        self.assertTrue(tq.label_in_sentence(["L5 ET"], "L5 ET neurons project to the brainstem."))
+        self.assertFalse(tq.label_in_sentence(["L5 ET"], "Neurons in l5 et al. were described."))
+        self.assertFalse(tq.label_in_sentence(["L2/3 IT"], "cells in l2/3 it seems"))
+        self.assertTrue(tq.label_in_sentence(["L2/3 IT"], "L2-3 IT neurons"))
+        self.assertTrue(tq.label_in_sentence(["STR SST GABA"], "STR Sst GABA neurons"))
+
+    def test_exemptions_are_narrow(self):
+        self.assertIn("label_low_alpha", tq.label_issues("2/3", "gene"))
+        self.assertIn("label_low_alpha", tq.label_issues("14", "species"))
+        self.assertNotIn("label_low_alpha", tq.label_issues("14", "cell_type"))
+        self.assertIn("label_sentence_like", tq.label_issues("type I. These cells", "cell_type"))
+        self.assertNotIn("label_sentence_like", tq.label_issues("M. Musculus", "species"))
+        words = "\n".join(["The", "And", "In", "Of", "To", "Its", "For", "We", "Sst", "Vip"] * 4)
+        self.assertIn("fragmented_lines", tq.region_metrics(words)["junk_reasons"])
+
     def test_plural_and_hyphenation_tolerant_label_match(self):
         self.assertTrue(tq.label_in_sentence(["chandelier cells"], "We recorded from a chandelier cell in L2/3."))
         self.assertTrue(tq.label_in_sentence(["a chandelier cell"], "Chandelier cells innervate axon initial segments."))
@@ -774,10 +827,67 @@ class ParseArtifactsAndLocation(unittest.TestCase):
             _, _, ents = self.run_it(tmp)
             prov = tables.parse_provenance(ents["P1:M003"]["field_provenance"])
             self.assertEqual(prov["extraction_flag"][-1], "code:text_quality")
+            self.assertEqual(prov["extraction_flag[parse_artifact]"], ["code:text_quality"])
+
+    def test_add_provenance_moves_a_readded_flag_source_to_the_end(self):
+        v = "extraction_flag=code:text_quality;human:curator"
+        self.assertEqual(tables.add_provenance(v, "extraction_flag", "code:text_quality"),
+                         "extraction_flag=human:curator;code:text_quality")
+        self.assertEqual(tables.add_provenance("species=llm:extract;code:regex", "species", "llm:extract"),
+                         "species=llm:extract;code:regex")
+
+    def _rerun_with(self, out, edit):
+        data = tables.load_dir(out)
+        for e in data["entities.csv"]:
+            edit(e)
+        tables.write_table(out / "entities.csv", "entities.csv", data["entities.csv"])
+        ev.verify_dir(out, JUNK_TEXT, layout=dl.build_layout(JUNK_TEXT, page_texts=JUNK_PAGES))
+        return {x["mention_id"]: x for x in tables.load_dir(out)["entities.csv"]}
+
+    def _fix_m003(self, e):
+        e["label_verbatim"] = "Sst Chodl"
+        e["evidence_sentence"] = "We identified a population of Sst Chodl interneurons"
+
+    def test_scenario_a_hand_edit_after_a_tool_reset_is_kept(self):
+        # A: the tool held M003 back, the issue was fixed and the tool reset it to
+        # uncertain; a curator then set parse_artifact again by hand, without
+        # recording it. The last recorded source is still the tool, but the value is
+        # not the one it wrote, so the next run keeps the curator's flag.
+        with tempfile.TemporaryDirectory() as tmp:
+            out, _, _ = self.run_it(tmp)
+            ents = self._rerun_with(out, lambda e: self._fix_m003(e) if e["mention_id"] == "P1:M003" else None)
+            self.assertEqual(ents["P1:M003"]["extraction_flag"], "uncertain")
+
+            def hand_set(e):
+                if e["mention_id"] == "P1:M003":
+                    e["extraction_flag"] = "parse_artifact"
+            ents = self._rerun_with(out, hand_set)
+            self.assertEqual(ents["P1:M003"]["extraction_flag"], "parse_artifact")
+
+    def test_scenario_b_tool_hold_back_is_reapplied_until_fixed(self):
+        # B: a curator sets a tool-held entity to ok (recorded) without fixing its
+        # label. The hold-back is re-applied on the next run; it is cleared by fixing
+        # the issue, after which the tool's own flag is reset.
+        with tempfile.TemporaryDirectory() as tmp:
+            out, _, _ = self.run_it(tmp)
+
+            def curator_ok(e):
+                if e["mention_id"] == "P1:M003":
+                    e["extraction_flag"] = "ok"
+                    e["field_provenance"] = tables.add_provenance(e["field_provenance"], "extraction_flag",
+                                                                  "human:curator")
+            ents = self._rerun_with(out, curator_ok)
+            self.assertEqual(ents["P1:M003"]["extraction_flag"], "parse_artifact")
+            prov = tables.parse_provenance(ents["P1:M003"]["field_provenance"])
+            self.assertEqual(prov["extraction_flag"][-1], "code:text_quality")
+            ents = self._rerun_with(out, lambda e: self._fix_m003(e) if e["mention_id"] == "P1:M003" else None)
+            self.assertEqual(ents["P1:M003"]["extraction_flag"], "uncertain")
 
     def test_curator_set_flag_survives_a_rerun(self):
         with tempfile.TemporaryDirectory() as tmp:
-            out, _, _ = self.run_it(tmp)
+            out, _, before = self.run_it(tmp)
+            for mid in ("P1:M001", "P1:M004"):  # clean before the curator holds them back
+                self.assertEqual((before[mid]["extraction_flag"], before[mid]["quality_issues"]), ("ok", ""), mid)
             data = tables.load_dir(out)
             for e in data["entities.csv"]:
                 if e["mention_id"] == "P1:M004":  # a clean entity a curator holds back by hand
@@ -972,10 +1082,23 @@ class TurtleExport(unittest.TestCase):
 
     def test_taxonomy_ids_are_canonical(self):
         import rdflib
-        variants = [{"mapping_id": "MAP1", "ait_id": "AIT33"},
-                    {"mapping_id": "MAP2", "ait_id": "ait33", "ait_node_id": "CS20230722_SUBC_0050"},
-                    {"mapping_id": "MAP3", "ait_id": "CCN202510310", "ait_node_id": "CS20230722_SUBC_0051"},
-                    {"mapping_id": "MAP4", "ait_id": "Whole Mouse Brain",
+        from scripts import ait_export
+        # each id form resolved on its own: ait_taxonomy_used empty ...
+        for form in ("AIT33", "ait33", "CCN202510310", "20251030_BICCN-Adult_Mouse_WholeBrain_consensus",
+                     "Whole Mouse Brain Consensus", "whole mouse brain consensus (AIT33)"):
+            entry, minted = ait_export.canonical_taxonomy({"ait_id": form, "ait_taxonomy_used": ""}, {})
+            self.assertEqual((entry is not None, minted), (True, "AIT33"), form)
+        for form in ("Whole Mouse Brain", "Mouse", "AIT3"):
+            self.assertEqual(ait_export.canonical_taxonomy({"ait_id": form, "ait_taxonomy_used": ""}, {}),
+                             (None, form), form)
+        # ... and through the export (validate needs ait_taxonomy_used, so it names nothing)
+        variants = [{"mapping_id": "MAP1", "ait_id": "AIT33", "ait_taxonomy_used": "unlisted"},
+                    {"mapping_id": "MAP2", "ait_id": "ait33", "ait_taxonomy_used": "unlisted",
+                     "ait_node_id": "CS20230722_SUBC_0050"},
+                    {"mapping_id": "MAP3", "ait_id": "CCN202510310", "ait_taxonomy_used": "unlisted",
+                     "ait_node_id": "CS20230722_SUBC_0051"},
+                    {"mapping_id": "MAP4", "ait_id": "Whole Mouse Brain Consensus",
+                     "ait_taxonomy_used": "unlisted",
                      "ait_node_id": "CS20230722_SUBC_0052"}]
         with tempfile.TemporaryDirectory() as tmp:
             ttl, report = self._two_mapping_export(tmp, variants)
@@ -984,10 +1107,11 @@ class TurtleExport(unittest.TestCase):
             self.assertEqual(ids, {"AIT33"})
             self.assertEqual(report["unresolved_taxonomies"], [])
             self.assertEqual(report["ait"]["taxonomy_mappings"], 4)
-        with tempfile.TemporaryDirectory() as tmp:
-            _, report = self._two_mapping_export(tmp, [{"mapping_id": "MAP1", "ait_id": "A private lab atlas",
-                                                        "ait_taxonomy_used": "A private lab atlas"}])
-            self.assertEqual([u["minted_as"] for u in report["unresolved_taxonomies"]], ["A private lab atlas"])
+        for unknown in ("A private lab atlas", "Whole Mouse Brain"):  # a partial title does not resolve
+            with tempfile.TemporaryDirectory() as tmp:
+                _, report = self._two_mapping_export(tmp, [{"mapping_id": "MAP1", "ait_id": unknown,
+                                                            "ait_taxonomy_used": "unlisted"}])
+                self.assertEqual([u["minted_as"] for u in report["unresolved_taxonomies"]], [unknown])
 
     def test_gene_and_cell_type_on_one_span_stay_apart(self):
         import rdflib
@@ -1044,6 +1168,47 @@ class TurtleExport(unittest.TestCase):
             from validate_ttl import validate_file
             gate = validate_file(path)
             self.assertTrue(gate["ok"], gate["violations"])
+
+    def test_tolerant_matches_are_anchored_in_the_export(self):
+        # what passes the quality check must not be dropped from the Turtle for want
+        # of an anchor: one matcher for both
+        import rdflib
+        from scripts import ait_export
+        text = ("Results\nWe recorded from a chandelier cell in layer 2/3 of mouse cortex.\n"
+                "Long-range projecting inter- neurons were rare in layer 5.\n")
+        s1, e1 = _span(text, "We recorded", "cortex.")
+        s2, e2 = _span(text, "Long-range", "layer 5.")
+        base = {"paper_id": PAPER, "field_provenance": PROV, "extractor_version": "v2", "run_id": "r1",
+                "extraction_flag": "ok", "n_mentions": "1", "entity_type": "cell_type", "species": "mouse",
+                "species_role": "experimental", "hierarchy_level": "unspecified", "assertion_type": "asserted",
+                "evidence_section": "Results"}
+        ents = [{**base, "mention_id": "P1:M001", "label_verbatim": "chandelier cells",
+                 "evidence_sentence": text[s1:e1], "evidence_char_start": str(s1), "evidence_char_end": str(e1)},
+                {**base, "mention_id": "P1:M002", "label_verbatim": "interneurons",
+                 "evidence_sentence": text[s2:e2], "evidence_char_start": str(s2), "evidence_char_end": str(e2)}]
+        data = {"paper.csv": [{"paper_id": PAPER, "doi": "10.1234/x", "title": "t", "run_id": "r1",
+                               "extracted_at": "2026-10-01T12:00:00Z", "extractor_version": "v2"}],
+                "sources.csv": [{"paper_id": PAPER, "source_id": "S1", "source_type": "main_text",
+                                 "retrieved": "true", "retrieval_status": "ok"}],
+                "entities.csv": ents, "methods.csv": [], "mappings.csv": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for name in tables.TABLES:
+                tables.write_table(out / name, name, [])
+            for name, rows in data.items():
+                tables.write_table(out / name, name, rows)
+            (out / "run_report.md").write_text("# run report\n", encoding="utf-8")
+            ev.verify_dir(out, text, layout=dl.build_layout(text))
+            got = {e["mention_id"]: e for e in tables.load_dir(out)["entities.csv"]}
+            self.assertEqual({m: (e["extraction_flag"], e["quality_issues"]) for m, e in got.items()},
+                             {"P1:M001": ("ok", ""), "P1:M002": ("ok", "")})
+            self.assertEqual([i for i in tables.validate(out) if i.level == "error"], [])
+            ttl, report = ait_export.export(out, text)
+            self.assertEqual(report["skipped_entities"], [])
+            self.assertEqual(report["evidence_without_label"], [])
+            g = rdflib.Graph().parse(data=ttl, format="turtle")
+            surfaces = {str(o) for o in g.objects(None, rdflib.URIRef("https://brainkb.org/ner/surfaceForm"))}
+            self.assertEqual(surfaces, {"chandelier cell", "inter- neurons"})
 
     def test_invalid_tables_are_refused(self):
         from scripts import ait_export

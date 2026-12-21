@@ -143,9 +143,16 @@ def format_provenance(prov: Dict[str, List[str]]) -> str:
     return join_multi(f"{field}={';'.join(labels)}" for field, labels in prov.items())
 
 
+# Fields whose labels are ordered by who set the value last: re-adding a label moves
+# it to the end, so the last label is the latest source.
+ORDERED_PROVENANCE = ("extraction_flag",)
+
+
 def add_provenance(value: str, field: str, label: str) -> str:
     prov = parse_provenance(value)
     labels = prov.setdefault(field, [])
+    if label in labels and field in ORDERED_PROVENANCE:
+        labels.remove(label)
     if label not in labels:
         labels.append(label)
     return format_provenance(prov)

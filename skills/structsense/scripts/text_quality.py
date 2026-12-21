@@ -57,9 +57,17 @@ FUSED_RE = re.compile(r"[A-Za-z]{30,}")
 # ...unless it is a sequence: a primer, sgRNA or probe (nucleotides, either case) or a
 # peptide (upper-case one-letter amino-acid codes). Those are content, not junk.
 SEQUENCE_RE = re.compile(r"[ACGTUNacgtun]+|[ACDEFGHIKLMNPQRSTVWYX]+")
-# A short line that is a gene symbol ("Sst", "Vip", "SST"): supplementary gene lists
-# print one per line, and that is a list, not a column broken into fragments.
+# A short line that is a gene symbol ("Sst", "Vip", "SST", "Th"): supplementary gene
+# lists print one per line, and that is a list, not a column broken into fragments.
+# Capitalised function words ("The", "And", "In") are not symbols.
 SYMBOL_LINE_RE = re.compile(r"[A-Z][A-Za-z0-9]{1,2}")
+_SHORT_WORDS = frozenset(
+    "a an and are as at be but by can did do for had has he her his if in is it its may "
+    "no nor not of on or our per see she so than that the then to up us via was we who why you".split())
+
+
+def _is_symbol_line(line: str) -> bool:
+    return bool(SYMBOL_LINE_RE.fullmatch(line)) and line.lower() not in _SHORT_WORDS
 _LETTER = re.compile(r"[^\W\d_]", re.UNICODE)
 
 # --------------------------------------------------------------------------- #
@@ -89,12 +97,13 @@ GENE_SYMBOL_RE = re.compile(rf"^[{_SYMBOL_CHARS}][{_SYMBOL_CHARS}\-./@_']{{0,24}
 # A full name with its symbol in parentheses, either way round: "Somatostatin (SST)",
 # "SST (somatostatin)".
 _NAME_WITH_SYMBOL = re.compile(r"^(?P<a>[^()]+?)\s*\((?P<b>[^()]+)\)$")
-# Labels that are names although mostly digits: layers ("L2/3", "L6b", "2/3") and
-# bare cluster ids ("14", "3.2", "12_1").
+# Cell type labels that are names although mostly digits: layers ("L2/3", "L6b",
+# "2/3") and bare cluster ids ("14", "3.2", "12_1"). Only for cell types.
 _LAYER_OR_CLUSTER = re.compile(r"(?:L|layer\s*)?\d+(?:[/\-]\d+)*[a-z]?|\d+(?:[._]\d+)*", re.IGNORECASE)
-# A one-letter abbreviation before a capital is not a sentence end ("M. musculus",
-# "M. Musculus", "C. elegans").
-_INITIAL = re.compile(r"\b[A-Z]\.(?=\s)")
+# A binomial name's genus initial is not a sentence end ("M. Musculus", "C. elegans"):
+# one capital and a period at the start of the label (or after "("), then one word
+# that ends the label. "type I. These cells" is still a sentence.
+_INITIAL = re.compile(r"(?:^|(?<=\())[A-Z]\.(?=\s+[A-Za-z][a-z]+(?:\)|$))")
 
 HARD_LABEL = ("label_glyph_artifact", "label_mojibake", "label_letter_spaced", "label_low_alpha",
               "label_sentence_like", "label_too_long", "label_unbalanced_brackets",
@@ -198,7 +207,7 @@ def label_issues(label: str, entity_type: str = "") -> List[str]:
     # a short label made of spaced single letters ("P v a l b") is letter-spaced too
     if "label_letter_spaced" not in out and re.fullmatch(r"(?:[A-Za-z] ){2,}[A-Za-z]", s):
         out.append("label_letter_spaced")
-    if alpha_ratio(s) < 0.3 and not _LAYER_OR_CLUSTER.fullmatch(s):
+    if alpha_ratio(s) < 0.3 and not (entity_type == "cell_type" and _LAYER_OR_CLUSTER.fullmatch(s)):
         out.append("label_low_alpha")
     if len(s) > MAX_LABEL_CHARS or len(s.split()) > MAX_LABEL_WORDS:
         out.append("label_too_long")
@@ -237,25 +246,60 @@ def fold_separators(s: str) -> str:
 
 
 def _fold(s: str) -> str:
-    from scripts.ait_evidence import normalize
-    return fold_separators(normalize(s)).strip()
+    return _view(s, False)[0]
 
 
 # Line-break hyphenation the normaliser could not join (the newline was lost, or the
 # hyphen was copied into a label): "inter- neurons", "inter-neurons" -> "interneurons".
 # Tried as a second form of both label and text, never instead of the first.
-_SOFT_HYPHEN_BREAK = re.compile(r"(?<=[a-z])-\s*(?=[a-z])")
+def _is_ascii_lower(c: str) -> bool:
+    return "a" <= c <= "z"
 
 
-def _unhyphenate(s: str) -> str:
-    from scripts.ait_evidence import normalize
-    return fold_separators(_SOFT_HYPHEN_BREAK.sub("", normalize(s))).strip()
+@functools.lru_cache(maxsize=64)
+def _view(text: str, unhyphenate: bool) -> Tuple[str, Tuple[int, ...]]:
+    """(folded text, raw offset of every folded character). Folding is
+    ait_evidence normalisation, then runs of spaces, hyphens and slashes -> one
+    space; with `unhyphenate`, a hyphen (and any whitespace after it) between two
+    lower-case letters is dropped. The offsets let a match report the span of the
+    characters the paper printed."""
+    from scripts.ait_evidence import Normalized
+    n = Normalized(text or "")
+    chars, idx = n.text, n.index
+    out: List[str] = []
+    pos: List[int] = []
+    i = 0
+    while i < len(chars):
+        c = chars[i]
+        if unhyphenate and c == "-" and out and _is_ascii_lower(out[-1]):
+            j = i + 1
+            while j < len(chars) and chars[j].isspace():
+                j += 1
+            if j < len(chars) and _is_ascii_lower(chars[j]):
+                i = j
+                continue
+        if c.isspace() or c in "-/":
+            if out and out[-1] != " ":
+                out.append(" ")
+                pos.append(idx[i])
+            i += 1
+            continue
+        out.append(c)
+        pos.append(idx[i])
+        i += 1
+    while out and out[-1] == " ":
+        out.pop()
+        pos.pop()
+    return "".join(out), tuple(pos)
 
 
 def _word_forms(token: str) -> str:
     """Regex for one word of a label, tolerant of simple plural forms: "cell" and
     "cells", "class" and "classes", "body" and "bodies". Only plain words of three or
-    more letters with a lower-case letter; symbols and abbreviations are exact."""
+    more letters with a lower-case letter; symbols and abbreviations are exact.
+    A token of at most SHORT_CAPS_LETTERS letters, all capitals, keeps its case."""
+    if _is_short_caps(token):
+        return "(?-i:" + re.escape(token) + ")"
     if not (len(token) >= 3 and token.isalpha() and any(c.islower() for c in token)):
         return re.escape(token)
     low = token.lower()
@@ -274,43 +318,52 @@ def _word_forms(token: str) -> str:
     return "(?:" + "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True)) + ")"
 
 
-# Short all-caps labels are matched case-sensitively: two-letter abbreviations (IT,
+# Short all-caps tokens are matched case-sensitively: two-letter abbreviations (IT,
 # PT, ET, NP, CT) are also common lower-case words ("it", "et al."). Longer acronyms
 # rarely are, and gene symbols change case across species (SST, Sst), so those are
-# matched case-insensitively.
+# matched case-insensitively. The rule is per token: "ET" in "L5 ET" keeps its case.
 SHORT_CAPS_LETTERS = 2
 
 
-def _is_short_caps(label: str) -> bool:
-    letters = [c for c in label if c.isalpha()]
+def _is_short_caps(token: str) -> bool:
+    letters = [c for c in token if c.isalpha()]
     return 0 < len(letters) <= SHORT_CAPS_LETTERS and not any(c.islower() for c in letters)
 
 
-_ARTICLE = re.compile(r"^(?:a|an|the) (?=\S)", re.IGNORECASE)
+# A leading lower-case article before a lower-case word: "a chandelier cell" is named
+# by "chandelier cells". "A cells" and "A-type" are names and keep their "A".
+_ARTICLE = re.compile(r"^(?:a|an|the) (?=[a-z])")
 
 
 @functools.lru_cache(maxsize=4096)
-def _label_regex(folded: str, short_caps: bool) -> "re.Pattern[str]":
-    folded = _ARTICLE.sub("", folded)  # "a chandelier cell" is named by "chandelier cells"
+def _label_regex(folded: str) -> "re.Pattern[str]":
+    folded = _ARTICLE.sub("", folded)
     body = " ".join(_word_forms(t) for t in folded.split(" ") if t)
-    return re.compile(r"(?<![^\W_])" + body + r"(?![^\W_])", 0 if short_caps else re.IGNORECASE)
+    return re.compile(r"(?<![^\W_])" + body + r"(?![^\W_])", re.IGNORECASE)
 
 
-@functools.lru_cache(maxsize=8)
-def _text_forms(text: str) -> Tuple[str, str]:
-    return _fold(text), _unhyphenate(text)
+def find_label(labels: Iterable[str], text: str) -> Optional[Tuple[int, int]]:
+    """[start, end) in `text` of the first label found as whole words (typography and
+    space/hyphen/slash separators folded, case ignored except for short all-caps
+    tokens, simple plurals, a leading article and lost line-break hyphens tolerated),
+    else None. The one matcher behind the quality check, `validate` and the Turtle
+    export's mention anchors."""
+    for lab in labels:
+        if not lab:
+            continue
+        for unhyph in (False, True):
+            lf = _view(lab, unhyph)[0]
+            if not lf:
+                continue
+            tf, pos = _view(text, unhyph)
+            m = _label_regex(lf).search(tf)
+            if m:
+                return pos[m.start()], pos[m.end() - 1] + 1
+    return None
 
 
 def _label_found(label: str, text: str) -> bool:
-    """`label` occurs in `text` as whole words, typography and separators folded,
-    plurals and lost line-break hyphens tolerated."""
-    lab = label or ""
-    caps = _is_short_caps(lab)
-    t1, t2 = _text_forms(text)
-    for lf, tf in ((_fold(lab), t1), (_unhyphenate(lab), t2)):
-        if lf and _label_regex(lf, caps).search(tf):
-            return True
-    return False
+    return find_label([label], text) is not None
 
 
 def label_in_sentence(labels: Iterable[str], sentence: str) -> bool:
@@ -387,7 +440,7 @@ def region_metrics(chunk: str) -> Dict[str, object]:
     per_1k = 1000.0 / n
     artifacts = len(GLYPH_RE.findall(chunk)) + len(CONTROL_RE.findall(chunk)) + len(MOJIBAKE_RE.findall(chunk))
     lines = [ln.strip() for ln in chunk.splitlines() if ln.strip()]
-    short = sum(1 for ln in lines if len(ln) <= 3 and not SYMBOL_LINE_RE.fullmatch(ln))
+    short = sum(1 for ln in lines if len(ln) <= 3 and not _is_symbol_line(ln))
     m = {
         "chars": len(chunk),
         "artifacts_per_1k": round(artifacts * per_1k, 3),

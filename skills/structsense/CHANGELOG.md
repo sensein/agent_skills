@@ -21,22 +21,30 @@
     unflagged. In the match, a space, hyphen or slash between words are
     interchangeable (`Sst Chodl` = `Sst-Chodl` = `Sst/Chodl`); a comma is not (`Sst,
     Chodl` is two genes). The phrase must occur as whole words (`Sst` is not in
-    `Sstr2`; two-letter all-caps labels such as `IT`, `PT`, `ET` keep their case),
-    and simple plurals, a leading article and a line-break hyphen that lost its
-    newline are tolerated (`chandelier cells` is in `a chandelier cell`). The Turtle
-    mention keeps the paper's own characters, anchored on whole words too. Reported
+    `Sstr2`; a token of at most two capitals, such as `IT` or the `ET` in `L5 ET`,
+    keeps its case), and simple plurals, a lower-case leading article and a
+    line-break hyphen that lost its newline are tolerated (`chandelier cells` is in
+    `a chandelier cell`). The quality check, `validate` and the Turtle export's
+    mention anchors share this one matcher (`text_quality.find_label`), so an entity
+    that passes the check is never dropped from the Turtle for want of an anchor; the
+    mention keeps the paper's own characters. Reported
     case (doi 10.64898/2026.02.03.703645): "STR SST GABA" returned with figure text
     that does not contain the phrase.
   - fewer false junk calls: gene symbols may carry Greek letters (`IL-1β`, `Gαq`) or
-    be a full name with the symbol in parentheses (`Somatostatin (SST)`); layer
-    labels (`L2/3`) and bare cluster ids (`14`) are not low-alpha; initials (`M.
-    musculus`) are not sentence ends; primer, sgRNA and peptide sequences are not
-    fused words; supplementary gene lists printed one symbol per line are not
-    fragmented columns.
-  - `parse_artifact` set by this check is recorded as
-    `extraction_flag=code:text_quality` in `field_provenance`, and only such a flag
-    is reset to `uncertain` once fixed. A curator's flag
-    (`extraction_flag=human:curator`), or one with no recorded source, is kept.
+    be a full name with the symbol in parentheses (`Somatostatin (SST)`); cell type
+    labels that are layers (`L2/3`) or bare cluster ids (`14`) are not low-alpha; a
+    binomial's genus initial (`M. Musculus`) is not a sentence end; primer, sgRNA
+    and peptide sequences are not fused words; supplementary gene lists printed one
+    symbol per line are not fragmented columns (capitalized function words such as
+    `The` still are).
+  - a flag this check writes is recorded in `field_provenance` with its source and
+    value (`extraction_flag=code:text_quality`,
+    `extraction_flag[parse_artifact]=code:text_quality`). The hold-back is
+    re-applied on every run while its issue stands (a curator clears it by fixing
+    the label or evidence). A fixed entity is reset to `uncertain` only if the flag
+    still holds the value this check wrote and no `human:curator` source was
+    recorded after it; a hand-set flag is kept. `ait_tables.add_provenance` moves a
+    re-added `extraction_flag` source to the end, so the last one is the latest.
 - **Provenance is computed, not reported.** New `scripts/doc_layout.py` maps
   `paper.txt` to sections, figure captions, tables (with their rows), the reference
   list, appended supplements (`[SUPPLEMENTARY FILE: <name>]` marker) and physical PDF
@@ -49,10 +57,14 @@
   general gaps, now fixed:
   - manuscript line numbers (`1947    ...` on every line) broke quotes that cross a
     line break (only `fuzzy`); they are now ignored when matching, when the text is
-    line-numbered (rising runs of line-start numbers, each rising by at most the
-    lines since the previous one; numbering may restart per page, and an isolated
-    number such as a leading year or volume stays text), and offsets still index
-    the raw text;
+    line-numbered, and offsets still index the raw text. Numbering is found as
+    rising runs of line-start numbers: a number rises by at most the document's own
+    step (1, or 2 when lines were merged) per line, with at most one unnumbered text
+    line per number advanced, so stray numbers far apart and page numbers never
+    link; numbering may restart per page; a run needs more than one number with text
+    after it, so an isolated number (a leading year or volume) or a column of bare
+    numbers (page numbers, cluster ids) stays text, and bare numbers never count
+    toward deciding that a text is line-numbered;
   - legends written `1947    Figure 1 Title` (line number, no period) and a
     `FIGURE LEGEND` heading were not recognised; they are now captions and a
     `Figure legends` section, and back-to-back legends end where the next begins;
@@ -69,7 +81,8 @@
   the export report. Each evidence mention is matched to its own entity, so a gene
   and a cell type with one surface on one span stay apart. Taxonomy and node IRIs
   are minted from the catalog's preferred id (`AIT33`, `ait33`, its CCN and its
-  title give one IRI); a taxonomy not in the catalog keeps its raw id and is listed
+  exact title give one IRI; a partial title does not resolve); a taxonomy not in the
+  catalog keeps its raw id and is listed
   under `unresolved_taxonomies` in the report. Raw strings are plain literals, like
   the rest of `json_to_ttl` output, so SPARQL with a plain `"..."` matches them.
   `json_to_ttl.result_to_ttl` gains `source_text` and an `extend` hook for
@@ -84,8 +97,8 @@
   `python -m scripts.ait_evidence <out> --text paper.txt --layout paper.layout.json`:
   it writes `quality_issues` and holds such entities back as `parse_artifact`. Then
   re-derive the cards and the review sheet. A `parse_artifact` flag written by an
-  earlier run has no recorded source and is kept on re-run; clear it by hand if
-  its issues are gone.
+  earlier run has no recorded value and is kept on re-run; clear it by hand if its
+  issues are gone.
 - **Named Entity Ontology 2.6.0.** Adds `CellTypeTaxonomy`, `TaxonomyNode`,
   `TaxonomyMappingAssertion` and their properties, plus `onPage`, `inDocumentPart`,
   `documentPartLabel`, `evidenceLocatorTypeRaw`; SHACL shapes for each. Additive: graphs

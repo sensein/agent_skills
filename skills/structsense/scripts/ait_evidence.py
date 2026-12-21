@@ -37,12 +37,14 @@ Two more checks run in the same pass, because both need the verified offsets:
   garbage. Each entity's label and evidence are checked; the codes go to
   `quality_issues`, and an entity with a hard issue (garbled label, a label that
   occurs nowhere in the paper, or only junk evidence) is held back as
-  `extraction_flag = parse_artifact`, recorded as `extraction_flag=code:text_quality`
-  in `field_provenance`. A held-back entity whose issues have since been fixed is
-  reset to `uncertain`, for a curator to confirm, but only when this check set the
-  flag (the last source of `extraction_flag` is `code:text_quality`): a flag a
-  curator set (`extraction_flag=human:curator`), or one with no recorded source, is
-  kept.
+  `extraction_flag = parse_artifact`. `field_provenance` records the source and the
+  value this check wrote (`extraction_flag=code:text_quality`,
+  `extraction_flag[parse_artifact]=code:text_quality`). The hold-back is re-applied
+  on every run while the issue stands: a curator clears it by fixing the label or
+  evidence, not by editing the flag. A held-back entity whose issues have since been
+  fixed is reset to `uncertain`, for a curator to confirm, only if the flag still
+  holds the value this check wrote and no `human:curator` source was recorded after
+  it; a flag set by hand, recorded or not, is kept.
 
     python -m scripts.ait_evidence out/ --text paper.txt --layout paper.layout.json
 """
@@ -91,34 +93,62 @@ _LINE_NUMBER = re.compile(r"(?m)(?:^|(?<=\f))[ \t]*(\d{1,5})(?:[ \t]{2,}|[ \t]*$
 MIN_LINE_NUMBERS = 50
 
 
-def _line_number_runs(raw: str, cands: List[Tuple[int, int, int]]) -> List[List[Tuple[int, int, int]]]:
+def _line_number_runs(raw: str, cands: List[Tuple[int, int, int]]) -> List[List[Tuple[int, int, int, bool]]]:
     """Group candidates, in text order, into rising runs of manuscript line numbers.
+    Each member is (start, end, value, lone); `lone` means nothing else is on its line.
 
-    A candidate continues a run when its value is above the run's last value by at
-    most the number of lines between them: a line number cannot rise faster than the
-    lines do (unnumbered blank or wrapped lines only make it rise slower), so no other
-    bound is needed. Only two runs are open: the newest one and the last run of two or
-    more. A number that continues neither starts a new run, so numbering that restarts
-    (per page: 1..50, 1..50) is a new run, and a stray number at a line start (a year,
-    a volume, a table value) stays a run of one while the numbering carries on past it.
-    Each candidate joins the open run it continues most closely."""
+    The document's own step `k` is the most common rise between candidates on
+    adjacent lines (1 for ordinary numbering, 2 when the extraction merged pairs of
+    lines). A candidate continues a run when, against the run's last number:
+
+    * it rises by at most `k` per line between them: numbering cannot rise faster
+      than the lines do;
+    * the lines of text between them are accounted for by the rise: at most one
+      unnumbered non-blank line (a wrapped line, an unnumbered heading) per number
+      it advanced, so two stray numbers far apart ("5  mg/kg" on line 50, "6  mice"
+      on line 120) or page numbers 40 lines apart never link. Blank lines are free.
+
+    Only two runs are open: the newest one and the last run of two or more. A number
+    that continues neither starts a new run, so numbering that restarts (per page:
+    1..50, 1..50) is a new run, and a stray number stays a run of one while the
+    numbering carries on past it. Each candidate joins the run it continues most
+    closely."""
     import bisect
+    from collections import Counter
+    lines = raw.split("\n")
     newlines = [m.start() for m in re.finditer("\n", raw)]
-    runs: List[List[Tuple[int, int, int, int]]] = []  # (start, end, value, line)
-    main: Optional[int] = None  # index of the last run of two or more
+    nonblank = [0]
+    for ln in lines:
+        nonblank.append(nonblank[-1] + (1 if ln.strip() else 0))
+    rows = []
     for start, end, n in cands:
         line = bisect.bisect_right(newlines, start)
-        best, best_step = None, None
+        lone = end >= len(raw) or raw[end] in "\n\r\f"
+        rows.append((start, end, n, line, lone))
+    steps = Counter(b[2] - a[2] for a, b in zip(rows, rows[1:]) if b[3] - a[3] == 1 and b[2] > a[2])
+    k = min(steps, key=lambda x: (-steps[x], x)) if steps else 1
+
+    def continues(last, row) -> Optional[int]:
+        rise, gap = row[2] - last[2], row[3] - last[3]
+        between = nonblank[row[3]] - nonblank[last[3] + 1] if gap > 1 else 0
+        if 0 < rise <= k * gap and between * k <= rise:
+            return rise
+        return None
+
+    runs: List[List[tuple]] = []
+    main: Optional[int] = None  # index of the last run of two or more
+    for row in rows:
+        best, best_rise = None, None
         for i in {len(runs) - 1, main} - {None, -1}:
-            step = n - runs[i][-1][2]
-            if 0 < step <= line - runs[i][-1][3] and (best_step is None or step < best_step):
-                best, best_step = i, step
+            rise = continues(runs[i][-1], row)
+            if rise is not None and (best_rise is None or rise < best_rise):
+                best, best_rise = i, rise
         if best is None:
-            runs.append([(start, end, n, line)])
+            runs.append([row])
             continue
-        runs[best].append((start, end, n, line))
+        runs[best].append(row)
         main = best
-    return [[c[:3] for c in run] for run in runs]
+    return [[(r[0], r[1], r[2], r[4]) for r in run] for run in runs]
 
 
 def line_number_spans(raw: str, *, numbered: Optional[bool] = None) -> List[Tuple[int, int]]:
@@ -127,20 +157,26 @@ def line_number_spans(raw: str, *, numbered: Optional[bool] = None) -> List[Tupl
     crosses a line break still verifies, while offsets keep indexing the raw text.
 
     `numbered=None` decides from the text: candidates are grouped into rising runs
-    (`_line_number_runs`); a run of one is an isolated number (a year, a volume, a
-    table value at a line start) and is kept as text. The text is line-numbered when
-    the runs hold at least MIN_LINE_NUMBERS numbers. `numbered=True` (a quote or a
-    slice of a numbered document, too short to tell an isolated number from a line
+    (`_line_number_runs`). A run is numbering only if more than one of its numbers
+    has text after it on the line: a run of one is an isolated number (a year, a
+    volume, a table value) and a column of bare numbers (page numbers, a list of
+    cluster ids) is not numbering; both stay text. The text is line-numbered when
+    those runs hold at least MIN_LINE_NUMBERS numbers with text after them (bare
+    numbers, such as page numbers, never count). `numbered=True` (a quote or a slice
+    of a numbered document, too short to tell an isolated number from a line
     number) takes every candidate."""
     cands = [(m.start(), m.end(), int(m.group(1))) for m in _LINE_NUMBER.finditer(raw or "")]
     if numbered is False:
         return []
     if numbered:
         return [(a, b) for a, b, _ in cands]
-    taken = sorted(c for run in _line_number_runs(raw, cands) if len(run) > 1 for c in run)
-    if len(taken) < MIN_LINE_NUMBERS:
+    taken = []
+    for run in _line_number_runs(raw, cands):
+        if sum(1 for c in run if not c[3]) > 1:
+            taken.extend(run)
+    if sum(1 for c in taken if not c[3]) < MIN_LINE_NUMBERS:
         return []
-    return [(a, b) for a, b, _ in taken]
+    return sorted((a, b) for a, b, _, _ in taken)
 
 
 class Normalized:
@@ -355,14 +391,19 @@ def judge_quality(row: Dict[str, str], results: List[Dict[str, object]], *, junk
         junk_spans=junk_spans, boiler_spans=boiler_spans, doc_text=doc_text)
     row["quality_issues"] = tables.join_multi(verdict["issues"])
     flag = row.get("extraction_flag", "")
-    flag_sources = tables.parse_provenance(row.get("field_provenance", "")).get("extraction_flag", [])
-    set_here = bool(flag_sources) and flag_sources[-1] == TEXT_QUALITY
+    prov = tables.parse_provenance(row.get("field_provenance", ""))
+    sources = prov.get("extraction_flag", [])
+    tool_value = next((k[len(FLAG_SET_PREFIX):-1] for k in prov
+                       if k.startswith(FLAG_SET_PREFIX) and k.endswith("]")), None)
+    # The flag is this check's to reset only if it still holds the value this check
+    # wrote and no curator recorded a decision on it since.
+    owned = tool_value == flag and not (sources and sources[-1] == "human:curator")
     if verdict["hold_back"] and flag not in ("unverified_evidence", "parse_artifact"):
-        row["extraction_flag"] = "parse_artifact"
-    elif not verdict["hold_back"] and flag == "parse_artifact" and set_here:
+        row["extraction_flag"] = "parse_artifact"  # re-applied on every run while the issue stands
+    elif not verdict["hold_back"] and flag == "parse_artifact" and owned:
         row["extraction_flag"] = "uncertain"  # was junk; fixed since — a curator confirms
     if row["extraction_flag"] != flag:
-        _set_last_source(row, "extraction_flag", TEXT_QUALITY)
+        _record_flag_set(row, row["extraction_flag"])
     if row["extraction_flag"] != flag or verdict["issues"]:
         row["field_provenance"] = tables.add_provenance(row.get("field_provenance", ""),
                                                         "quality_issues", "code:text_quality")
@@ -370,14 +411,19 @@ def judge_quality(row: Dict[str, str], results: List[Dict[str, object]], *, junk
 
 
 TEXT_QUALITY = "code:text_quality"
+# field_provenance key holding the value this check last wrote to extraction_flag:
+# `extraction_flag[parse_artifact]=code:text_quality`.
+FLAG_SET_PREFIX = "extraction_flag["
 
 
-def _set_last_source(row: Dict[str, str], field: str, label: str) -> None:
-    """Record `label` as the latest source of `field` in field_provenance (moved to
-    the end if already listed, so the last label is whoever set the value last)."""
+def _record_flag_set(row: Dict[str, str], value: str) -> None:
+    """Record that this check set extraction_flag to `value`: its source (moved to
+    the end of the field's labels) and the value it wrote."""
     prov = tables.parse_provenance(row.get("field_provenance", ""))
-    prov[field] = [x for x in prov.get(field, []) if x != label] + [label]
-    row["field_provenance"] = tables.format_provenance(prov)
+    for k in [k for k in prov if k.startswith(FLAG_SET_PREFIX)]:
+        del prov[k]
+    prov[f"{FLAG_SET_PREFIX}{value}]"] = [TEXT_QUALITY]
+    row["field_provenance"] = tables.add_provenance(tables.format_provenance(prov), "extraction_flag", TEXT_QUALITY)
 
 
 def verify_dir(out_dir: Path, text: str, *, threshold: float = FUZZY_THRESHOLD,
