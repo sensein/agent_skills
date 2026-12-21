@@ -14,6 +14,10 @@ Two sources of checks, both executed by code in scripts/checks/stats_core.py:
    - cross-references (Fig./Table/Eq./Appendix/Supplementary) that point at nothing,
      floats that are never referenced, and gaps in float numbering
    - StatisticValue records linked by same_quantity_as whose printed values disagree
+   - statements printed in two places that must agree: one test statistic with two p-values, a caption's
+     significance legend vs the Methods' significance level (plus its ordering, and one mark across captions),
+     a caption's error bars vs the spread the Methods declare for all data. A failure is a finding about the
+     paper, quoting both places, and concerns the figure and the results and claims citing those blocks
 
 2. Check requests written by the model in checks/check_requests.json:
 
@@ -82,6 +86,11 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "crossref_target_exists": ("internal_inconsistency", "minor"),
     "float_referenced": ("reporting_omission", "info"),
     "float_numbering": ("internal_inconsistency", "minor"),
+    "same_test_same_p": ("internal_inconsistency", "major"),
+    "significance_legend_order": ("internal_inconsistency", "minor"),
+    "legend_vs_alpha": ("internal_inconsistency", "major"),
+    "significance_marker_consistent": ("internal_inconsistency", "minor"),
+    "dispersion_convention": ("internal_inconsistency", "minor"),
 }
 
 DEFAULT_SUGGESTION = {
@@ -93,6 +102,12 @@ DEFAULT_SUGGESTION = {
     "ci_contains_estimate": "Check the estimate and interval bounds against the analysis output.",
     "crossref_target_exists": "Correct the cross-reference or add the referenced item.",
     "float_numbering": "Renumber the floats so that they are contiguous and cited in order.",
+    "same_test_same_p": "Report one p-value for this test everywhere it is printed.",
+    "significance_legend_order": "Give each additional significance mark a stricter threshold.",
+    "legend_vs_alpha": "Align the figure's significance marks with the significance level stated in the Methods, "
+                       "or state why this figure uses another level.",
+    "significance_marker_consistent": "Use one threshold per significance mark across all figures and tables.",
+    "dispersion_convention": "State the spread shown in this figure consistently with the Methods (SD, SEM or CI).",
     "same_quantity_equal": "Use one value for this quantity throughout, or explain why the values differ.",
     "parts_sum_to_whole": "Reconcile subgroup counts with the total, or report the missing category.",
     "percents_sum": "Check that the categories are exhaustive and the percentages share one denominator.",
@@ -112,7 +127,7 @@ BODY_ROLES = {"abstract", "introduction", "background", "methods", "results", "d
               "conclusion", "limitations", "caption", "appendix", "other"}
 
 NUM = r"[-−–]?\d+(?:\.\d+)?|[-−–]?\.\d+"
-P = r"p\s*(?P<cmp><=|>=|≤|≥|<|>|=)\s*(?P<p>0?\.\d+|1(?:\.0+)?|\d(?:\.\d+)?\s*[x×]\s*10\s*[-−–]\s*\d+|\d(?:\.\d+)?e-\d+)"
+P = r"p\s*(?P<cmp><=|>=|≤|≥|<|>|=)\s*(?P<p>\d(?:\.\d+)?\s*[x×]\s*10\s*[-−–]\s*\d+|\d(?:\.\d+)?\s*[eE]\s*[-−–]\s*\d+|0?\.\d+|1(?:\.0+)?)(?!\d|\.\d)"
 SEP = r"\s*[,;]\s*"
 STAT_PATTERNS = [
     ("t", re.compile(rf"\bt\s*\(\s*(?P<df1>\d+(?:\.\d+)?)\s*\)\s*=\s*(?P<stat>{NUM}){SEP}{P}", re.I)),
@@ -778,6 +793,218 @@ def run_requests(reqs: list[dict], kg: KGIndex, em: Emitter) -> list[dict]:
     return rejected
 
 
+# --------------------------------------------------------------------------- statements that must agree
+# words that make two printings of one statistic, or a declared alpha, legitimately different
+QUALIFIED = re.compile(r"one[- ](?:tailed|sided)|adjust|correct|bonferroni|holm|fdr|false discovery|welch|multiple compar", re.I)
+TREND = re.compile(r"trend|marginal|tendenc|approach", re.I)
+MARK = r"(?P<mark>\*{1,4}|†{1,3}|‡{1,3}|#{1,3}|§{1,3})"
+LEGEND_RE = re.compile(MARK + r"\s*[,:]?\s*p\s*(?P<cmp><=|≤|<)\s*(?P<thr>0?\.\d+|\d(?:\.\d+)?\s*[x×]\s*10\s*-\s*\d+)", re.I)
+ALPHA_RES = [
+    re.compile(r"significance(?:\s+(?:level|threshold|criterion))?\s+(?:was|were|is|of)?\s*(?:set\s+(?:at|to)\s*|assessed\s+at\s*)?"
+               r"(?:α\s*=\s*|alpha\s*=\s*|p\s*(?:<|≤|<=|=)\s*)?(?P<a>0?\.\d+)", re.I),
+    re.compile(r"(?:alpha|α)(?:\s+level)?\s*(?:=|of|was set at|set at)\s*(?P<a>0?\.\d+)\s+(?:was\s+used\s+)?(?:for|as|to\s+(?:determine|assess|define))\s+"
+               r"(?:statistical\s+)?significan", re.I),
+    re.compile(r"\bp\s*(?:<|≤|<=)\s*(?P<a>0?\.\d+)\s+(?:was|were|is)\s+(?:considered|deemed|regarded|taken|accepted)"
+               r"\s+(?:as\s+)?(?:to\s+be\s+|to\s+indicate\s+)?(?:statistical(?:ly)?\s+)?significan", re.I),
+]
+SPREAD = r"(?P<d>s\.?e\.?m\.?|sem|standard errors?(?: of the mean)?|s\.?d\.?|standard deviations?|95\s*%\s*(?:ci|confidence intervals?))"
+GLOBAL_SPREAD_RE = re.compile(r"(?:all\s+)?(?:data|values|results|measurements)\s+(?:are|were)\s+(?:presented|expressed|shown|"
+                              r"reported|given|displayed|plotted)\s+as\s+(?:the\s+)?(?:means?|averages?)\s*(?:±|\+/-|\+-|and)\s*"
+                              + SPREAD + r"(?![a-z])", re.I)
+CAPTION_SPREAD_RES = [
+    re.compile(r"(?:error\s+bars?|whiskers|shaded\s+(?:areas?|regions?|bands?))\s+(?:represent|show|indicate|denote|are|depict|"
+               r"correspond\s+to)s?\s+(?:the\s+)?(?:±\s*)?(?:1\s+|one\s+)?" + SPREAD + r"(?![a-z])", re.I),
+    re.compile(r"(?:means?|averages?)\s*(?:±|\+/-|\+-)\s*" + SPREAD + r"(?![a-z])", re.I),
+]
+
+
+def spread_kind(s: str) -> str:
+    s = s.lower().replace(".", "").replace(" ", "")
+    if s.startswith("95"):
+        return "95% CI"
+    return "SEM" if s in ("sem", "se") or s.startswith("standarderror") else "SD"
+
+
+def is_caption(b: dict) -> bool:
+    return b.get("kind") in ("caption", "table_note") or b.get("section_role") == "caption"
+
+
+def is_methods(b: dict) -> bool:
+    return b.get("section_role") == "methods" or bool(
+        re.search(r"method|statistic|data analys", (b.get("section_path") or "").split(" > ")[0], re.I))
+
+
+# a spread statement is the paper's convention when it says so ("all data", "unless otherwise stated",
+# "throughout") or is a plain "Data are ..." in the statistics section; "Western blot data are presented as
+# mean ± SD" describes one assay
+GLOBAL_SCOPE = re.compile(r"\ball\s+(?:data|values|results|measurements)\b|unless\s+(?:otherwise\s+)?(?:stated|noted|indicated|"
+                          r"specified)|throughout", re.I)
+
+
+def float_id(b: dict, kg: KGIndex) -> str | None:
+    """The Figure or Table record a caption block belongs to."""
+    from pkglib import float_key
+
+    lab = b.get("figure_label") or b.get("table_label")
+    if not lab:
+        m = re.match(r"\s*((?:supplementary\s+)?(?:fig(?:ure)?s?|tab(?:le)?s?)\.?\s*[A-Z]?\d+|(?:fig|tab)\w*\.?\s*[IVX]+\b)",
+                     b.get("text", ""), re.I)
+        lab = m.group(1) if m else None
+    if not lab:
+        return None
+    for key in (float_key(lab), float_key(lab, "table" if b.get("table_label") else None)):
+        if key in kg.records:
+            return key
+    return None
+
+
+def citing_index(kg: KGIndex) -> dict[str, list[str]]:
+    """block id -> Result and Claim ids whose evidence quotes that block, so a finding about a block also
+    concerns the results and claims that rest on it."""
+    idx: dict[str, list[str]] = defaultdict(list)
+    for rid, (cls, rec) in kg.records.items():
+        if cls not in ("Result", "Claim"):
+            continue
+        for e in rec.get("evidence") or []:
+            if isinstance(e, dict) and e.get("block_id"):
+                idx[e["block_id"]].append(rid)
+    return idx
+
+
+def auto_agreement_checks(blocks: list[dict], kg: KGIndex, sec_ids: dict, em: Emitter) -> None:
+    """What a paper prints in two places must agree: the same statistic and its p, a figure's significance
+    legend and the Methods' significance level, one mark across captions, a caption's error bars and the
+    Methods' stated spread. Failures are findings about the paper, with a quote from each place."""
+    cites = citing_index(kg)
+
+    def concerns_of(*bs: dict) -> list[str]:
+        out: list[str] = []
+        for b in bs:
+            out += [float_id(b, kg) if is_caption(b) else None, sec_ids.get(b.get("section_path") or "")]
+            out += cites.get(b["block_id"], [])
+        return [c for c in dict.fromkeys(out) if c and c in kg.records]
+
+    def add(check, res, concerns, title, ev):
+        # a finding needs a record to attach to; one with none would be dropped later without a trace
+        if not concerns:
+            em.counts[check]["no_record_to_attach"] += 1
+            return
+        em.add(check, res, concerns, title, ev)
+
+    # one statistic, printed more than once
+    seen: dict[tuple, list[tuple[dict, re.Match]]] = defaultdict(list)
+    for b in blocks:
+        t = clean(b["text"])
+        for test, rx in STAT_PATTERNS:
+            if test == "z":  # no df: two z values that round alike are too often different tests
+                continue
+            for m in rx.finditer(t):
+                g = m.groupdict()
+                try:
+                    key = (test, g.get("df1") and fnum(g["df1"]), g.get("df2") and fnum(g["df2"]), g["stat"].strip())
+                except ValueError:
+                    continue
+                seen[key].append((b, m))
+    for key, hits in seen.items():
+        ps = {clean(m["cmp"] + m["p"]).replace(" ", "") for _, m in hits}
+        if len({b["block_id"] for b, _ in hits}) < 2 or len(ps) < 2:
+            continue
+        # one-tailed, corrected or Welch next to either printing: the two p-values may both be right
+        if any(QUALIFIED.search(clean(b["text"])[max(0, m.start() - 80):m.end() + 80]) for b, m in hits):
+            em.counts["same_test_same_p"]["qualified_skip"] += 1
+            continue
+        res = sc.same_test_same_p([m["cmp"] + m["p"] for _, m in hits]).to_dict()
+        res["inputs"]["statistic"] = f"{key[0]}({key[1]}{', ' + str(key[2]) if key[2] else ''}) = {key[3]}"
+        add("same_test_same_p", res, concerns_of(*[b for b, _ in hits]), f"{key[0]} = {key[3]} printed with different p",
+            [text_ev(b, m.start(), m.end()) for b, m in hits])
+
+    # the significance level the Methods declare
+    alphas: dict[float, tuple[dict, re.Match]] = {}
+    for b in blocks:
+        if not is_methods(b) or is_caption(b):
+            continue
+        t = clean(b["text"])
+        for rx in ALPHA_RES:
+            for m in rx.finditer(t):
+                # a reliability coefficient, or a level after correction for multiple tests, is not the per-test
+                # significance level a figure legend uses
+                if re.search(r"cronbach|krippendorff|reliab|coefficient", sentence_at(t, m.start()), re.I) or \
+                        QUALIFIED.search(sentence_at(t, m.start())):
+                    continue
+                a = fnum(m["a"])
+                if 0 < a < 0.5:
+                    alphas.setdefault(a, (b, m))
+    alpha = next(iter(alphas.items())) if len(alphas) == 1 else None
+
+    # significance legends in captions
+    marks: dict[str, list[tuple[dict, re.Match]]] = defaultdict(list)
+    for b in blocks:
+        if not is_caption(b):
+            continue
+        t = clean(b["text"])
+        defs: dict[str, set[float]] = defaultdict(set)
+        legend: dict[str, str] = {}
+        hits = []
+        for m in LEGEND_RE.finditer(t):
+            if TREND.search(t[m.end():m.end() + 40]):  # "† p < 0.10, trend": not called significant
+                continue
+            defs[m["mark"]].add(sc.parse_p(m["cmp"] + m["thr"])[1])
+            legend.setdefault(m["mark"], m["cmp"] + m["thr"])
+            marks[m["mark"]].append((b, m))
+            hits.append(m)
+        if not legend:
+            continue
+        if any(len(v) > 1 for v in defs.values()):  # one mark, two thresholds in one caption (per panel): ambiguous
+            em.counts["significance_legend_order"]["ambiguous_skip"] += 1
+            continue
+        ev = [text_ev(b, m.start(), m.end()) for m in hits]
+        if len(legend) > 1:
+            add("significance_legend_order", sc.significance_legend_order(legend).to_dict(), concerns_of(b),
+                "significance marks ordered by threshold", ev)
+        if alpha:
+            (a, (ab, am)) = alpha
+            res = sc.legend_vs_alpha(legend, am["a"]).to_dict()
+            add("legend_vs_alpha", res, concerns_of(b, ab), f"legend thresholds vs alpha {am['a']}",
+                ev + [text_ev(ab, am.start(), am.end())])
+    multi = {mk: hs for mk, hs in marks.items() if len({h[0]["block_id"] for h in hs}) > 1}
+    for mk, hs in multi.items():
+        defs = [h[1]["cmp"] + h[1]["thr"] for h in hs]
+        res = sc.significance_marker_consistent({mk: defs}).to_dict()
+        if res["passed"] is False:
+            add("significance_marker_consistent", res, concerns_of(*[h[0] for h in hs]), f"mark {mk} across captions",
+                [text_ev(b, m.start(), m.end()) for b, m in hs])
+        else:
+            em.counts["significance_marker_consistent"]["pass"] += 1
+
+    # the spread the Methods say all data use, against each caption's error bars
+    declared: dict[str, tuple[dict, re.Match]] = {}
+    for b in blocks:
+        if is_methods(b) and not is_caption(b):
+            t = clean(b["text"])
+            for m in GLOBAL_SPREAD_RE.finditer(t):
+                sent = sentence_at(t, m.start())
+                # paper-wide: said so, or a plain "Data are ..." (no assay named) in the statistics section
+                if GLOBAL_SCOPE.search(sent) or (re.match(r"\s*(?:the\s+)?(?:data|values|results|measurements)\b", sent, re.I)
+                                                 and re.search(r"statistic", b.get("section_path") or "", re.I)):
+                    declared.setdefault(spread_kind(m["d"]), (b, m))
+    if len(declared) == 1:
+        kind, (db, dm) = next(iter(declared.items()))
+        for b in blocks:
+            if not is_caption(b):
+                continue
+            t = clean(b["text"])
+            found = {}
+            for rx in CAPTION_SPREAD_RES:
+                for m in rx.finditer(t):
+                    found.setdefault(spread_kind(m["d"]), m)
+            if len(found) != 1:  # none stated, or a caption that names two kinds (e.g. a SD panel and a SEM panel)
+                continue
+            sk, m = next(iter(found.items()))
+            res = sc.dispersion_convention(kind, sk).to_dict()
+            add("dispersion_convention", res, concerns_of(b, db), f"error bars ({sk}) vs Methods ({kind})",
+                   [text_ev(b, m.start(), m.end()), text_ev(db, dm.start(), dm.end())])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("work", type=Path)
@@ -797,6 +1024,7 @@ def main() -> int:
     auto_text_checks(blocks, sec_ids, em)
     auto_table_checks([r for _, (c, r) in kg.records.items() if c == "Table"], em, route_corrections(w))
     auto_crossref_checks(blocks, kg, sec_ids, em)
+    auto_agreement_checks(blocks, kg, sec_ids, em)
     auto_record_checks(kg, em)
     rejected: list[dict] = []
     req_doc = read_json(w / "checks" / "check_requests.json", {}) or {}

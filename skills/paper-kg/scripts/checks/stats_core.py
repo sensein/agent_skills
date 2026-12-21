@@ -12,6 +12,7 @@ scipy is imported lazily by the checks that need it.
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 from dataclasses import asdict, dataclass, field
@@ -1178,3 +1179,73 @@ def log_ratio_worked_example(numerator: float, denominator: float, reported_text
         note = "does not match" + (f"; matches with log base {', '.join(alt)}" if alt else "")
     return CheckResult(neg_ok or pos_ok, f"-log_{base}(ratio) = {-val:.6g}", reported_text, formula,
                        f"rounding [{lo:.6g}, {hi:.6g}]", inputs, note)
+
+
+# --------------------------------------------------------------------------- statements that must agree
+# These compare what a paper prints in two places. A failure is a finding about the paper (an inconsistency
+# a reader would meet), reported with both quotes; it is never a correction.
+
+def p_interval(text: str) -> tuple[float, float]:
+    """The p-values a printed p allows: "= .03" -> its rounding interval, "< .05" -> [0, .05], "> .1" -> [.1, 1]."""
+    cmp_, v, lo, hi = parse_p(text)
+    if cmp_ in ("lt", "le"):
+        return 0.0, v
+    if cmp_ in ("gt", "ge"):
+        return v, 1.0
+    return lo, hi
+
+
+def same_test_same_p(p_texts: Sequence[str]) -> CheckResult:
+    """One test statistic (same test, df and printed value) printed more than once: the p-values printed with
+    it must allow a common value."""
+    ivs = [p_interval(t) for t in p_texts]
+    lo, hi = max(i[0] for i in ivs), min(i[1] for i in ivs)
+    ok = lo <= hi + _EPS
+    return CheckResult(ok, "the printed p-values share a value", "; ".join(p_texts),
+                       "intersection of the p intervals is not empty", "rounding interval of each printed p",
+                       {"p_texts": list(p_texts), "intervals": ivs},
+                       "" if ok else "the same statistic is printed with p-values that cannot both hold")
+
+
+def significance_legend_order(legend: dict[str, str]) -> CheckResult:
+    """A significance legend ({"*": "< .05", "**": "< .01"}): more of the same mark means a smaller threshold."""
+    by_sym: dict[str, list[tuple[int, float]]] = {}
+    for mark, thr in legend.items():
+        by_sym.setdefault(mark[0], []).append((len(mark), parse_p(thr)[1]))
+    bad = []
+    for sym, xs in by_sym.items():
+        xs.sort()
+        bad += [f"{sym * a} {ta} vs {sym * b} {tb}" for (a, ta), (b, tb) in zip(xs, xs[1:]) if not tb < ta]
+    return CheckResult(not bad, "thresholds fall as marks are added", "; ".join(bad) or "ordered",
+                       "threshold(k+1 marks) < threshold(k marks)", "exact", {"legend": legend},
+                       "" if not bad else "a legend gives a looser threshold to more marks")
+
+
+def legend_vs_alpha(legend: dict[str, str], alpha_text: str) -> CheckResult:
+    """The loosest threshold a legend calls significant is no looser than the significance level the Methods
+    declare (a legend "* p < .05" in a paper that sets alpha at .01 calls results significant that the paper's
+    own rule does not)."""
+    alpha = parse_number(alpha_text)[0]
+    loosest_mark, loosest = max(((m, parse_p(t)[1]) for m, t in legend.items()), key=lambda x: x[1])
+    ok = loosest <= alpha + _EPS
+    return CheckResult(ok, f"legend thresholds <= declared alpha {alpha_text}", f"{loosest_mark} p < {loosest:g}",
+                       "max(legend thresholds) <= alpha", "exact", {"legend": legend, "alpha": alpha_text},
+                       "" if ok else "the legend marks as significant p-values above the declared significance level")
+
+
+def significance_marker_consistent(definitions: dict[str, Sequence[str]]) -> CheckResult:
+    """One mark defined in several captions ({"*": ["< .05", "< .01"]}) means the same threshold everywhere."""
+    bad = {m: sorted(set(ts)) for m, ts in definitions.items()
+           if len({parse_p(t)[1] for t in ts}) > 1}
+    return CheckResult(not bad, "each mark has one threshold", json.dumps(bad) if bad else "consistent",
+                       "set of thresholds per mark has one element", "exact", {"definitions": dict(definitions)},
+                       "" if not bad else "the same mark stands for different thresholds in different captions")
+
+
+def dispersion_convention(declared: str, stated: str) -> CheckResult:
+    """The Methods' stated convention for spread ("data are mean ± SD") against what a caption says its error
+    bars show (SD, SEM, CI)."""
+    ok = declared == stated
+    return CheckResult(ok, f"{declared} (as the Methods declare)", stated, "caption spread type == declared type",
+                       "exact", {"declared": declared, "stated": stated},
+                       "" if ok else "a caption's error bars differ from the spread the Methods say all data use")
