@@ -1524,6 +1524,17 @@ def figure_pass(a, runner: Runner, w: Path, plan: dict) -> dict:
     return out
 
 
+def figure_flags(a, w: Path, passes: list[str]) -> tuple[bool, bool]:
+    """(F owns the figures, F runs now). F owns them whenever it is named or D runs with figures on, even when F is
+    already done, so D never rereads them; it runs unless it is already done with figures read (an empty fragment
+    from --figures 0 or an imageless backend is redone)."""
+    rec = (load_state(w).get("stages", {}).get("flow", {}) or {}).get("passes", {}) or {}
+    f_done = (rec.get("F") or {}).get("status") == "done" and bool(
+        (read_json(w / "extractions" / "45_figures.json", {}) or {}).get("figures"))
+    owns = "F" in passes or ("D" in passes and a.figures != 0)
+    return owns, "F" in passes or (owns and not f_done)
+
+
 def cmd_flow(a) -> int:
     w = a.work
     runner = Runner(a, make_backend(a))
@@ -1531,11 +1542,8 @@ def cmd_flow(a) -> int:
         else idplan(a, runner, w)
     passes = [p.strip().upper() for p in a.passes.split(",") if p.strip()]
     # pass F (figures) runs with pass D unless --figures 0 or it is already done, and whenever it is named
-    rec = (load_state(w).get("stages", {}).get("flow", {}) or {}).get("passes", {}) or {}
-    f_done = (rec.get("F") or {}).get("status") == "done" and (w / "extractions" / "45_figures.json").is_file()
-    fig_pass = "F" in passes or ("D" in passes and a.figures != 0 and not f_done)
+    a.figure_pass, fig_pass = figure_flags(a, w, passes)
     passes = [p for p in passes if p != "F"]
-    a.figure_pass = fig_pass  # pass F reads the figures; pass D then reads the text and tables only
     report = {}
     with cf.ThreadPoolExecutor(max_workers=max(1, a.concurrency)) as ex:
         futs = {ex.submit(run_pass, a, runner, w, p, plan): p for p in passes}
@@ -2799,7 +2807,8 @@ def main() -> int:
     fl.add_argument("--concurrency", type=int, default=3, help="passes in flight (the server runs <= 4 at once)")
     fl.add_argument("--figures", type=int, default=-1,
                     help="figure images: pass F reads each one on its own (-1: every figure; N: the first N, logged; "
-                         "0: none, and pass D reads text and tables only)")
+                         "0: none, and pass D reads text and tables only; images that are no figure record's, such as "
+                         "supplement pages, go to pass D under the same limit)")
     fl.add_argument("--split-retry", type=int, default=2,
                     help="a pass that fails after --attempts is retried as N smaller requests by section (0: off)")
     common(sub.add_parser("links"))

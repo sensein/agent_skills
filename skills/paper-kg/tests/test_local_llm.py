@@ -521,6 +521,18 @@ class FigurePassTest(unittest.TestCase):
         self.assertFalse({"caption", "page", "image_path", "figure_label", "label"} & set(props))
         self.assertIn("panels", props)
 
+    def test_resume_of_d_alone_keeps_figures_with_done_f(self):
+        from pkglib import mark_pass
+        a = args(figures=-1)
+        self.assertEqual(L.figure_flags(a, self.w, ["D"]), (True, True))
+        mark_pass(self.w, "F", "done")
+        (self.w / "extractions" / "45_figures.json").write_text("{}")  # done, but nothing read: redo
+        self.assertEqual(L.figure_flags(a, self.w, ["D"]), (True, True))
+        (self.w / "extractions" / "45_figures.json").write_text(json.dumps(self.reply("fig1")))
+        self.assertEqual(L.figure_flags(a, self.w, ["D"]), (True, False))  # D still leaves figures to F
+        self.assertEqual(L.figure_flags(args(figures=0), self.w, ["D"]), (False, False))
+        self.assertEqual(L.figure_flags(a, self.w, ["F"]), (True, True))
+
     def test_failed_figure_costs_only_that_figure(self):
         class Flaky(FakeBackend):
             sees_images = True
