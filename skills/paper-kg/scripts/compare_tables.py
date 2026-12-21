@@ -108,7 +108,9 @@ def main() -> int:
     findings, report = [], {"generated_at": now_iso(), "tables": {}}
     n = 0
     doc = read_json(w / "parsed" / "document.json", {}) or {}
-    pdf_versions = [v for v in (doc.get("versions") or []) if isinstance(v, str) and v != "dv:jats"]
+    pdf_versions = [v for v in (doc.get("versions") or []) if isinstance(v, str) and v.startswith("dv:") and v != "dv:jats"]
+    pdf_version = ((read_json(w / "parsed" / "pdf_blocks.json", {}) or {}).get("version")
+                   or (pdf_versions[0] if pdf_versions else "dv:user_pdf"))
     for t in comps.get("tables", []):
         tid = t["id"]
         cell_ids = {(c["row"], c["col"]): c["id"] for c in t.get("cells", [])}
@@ -117,13 +119,15 @@ def main() -> int:
         jrows = list(csv.reader(csv_p.open())) if csv_p.exists() else []
         pdf = read_json(w / "parsed" / "tables" / f"{tid}.pdf_text.json")
         vis = vision_all.get(tid) or vision_all.get(t.get("label", ""))
-        # the grid (parsed/tables/<id>.csv) carries the version its table record cites: a JATS
-        # table, or a grid rebuilt from the PDF's own words (PDF-only papers)
-        grid_version = next((e["source_version"] for e in t.get("evidence", [])
-                             if isinstance(e, dict) and e.get("source_version")), "dv:jats")
-        from_jats = grid_version == "dv:jats"
+        # the grid (parsed/tables/<id>.csv) comes from the table record's first route: a JATS
+        # table, or a grid rebuilt from the PDF's own words ("pdf_layout", PDF-only papers)
+        routes0 = (t.get("extraction_routes") or [None])[0]
+        if routes0 is None:  # older records: the first cited version tells the source
+            routes0 = "jats" if next((e["source_version"] for e in t.get("evidence", [])
+                                      if isinstance(e, dict) and e.get("source_version")), "dv:jats") == "dv:jats" else "pdf_layout"
+        from_jats = routes0 != "pdf_layout"
+        grid_version = "dv:jats" if from_jats else pdf_version
         grid_name = "JATS" if from_jats else "PDF layout grid"
-        pdf_version = (pdf or {}).get("version") or (pdf_versions[0] if pdf_versions else "dv:user_pdf")
         routes = [r for r, ok in (("jats" if from_jats else "pdf_layout", bool(jrows)), ("vision", bool(vis)),
                                   ("pdf", bool(pdf))) if ok]
         rep = {"routes": routes, "grid_version": grid_version, "differences": []}

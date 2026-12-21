@@ -181,6 +181,7 @@ class CompareTablesTest(unittest.TestCase):
             comps = json.loads((w / "extractions" / "02_components.json").read_text())
             t = comps["tables"][0]
             t["evidence"] = [{"quote": "Sample", "source_version": "dv:user_pdf"}]
+            t["extraction_routes"] = ["pdf_layout", "pdf_text"]
             t["cells"].append(cell("table1", 3, 2, "5+1"))
             t["cells"].append(cell("table1", 4, 2, "4±1"))
             write(w / "extractions" / "02_components.json", comps)
@@ -195,6 +196,27 @@ class CompareTablesTest(unittest.TestCase):
             self.assertTrue(any(f["check_id"] == "table_symbol_consistency" for f in frag["findings"]))
             rep = json.loads((w / "checks" / "table_routes_report.json").read_text())
             self.assertEqual(rep["tables"]["table1"]["grid_version"], "dv:user_pdf")
+
+    def test_jats_grid_keeps_jats_route_when_pdf_is_parsed(self):
+        """A paper with JATS and a PDF: the grid stays JATS and is still checked against the PDF text."""
+        with tempfile.TemporaryDirectory() as d:
+            w = make_work(Path(d))
+            comps = json.loads((w / "extractions" / "02_components.json").read_text())
+            comps["tables"][0]["extraction_routes"] = ["jats", "pdf_text"]
+            write(w / "extractions" / "02_components.json", comps)
+            write(w / "parsed" / "document.json", {"versions": ["dv:jats", "dv:vor_pdf"], "blocks": []})
+            write(w / "parsed" / "pdf_blocks.json", {"version": "dv:vor_pdf", "blocks": []})
+            write(w / "parsed" / "tables" / "table1.pdf_text.json", {"text": ["Female 12 99 Score 3.0 1.49 1.54 1.52"]})
+            r = run("compare_tables.py", str(w))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            rep = json.loads((w / "checks" / "table_routes_report.json").read_text())
+            self.assertEqual(rep["tables"]["table1"]["grid_version"], "dv:jats")
+            self.assertIn("jats", rep["tables"]["table1"]["routes"])
+            frag = json.loads((w / "checks" / "table_routes.json").read_text())
+            disc = [f for f in frag["findings"] if f["check_id"] == "table_route_comparison"]
+            self.assertTrue(disc)
+            versions = {e["source_version"] for f in disc for e in f["evidence"]}
+            self.assertEqual(versions, {"dv:jats", "dv:vor_pdf"})
 
 
 class VersionOfRecordTest(unittest.TestCase):
