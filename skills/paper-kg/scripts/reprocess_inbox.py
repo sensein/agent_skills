@@ -64,7 +64,7 @@ def main() -> int:
     for f in inbox_pdfs[:1]:
         dest = w / "source" / f"vor_{f.name}"
         shutil.move(str(f), dest)
-        dv = {"id": "dv:inbox_pdf", "label": f"user-supplied PDF {f.name}"[:60], "version_type": "version_of_record",
+        dv = {"id": "dv:inbox_pdf", "label": f"user-supplied PDF {f.name}"[:60], "version_type": "user_supplied",
               "media_type": "application/pdf", "retrieval_route": "user_supplied", "sha256": sha(dest),
               "local_path": str(dest.relative_to(w)), "retrieved_at": now_iso(), "version_of": "pub", "generated_by": "run:acquire"}
         frag.setdefault("document_versions", [])

@@ -10,6 +10,7 @@ title: ...
 url: ...                            # official source (null only for the internal core list)
 citation: "..."                     # included only where the reference is certain
 applies_to_design_types: [diagnostic_accuracy]   # DesignType enum values (schema/paper_kg.yaml)
+requires_ml: true                   # optional; selected only when machine learning is involved
 license_note: ...
 items:
   - id: STARD-2015:13a              # official numbering where known
@@ -28,7 +29,8 @@ items:
 2. The study-type classifier (S4) emits one or more design types, with the cues that fired.
 3. The domain classifier picks one or more profiles from `../profiles/*.yaml`, or falls back to `generic` when no profile reaches its `min_cue_hits` threshold.
 4. The candidate guidelines are the union of the selected profiles' `guidelines` lists. A guideline is then applied only if its `applies_to_design_types` intersects the detected design types. A guideline can also be selected directly by that intersection when no profile lists it.
-5. The selection and its reasons (design types, profiles, cues) are recorded in the output, so the choice can be audited.
+5. A guideline with `requires_ml: true` (ML-REPRO) is selected only when machine learning is involved: the `computational_ml` profile is confirmed, a design type is `prediction_model`, an extracted Analysis is of type classification, clustering or dimensionality reduction or has a validation scheme, or an entity mention is of type `model_or_architecture`. A simulation or benchmark without a learned model is covered by `core`.
+6. The selection and its reasons (design types, profiles, cues) are recorded in the output, so the choice can be audited.
 
 Several guidelines often apply at once. For example, an observational study of a diagnostic classifier can select STROBE, STARD, and TRIPOD+AI.
 

@@ -7,8 +7,10 @@
           edits it: sets `profiles` (one or more, mixable) and `design_types`
           (DesignType enum values), each with a quoted rationale.
   select  From the confirmed profile.json: core checklist + every guideline whose
-          applies_to_design_types intersects the design types (whether or not a
-          profile lists it) + the profiles' own checklist items. Writes
+          applies_to_design_types intersects the design types and that a confirmed
+          profile lists (any, for the generic profile) + the profiles' own checklist
+          items. A guideline marked `requires_ml` (ML-REPRO) also needs evidence that
+          machine learning is involved (see ml_evidence). Writes
           checks/_checklist_todo.json, the worklist for prompts/assess_gaps.md,
           and the deterministic check names the profiles enable.
 
@@ -61,6 +63,35 @@ def detect(w: Path) -> dict:
                              "then set status to 'confirmed' and run `select`. See prompts/classify_study.md."}
 
 
+# A guideline with `requires_ml: true` (ML-REPRO) applies only when machine learning is involved, whatever the
+# design type: a simulation or benchmark without a learned model is covered by core. Evidence, any of:
+ML_PROFILE = "computational_ml"
+ML_DESIGN_TYPES = {"prediction_model"}
+ML_ANALYSIS_TYPES = {"classification", "clustering", "dimensionality_reduction"}
+ML_ENTITY_TYPES = {"model_or_architecture"}
+
+
+def ml_evidence(w: Path, prof: dict) -> list[str]:
+    """Why the study involves machine learning (empty when nothing says so): the confirmed computational_ml
+    profile, a prediction_model design type, an extracted Analysis of an ML type or with a validation scheme, or an
+    entity mention of an ML model type. Each reason names its source."""
+    why = []
+    if ML_PROFILE in (prof.get("profiles") or []):
+        why.append(f"profile {ML_PROFILE} confirmed")
+    if ML_DESIGN_TYPES & set(prof.get("design_types") or []):
+        why.append(f"design type {sorted(ML_DESIGN_TYPES & set(prof.get('design_types') or []))}")
+    kg = read_json(w / "extractions" / "verified.json") or read_json(w / "extractions" / "merged.json") or {}
+    an = [a["id"] for a in kg.get("analyses", []) or [] if a.get("id") and
+          (a.get("analysis_type") in ML_ANALYSIS_TYPES or a.get("validation_scheme"))]
+    if an:
+        why.append(f"{len(an)} ML analysis record(s) (type {sorted(ML_ANALYSIS_TYPES)} or a validation scheme)")
+    ments = (read_json(w / "entities" / "mentions.json", {}) or {}).get("mentions", []) or []
+    n = sum(1 for m in ments if m.get("type") in ML_ENTITY_TYPES)
+    if n:
+        why.append(f"{n} entity mention(s) of type {sorted(ML_ENTITY_TYPES)}")
+    return why
+
+
 def select(w: Path) -> dict:
     prof = read_json(w / "extractions" / "profile.json")
     if not prof or prof.get("status") != "confirmed":
@@ -79,6 +110,7 @@ def select(w: Path) -> dict:
     generic = any(p["id"] == "generic" for p in chosen)
     extra = set(prof.get("extra_guidelines", []))
     excluded = prof.get("exclude_guidelines", {}) or {}
+    ml_why = ml_evidence(w, prof)
     for gid, g in guides.items():
         if gid == "core":
             continue
@@ -90,8 +122,13 @@ def select(w: Path) -> dict:
             selected.append(gid)
             reasons[gid] = "added in profile.json (extra_guidelines)"
         elif inter and (gid in listed or generic):
+            if g.get("requires_ml") and not ml_why:
+                reasons[gid] = (f"not selected: design types {sorted(inter)} match, but no machine learning is involved "
+                                f"(no {ML_PROFILE} profile, prediction_model design, ML analysis or ML model entity)")
+                continue
             selected.append(gid)
-            reasons[gid] = f"design types {sorted(inter)}; " + ("listed by profile" if gid in listed else "generic profile")
+            reasons[gid] = f"design types {sorted(inter)}; " + ("listed by profile" if gid in listed else "generic profile") + \
+                (f"; machine learning: {'; '.join(ml_why)}" if g.get("requires_ml") else "")
     items = []
     for gid in selected:
         for it in guides[gid]["items"]:

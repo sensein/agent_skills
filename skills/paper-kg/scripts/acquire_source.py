@@ -166,6 +166,30 @@ def oa_pdf_candidates(meta: dict, pkg: dict | None = None) -> list[tuple[str, st
     return out
 
 
+# preprint servers, by host: a PDF from one of them is a preprint whatever route found it
+PREPRINT_HOSTS = re.compile(r"(?:^|\.)(?:arxiv\.org|biorxiv\.org|medrxiv\.org|osf\.io|psyarxiv\.com|socarxiv\.org|"
+                            r"chemrxiv\.org|eartharxiv\.org|engrxiv\.org|ssrn\.com|researchsquare\.com|preprints\.org|"
+                            r"authorea\.com|sportrxiv\.org|edarxiv\.org|advance\.sagepub\.com)$", re.I)
+# OpenAlex location versions -> VersionType
+OA_VERSION = {"submittedVersion": "preprint", "acceptedVersion": "accepted_manuscript", "publishedVersion": "version_of_record"}
+
+
+def pdf_version_type(route: str, url: str, meta: dict | None = None) -> str:
+    """VersionType of a fetched PDF, from where it came: a preprint server (route or host), the version OpenAlex
+    gives for the location the URL came from, an author manuscript (NIHMS), else the version of record."""
+    from urllib.parse import urlparse
+    host = (urlparse(url or "").hostname or "").lower()
+    path = (urlparse(url or "").path or "").lower()
+    if route in ("arxiv", "biorxiv") or PREPRINT_HOSTS.search(host) and (host != "osf.io" or "preprint" in path):
+        return "preprint"
+    for loc in (meta or {}).get("oa_locations", []) or []:
+        if loc.get("pdf_url") and loc["pdf_url"] == url and loc.get("version") in OA_VERSION:
+            return OA_VERSION[loc["version"]]
+    if "nihms" in (url or "").lower() or "manuscript" in (url or "").lower():
+        return "accepted_manuscript"
+    return "version_of_record"
+
+
 def fetch_pdf(f: Fetcher, meta: dict, src: Path, use_proxy: bool, attempts: list, pkg: dict | None = None) -> dict | None:
     for route, url in oa_pdf_candidates(meta, pkg):
         if route == "unpaywall_api":
@@ -299,8 +323,8 @@ def main() -> int:
             manifest["versions"].append({"kind": "pdf", **pdf})
             rr = pdf["route"]
             frag["document_versions"].append({
-                "id": "dv:oa_pdf", "label": f"PDF ({pdf['route']})", "version_of": "pub", "version_type": "accepted_manuscript"
-                if "nihms" in pdf["url"].lower() or "manuscript" in pdf["url"].lower() else "version_of_record",
+                "id": "dv:oa_pdf", "label": f"PDF ({pdf['route']})", "version_of": "pub",
+                "version_type": pdf_version_type(rr, pdf["url"], meta),
                 "media_type": "application/pdf", "source_url": pdf["url"], "retrieval_route": rr,
                 "sha256": pdf["sha256"], "local_path": pdf["path"], "retrieved_at": now_iso(), "generated_by": "run:acquire"})
         elif not has_user_pdf and not jats:

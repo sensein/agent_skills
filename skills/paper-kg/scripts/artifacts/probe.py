@@ -9,12 +9,14 @@ Targets, gathered without a model:
   - source_url of Dataset / Software / Material records in the verified KG
 
 Each target becomes an ArtifactProbe (http status, access class, license, last activity,
-repository features). GitHub repositories are audited through the public API (license,
-release/tag, dependency files, container, tests, last push).
+repository features). GitHub and GitLab repositories are audited through the public API (license,
+release/tag, dependency files, container, tests, last push). A repository URL goes through the repository
+probe whatever pattern found it: a plain `url` link to github.com/OWNER/REPO (or gitlab.com, bitbucket.org,
+codeberg.org) is the same target as the `github` link for the same repository, keyed by its canonical URL.
 
 Negative facts are written when, after searching every section, the paper has no data
 availability statement, no code availability statement, no repository link, no software
-versions, or no registration. A phrase that looks like an availability statement but was not
+versions (only when software is named at all), or no registration. A phrase that looks like an availability statement but was not
 extracted as a Statement is reported in checks/artifacts_report.json for the model to extract.
 
 The probe date is an observation made today, not a claim of the paper.
@@ -33,7 +35,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pkglib import confidential, http_session, mark_stage, normalize_text, now_iso, read_json, say, write_json  # noqa: E402
 
 RUN = "run:artifacts"
-KIND = {"github": "code_repository", "gitlab": "code_repository", "huggingface": "model_weights",
+KIND = {"github": "code_repository", "gitlab": "code_repository", "bitbucket": "code_repository",
+        "codeberg": "code_repository", "huggingface": "model_weights",
         "zenodo": "dataset", "osf": "dataset", "figshare": "dataset", "dryad": "dataset", "openneuro": "dataset",
         "dandi": "dataset", "geo": "dataset", "sra": "dataset", "dbgap": "dataset", "nda": "dataset", "pdb": "dataset",
         "protocols_io": "protocol", "clinicaltrials": "registration", "prospero": "registration", "url": "webpage"}
@@ -47,6 +50,46 @@ AVAIL_RE = re.compile(r"(data (?:are|is) (?:publicly )?available|available (?:up
                       r"github\.com|zenodo|figshare|osf\.io)", re.I)
 REG_RE = re.compile(r"(pre-?regist|(?:study|trial|protocol|analysis plan) (?:was |were )?registered|trial registration|"
                     r"clinicaltrials\.gov|NCT\d{8}|CRD\d{8}|osf\.io/\w+/?\s*\(?pre)", re.I)
+
+
+# code hosts whose URLs name a repository: (kind, regex on the URL without scheme). The first path segments that
+# are site pages rather than owners are not repositories.
+REPO_HOSTS = [
+    ("github", re.compile(r"^(?:www\.)?github\.com/([\w.-]+)/([\w.-]+)", re.I)),
+    # a GitLab project path may hold subgroups; it ends at "/-/" (the project's pages), a query or the end
+    ("gitlab", re.compile(r"^(?:www\.)?gitlab\.com/([\w.-]+(?:/[\w.-]+)+?)(?:\.git)?/?(?:/-/.*|[?#].*)?$", re.I)),
+    ("bitbucket", re.compile(r"^(?:www\.)?bitbucket\.org/([\w.-]+)/([\w.-]+)", re.I)),
+    ("codeberg", re.compile(r"^(?:www\.)?codeberg\.org/([\w.-]+)/([\w.-]+)", re.I)),
+]
+SITE_PAGES = {"orgs", "sponsors", "features", "topics", "marketplace", "settings", "about", "apps", "explore",
+              "users", "help", "search", "login", "signup", "pricing", "collections", "trending", "site"}
+
+
+def repo_target(value: str) -> tuple[str, str, str] | None:
+    """(kind, canonical URL, API path) when `value` names a repository on a known code host, else None.
+    github.com/o/r, https://github.com/o/r.git and https://github.com/o/r/tree/main/x are one target."""
+    v = re.sub(r"^https?://", "", value.strip().rstrip(".,;)"), flags=re.I)
+    for kind, rx in REPO_HOSTS:
+        m = rx.match(v)
+        if not m:
+            continue
+        if kind == "gitlab":
+            path = re.sub(r"\.git$", "", m.group(1))
+            if path.split("/")[0].lower() in SITE_PAGES:
+                return None
+            return kind, f"https://gitlab.com/{path}", path
+        owner, repo = m.group(1), re.sub(r"\.git$", "", m.group(2))
+        if owner.lower() in SITE_PAGES or not repo:
+            return None
+        host = {"github": "github.com", "bitbucket": "bitbucket.org", "codeberg": "codeberg.org"}[kind]
+        return kind, f"https://{host}/{owner}/{repo}", f"{owner}/{repo}"
+    return None
+
+
+def repo_features(names: set[str]) -> dict:
+    return {"files": sorted(names)[:80], "has_readme": any(n.lower().startswith("readme") for n in names),
+            "has_dependency_file": sorted(names & DEP_FILES), "has_container": sorted(names & CONTAINER_FILES),
+            "has_workflow": sorted(names & WORKFLOW_FILES), "has_tests": any(n.lower() in ("tests", "test") for n in names)}
 
 
 def url_for(kind: str, value: str) -> str | None:
@@ -111,15 +154,37 @@ class Prober:
                         "stars": j.get("stargazers_count")})
             c = self.s.get(base + "/contents/", timeout=20)
             names = {x["name"] for x in c.json()} if c.status_code == 200 and isinstance(c.json(), list) else set()
-            out["files"] = sorted(names)[:80]
-            out["has_readme"] = any(n.lower().startswith("readme") for n in names)
-            out["has_dependency_file"] = sorted(names & DEP_FILES)
-            out["has_container"] = sorted(names & CONTAINER_FILES)
-            out["has_workflow"] = sorted(names & WORKFLOW_FILES)
-            out["has_tests"] = any(n.lower() in ("tests", "test") for n in names)
+            out.update(repo_features(names))
             rel = self.s.get(base + "/releases?per_page=1", timeout=20)
             out["has_release"] = rel.status_code == 200 and bool(rel.json())
             tags = self.s.get(base + "/tags?per_page=1", timeout=20)
+            out["has_tag"] = tags.status_code == 200 and bool(tags.json())
+        except Exception as ex:  # noqa: BLE001
+            out["error"] = f"{type(ex).__name__}: {str(ex)[:160]}"
+        return out
+
+    def gitlab(self, path: str) -> dict:
+        """gitlab.com projects through the public v4 API (same keys as github())."""
+        if self.offline:
+            return {"error": "offline mode"}
+        from urllib.parse import quote
+        out: dict = {}
+        base = f"https://gitlab.com/api/v4/projects/{quote(path, safe='')}"
+        try:
+            r = self.s.get(base + "?license=true", timeout=20)
+            out["status"] = r.status_code
+            if r.status_code != 200:
+                return out
+            j = r.json()
+            out.update({"license": (j.get("license") or {}).get("key"), "pushed_at": j.get("last_activity_at"),
+                        "archived": j.get("archived"), "default_branch": j.get("default_branch"),
+                        "stars": j.get("star_count")})
+            c = self.s.get(base + "/repository/tree?per_page=100", timeout=20)
+            names = {x["name"] for x in c.json()} if c.status_code == 200 and isinstance(c.json(), list) else set()
+            out.update(repo_features(names))
+            rel = self.s.get(base + "/releases?per_page=1", timeout=20)
+            out["has_release"] = rel.status_code == 200 and bool(rel.json())
+            tags = self.s.get(base + "/repository/tags?per_page=1", timeout=20)
             out["has_tag"] = tags.status_code == 200 and bool(tags.json())
         except Exception as ex:  # noqa: BLE001
             out["error"] = f"{type(ex).__name__}: {str(ex)[:160]}"
@@ -221,6 +286,23 @@ def main() -> int:
                   "supplement", s["id"], {"status": last_attempt.get("status")}, access,
                   (f"{cat}: {reason}" if cat else reason) if reason else None)
 
+    def probe_target(url, kind, repo):
+        """HEAD the URL; a GitHub or GitLab repository is also read through the host's API."""
+        res = pr.head(url)
+        access, reason = access_from(kind, res)
+        features, lic, last = None, None, None
+        if repo and repo[0] in ("github", "gitlab"):
+            gh = pr.github(*repo[2].split("/", 1)) if repo[0] == "github" else pr.gitlab(repo[2])
+            if gh.get("status") == 404:
+                access, reason = "dead", f"{'GitHub' if repo[0] == 'github' else 'GitLab'} API 404"
+            elif gh.get("status") == 200 and access == "unknown":  # the page refused a HEAD; the API answered
+                access, reason = "open", None
+            lic, last = gh.get("license"), gh.get("pushed_at")
+            features = [f"{k}={json.dumps(v) if isinstance(v, list) else v}" for k, v in gh.items()
+                        if k in ("archived", "has_readme", "has_dependency_file", "has_container", "has_workflow",
+                                 "has_tests", "has_release", "has_tag", "default_branch")]
+        return res, access, reason, features, lic, last
+
     # 2. links found in the text
     seen = set()
     blocks = {b["block_id"]: b for b in doc.get("blocks", []) if b.get("block_id")}
@@ -228,7 +310,12 @@ def main() -> int:
         kind = ln["kind"]
         if kind not in KIND:
             continue
-        url = url_for(kind, ln["value"])
+        # a repository is probed as a repository whichever pattern found it (a plain URL or the host pattern),
+        # and both links to it are one target, keyed by the canonical repository URL
+        repo = repo_target(ln["value"]) if kind in ("url", "github", "gitlab") else None
+        if repo:
+            kind = repo[0]
+        url = repo[1] if repo else url_for(kind, ln["value"])
         if not url or url in seen:
             continue
         seen.add(url)
@@ -238,30 +325,21 @@ def main() -> int:
             j = b["text"].index(ln["value"])
             ev = [{"quote": b["text"][max(0, j - 80): j + len(ln["value"]) + 40].strip(), "block_id": b["block_id"],
                    "source_version": b.get("version"), "verification": "verified_exact"}]
-        res = pr.head(url)
-        access, reason = access_from(kind, res)
-        features, lic, last = None, None, None
-        m = re.match(r"https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", url)
-        if m:
-            gh = pr.github(m.group(1), m.group(2))
-            if gh.get("status") == 404:
-                access, reason = "dead", "GitHub API 404"
-            lic, last = gh.get("license"), gh.get("pushed_at")
-            features = [f"{k}={json.dumps(v) if isinstance(v, list) else v}" for k, v in gh.items()
-                        if k in ("archived", "has_readme", "has_dependency_file", "has_container", "has_workflow",
-                                 "has_tests", "has_release", "has_tag", "default_branch")]
+        res, access, reason, features, lic, last = probe_target(url, kind, repo)
         add_probe(f"probe:link{i}", f"{kind} {ln['value']}", url, KIND[kind], "pub", res, access, reason, features, ev, lic, last)
 
     # 3. source_url of datasets / software / materials
     for slot, kind in (("datasets", "dataset"), ("software", "software_package"), ("materials", "materials")):
         for rec in kg.get(slot, []) or []:
             url = rec.get("source_url")
+            repo = repo_target(url) if url else None
+            url = repo[1] if repo else url
             if not url or url in seen:
                 continue
             seen.add(url)
-            res = pr.head(url)
-            access, reason = access_from(kind, res)
-            add_probe(f"probe:{rec['id']}", f"{kind} {rec.get('label', rec['id'])}", url, kind, rec["id"], res, access, reason)
+            res, access, reason, features, lic, last = probe_target(url, kind, repo)
+            add_probe(f"probe:{rec['id']}", f"{kind} {rec.get('label', rec['id'])}", url,
+                      KIND[repo[0]] if repo else kind, rec["id"], res, access, reason, features, None, lic, last)
 
     # 4. negative facts
     stmts = (kg.get("statements") or []) + (comps.get("statements") or [])
@@ -273,19 +351,24 @@ def main() -> int:
     # a phrase already held by a Statement is not "unextracted": the same block, or the same words in another
     # version (the PDF copy of a statement the JATS front matter already gave)
     st_blocks = {e.get("block_id") for s_ in stmts for e in (s_.get("evidence") or []) if isinstance(e, dict)}
-    st_texts = [normalize_text(x) for s_ in stmts for x in [s_.get("statement_text") or ""] +
-                [e.get("quote") or "" for e in (s_.get("evidence") or []) if isinstance(e, dict)] if x]
+    st_texts = [t for t in (normalize_text(x) for s_ in stmts for x in [s_.get("statement_text") or ""] +
+                            [e.get("quote") or "" for e in (s_.get("evidence") or []) if isinstance(e, dict)] if x) if t]
     report["already_extracted_statements"] = 0
     for b in hits:
         m = AVAIL_RE.search(b["text"])
         window = normalize_text(b["text"][max(0, m.start() - 30): m.end() + 30])
         btext = normalize_text(b["text"])
-        if b["block_id"] in st_blocks or any(window in t or (len(t) > 40 and t[:60] in btext) for t in st_texts):
+        # held when a Statement cites this block, or one of its texts or quotes contains the window around the
+        # phrase, or is itself a passage of this block (a quote of just the repository sentence, or the statement
+        # after its "Data availability:" heading, from another version of the text)
+        if b["block_id"] in st_blocks or any(window in t or (len(t) > 40 and t[:60] in btext) or t in btext
+                                             for t in st_texts):
             report["already_extracted_statements"] += 1
             continue
         report["unextracted_statements"].append({"block_id": b["block_id"], "match": m.group(0),
                                                  "context": b["text"][max(0, m.start() - 100): m.end() + 100]})
-    kinds_linked = {ln["kind"] for ln in links}
+    # a plain URL to a code host counts as that host's link (a repository linked only as a URL is still linked)
+    kinds_linked = {(repo_target(ln["value"]) or (ln["kind"],))[0] if ln["kind"] == "url" else ln["kind"] for ln in links}
     sw = kg.get("software") or []
 
     def neg(nid, label, text, why):
@@ -307,10 +390,14 @@ def main() -> int:
         neg("nf:no-repository-link", "no repository or archive link",
             "No link to a code, data or protocol repository appears in the article.",
             "No repository, archive or accession pattern matched any block.")
-    if "software_version" not in kinds_linked and not any(s.get("version") for s in sw):
+    # only when software is named: with no software at all there is nothing to be unversioned (the rubric's D3
+    # then rests on the checklist or is not applicable)
+    named_sw = bool(sw) or "python_package" in kinds_linked
+    if named_sw and "software_version" not in kinds_linked and not any(s.get("version") for s in sw):
         neg("nf:no-software-versions", "no software versions",
             "Software and packages are named without version numbers.",
-            "No 'name version x.y' pattern in the text and no Software record with a version.")
+            "Software is named (a Software record or a package name in the text), but no 'name version x.y' "
+            "pattern matched and no Software record has a version.")
     if "preregistration" not in types and not ({"clinicaltrials", "prospero"} & kinds_linked) \
             and not any(REG_RE.search(b["text"]) for b in body):
         neg("nf:no-registration", "no registration or analysis plan",

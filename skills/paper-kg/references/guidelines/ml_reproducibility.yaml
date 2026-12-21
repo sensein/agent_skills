@@ -3,6 +3,7 @@ title: Machine learning reproducibility checklist (NeurIPS paper checklist and t
 url: https://neurips.cc/public/guides/PaperChecklist
 citation: "Pineau J, Vincent-Lamarre P, Sinha K, et al. Improving reproducibility in machine learning research (a report from the NeurIPS 2019 Reproducibility Program). J Mach Learn Res. 2021;22(164):1-20."
 applies_to_design_types: [computational_benchmark, method_development, prediction_model, simulation]
+requires_ml: true   # selected only when machine learning is involved (scripts/select_checklists.py ml_evidence)
 license_note: >-
   Items are paraphrased for audit use. Numbered items follow the NeurIPS paper
   checklist (items 1-15, stable since 2023; item 16 on LLM usage was added later
