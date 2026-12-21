@@ -15,10 +15,15 @@ from __future__ import annotations
 import json
 import math
 import re
+import sys
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from numread import number_tokens  # noqa: E402  (one number reader for quotes and checks)
 
 __all__ = [
     "CheckResult",
@@ -99,12 +104,6 @@ def _na(expected: str, observed: str, formula: str, inputs: dict, note: str) -> 
 # --------------------------------------------------------------------------- #
 # Number parsing and rounding helpers
 # --------------------------------------------------------------------------- #
-_NUM_RE = re.compile(
-    r"(?P<sign>[-+−–]?)\s*(?P<int>\d[\d,]*)?(?:\.(?P<frac>\d+))?"
-    r"(?:\s*(?:[eE](?P<exp>[-+−]?\d+)|[x×⋅*]\s*10\^?\s*(?P<exp2>[-+−]?\d+)))?"
-)
-
-
 def _fmt(x: float, sig: int = 4) -> str:
     if x is None:
         return "None"
@@ -122,26 +121,18 @@ def _fmt_p(p: float) -> str:
 def parse_number(text: str | float | int) -> tuple[float, float, bool]:
     """Parse a printed number; return (value, unit of last digit, is_percent).
 
-    Accepts "12.3", ".036", "72.4%", "1,234", "−0.5" (unicode minus), "p < .001",
-    "1.2e-5" and "3.4 x 10^-3". The unit is 10**-decimals (scaled by the exponent).
+    Reads with the reader quote verification uses (numread.py), so a value a check computes with is the value
+    that verified: "12.3", ".036", "72.4%", "1,234", "−0.5", "n = − 1", "p < .001", "1.2e-5", "3.88 e-3",
+    "3.4 x 10^-3", "1.2 × 10 − 5", "1.2 × 10⁻⁵". The unit is 10**-decimals (scaled by the exponent).
     """
     if isinstance(text, (int, float, np.integer, np.floating)) and not isinstance(text, bool):
         text = repr(float(text)) if isinstance(text, (float, np.floating)) else str(int(text))
     s = str(text).strip()
-    is_pct = "%" in s
-    for m in _NUM_RE.finditer(s):
-        if not (m.group("int") or m.group("frac")):
-            continue
-        ip = (m.group("int") or "0").replace(",", "")
-        frac = m.group("frac") or ""
-        dec = len(frac)
-        sign = -1.0 if m.group("sign") in ("-", "−", "–") else 1.0
-        val = sign * float(f"{ip}.{frac}" if frac else ip)
-        exp_s = m.group("exp") or m.group("exp2")
-        exp = int(exp_s.replace("−", "-")) if exp_s else 0
-        unit = 10.0 ** (exp - dec)
-        return val * 10.0 ** exp, unit, is_pct
-    raise ValueError(f"no number found in {text!r}")
+    toks = number_tokens(s, words=False)
+    if not toks:
+        raise ValueError(f"no number found in {text!r}")
+    n = toks[0]
+    return n.value, n.unit, "%" in s
 
 
 def decimals_of(text: str) -> int:

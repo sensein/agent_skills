@@ -1,0 +1,59 @@
+"""The one number reader (scripts/numread.py) shared by quote verification and the statistics checks.
+
+Run: python -m unittest tests.test_numread -v   (from the skill directory)
+"""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+import numread  # noqa: E402
+import pkglib  # noqa: E402
+from checks import stats_core as sc  # noqa: E402
+
+CASES = [  # printed, numbers read (plain strings, as numbers_in gives them)
+    ("3.88 e-3", ["0.00388"]),             # #148: space before the exponent
+    ("3.88E-3", ["0.00388"]),
+    ("3.88 × 10−3", ["0.00388"]),
+    ("p = 3 × 10 − 7", ["3e-07"]),         # #148: superscript flattened by the PDF text layer
+    ("1.2 × 10⁻⁵", ["1.2e-05"]),
+    ("1.2x10^-5", ["1.2e-05"]),
+    ("n = − 1", ["-1"]),                   # #148: sign set apart
+    ("r = − .32", ["-0.32"]),
+    ("(− 0.4, 0.2)", ["-0.4", "0.2"]),
+    ("r = −0.32", ["-0.32"]),              # Unicode minus
+    ("10 − 7 items", ["10", "7"]),         # a subtraction, not a power: no "×"
+    ("x = 5 - 3", ["5", "3"]),
+    ("a - 2", ["2"]),
+    ("1\u2009234 cells", ["1234"]),       # thin space groups thousands
+    ("1 234 cells", ["1", "234"]),         # an ordinary space does not
+    ("F(2,57)", ["2", "57"]),
+    ("2·5", ["2.5"]),
+    ("see 3 each", ["3"]),
+]
+
+
+class NumReadTest(unittest.TestCase):
+    def test_forms(self):
+        for printed, want in CASES:
+            self.assertEqual(numread.numbers_in(printed), want, printed)
+
+    def test_one_reader(self):
+        self.assertIs(pkglib.number_tokens, numread.number_tokens)
+        # the checks compute with the value verification reads
+        for printed, want in CASES:
+            v, _, _ = sc.parse_number(printed)
+            self.assertAlmostEqual(v, float(want[0]), msg=printed)
+
+    def test_units_follow_the_printed_precision(self):
+        self.assertEqual(sc.decimals_of("3.88 e-3"), 5)
+        self.assertEqual(sc.parse_p("p = 3 × 10 − 7")[1], 3e-07)
+        lo, hi = sc.rounding_interval("n = − 1")
+        self.assertEqual((lo, hi), (-1.5, -0.5))
+
+
+if __name__ == "__main__":
+    unittest.main()

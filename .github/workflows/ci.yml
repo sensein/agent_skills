@@ -98,4 +98,4 @@ jobs:
         run: python -m pip install --quiet -r skills/paper-kg/requirements.txt
       - name: Schema shapes, deterministic checks, pipeline stages, local-model driver, domain-leak lint, privacy and coverage ledger
         working-directory: skills/paper-kg
-        run: python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes tests.test_privacy tests.test_ledger tests.test_pdf_layer tests.test_agreement_checks -v
+        run: python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes tests.test_privacy tests.test_ledger tests.test_pdf_layer tests.test_agreement_checks tests.test_numread -v
