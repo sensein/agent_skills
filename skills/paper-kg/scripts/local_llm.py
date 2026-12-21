@@ -713,8 +713,23 @@ def stamp(frag: dict, run_id: str, label: str, stage: str, agent: dict, used: li
 
 
 def doc_versions(w: Path) -> list[str]:
-    d = read_json(w / "extractions" / "01_sources.json", {}) or {}
-    return [v["id"] for v in d.get("document_versions", []) if v.get("id")] or ["dv:jats"]
+    """The document versions evidence may name: those that hold blocks in the parsed corpus (what verify_quotes
+    matches against), else those the source fragments record (00_metadata for a user PDF, 01_sources for fetched
+    versions), else dv:jats. Reading 01_sources alone left a PDF-only paper with dv:jats as its only allowed
+    version, so every quote named a version the paper does not have."""
+    doc = read_json(w / "parsed" / "document.json", {}) or {}
+    seen: list[str] = []
+    for b in doc.get("blocks", []) if isinstance(doc, dict) else []:
+        v = b.get("version")
+        if v and v not in seen:
+            seen.append(v)
+    if seen:
+        return seen
+    for f in ("00_metadata.json", "01_sources.json"):
+        for v in (read_json(w / "extractions" / f, {}) or {}).get("document_versions", []):
+            if v.get("id") and v["id"] not in seen:
+                seen.append(v["id"])
+    return seen or ["dv:jats"]
 
 
 def existing_ids(w: Path) -> str:

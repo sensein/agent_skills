@@ -97,6 +97,25 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(ev["table"]["anyOf"][1]["enum"], ["table1"])
         self.assertEqual(ev["figure"], {"type": "null"})
 
+    def test_document_versions_come_from_the_parsed_corpus(self):
+        # a PDF-only paper: the user PDF is recorded in 00_metadata and has blocks; there is no JATS
+        w = workdir()
+        (w / "extractions" / "01_sources.json").unlink()
+        (w / "extractions" / "00_metadata.json").write_text(json.dumps({"document_versions": [{"id": "dv:user_pdf"}]}))
+        self.assertEqual(L.doc_versions(w), ["dv:user_pdf"])
+        (w / "parsed" / "document.json").write_text(json.dumps({"blocks": [
+            {"block_id": "pdf:p1b1", "version": "dv:user_pdf"}, {"block_id": "pdf:p1b2", "version": "dv:user_pdf"}]}))
+        self.assertEqual(L.doc_versions(w), ["dv:user_pdf"])
+        # both routes: every version with blocks is allowed, whatever 01_sources lists
+        (w / "extractions" / "01_sources.json").write_text(json.dumps({"document_versions": [{"id": "dv:jats"}]}))
+        (w / "parsed" / "document.json").write_text(json.dumps({"blocks": [
+            {"block_id": "jats:b1", "version": "dv:jats"}, {"block_id": "pdf:p1b1", "version": "dv:user_pdf"}]}))
+        self.assertEqual(L.doc_versions(w), ["dv:jats", "dv:user_pdf"])
+        ev = L.ground(L.sub_schema(["claims"]), w)["$defs"]["Evidence"]["properties"]
+        self.assertEqual(ev["source_version"]["anyOf"][1]["enum"], ["dv:jats", "dv:user_pdf"])
+        # nothing recorded anywhere: the old default
+        self.assertEqual(L.doc_versions(workdir().parent / "none"), ["dv:jats"])
+
     def test_quote_required_outside_figure_reads(self):
         s = L.quoted(L.sub_schema(["claims"]))
         self.assertIn("quote", s["$defs"]["Evidence"]["required"])
