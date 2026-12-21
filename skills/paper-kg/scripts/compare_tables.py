@@ -2,7 +2,8 @@
 """Compare the extraction routes of each table and report cells whose numbers differ.
 
 Routes (any subset may exist):
-  jats    parsed/tables/<t>.csv               (accepted manuscript or publisher XML)
+  grid    parsed/tables/<t>.csv               (JATS: accepted manuscript or publisher XML; or, for a
+                                               PDF-only paper, the layout grid rebuilt from PDF words)
   vision  checks/table_transcriptions.json    (model transcription of parsed/tables/<t>.png)
   pdf     parsed/tables/<t>.pdf_text.json     (text layer of the version-of-record PDF region)
 
@@ -10,7 +11,9 @@ Numbers are compared as row-major token sequences (difflib alignment), which is 
 header spans and blank spacer rows. The vision transcription is the primary comparison;
 the PDF text layer, where present, is used to corroborate which route matches the printed
 page. Without a vision transcription, JATS is compared to the PDF text alone and any
-difference is reported as a candidate. Greek letters and statistic symbols that differ
+difference is reported as a candidate. A grid rebuilt from the PDF is never compared with
+that same PDF's text layer (one source, not two routes), and its evidence cites the PDF version
+its table record cites, not dv:jats. Greek letters and statistic symbols that differ
 between routes (e.g. rho printed, r in the XML) are reported too.
 
 A discrepancy is information about the sources; never edit a route to make them agree.
@@ -104,6 +107,8 @@ def main() -> int:
     vision_all = read_json(w / "checks" / "table_transcriptions.json", {}) or {}
     findings, report = [], {"generated_at": now_iso(), "tables": {}}
     n = 0
+    doc = read_json(w / "parsed" / "document.json", {}) or {}
+    pdf_versions = [v for v in (doc.get("versions") or []) if isinstance(v, str) and v != "dv:jats"]
     for t in comps.get("tables", []):
         tid = t["id"]
         cell_ids = {(c["row"], c["col"]): c["id"] for c in t.get("cells", [])}
@@ -112,11 +117,19 @@ def main() -> int:
         jrows = list(csv.reader(csv_p.open())) if csv_p.exists() else []
         pdf = read_json(w / "parsed" / "tables" / f"{tid}.pdf_text.json")
         vis = vision_all.get(tid) or vision_all.get(t.get("label", ""))
-        routes = [r for r, ok in (("jats", bool(jrows)), ("vision", bool(vis)), ("pdf", bool(pdf))) if ok]
-        rep = {"routes": routes, "differences": []}
+        # the grid (parsed/tables/<id>.csv) carries the version its table record cites: a JATS
+        # table, or a grid rebuilt from the PDF's own words (PDF-only papers)
+        grid_version = next((e["source_version"] for e in t.get("evidence", [])
+                             if isinstance(e, dict) and e.get("source_version")), "dv:jats")
+        from_jats = grid_version == "dv:jats"
+        grid_name = "JATS" if from_jats else "PDF layout grid"
+        pdf_version = (pdf or {}).get("version") or (pdf_versions[0] if pdf_versions else "dv:user_pdf")
+        routes = [r for r, ok in (("jats" if from_jats else "pdf_layout", bool(jrows)), ("vision", bool(vis)),
+                                  ("pdf", bool(pdf))) if ok]
+        rep = {"routes": routes, "grid_version": grid_version, "differences": []}
         report["tables"][tid] = rep
         if not jrows or len(routes) < 2:
-            rep["note"] = "fewer than two routes with a JATS grid; nothing to compare"
+            rep["note"] = "fewer than two routes with a grid; nothing to compare"
             continue
         jt = grid_tokens(jrows, set(cell_ids) or None)
         pdf_toks = text_tokens(pdf["text"] if isinstance(pdf.get("text"), list) else [pdf.get("text", "")]) if pdf else []
@@ -124,6 +137,10 @@ def main() -> int:
             vt = [tok for tok, _, _ in grid_tokens(vis.get("rows", []))]
             diffs = compare(jt, vt)
             primary = "vision"
+        elif not from_jats:
+            # grid and text layer both come from the same PDF words: not two independent routes
+            rep["note"] = "grid rebuilt from the PDF text layer; no independent route to compare it with"
+            diffs, primary = [], "pdf"
         else:
             # the PDF text layer carries extra tokens (headers, notes, glyph debris): only JATS
             # tokens that are missing or different in the PDF are informative
@@ -143,17 +160,17 @@ def main() -> int:
             sev = "minor" if d["kind"] in ("decimal_point_or_leading_zero", "transposed_digits", "different_value") else "info"
             ev = []
             if cid:
-                ev.append({"quote": cell_text[key], "table": tid, "cell": cid, "source_version": "dv:jats",
+                ev.append({"quote": cell_text[key], "table": tid, "cell": cid, "source_version": grid_version,
                            "verification": "verified_exact"})
-            ev.append({"table": tid, "source_version": "dv:user_pdf", "verification": "visual_region",
+            ev.append({"table": tid, "source_version": pdf_version, "verification": "visual_region",
                        **({"page": t["page"]} if t.get("page") else {})})
-            title = f"{t.get('label', tid)}: JATS '{d['a']}' vs {primary} '{d['b']}'"
+            title = f"{t.get('label', tid)}: {grid_name} '{d['a']}' vs {primary} '{d['b']}'"
             findings.append({
                 "id": f"tbl:{tid}:{n}", "label": title[:60], "title": title,
                 "finding_type": "transcription_discrepancy", "check_id": "table_route_comparison",
                 "severity": sev, "finding_status": status, "concerns": concerns,
                 "generated_by_kind": "deterministic_check", "extraction_method": "computed", "generated_by": RUN,
-                "rationale": f"Row-major number sequences of the JATS grid and the {primary} route differ "
+                "rationale": f"Row-major number sequences of the {grid_name} grid and the {primary} route differ "
                              f"({d['kind']})." + (" The PDF text layer matches the printed value." if corroborated else ""),
                 "computation": {"formula": "difflib alignment of row-major numeric tokens", "script": "scripts/compare_tables.py",
                                 "inputs_json": json.dumps({k: d[k] for k in ("row", "col", "op", "kind", "pdf_has_jats", "pdf_has_other")}),
@@ -180,7 +197,7 @@ def main() -> int:
                                 "script": "scripts/compare_tables.py",
                                 "inputs_json": json.dumps({"plus_cells": [c["raw_text"] for c in plus], "plusminus_cells": len(pm)}, ensure_ascii=False),
                                 "expected": "a±b", "observed": ", ".join(c["raw_text"] for c in plus[:8]), "tolerance": "exact"},
-                "evidence": [{"quote": c["raw_text"], "table": tid, "cell": c["id"], "source_version": "dv:jats",
+                "evidence": [{"quote": c["raw_text"], "table": tid, "cell": c["id"], "source_version": grid_version,
                               "verification": "verified_exact"} for c in plus[:6]],
                 "constructive_suggestion": "Read these cells from the version of record before using them.",
             })

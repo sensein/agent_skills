@@ -173,6 +173,29 @@ class CompareTablesTest(unittest.TestCase):
             sym = [f for f in frag["findings"] if f["check_id"] == "table_symbol_comparison"]
             self.assertEqual(len(sym), 1)  # rho only in the vision notes
 
+    def test_pdf_only_grid_cites_its_own_version(self):
+        """A PDF-only paper: the grid is rebuilt from PDF words, so it is not compared with that
+        PDF's own text layer, and evidence never cites dv:jats (a dangling version there)."""
+        with tempfile.TemporaryDirectory() as d:
+            w = make_work(Path(d))
+            comps = json.loads((w / "extractions" / "02_components.json").read_text())
+            t = comps["tables"][0]
+            t["evidence"] = [{"quote": "Sample", "source_version": "dv:user_pdf"}]
+            t["cells"].append(cell("table1", 3, 2, "5+1"))
+            t["cells"].append(cell("table1", 4, 2, "4±1"))
+            write(w / "extractions" / "02_components.json", comps)
+            write(w / "parsed" / "document.json", {"versions": ["dv:user_pdf"], "blocks": []})
+            write(w / "parsed" / "tables" / "table1.pdf_text.json", {"text": ["Female 12 99 Score 3.0"]})
+            r = run("compare_tables.py", str(w))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            frag = json.loads((w / "checks" / "table_routes.json").read_text())
+            self.assertEqual([f for f in frag["findings"] if f["check_id"] == "table_route_comparison"], [])
+            versions = {e.get("source_version") for f in frag["findings"] for e in f.get("evidence", [])}
+            self.assertNotIn("dv:jats", versions)
+            self.assertTrue(any(f["check_id"] == "table_symbol_consistency" for f in frag["findings"]))
+            rep = json.loads((w / "checks" / "table_routes_report.json").read_text())
+            self.assertEqual(rep["tables"]["table1"]["grid_version"], "dv:user_pdf")
+
 
 class VersionOfRecordTest(unittest.TestCase):
     def test_transcription_defect_is_not_an_arithmetic_finding(self):
