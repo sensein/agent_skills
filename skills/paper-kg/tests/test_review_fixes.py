@@ -329,7 +329,12 @@ class RubricBasisTest(unittest.TestCase):
             scores = json.loads((w / "checks" / "reproducibility.json").read_text())["rubric_scores"]
             self.assertTrue(scores)
             for s in scores:
-                self.assertEqual(s["based_on"], ["pub"], s["dimension"])
+                if s.get("not_applicable"):  # nothing to assess: no data, code or software is used (#191)
+                    self.assertIn(s["dimension"], ("D1_data_availability", "D2_code_availability",
+                                                   "D3_computational_environment", "D5_materials_availability"))
+                    self.assertNotIn("pub", s.get("based_on", []), s["dimension"])
+                else:
+                    self.assertEqual(s["based_on"], ["pub"], s["dimension"])
             r = run("build_graph.py", str(w))
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             r = run("validate_graph.py", str(w))

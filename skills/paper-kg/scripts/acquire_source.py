@@ -133,6 +133,14 @@ def route_of(url: str) -> str:
     return "publisher_oa"
 
 
+JATS_MANUSCRIPT = re.compile(r'pub-id-type="manuscript"|nihms|NIHMS')
+
+
+def jats_is_manuscript(txt: str) -> bool:
+    """An author manuscript (NIHMS / PMC manuscript id) by its JATS text; one rule for the JATS and its PDF."""
+    return bool(JATS_MANUSCRIPT.search(txt or ""))
+
+
 def fetch_jats(f: Fetcher, meta: dict, src: Path) -> dict | None:
     pmcid = meta.get("pmcid")
     if not pmcid:
@@ -146,7 +154,7 @@ def fetch_jats(f: Fetcher, meta: dict, src: Path) -> dict | None:
         if r.ok:
             txt = dest.read_text(errors="replace")
             if "<body" in txt and "<article" in txt:
-                vt = "accepted_manuscript" if re.search(r'pub-id-type="manuscript"|nihms|NIHMS', txt) else "version_of_record"
+                vt = "accepted_manuscript" if jats_is_manuscript(txt) else "version_of_record"
                 return {"route": route, "url": url, "path": str(dest.relative_to(src.parent)), "version_type": vt,
                         "sha256": sha256_file(dest)}
             dest.unlink(missing_ok=True)
@@ -166,8 +174,50 @@ def oa_pdf_candidates(meta: dict, pkg: dict | None = None) -> list[tuple[str, st
     return out
 
 
+# preprint servers, by host: a PDF from one of them is a preprint whatever route found it
+PREPRINT_HOSTS = re.compile(r"(?:^|\.)(?:arxiv\.org|biorxiv\.org|medrxiv\.org|osf\.io|psyarxiv\.com|socarxiv\.org|"
+                            r"chemrxiv\.org|eartharxiv\.org|engrxiv\.org|ssrn\.com|researchsquare\.com|preprints\.org|"
+                            r"authorea\.com|sportrxiv\.org|edarxiv\.org|advance\.sagepub\.com)$", re.I)
+# OpenAlex location versions -> VersionType
+OA_VERSION = {"submittedVersion": "preprint", "acceptedVersion": "accepted_manuscript", "publishedVersion": "version_of_record"}
+
+
+# Europe PMC preprint ids (source PPR): PPR123456
+PPR_ID = re.compile(r"(?<![A-Za-z0-9])PPR\d+(?!\d)")
+
+
+def pdf_version_type(route: str, url: str, meta: dict | None = None, final_url: str | None = None,
+                     oa_version: str | None = None, jats_version: str | None = None) -> str:
+    """VersionType of a fetched PDF, from where it came, in this order: a preprint server (route, or the host of the
+    URL or the URL after redirects) or a Europe PMC preprint id (PPR); the version the Unpaywall route itself gave
+    (`oa_version`); the version OpenAlex gives for the location (matched by the URL or the URL after redirects); for
+    the PDF of the same PMC package as the JATS, the JATS manuscript detection (`jats_version`); an author manuscript
+    (NIHMS) by its URL; else the version of record."""
+    from urllib.parse import urlparse
+    urls = [u for u in (url, final_url) if u]
+    for u in urls:
+        host = (urlparse(u).hostname or "").lower()
+        path = (urlparse(u).path or "").lower()
+        if PREPRINT_HOSTS.search(host) and (host != "osf.io" or "preprint" in path):
+            return "preprint"
+    if route in ("arxiv", "biorxiv") or any(PPR_ID.search(x) for x in urls + [str((meta or {}).get("pmcid") or ""),
+                                                                            str((meta or {}).get("europepmc_id") or "")]):
+        return "preprint"
+    if oa_version in OA_VERSION:
+        return OA_VERSION[oa_version]
+    for loc in (meta or {}).get("oa_locations", []) or []:
+        if loc.get("pdf_url") and loc["pdf_url"] in urls and loc.get("version") in OA_VERSION:
+            return OA_VERSION[loc["version"]]
+    if route == "pmc_cloud" and jats_version:
+        return jats_version
+    if any(jats_is_manuscript(u) or "manuscript" in u.lower() for u in urls):
+        return "accepted_manuscript"
+    return "version_of_record"
+
+
 def fetch_pdf(f: Fetcher, meta: dict, src: Path, use_proxy: bool, attempts: list, pkg: dict | None = None) -> dict | None:
     for route, url in oa_pdf_candidates(meta, pkg):
+        oa_version = None
         if route == "unpaywall_api":
             # a DNS failure, timeout or non-JSON reply is this environment's problem, not the paper's: log it and go on
             try:
@@ -177,7 +227,8 @@ def fetch_pdf(f: Fetcher, meta: dict, src: Path, use_proxy: bool, attempts: list
                                      "failure": "network_artifact" if r.status_code >= 429 else "fetch_failed",
                                      "detail": f"HTTP {r.status_code} from the Unpaywall API"})
                     continue
-                best = (r.json().get("best_oa_location") or {}).get("url_for_pdf")
+                loc = r.json().get("best_oa_location") or {}
+                best, oa_version = loc.get("url_for_pdf"), loc.get("version")
             except (OSError, ValueError, AttributeError) as e:  # requests' errors are OSErrors; bad JSON a ValueError
                 attempts.append({"what": "pdf", "route": route, "ok": False, "failure": "network_artifact",
                                  "detail": f"Unpaywall API: {type(e).__name__}"})
@@ -189,7 +240,9 @@ def fetch_pdf(f: Fetcher, meta: dict, src: Path, use_proxy: bool, attempts: list
         res = f.get(url, dest=dest, expected="application/pdf")
         attempts.append({"what": "pdf", "route": route, **res.to_dict()})
         if res.ok:
-            return {"route": route, "url": url, "path": str(dest.relative_to(src.parent)), "sha256": sha256_file(dest)}
+            return {"route": route, "url": url, "path": str(dest.relative_to(src.parent)), "sha256": sha256_file(dest),
+                    **({"final_url": res.final_url} if res.final_url and res.final_url != url else {}),
+                    **({"oa_version": oa_version} if route == "unpaywall" and oa_version else {})}
     if use_proxy and meta.get("doi"):
         landing = f.get(f"https://doi.org/{meta['doi']}", via_proxy=True)
         attempts.append({"what": "landing", "route": "institutional_proxy", **landing.to_dict()})
@@ -299,8 +352,9 @@ def main() -> int:
             manifest["versions"].append({"kind": "pdf", **pdf})
             rr = pdf["route"]
             frag["document_versions"].append({
-                "id": "dv:oa_pdf", "label": f"PDF ({pdf['route']})", "version_of": "pub", "version_type": "accepted_manuscript"
-                if "nihms" in pdf["url"].lower() or "manuscript" in pdf["url"].lower() else "version_of_record",
+                "id": "dv:oa_pdf", "label": f"PDF ({pdf['route']})", "version_of": "pub",
+                "version_type": pdf_version_type(rr, pdf["url"], meta, pdf.get("final_url"), pdf.get("oa_version"),
+                                                 jats["version_type"] if jats else None),
                 "media_type": "application/pdf", "source_url": pdf["url"], "retrieval_route": rr,
                 "sha256": pdf["sha256"], "local_path": pdf["path"], "retrieved_at": now_iso(), "generated_by": "run:acquire"})
         elif not has_user_pdf and not jats:

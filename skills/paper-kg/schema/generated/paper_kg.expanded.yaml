@@ -2470,6 +2470,18 @@ enums:
         meaning: pkgv:DesignType_case_report
       method_development:
         meaning: pkgv:DesignType_method_development
+      theoretical:
+        description: Theory, derivation or formal argument; no data are collected
+          or analysed.
+        meaning: pkgv:DesignType_theoretical
+      narrative_review:
+        description: A non-systematic review or perspective of prior work; no data
+          are extracted or analysed.
+        meaning: pkgv:DesignType_narrative_review
+      commentary:
+        description: An editorial, commentary or opinion piece; no data are collected
+          or analysed.
+        meaning: pkgv:DesignType_commentary
       other:
         meaning: pkgv:DesignType_other
   TriState:

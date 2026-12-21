@@ -110,7 +110,7 @@ class AuditOrderTest(unittest.TestCase):
 
 
 def d4_basis(w: Path) -> list[str]:
-    return rubric_score(w, "D4_method_parameter_completeness")["based_on"]
+    return rubric_score(w, "D4_method_parameter_completeness").get("based_on", [])  # an empty basis is left out
 
 
 def rubric_score(w: Path, dim: str) -> dict:

@@ -86,6 +86,9 @@ class InboxPdfTest(unittest.TestCase):
             self.assertTrue((w / "inbox" / "second.PDF").exists())  # left for the user, not silently consumed
             frag = json.loads((w / "extractions" / "01_sources.json").read_text())
             self.assertEqual([x["id"] for x in frag["deferred_items"]], [])
+            # a PDF the user supplied is labeled as such, not assumed to be the version of record (#191)
+            self.assertEqual([x["version_type"] for x in frag["document_versions"] if x["id"] == "dv:inbox_pdf"],
+                             ["user_supplied"])
             r = subprocess.run([sys.executable, str(SCRIPTS / "parse_pdf.py"), str(w)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             blocks = json.loads((w / "parsed" / "pdf_blocks.json").read_text())

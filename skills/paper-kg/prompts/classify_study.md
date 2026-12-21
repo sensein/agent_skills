@@ -10,6 +10,10 @@ Input: `extractions/profile.json` (draft from `select_checklists.py detect`), `p
    - a benchmark of algorithms on public datasets → `computational_benchmark`, `method_development`.
    Pick `diagnostic_accuracy` only when a test's agreement with a reference standard is
    evaluated; `prediction_model` when a model predicts an outcome or class for individuals.
+   `theoretical`, `narrative_review` and `commentary` are for work with no data of its own; only
+   these let the rubric call data and code availability not applicable (and only when the flow
+   passes completed and nothing empirical was extracted), so do not use them for a paper that
+   analyses any data.
 3. Confirm **profiles** (mixable). Keep a candidate only if the paper's own methods need its
    checklist (cue counts are a hint, not a decision). Fall back to `generic` if nothing fits.
 4. Write, for each design type and profile, one rationale entry with a verbatim quote:
