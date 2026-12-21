@@ -3008,7 +3008,8 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
     dead = sorted({beat_script(c) or c for e in HOOK_EVENTS for c in _hook_commands(settings, e)
                    if is_beat_hook(c) and not beat_hook_live(c)})
     others = [o for o in other_beat_scripts(settings, beat_cmd(cfg_abs or "<cfg>", python or "python3.11"))
-              if not (use_launcher and in_plugin_folder(o)) and not is_old_launcher(o, env, home)]
+              if not (use_launcher and in_plugin_folder(o)) and not is_old_launcher(o, env, home)
+              and not _same_file(o, str(launcher_path(env, home)))]  # the launcher setup itself writes
     pinned_live = [c for e in HOOK_EVENTS for c in _hook_commands(settings, e)
                    if beat_hook_live(c) and pinned(c) and not is_old_launcher(beat_script(c), env, home)]
     other_note = " ".join(x for x in (

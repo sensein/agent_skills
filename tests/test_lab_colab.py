@@ -1683,6 +1683,32 @@ def newest():
             self._assert_moved(settings, launcher, old)
             self.assertEqual(colab.launcher_target(launcher, home), f"{SKILL}/scripts/colab.py")  # falls back to this copy
 
+    def test_second_checkout_run_does_not_call_its_own_launcher_foreign(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = self.cfg_file(tmp)
+            home, old, settings = self._old_launcher_home(tmp)
+            self.assertEqual(self.run_setup(home, cfg=cfg, install=True)[1], 0)
+            after = settings.read_text()
+            for install in (True, False):
+                checks, rc = self.run_setup(home, cfg=cfg, install=install)
+                hooks = self.by_name(checks)["hooks"]
+                self.assertEqual((rc, hooks["status"]), (0, "ok"), hooks)
+                self.assertNotIn("different colab.py", hooks["note"])
+                self.assertNotIn("will be updated", hooks["note"])
+            self.assertEqual(settings.read_text(), after)
+
+    def test_launcher_never_fails_a_hook(self) -> None:
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            launcher = home / "bin" / "colab.py"
+            colab.install_launcher(launcher, home / "gone")
+            text = launcher.read_text()
+            launcher.write_text(text.replace("def newest(home=None):\n", "def newest(home=None):\n    raise RuntimeError('boom')\n", 1))
+            proc = subprocess.run([sys.executable, str(launcher), "beat"], capture_output=True, text=True,
+                                  env={"HOME": str(home), "PATH": "/usr/bin:/bin"})
+            self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
+
     def _synced(self, home: Path, folder: str, version: str | None = None, colab_skill: bool = True) -> Path:
         root = home / ".claude" / "plugins" / "synced" / "org1" / folder
         (root / "skills" / ("colab" if colab_skill else "duct") / "scripts").mkdir(parents=True)

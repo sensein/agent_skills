@@ -87,7 +87,10 @@ def newest(home=None):
 
 
 if __name__ == "__main__":
-    script = newest()
-    if not script:
+    try:  # a hook may have no `|| true`: never a traceback, never a nonzero exit from the launcher itself
+        script = newest()
+        if not script:
+            sys.exit(0)
+        os.execv(sys.executable, [sys.executable, script] + sys.argv[1:])
+    except Exception:
         sys.exit(0)
-    os.execv(sys.executable, [sys.executable, script] + sys.argv[1:])
