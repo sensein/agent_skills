@@ -10,10 +10,10 @@ Input: `extractions/profile.json` (draft from `select_checklists.py detect`), `p
    - a benchmark of algorithms on public datasets → `computational_benchmark`, `method_development`.
    Pick `diagnostic_accuracy` only when a test's agreement with a reference standard is
    evaluated; `prediction_model` when a model predicts an outcome or class for individuals.
-   `theoretical`, `narrative_review` and `commentary` are for work with no data of its own; only
-   these let the rubric call data and code availability not applicable (and only when the flow
-   passes completed and nothing empirical was extracted), so do not use them for a paper that
-   analyses any data.
+   `theoretical_derivation`, `numerical_verification`, `narrative_review` and `commentary` are for
+   work with no data of its own; only these let the rubric call data and code availability not
+   applicable (and only when the flow passes completed and nothing empirical was extracted), so do
+   not use them for a paper that analyses any data.
    - an analytic solution, bound or proof → `theoretical_derivation`; a deterministic numerical
      computation that checks it (error norms, convergence under refinement) → add
      `numerical_verification`. Use `simulation` instead for stochastic or exploratory simulation

@@ -33,6 +33,12 @@ STAGE_DIRS = ("source", "parsed", "extractions", "checks", "graph", "report", "i
 # DesignType values of deterministic analytic work (derivations and the numerical checks of them): no sampled units,
 # so randomization, blinding and preregistration do not apply, and a derived result is supported by its derivation.
 ANALYTIC_DESIGN_TYPES = frozenset({"theoretical_derivation", "numerical_verification"})
+# DesignType values of work with no data of its own: the analytic designs plus reviews of prior work without data
+# extraction and commentaries. The one place this set is defined (score_rubric's D1-D4 not-applicable rules use it;
+# references/rubric.md documents it). numerical_verification uses no data but runs code: whether code was run is
+# decided by the records (software, analyses), never by the design type. Systematic reviews and meta-analyses extract
+# data, and `other` / `method_development` are not known to be data-free, so they are not in the set.
+NON_EMPIRICAL_DESIGN_TYPES = ANALYTIC_DESIGN_TYPES | frozenset({"narrative_review", "commentary"})
 
 
 def analytic_designs(design_types) -> bool:
@@ -41,10 +47,11 @@ def analytic_designs(design_types) -> bool:
     return bool(dts) and dts <= ANALYTIC_DESIGN_TYPES
 
 
-# Records an analytic study does not have: their presence contradicts an all-analytic design classification.
-# StatisticValue kinds of statistical inference (a p-value, an effect size, including the ratio effect sizes) and any
-# value with a confidence interval; statements of ethics approval or consent (human or animal subjects).
-EMPIRICAL_STAT_KINDS = frozenset({"p_value", "effect_size", "odds_ratio", "risk_ratio", "hazard_ratio"})
+# Records a study with no data of its own does not have: their presence contradicts an analytic or non-empirical
+# design classification. StatisticValue kinds of statistical inference (a p-value, an effect size, including the ratio
+# effect sizes) or of a sample size (n), and any value with a confidence interval; statements of ethics approval or
+# consent (human or animal subjects).
+EMPIRICAL_STAT_KINDS = frozenset({"p_value", "effect_size", "odds_ratio", "risk_ratio", "hazard_ratio", "n"})
 EMPIRICAL_STATEMENT_TYPES = frozenset({"ethics_approval", "consent"})
 
 
@@ -74,17 +81,22 @@ def study_design_types(w: Path | None = None, kg: dict | None = None) -> tuple[l
 
 
 def empirical_evidence(kg: dict) -> list[dict]:
-    """Records in the graph that an analytic study does not have, each {"id", "kind", "why"}: populations, sample
-    sets, ethics or consent statements, analyses naming a statistical test, and StatisticValues of inference kinds
-    (EMPIRICAL_STAT_KINDS) or with a confidence interval. Every such record is listed."""
+    """Records in the graph that a study with no data of its own does not have, each {"id", "kind", "why"}:
+    populations, sample sets, groups, ethics or consent statements, analyses (any, except a numerical_verification
+    analysis that names no statistical test), and StatisticValues of EMPIRICAL_STAT_KINDS or with a confidence
+    interval. Every such record is listed. The one test of "something empirical was extracted": the analytic
+    consistency guard (select_checklists, run_checks, analytic_study) and score_rubric's not-applicable rules use it."""
     out: list[dict] = []
-    for key, why in (("populations", "a population"), ("sample_sets", "a sample set")):
+    for key, why in (("populations", "a population"), ("sample_sets", "a sample set"), ("groups", "a group")):
         out += [{"id": r["id"], "kind": key, "why": why} for r in kg.get(key) or [] if isinstance(r, dict) and r.get("id")]
     out += [{"id": s["id"], "kind": "statements", "why": f"a {s['statement_type']} statement"}
             for s in kg.get("statements") or [] if isinstance(s, dict) and s.get("id")
             and s.get("statement_type") in EMPIRICAL_STATEMENT_TYPES]
-    out += [{"id": a["id"], "kind": "analyses", "why": "an analysis naming a statistical test"}
-            for a in kg.get("analyses") or [] if isinstance(a, dict) and a.get("id") and a.get("test_name")]
+    out += [{"id": a["id"], "kind": "analyses",
+             "why": "an analysis naming a statistical test" if a.get("test_name") else
+                    f"an analysis of type {a.get('analysis_type') or 'unstated'}"}
+            for a in kg.get("analyses") or [] if isinstance(a, dict) and a.get("id")
+            and (a.get("test_name") or a.get("analysis_type") != "numerical_verification")]
     seen = {o["id"] for o in out}
 
     def walk(x, owner: str | None):

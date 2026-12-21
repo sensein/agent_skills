@@ -506,6 +506,71 @@ class OneAnalyticDecision(unittest.TestCase):
             self.assertEqual(out.getvalue(), "")
 
 
+class TheoryAvailabilityNotApplicable(unittest.TestCase):
+    """D1-D4 for theory papers: not applicable only where no data, no code and no parameters apply."""
+
+    def _kg(self, design_types=("theoretical_derivation", "numerical_verification")) -> dict:
+        import merge
+        with tempfile.TemporaryDirectory() as d:
+            w = make_theory_work(Path(d), design_types=design_types)
+            kg, _ = merge.merge_fragments(merge.load_fragments(w), "THEORY1")
+        return kg
+
+    def _ctx(self, kg: dict) -> dict:
+        return {"flow_complete": True, "flow_detail": "flow passes A-E done",
+                "design_types": sorted({t for sd in kg["study_designs"] for t in sd["design_types"]})}
+
+    def test_derivation_with_numerical_check(self):
+        import score_rubric
+        kg = self._kg()
+        s = score_rubric.suggest(kg, topics={}, ctx=self._ctx(kg))
+        self.assertTrue(s["D1_data_availability"].get("not_applicable"), s["D1_data_availability"])
+        # the numerical verification runs code: D2-D4 are scored, not hidden
+        self.assertEqual(s["D2_code_availability"].get("score"), 1)
+        self.assertEqual(s["D3_computational_environment"].get("score"), 2)  # solver version given
+        self.assertEqual(s["D4_method_parameter_completeness"].get("score"), 1)
+
+    def test_pure_derivation_d1_to_d4_not_applicable(self):
+        import score_rubric
+        kg = self._kg(design_types=("theoretical_derivation",))
+        for key in ("analyses", "software"):
+            kg.pop(key, None)
+        for r in kg["results"]:
+            r.pop("produced_by", None)
+            r.pop("values", None)
+        s = score_rubric.suggest(kg, topics={}, ctx=self._ctx(kg))
+        for d in ("D1_data_availability", "D2_code_availability", "D3_computational_environment",
+                  "D4_method_parameter_completeness"):
+            self.assertTrue(s[d].get("not_applicable"), (d, s[d]))
+        self.assertIn("step:derive", s["D4_method_parameter_completeness"]["based_on"])
+        # a parameter, a parameter finding, or a sample set each keep the dimensions scored
+        s = score_rubric.suggest({**kg, "parameters": [{"id": "par:1", "parameter_status": "stated", "value_text": "1"}]},
+                                 topics={}, ctx=self._ctx(kg))
+        self.assertIn("score", s["D4_method_parameter_completeness"])
+        s = score_rubric.suggest({**kg, "findings": [{"id": "f:1", "finding_type": "reporting_omission",
+                                                      "severity": "major", "finding_status": "candidate"}]},
+                                 topics={}, ctx=self._ctx(kg))
+        self.assertIn("score", s["D4_method_parameter_completeness"])
+        s = score_rubric.suggest({**kg, "sample_sets": [{"id": "ss:1"}]}, topics={}, ctx=self._ctx(kg))
+        for d in ("D1_data_availability", "D2_code_availability", "D4_method_parameter_completeness"):
+            self.assertIn("score", s[d], d)
+        self.assertIn("ss:1", s["D1_data_availability"]["rationale"])
+
+    def test_one_design_set(self):
+        import score_rubric
+        from pkglib import ANALYTIC_DESIGN_TYPES, NON_EMPIRICAL_DESIGN_TYPES, empirical_evidence
+        self.assertIs(score_rubric.NON_EMPIRICAL_DESIGNS, NON_EMPIRICAL_DESIGN_TYPES)
+        self.assertTrue(ANALYTIC_DESIGN_TYPES <= NON_EMPIRICAL_DESIGN_TYPES)
+        self.assertEqual(NON_EMPIRICAL_DESIGN_TYPES - ANALYTIC_DESIGN_TYPES, {"narrative_review", "commentary"})
+        import yaml
+        dt = yaml.safe_load((SKILL / "schema" / "paper_kg.yaml").read_text())["enums"]["DesignType"]["permissible_values"]
+        self.assertNotIn("theoretical", dt)  # one name for theory: theoretical_derivation
+        self.assertTrue(NON_EMPIRICAL_DESIGN_TYPES <= set(dt))
+        # a numerical-verification analysis is not empirical; any other analysis is
+        self.assertEqual(empirical_evidence({"analyses": [{"id": "an:v", "analysis_type": "numerical_verification"}]}), [])
+        self.assertEqual([e["id"] for e in empirical_evidence({"analyses": [{"id": "an:1"}]})], ["an:1"])
+
+
 @unittest.skipUnless(HAVE, "rdflib/pyshacl not installed")
 class TheoryShapes(unittest.TestCase):
     def _kg(self, w: Path) -> dict:

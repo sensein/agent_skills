@@ -61,10 +61,13 @@ Not applicable (D1-D3): an n/a must never hide a reproducibility gap; when it is
 normally (0 when nothing is shared) and the rationale says why n/a was refused.
   - "nothing empirical / no code" n/a needs all of: (a) the flow passes completed (state.json stages.flow.passes
     records every pass A-E done; a missing record is not completed), (b) every declared design type is in
-    NON_EMPIRICAL_DESIGNS (profile.json design_types and StudyDesign records; none declared is not enough), (c) no
-    nf:no-data-statement / nf:no-code-statement and no samples, results with statistics or analyses - plus none of
-    the dimension's own records (D1: dataset, data statement, dataset probe; D2: software, repository probe, code
-    statement).
+    pkglib.NON_EMPIRICAL_DESIGN_TYPES (profile.json design_types and StudyDesign records; none declared is not
+    enough), (c) no nf:no-data-statement / nf:no-code-statement and no pkglib.empirical_evidence record (populations,
+    sample sets, groups, ethics/consent statements, analyses other than a test-free numerical verification, n /
+    p-value / effect-size / CI values) - plus none of the dimension's own records (D1: dataset, data statement,
+    dataset probe; D2: software, repository probe, code statement, any analysis).
+  D4 n/a: D1 and D2 are both n/a by these rules, no parameter is extracted and no parameter/method finding exists
+    (a derivation rests on assumptions and equations, which D6 and D8 score).
   - a checklist n/a answer is refused when the graph contradicts it: a dataset record (withheld ones too), a result
     or analysis, a software record, an availability negative fact, or the dimension's own statement or probe.
 """
@@ -77,8 +80,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from merge import load_kg_inputs  # noqa: E402
-from pkglib import (analytic_study, derivation_steps, derivation_supported, mark_stage, now_iso,  # noqa: E402
-                    read_json, write_json)
+from pkglib import (NON_EMPIRICAL_DESIGN_TYPES, analytic_study, derivation_steps, derivation_supported,  # noqa: E402
+                    empirical_evidence, mark_stage, now_iso, read_json, write_json)
 
 RUN = "run:rubric"
 REVIEW_RUN = "run:review"
@@ -100,10 +103,9 @@ def listing(xs: list[str], shown: int = 12) -> str:
 TOPICS = {"D1": {"data_availability"}, "D2": {"code_availability", "code"}, "D3": {"software"}}
 # D4: finding types that are about parameters/methods by type alone; other types count when they concern one
 D4_TYPES = {"reporting_omission", "reproducibility_barrier"}
-# Design types (DesignType enum) of work that uses no data and runs no code of its own. The one place this set is
-# defined; references/rubric.md documents it. Systematic reviews and meta-analyses extract data, so they are empirical;
-# `other` and `method_development` are not known to be data-free, so they are not in the set.
-NON_EMPIRICAL_DESIGNS = {"theoretical", "narrative_review", "commentary"}
+# Design types (DesignType enum) of work with no data of its own: defined once, in pkglib (the analytic designs plus
+# narrative_review and commentary); references/rubric.md documents it.
+NON_EMPIRICAL_DESIGNS = NON_EMPIRICAL_DESIGN_TYPES
 # negative facts that are themselves an availability gap: never hidden behind an n/a
 AVAILABILITY_NEGS = {"nf:no-data-statement", "nf:no-code-statement", "nf:no-repository-link", "nf:no-software-versions"}
 
@@ -188,8 +190,8 @@ def suggest(kg: dict, topics: dict[str, str] | None = None, ctx: dict | None = N
         out[dim] = {"not_applicable": True, "based_on": list(dict.fromkeys(b for b in based if b)), "rationale": why}
 
     ca = {d: assessments_for(kg, d, topics) for d in TOPICS}
-    samples = (kg.get("sample_sets") or []) + pops + (kg.get("groups") or [])
     with_stats = [r for r in results if r.get("values")]
+    empirical = [e["id"] for e in empirical_evidence(kg)]  # the one "something empirical" test (pkglib)
     avail_negs = sorted(k for k in negs if k in AVAILABILITY_NEGS)
     dts = design_types(kg, ctx)
     data_st = [s for s in st if s.get("statement_type") == "data_availability"]
@@ -211,7 +213,9 @@ def suggest(kg: dict, topics: dict[str, str] | None = None, ctx: dict | None = N
         return True, ""
 
     def nothing_na(dim_records: list[str], neg_id: str) -> tuple[bool, str]:
-        """(allowed, why not): the "nothing empirical / no code" n/a, by conditions (a), (b), (c)."""
+        """(allowed, why not): the "nothing empirical / no code" n/a, by conditions (a), (b), (c). The empirical
+        records are pkglib.empirical_evidence's; the dimension's own records (D2: software and every analysis, since
+        any analysis runs code) are passed in."""
         why = []
         if not ctx.get("flow_complete"):
             why.append(ctx.get("flow_detail") or "flow pass status not recorded")
@@ -222,7 +226,7 @@ def suggest(kg: dict, topics: dict[str, str] | None = None, ctx: dict | None = N
             why.append(f"design type(s) {', '.join(bad_dt)} are empirical")
         if neg_id in negs:
             why.append(f"{neg_id} records a missing availability statement")
-        ev = dim_records + ids(samples) + ids(with_stats) + ids(analyses)
+        ev = list(dict.fromkeys(dim_records + empirical))
         if ev:
             why.append(f"records exist ({listing(ev)})")
         return (not why), ("" if not why else " Not applicable was not allowed: " + "; ".join(why) + ".")
@@ -258,7 +262,7 @@ def suggest(kg: dict, topics: dict[str, str] | None = None, ctx: dict | None = N
     repos = [p for p in code_probes if p.get("access_class") == "open" and p not in limited]
     linked = [p for p in code_probes if p.get("access_class") != "open" or p in limited]
     ck_ok, ck_note = checklist_na("D2")
-    nn_ok, nn_note = nothing_na(ids(sw) + ids(code_st) + ids(code_probes), "nf:no-code-statement")
+    nn_ok, nn_note = nothing_na(ids(sw) + ids(code_st) + ids(code_probes) + ids(analyses), "nf:no-code-statement")
     d2_note = ck_note
     if ck_ok:
         na("D2_code_availability", ids(ca["D2"]), "The checklist answers code availability as not applicable and "
@@ -335,6 +339,14 @@ def suggest(kg: dict, topics: dict[str, str] | None = None, ctx: dict | None = N
         score = 3 if frac >= 0.9 and not omissions else 2 if frac >= 0.6 else 1
         put("D4_method_parameter_completeness", score, ids(params[:20]) + ids(omissions),
             f"{len(full)}/{len(params)} parameters stated with a value; " + fnote)
+    elif (out["D1_data_availability"].get("not_applicable") and out["D2_code_availability"].get("not_applicable")
+          and not omissions):
+        # no data and no code (both n/a by the rules above), no parameter and no parameter/method finding: what a
+        # derivation rests on is its assumptions and equations, scored by D6 and D8
+        na("D4_method_parameter_completeness", ids(steps[:20]),
+           "No parameters apply: no data are used and no code is run (D1 and D2 are not applicable), no parameter "
+           "was extracted and no parameter or method finding was raised"
+           + (f"; the {len(steps)} method step(s) are derivations or arguments, scored by D6." if steps else "."))
     elif steps:
         put("D4_method_parameter_completeness", 1, ids(steps[:20]) + ids(omissions),
             "Steps are named; no parameters were extracted; " + fnote)
@@ -363,20 +375,20 @@ def suggest(kg: dict, topics: dict[str, str] | None = None, ctx: dict | None = N
     if analytic:
         asm = kg.get("assumptions", [])
         all_tied = len(funcs) == len(analyses)
-        na = " Preregistration, randomization and blinding do not apply to an analytic study (rule)."
+        na_rule = " Preregistration, randomization and blinding do not apply to an analytic study (rule)."
         if derivs_eq and asm and all_tied:
             put("D6_analysis_transparency", 3, ids(derivs_eq[:20]) + ids(asm[:20]) + ids(funcs),
                 "Derivation steps name their equations, assumptions are stated"
-                + (" and every analysis is tied to software." if analyses else " and no numerical analysis is described.") + na)
+                + (" and every analysis is tied to software." if analyses else " and no numerical analysis is described.") + na_rule)
         elif derivs_eq and (asm or funcs):
             put("D6_analysis_transparency", 2, ids(derivs_eq[:20]) + ids(asm[:20]) + ids(funcs),
                 "Derivation steps name their equations; " + ("assumptions are stated" if asm else "no assumption is stated")
-                + ("" if all_tied else f"; {len(analyses) - len(funcs)} analysis/analyses not tied to software") + "." + na)
+                + ("" if all_tied else f"; {len(analyses) - len(funcs)} analysis/analyses not tied to software") + "." + na_rule)
         elif derivs or kg.get("equations") or named:
             put("D6_analysis_transparency", 1, ids(derivs[:20]) + ids(kg.get("equations", [])[:20]) + ids(named),
-                "Derivation steps, equations or tests are named, without derivation steps tied to equations." + na)
+                "Derivation steps, equations or tests are named, without derivation steps tied to equations." + na_rule)
         else:
-            put("D6_analysis_transparency", 0, ["pub"], "No derivation or analysis detail was extracted." + na)
+            put("D6_analysis_transparency", 0, ["pub"], "No derivation or analysis detail was extracted." + na_rule)
     elif prereg and funcs:
         put("D6_analysis_transparency", 3, ids(prereg) + ids(funcs), "Preregistered, with analyses tied to software functions.")
     elif funcs:

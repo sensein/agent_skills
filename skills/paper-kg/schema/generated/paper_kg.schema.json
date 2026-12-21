@@ -559,6 +559,16 @@
                         "null"
                     ]
                 },
+                "revised_by": {
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
                 "scope": {
                     "type": [
                         "string",
@@ -1491,7 +1501,6 @@
                 "meta_analysis",
                 "case_report",
                 "method_development",
-                "theoretical",
                 "narrative_review",
                 "commentary",
                 "other"

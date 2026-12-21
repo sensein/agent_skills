@@ -2,7 +2,7 @@ id: core
 title: Core domain-generic methodological checklist
 url: null   # internal paper-kg checklist; no external source
 license_note: Original paper-kg checklist written for audit use; items synthesize common requirements across reporting guidelines and are not copied from any of them.
-applies_to_design_types: [randomized_controlled_trial, non_randomized_trial, cohort, case_control, cross_sectional, diagnostic_accuracy, prediction_model, laboratory_experiment, animal_study, computational_benchmark, simulation, theoretical_derivation, numerical_verification, observational_measurement, qualitative, systematic_review, meta_analysis, case_report, method_development, other]
+applies_to_design_types: [randomized_controlled_trial, non_randomized_trial, cohort, case_control, cross_sectional, diagnostic_accuracy, prediction_model, laboratory_experiment, animal_study, computational_benchmark, simulation, theoretical_derivation, numerical_verification, observational_measurement, qualitative, systematic_review, meta_analysis, case_report, method_development, narrative_review, commentary, other]
 # not_applicable_to_design_types: the item is set not_applicable by rule when every confirmed design type
 # is listed (select_checklists.py); a study that also has another design type is assessed on it as usual.
 items:

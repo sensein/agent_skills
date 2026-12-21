@@ -676,7 +676,7 @@
     skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
     skos:prefLabel "theoretical derivation"@en ;
     skos:notation "theoretical_derivation" ;
-    skos:definition "Analytic or mathematical derivation of a result (closed form, bound, proof, asymptotics) from stated assumptions; deterministic, with no sampled units."@en .
+    skos:definition "Theoretical work: an analytic or mathematical derivation of a result (closed form, bound, proof, asymptotics) or a formal argument, from stated assumptions; deterministic, no data collected or analysed, no sampled units. The one value for theory: it also covers what an earlier general value `theoretical` named, so the classifier never chooses between two names for the same work."@en .
 <https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_theoretical_derivation> .
 <https://brainkb.org/paper-kg/vocab/DesignType_numerical_verification> a skos:Concept ;
     skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
@@ -714,12 +714,6 @@
     skos:prefLabel "method development"@en ;
     skos:notation "method_development" .
 <https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_method_development> .
-<https://brainkb.org/paper-kg/vocab/DesignType_theoretical> a skos:Concept ;
-    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
-    skos:prefLabel "theoretical"@en ;
-    skos:notation "theoretical" ;
-    skos:definition "Theory, derivation or formal argument; no data are collected or analysed."@en .
-<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_theoretical> .
 <https://brainkb.org/paper-kg/vocab/DesignType_narrative_review> a skos:Concept ;
     skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
     skos:prefLabel "narrative review"@en ;

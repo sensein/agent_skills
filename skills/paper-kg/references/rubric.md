@@ -28,14 +28,21 @@ why n/a was refused.
   recorded status counts as not completed, so a failed or unrecorded extraction is never read as
   "nothing there";
   (b) every declared design type (profile.json and StudyDesign records) is non-empirical:
-  `theoretical`, `narrative_review` or `commentary` (`NON_EMPIRICAL_DESIGNS` in
-  `score_rubric.py`, the one place the set is defined). No declared design type is not enough;
+  the analytic designs `theoretical_derivation` and `numerical_verification`, or
+  `narrative_review` or `commentary` (`pkglib.NON_EMPIRICAL_DESIGN_TYPES`, the one place the set is
+  defined, built from `pkglib.ANALYTIC_DESIGN_TYPES`). No declared design type is not enough;
   systematic reviews and meta-analyses extract data, and `other` / `method_development` are not
   known to be data-free, so they do not qualify;
-  (c) no `nf:no-data-statement` (D1) / `nf:no-code-statement` (D2) negative fact, and no samples
-  (sample sets, populations, groups), results with statistics or analyses, nor the dimension's
-  own records (D1: dataset, data statement, dataset probe; D2: software, code repository probe,
-  code statement).
+  (c) no `nf:no-data-statement` (D1) / `nf:no-code-statement` (D2) negative fact, no empirical
+  record (`pkglib.empirical_evidence`, the same test as the analytic consistency guard:
+  populations, sample sets, groups, ethics or consent statements, analyses other than a
+  numerical verification naming no test, and sample-size, p-value, effect-size or CI values), nor
+  the dimension's own records (D1: dataset, data statement, dataset probe; D2: software, code
+  repository probe, code statement, and any analysis, since an analysis runs code; so a numerical
+  verification keeps D2 and D3 scored).
+- **D4 not applicable** when D1 and D2 are both not applicable by the rule above, no parameter
+  was extracted and no parameter/method finding exists: a derivation rests on its assumptions and
+  equations, which D6 and D8 score.
 - **Checklist-driven n/a (D1, D2, D3)**: the checklist answers every item of the dimension's
   topic (`data_availability`; `code_availability`, `code`; `software`) `not_applicable`, and
   nothing in the graph contradicts it. A dataset record (withheld ones included), a result or
