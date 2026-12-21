@@ -22,7 +22,10 @@ What goes in:
 * each current AIT mapping edge as a `ner:TaxonomyMappingAssertion`: entity ->
   `ner:TaxonomyNode` (shared across papers, so the reverse lookup "which papers
   map to this AIT node" is one hop), the SKOS relation, who mapped it, its basis
-  and evidence text, and the verified mentions that support it.
+  and evidence text, and the verified mentions that support it. The taxonomy is
+  canonicalised against `data/allen_taxonomies.json` first (`canonical_taxonomy`), so
+  `AIT33`, `ait33`, its CCN and its title give one IRI; a taxonomy that resolves to
+  nothing in the catalog is listed in the report under `unresolved_taxonomies`.
 
 What stays out (and is listed in the report): entities flagged
 `unverified_evidence`, `parse_artifact`, `generic_phrase` or `duplicate_merged`;
@@ -79,30 +82,25 @@ def _aligned(row: Dict[str, str], col: str, n: int) -> List[str]:
 
 
 _SEP_CLASS = r"[\s\-/\u2010-\u2015\u2212]+"
+# Not inside a word: no letter or digit right before or after ("Sst" is not in "Sstr2").
+_WORD_START, _WORD_END = r"(?<![^\W_])", r"(?![^\W_])"
 
 
 def find_surface(text: str, start: int, end: int, surfaces: Sequence[str]) -> Optional[Tuple[int, int]]:
-    """Raw [start, end) of the first surface found inside text[start:end]; exact case
-    first, then case-insensitive (a label capitalised at the start of a sentence), then
-    with space, hyphen and slash interchangeable ("Sst Chodl" finds "Sst-Chodl"). The
-    span returned is the paper's own characters, so the mention's surface form is what
-    the paper printed."""
+    """Raw [start, end) of the first surface found as a whole word inside
+    text[start:end]; exact case first, then case-insensitive (a label capitalised at
+    the start of a sentence), then with space, hyphen and slash interchangeable ("Sst
+    Chodl" finds "Sst-Chodl"). Every pass needs word boundaries, so "Sst" never
+    anchors inside "Sstr2". The span returned is the paper's own characters, so the
+    mention's surface form is what the paper printed."""
     span = text[start:end]
-    for surf in surfaces:
-        i = span.find(surf)
-        if i >= 0:
-            return start + i, start + i + len(surf)
-    low = span.lower()
-    for surf in surfaces:
-        i = low.find(surf.lower())
-        if i >= 0 and span[i:i + len(surf)].lower() == surf.lower():
-            return start + i, start + i + len(surf)
+    passes = [(re.escape(surf), 0) for surf in surfaces] + [(re.escape(surf), re.IGNORECASE) for surf in surfaces]
     for surf in surfaces:
         tokens = [t for t in re.split(_SEP_CLASS, surf) if t]
-        if not tokens:
-            continue
-        m = re.search(r"(?<![^\W_])" + _SEP_CLASS.join(re.escape(t) for t in tokens) + r"(?![^\W_])",
-                      span, re.IGNORECASE)
+        if tokens:
+            passes.append((_SEP_CLASS.join(re.escape(t) for t in tokens), re.IGNORECASE))
+    for pattern, flags in passes:
+        m = re.search(_WORD_START + pattern + _WORD_END, span, flags)
         if m:
             return start + m.start(), start + m.end()
     return None
@@ -168,7 +166,8 @@ def build_result(data: Dict[str, List[Dict[str, str]]], text: str,
                              "concept_mapping_provenance": "tool"})
             items.append(item)
             refs.append({"mention_id": mid, "evidence_index": i, "start": a, "end": b, "surface": text[a:b],
-                         "pages": _pages(pages[i]), "locator_type": ltypes[i], "locator": locators[i]})
+                         "pages": _pages(pages[i]), "locator_type": ltypes[i], "locator": locators[i],
+                         "item": item})
             anchored += 1
         if not anchored:
             skipped["entities"].append({"mention_id": mid, "reason": "no strictly verified evidence containing the label"})
@@ -183,6 +182,47 @@ def build_result(data: Dict[str, List[Dict[str, str]]], text: str,
     return result, refs, skipped
 
 
+def _title_key(title: str) -> str:
+    return " ".join(re.sub(r"\([^)]*\)", " ", title or "").casefold().split())
+
+
+def canonical_taxonomy(mapping: Dict[str, str], entity: Dict[str, str],
+                       catalog: Optional[Path] = None) -> Tuple[Optional[dict], str]:
+    """(catalog entry or None, the id to mint the taxonomy and node IRIs from).
+
+    `AIT33`, `ait33`, the CCN, the taxonomy_name and the title "Whole Mouse Brain"
+    all name one taxonomy, so they must give one IRI: `ait_id`, then
+    `ait_taxonomy_used`, is looked up with `ait_taxonomy.find`, then as a title
+    (parenthetical dropped; a prefix of exactly one title counts), and the IRI is
+    minted from `ait_taxonomy.preferred_id`. A multi-species taxonomy keeps the
+    per-species AIT number the row gave, or takes the experimental species'.
+    Nothing resolves -> the raw id (`unknown-taxonomy` when there is none), listed in
+    the export report as unresolved."""
+    raw_id, used = (mapping.get("ait_id") or "").strip(), (mapping.get("ait_taxonomy_used") or "").strip()
+    entry = None
+    for key in (raw_id, used):
+        if key and entry is None:
+            entry = ait_taxonomy.find(key, catalog)
+    if entry is None:
+        for key in (_title_key(used), _title_key(raw_id)):
+            if not key:
+                continue
+            hits = [t for t in ait_taxonomy.taxonomies(catalog) if _title_key(t.get("title", "")) == key]
+            hits = hits or [t for t in ait_taxonomy.taxonomies(catalog)
+                            if (_title_key(t.get("title", "")) + " ").startswith(key + " ")]
+            if len(hits) == 1:
+                entry = hits[0]
+                break
+    if entry is None:
+        return None, raw_id or used or "unknown-taxonomy"
+    by_species = entry.get("ait_ids_by_species") or {}
+    for value in by_species.values():
+        if raw_id.casefold() == value.casefold():
+            return entry, value
+    species = mapping.get("species_experimental") or entity.get("species") or ""
+    return entry, ait_taxonomy.preferred_id(entry, species.split("|")[0].strip() or None)
+
+
 class AitExtension:
     """Adds locations and taxonomy mappings to the json_to_ttl builder's graph."""
 
@@ -190,6 +230,7 @@ class AitExtension:
         self.data, self.refs, self.catalog = data, refs, catalog
         self.counts: Dict[str, int] = {}
         self.skipped_mappings: List[dict] = []
+        self.unresolved_taxonomies: List[dict] = []
 
     def _count(self, key: str, n: int = 1) -> None:
         self.counts[key] = self.counts.get(key, 0) + n
@@ -199,15 +240,15 @@ class AitExtension:
         from rdflib.namespace import DCTERMS, PROV, RDF, RDFS, XSD
         from json_to_ttl import NER
 
-        by_span: Dict[Tuple[int, int], List] = {}
-        for (key, a, z), node in b.mention_nodes.items():
-            if isinstance(a, int):
-                by_span.setdefault((a, z), []).append(node)
+        # Strings are plain literals, as everywhere in json_to_ttl (see its lit()):
+        # a SPARQL query with a plain "..." must match them.
+        # Each ref's own mention node, by the item json_to_ttl built it from: a gene
+        # "Sst" and a cell type "Sst" on one span are two mentions of two entities,
+        # and position and surface alone cannot tell them apart.
         mentions: Dict[str, List] = {}
         parts: Dict[str, URIRef] = {}
         for ref in self.refs:
-            node = next((m for m in by_span.get((ref["start"], ref["end"]), [])
-                         if str(b.g.value(m, NER.surfaceForm)) == ref["surface"]), None)
+            node = b.item_mentions.get(id(ref.get("item")))
             if node is None:  # dropped by json_to_ttl's non-entity filter
                 self._count("evidence_not_emitted")
                 continue
@@ -216,14 +257,14 @@ class AitExtension:
             for p in ref["pages"]:
                 b.add(node, NER.onPage, Literal(p, datatype=XSD.positiveInteger))
             if ref["locator_type"] not in ("", "NA"):
-                b.add(node, NER.evidenceLocatorTypeRaw, Literal(ref["locator_type"], datatype=XSD.string))
+                b.add(node, NER.evidenceLocatorTypeRaw, Literal(ref["locator_type"]))
             cls = PART_CLASS.get(ref["locator_type"])
             if cls and ref["locator"] not in ("", "NA"):
                 part = parts.get(ref["locator"])
                 if part is None:
                     part = b.mint("document_part", f"{b.docv}|{ref['locator']}")
                     b.add(part, RDF.type, NER[cls])
-                    b.add(part, NER.documentPartLabel, Literal(ref["locator"], datatype=XSD.string))
+                    b.add(part, NER.documentPartLabel, Literal(ref["locator"]))
                     b.add(part, NER.partOfDocumentVersion, b.docv)
                     b.label(part, ref["locator"])
                     parts[ref["locator"]] = part
@@ -245,37 +286,41 @@ class AitExtension:
                                               "reason": "entity not exported (held back or no verified mention)"})
                 continue
             ent = b.g.value(ms[0], NER.refersToEntity)
-            ait_id = m.get("ait_id") or m.get("ait_taxonomy_used") or "unknown-taxonomy"
+            ms = [x for x in ms if b.g.value(x, NER.refersToEntity) == ent]  # evidence must be the subject's
+            entry, ait_id = canonical_taxonomy(m, entities.get(mid) or {}, self.catalog)
+            if entry is None:
+                self.unresolved_taxonomies.append({"mapping_id": m.get("mapping_id"), "ait_id": m.get("ait_id", ""),
+                                                   "ait_taxonomy_used": m.get("ait_taxonomy_used", ""),
+                                                   "minted_as": ait_id})
             tax = taxa.get(ait_id)
             if tax is None:
                 tax = b.mint_global("taxonomy", id=ait_id)
-                entry = ait_taxonomy.find(ait_id, self.catalog)
                 b.add(tax, RDF.type, NER.CellTypeTaxonomy)
-                b.add(tax, NER.taxonomyIdentifier, Literal(ait_id, datatype=XSD.string))
+                b.add(tax, NER.taxonomyIdentifier, Literal(ait_id))
                 b.label(tax, (entry or {}).get("title") or m.get("ait_taxonomy_used") or ait_id)
                 if entry and entry.get("url"):
                     b.add(tax, RDFS.seeAlso, URIRef(entry["url"]))
                 taxa[ait_id] = tax
             tn = b.mint_global("taxonomy_node", taxonomy=ait_id, node=node_id)
             b.add(tn, RDF.type, NER.TaxonomyNode)
-            b.add(tn, NER.taxonomyNodeIdentifier, Literal(node_id, datatype=XSD.string))
+            b.add(tn, NER.taxonomyNodeIdentifier, Literal(node_id))
             b.add(tn, NER.inTaxonomy, tax)
             b.label(tn, m.get("ait_cell_type_label") or node_id)
             if m.get("ait_hierarchy_level"):
-                b.add(tn, NER.taxonomyLevel, Literal(m["ait_hierarchy_level"], datatype=XSD.string))
+                b.add(tn, NER.taxonomyLevel, Literal(m["ait_hierarchy_level"]))
 
             a = b.mint("taxonomy_mapping", m.get("mapping_id") or f"{mid}|{node_id}")
             b.add(a, RDF.type, NER.TaxonomyMappingAssertion)
             b.add(a, NER.mappingSubject, ent)
             b.add(a, NER.mappingTarget, tn)
             b.add(a, NER.taxonomyMappingRelation, NER[f"mapping-relation/{rel}"])
-            b.add(a, NER.mappedByRaw, Literal(m.get("mapped_by") or "llm", datatype=XSD.string))
+            b.add(a, NER.mappedByRaw, Literal(m.get("mapped_by") or "llm"))
             for basis in tables.split_multi(m.get("basis_for_match", "")):
-                b.add(a, NER.mappingBasisRaw, Literal(basis, datatype=XSD.string))
+                b.add(a, NER.mappingBasisRaw, Literal(basis))
             if m.get("mapping_evidence"):
-                b.add(a, NER.mappingEvidenceText, Literal(m["mapping_evidence"], datatype=XSD.string))
+                b.add(a, NER.mappingEvidenceText, Literal(m["mapping_evidence"]))
             if m.get("mapping_id"):
-                b.add(a, DCTERMS.identifier, Literal(m["mapping_id"], datatype=XSD.string))
+                b.add(a, DCTERMS.identifier, Literal(m["mapping_id"]))
             if m.get("notes"):
                 b.add(a, RDFS.comment, Literal(m["notes"]))
             for mention in ms:
@@ -313,6 +358,7 @@ def export(out_dir: Path, text: str, *, source: Optional[Path] = None, text_path
     report.update({"ait": ext.counts, "skipped_entities": skipped["entities"],
                    "evidence_without_label": skipped["evidence_without_label"],
                    "skipped_mappings": ext.skipped_mappings,
+                   "unresolved_taxonomies": ext.unresolved_taxonomies,
                    "entities_in": len(data.get("entities.csv", [])), "mentions_in": len(refs)})
     return ttl, report
 
@@ -351,6 +397,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
           f"located mentions {report['ait'].get('located_mentions', 0)}")
     print(f"held out: {len(report['skipped_entities'])} entities, {len(report['skipped_mappings'])} mapping rows "
           f"(see {rpath})")
+    if report["unresolved_taxonomies"]:
+        print(f"taxonomies not in the catalog: {len(report['unresolved_taxonomies'])} mapping rows "
+              f"(minted from the raw id; see {rpath})")
     if not args.no_validate:
         print(f"validate_ttl: {'ok' if ok else 'FAILED — do not load this file'}")
     return 0 if ok else 1

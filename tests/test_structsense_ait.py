@@ -752,6 +752,15 @@ class ParseArtifactsAndLocation(unittest.TestCase):
         a, b = ait_export.find_surface(text, 0, len(text), ["Sst Chodl"])
         self.assertEqual(text[a:b], "Sst-Chodl")  # the mention keeps the paper's own characters
 
+    def test_surface_anchors_on_whole_words_only(self):
+        from scripts import ait_export
+        text = "Sstr2 and SSTR2 were high, while Sst itself was low."
+        a, b = ait_export.find_surface(text, 0, len(text), ["Sst"])
+        self.assertEqual((a, text[a:b]), (text.index("Sst itself"), "Sst"))
+        self.assertIsNone(ait_export.find_surface("Sstr2 only", 0, 10, ["Sst"]))
+        a, b = ait_export.find_surface("Pvalb+ cells", 0, 12, ["Pvalb+"])
+        self.assertEqual((a, b), (0, 6))
+
     def test_figure_only_evidence_is_recorded_not_held_back(self):
         verdict = tq.entity_quality(label="STR SST-CHODL GABA", aliases=[], entity_type="cell_type",
                                     sentences=["Tobacco use disorder 7 7 24 STR SST-CHODL GABA, STR Hybrid MSN"],
@@ -844,13 +853,113 @@ class TurtleExport(unittest.TestCase):
             rows = g.query("""
                 PREFIX ner: <https://brainkb.org/ner/> PREFIX prov: <http://www.w3.org/ns/prov#>
                 SELECT ?rel ?by ?page ?part WHERE {
-                  ?n ner:taxonomyNodeIdentifier ?id . FILTER (STR(?id) = "CS20230722_SUBC_0053")
+                  ?n ner:taxonomyNodeIdentifier "CS20230722_SUBC_0053" .
                   ?a ner:mappingTarget ?n ; ner:taxonomyMappingRelation ?rel ; ner:mappedByRaw ?by ;
                      prov:hadPrimarySource ?pub ; ner:hasTaxonomyMappingEvidence ?m .
                   ?m ner:onPage ?page . OPTIONAL { ?m ner:inDocumentPart/ner:documentPartLabel ?part }
                 }""")
             got = sorted((str(r[0]).rsplit("/", 1)[1], str(r[1]), int(r[2]), str(r[3]) if r[3] else None) for r in rows)
             self.assertEqual(got, [("broader", "llm", 1, None), ("broader", "llm", 2, "Fig. 2")])
+
+    def test_raw_strings_are_plain_literals(self):
+        import rdflib
+        from rdflib.namespace import XSD
+        with tempfile.TemporaryDirectory() as tmp:
+            path, _ = self.export(tmp)
+            g = rdflib.Graph().parse(path)
+            self.assertFalse([o for o in g.objects() if isinstance(o, rdflib.Literal) and o.datatype == XSD.string])
+            rows = g.query("""PREFIX ner: <https://brainkb.org/ner/>
+                SELECT ?a WHERE { ?a ner:mappedByRaw "llm" ; ner:mappingTarget/ner:inTaxonomy ?t .
+                                  ?t ner:taxonomyIdentifier "AIT33" .
+                                  ?a ner:hasTaxonomyMappingEvidence/ner:evidenceLocatorTypeRaw "body" }""")
+            self.assertEqual(len(rows), 1)
+
+    def _two_mapping_export(self, tmp, rows):
+        """Export the junk fixture with extra mapping rows for P1:M001."""
+        from scripts import ait_export
+        out = Path(tmp)
+        junk_fixture(out)
+        data = tables.load_dir(out)
+        base = data["mappings.csv"][0]
+        data["mappings.csv"] = [{**base, **r} for r in rows]
+        tables.write_table(out / "mappings.csv", "mappings.csv", data["mappings.csv"])
+        run_junk_pipeline(out)
+        return ait_export.export(out, JUNK_TEXT)
+
+    def test_taxonomy_ids_are_canonical(self):
+        import rdflib
+        variants = [{"mapping_id": "MAP1", "ait_id": "AIT33"},
+                    {"mapping_id": "MAP2", "ait_id": "ait33", "ait_node_id": "CS20230722_SUBC_0050"},
+                    {"mapping_id": "MAP3", "ait_id": "CCN202510310", "ait_node_id": "CS20230722_SUBC_0051"},
+                    {"mapping_id": "MAP4", "ait_id": "Whole Mouse Brain",
+                     "ait_node_id": "CS20230722_SUBC_0052"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            ttl, report = self._two_mapping_export(tmp, variants)
+            g = rdflib.Graph().parse(data=ttl, format="turtle")
+            ids = {str(o) for o in g.objects(None, rdflib.URIRef("https://brainkb.org/ner/taxonomyIdentifier"))}
+            self.assertEqual(ids, {"AIT33"})
+            self.assertEqual(report["unresolved_taxonomies"], [])
+            self.assertEqual(report["ait"]["taxonomy_mappings"], 4)
+        with tempfile.TemporaryDirectory() as tmp:
+            _, report = self._two_mapping_export(tmp, [{"mapping_id": "MAP1", "ait_id": "A private lab atlas",
+                                                        "ait_taxonomy_used": "A private lab atlas"}])
+            self.assertEqual([u["minted_as"] for u in report["unresolved_taxonomies"]], ["A private lab atlas"])
+
+    def test_gene_and_cell_type_on_one_span_stay_apart(self):
+        import rdflib
+        from scripts import ait_export
+        text = "Results\nSst neurons in mouse visual cortex strongly express Sst and Chodl transcripts.\n"
+        s, e = _span(text, "Sst neurons", "transcripts.")
+        base = {"paper_id": PAPER, "field_provenance": PROV, "extractor_version": "v2", "run_id": "r1",
+                "extraction_flag": "ok", "n_mentions": "1", "evidence_sentence": text[s:e],
+                "evidence_char_start": str(s), "evidence_char_end": str(e), "evidence_section": "Results"}
+        ents = [{**base, "mention_id": "P1:M001", "entity_type": "gene", "label_verbatim": "Sst"},
+                {**base, "mention_id": "P1:M002", "entity_type": "cell_type", "label_verbatim": "Sst",
+                 "species": "mouse", "species_role": "experimental", "hierarchy_level": "subclass",
+                 "assertion_type": "asserted"}]
+        data = {"paper.csv": [{"paper_id": PAPER, "doi": "10.1234/x", "title": "t", "run_id": "r1",
+                               "extracted_at": "2026-10-01T12:00:00Z", "extractor_version": "v2"}],
+                "sources.csv": [{"paper_id": PAPER, "source_id": "S1", "source_type": "main_text",
+                                 "retrieved": "true", "retrieval_status": "ok"}],
+                "entities.csv": ents, "methods.csv": [],
+                "mappings.csv": [{"paper_id": PAPER, "mention_id": "P1:M002", "ait_taxonomy_used": "Whole Mouse Brain",
+                                  "ait_id": "AIT33", "ait_cell_type_label": "Sst", "ait_hierarchy_level": "subclass",
+                                  "basis_for_match": "label_exact", "mapping_id": "MAP1",
+                                  "ait_node_id": "CS20230722_SUBC_0053", "skos_relation": "skos:closeMatch",
+                                  "mapping_evidence": "Sst", "mapped_by": "llm",
+                                  "field_provenance": "ait_node_id=llm:extract", "run_id": "r1"}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for name in tables.TABLES:
+                tables.write_table(out / name, name, [])
+            for name, rows in data.items():
+                tables.write_table(out / name, name, rows)
+            (out / "run_report.md").write_text("# run report\n", encoding="utf-8")
+            ev.verify_dir(out, text, layout=dl.build_layout(text))
+            d = tables.load_dir(out)
+            tables.derive(d)
+            tables.write_table(out / "mappings.csv", "mappings.csv", d["mappings.csv"])
+            cards, _ = gd.build_cards(d, {}, {}, namespace="MGI")
+            tables.write_table(out / "entity_cards.csv", "entity_cards.csv", cards)
+            d = tables.load_dir(out)
+            tables.write_table(out / "review_sheet.csv", "review_sheet.csv", tables.build_review_sheet(d))
+            ttl, _ = ait_export.export(out, text)
+            g = rdflib.Graph().parse(data=ttl, format="turtle")
+            rows = list(g.query("""PREFIX ner: <https://brainkb.org/ner/>
+                SELECT ?t WHERE { ?a ner:mappingSubject ?e . ?e a ?t . FILTER (?t != ner:NamedEntity) }"""))
+            self.assertEqual([str(r[0]).rsplit("/", 1)[1] for r in rows], ["CellType"])
+            # each mention carries its own location: the gene's is not left bare
+            located = g.query("""PREFIX ner: <https://brainkb.org/ner/>
+                SELECT ?t (COUNT(?l) AS ?n) WHERE { ?m ner:refersToEntity ?e . ?e a ?t .
+                    FILTER (?t != ner:NamedEntity) OPTIONAL { ?m ner:evidenceLocatorTypeRaw ?l } } GROUP BY ?t""")
+            self.assertEqual(sorted((str(t).rsplit("/", 1)[1], int(n)) for t, n in located),
+                             [("CellType", 1), ("Gene", 1)])
+            path = out / "P1.ttl"
+            path.write_text(ttl, encoding="utf-8")
+            sys.path.insert(0, str(REPO_ROOT / "skills" / "structsense" / "scripts"))
+            from validate_ttl import validate_file
+            gate = validate_file(path)
+            self.assertTrue(gate["ok"], gate["violations"])
 
     def test_invalid_tables_are_refused(self):
         from scripts import ait_export
