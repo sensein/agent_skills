@@ -49,11 +49,13 @@ tiers a panel used in its `reading_tiers`. The tier decides what `value_low`/`va
 |---|---|---|
 | `printed_annotation` | the printed number | only a range the figure itself prints (e.g. "r = .28–.36"); never your own bounds |
 | `digitized_value` | your best reading | your digitization uncertainty (at least ±2% of the axis range) |
-| `qualitative_trend`, `descriptive` | omit | omit |
+| `qualitative_trend`, `descriptive` | not a StatisticValue: no `value` to give | not a StatisticValue: nothing to bound |
 
-A `qualitative_trend` or `descriptive` reading has no number to bound, so do not emit it as a `figure_read`
-StatisticValue: SHACL I5 requires such a value to carry either a printed quote or both `value_low` and `value_high`.
-Write the trend in the Result's `statement_text` and `rationale`, and list the tier in the panel's `reading_tiers`.
+A `qualitative_trend` or `descriptive` reading has no number, so it is never a StatisticValue (SHACL I5 requires a
+`figure_read` value to carry either a printed quote or both `value_low` and `value_high`; the local figure pass only
+offers `printed_annotation` and `digitized_value` as a value's tier). Write the trend in the Result's `statement_text`
+(and `rationale`), with evidence that names the figure and page; the figure region alone is enough evidence for a
+trend (`{"figure": "fig3", "page": 6}`). List the tier in the panel's `reading_tiers`.
 
 So a printed range and a digitization interval are never confused: the tier tells a reader
 (and the checks) whether the bounds came from the paper or from you. A range printed in the

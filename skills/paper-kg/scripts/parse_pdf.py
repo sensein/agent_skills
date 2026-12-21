@@ -22,12 +22,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pkglib import NORMALIZATION, mark_stage, normalize_text, now_iso, read_json, say, write_json  # noqa: E402
 
-FLOAT_LABEL = r"^(fig\.?|figs\.?|figure|tab\.?|table|supplementary (fig\.?|figure|table))\s*([A-Z]?\d+[a-z]?|[IVX]+)\b"
-# a caption starts with its label and a delimiter ("FIG. 2.", "Figure 1:", "Table 1 |", "TABLE II."): a body sentence
-# that starts with a figure reference ("Figure 4 shows ...") has no delimiter
-CAPTION_RE = re.compile(FLOAT_LABEL + r"\s*[.:|\u2014\u2013]", re.I)
-# a caption set without a delimiter ("Figure 1 Response rates ...") is recognized only in a smaller font than body text
-CAPTION_LOOSE_RE = re.compile(FLOAT_LABEL + r"\s+[A-Z(]", re.I)
+FLOAT_LABEL = r"^(?i:fig\.?|figs\.?|figure|tab\.?|table|supplementary (fig\.?|figure|table))\s*([A-Z]?\d+[a-z]?|[IVX]+)\b"
+# How a line is typed `caption` (layout and label evidence, no tuned cut-offs):
+# - a caption starts with its label and a delimiter ("FIG. 2.", "Figure 1:", "Table 1 |", "TABLE II."), at any font
+#   size: a body sentence that starts with a figure reference ("Figure 4 shows ...") has no delimiter;
+# - a caption set without a delimiter ("Figure 1 Response rates ...") is recognized only when its line is set smaller
+#   than body text AND the label is followed by a capitalized title word (or "(A"/"(Color"): a smaller-set body
+#   sentence ("Table 1 lists ...", "Figure 4 (left) shows ...") continues in lower case and stays text.
+# The label is matched case-insensitively ("FIG."/"Fig."), the word after it case-sensitively.
+CAPTION_RE = re.compile(FLOAT_LABEL + r"\s*[.:|\u2014\u2013]")
+CAPTION_LOOSE_RE = re.compile(FLOAT_LABEL + r"\s+\(?[A-Z]")
 HEADING_RE = re.compile(r"^((\d+(\.\d+)*\.?)|([IVX]+\.)|([A-H]\.))\s+[A-Z][A-Za-z]")
 REFERENCE_RE = re.compile(r"^\[\d+\]\s+")
 # inside a reference list (after its heading), "12. Author ..." also starts an entry
@@ -303,6 +307,11 @@ def caption_continues(cap: dict, ln: dict) -> bool:
             and ln["x0"] >= cap["bbox"][0] - 3 and ln["x1"] <= cap["bbox"][2] + 3)
 
 
+def smaller_than_body(size: float, body_size: float) -> bool:
+    """Set in a smaller font than body text, at the precision body_font_size is measured in (0.1 pt)."""
+    return round(size, 1) < round(body_size, 1)
+
+
 def blocks_from_lines(lines: list[dict], page_no: int, body_size: float, state: dict | None = None) -> list[dict]:
     state = state if state is not None else {}
     order = {"full": 0, "left": 1, "right": 2}
@@ -333,8 +342,11 @@ def blocks_from_lines(lines: list[dict], page_no: int, body_size: float, state: 
         elif REFERENCE_RE.match(t) or (state.get("in_refs") and REF_ENTRY_RE.match(t)):
             kind = "reference"
         elif (HEADING_RE.match(t) or NUMBERED_HEADINGS.match(t)) and len(t) < 90 and ln["size"] >= body_size - 0.6 and (
-                ln["bold"] or ln["size"] > body_size + 0.5 or t.isupper() or DOTTED_NUMBER.match(t) or NAMED_SECTION.match(t)):
-            # a numbered footnote ("1 The slight dependence ...") is set smaller than body text and is not bold
+                ln["bold"] or ln["size"] > body_size + 0.5 or t.isupper()
+                or ((DOTTED_NUMBER.match(t) or NAMED_SECTION.match(t)) and not smaller_than_body(ln["size"], body_size))):
+            # a numbered footnote ("1 The slight dependence ...", "1. The data are ...") is set smaller than body text
+            # and is neither bold nor upper case: a dotted number or a section name alone makes a heading only at body
+            # size or larger
             kind = "heading"
             state["in_refs"] = bool(REF_HEADING_RE.match(t))
         elif ln["size"] < body_size - 1.2:

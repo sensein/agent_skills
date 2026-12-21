@@ -1260,7 +1260,7 @@
     skos:inScheme <https://brainkb.org/paper-kg/vocab/ReadingTier> ;
     skos:prefLabel "qualitative trend"@en ;
     skos:notation "qualitative_trend" ;
-    skos:definition "Direction, ordering, crossing, saturation."@en .
+    skos:definition "Direction, ordering, crossing, saturation. Written as a Result statement_text with figure evidence (the figure region suffices) and listed in the panel reading_tiers; never a StatisticValue, which has a number."@en .
 <https://brainkb.org/paper-kg/vocab/ReadingTier> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ReadingTier_qualitative_trend> .
 <https://brainkb.org/paper-kg/vocab/ReadingTier_digitized_value> a skos:Concept ;
     skos:inScheme <https://brainkb.org/paper-kg/vocab/ReadingTier> ;
@@ -1272,7 +1272,7 @@
     skos:inScheme <https://brainkb.org/paper-kg/vocab/ReadingTier> ;
     skos:prefLabel "descriptive"@en ;
     skos:notation "descriptive" ;
-    skos:definition "Description only (images without axes)."@en .
+    skos:definition "Description only (images without axes). Like qualitative_trend, a Result statement, never a StatisticValue."@en .
 <https://brainkb.org/paper-kg/vocab/ReadingTier> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ReadingTier_descriptive> .
 
 <https://brainkb.org/paper-kg/vocab/ResolutionStatus> a skos:ConceptScheme ; skos:prefLabel "ResolutionStatus"@en .

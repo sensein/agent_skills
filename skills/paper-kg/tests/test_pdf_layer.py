@@ -90,6 +90,20 @@ class CaptionTest(unittest.TestCase):
         self.assertTrue(blocks[0]["text"].endswith("shorter."))
         self.assertEqual(len(blocks), 2)
 
+    def test_a_smaller_set_body_sentence_starting_with_a_label_is_not_a_caption(self):
+        # body 10 pt; a box or abstract set at 9 pt: the label is followed by lower-case text, not a caption title
+        ks = self.kinds([line({"text": "Table 1 lists the parameters used.", "size": 9}),
+                         line({"text": "Figure 4 (left) shows the rates.", "top": 140, "bottom": 149, "size": 9}),
+                         line({"text": "Figure 2 (A) Response rates by group", "top": 180, "bottom": 189, "size": 9}),
+                         line({"text": "FIG. 3 Rates by group", "top": 220, "bottom": 229, "size": 9})])
+        self.assertEqual([k for k, _ in ks], ["paragraph", "paragraph", "caption", "caption"])
+
+    def test_a_dotted_footnote_slightly_smaller_than_body_is_not_a_heading(self):
+        ks = self.kinds([line({"text": "1. The data are available on request.", "size": 9.5}),
+                         line({"text": "2.1 Stimuli", "top": 140, "bottom": 150}),
+                         line({"text": "3. RESULTS", "top": 180, "bottom": 189, "size": 9.5})])
+        self.assertEqual([k for k, _ in ks], ["paragraph", "heading", "heading"])
+
     def test_a_footnote_is_not_a_heading(self):
         ks = self.kinds([line({"text": "1 The slight dependence is due to geomagnetic effects.", "size": 7.5}),
                          line({"text": "2. Methods", "top": 140, "bottom": 151, "bold": True})])

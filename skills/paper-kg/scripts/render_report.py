@@ -32,6 +32,19 @@ ORIGIN_NAMES = {"this_study": "this study", "prior_literature": "earlier work", 
                 "speculative": "speculative"}
 
 
+def failed_by_type(ccounts: dict) -> str:
+    """The failed checks grouped by the finding type a failure of that check is ("arithmetic_error" for a GRIM test,
+    "reporting_omission" for an uncited figure, ...), so a citation or cross-reference check is not reported as
+    arithmetic. Checks outside run_checks.ALLOWED are counted as "other"."""
+    from run_checks import ALLOWED
+
+    by = Counter()
+    for name, v in ccounts.items():
+        if v.get("fail"):
+            by[ALLOWED.get(name, ("other",))[0]] += v["fail"]
+    parts = [f"{n} {kind.replace('_', ' ')}" for kind, n in sorted(by.items())]
+    return f" ({', '.join(parts)})" if parts else ""
+
 
 def limitation_counts(lims: list[dict]) -> str:
     """'N limitations (M stated by the authors)': a limitation the extraction inferred (author_stated false) is not
@@ -246,7 +259,7 @@ def main() -> int:
           f"- Open findings: {len(active)} ({', '.join(f'{sev[k]} {k}' for k in SEV_ORDER if sev[k]) or 'none'}); "
           f"{refuted_text(findings)}; "
           f"{sum(1 for f in findings if f.get('finding_status') == 'not_checkable')} not checkable.",
-          f"- Deterministic checks: {n_run} run, {n_fail} failed arithmetically"
+          f"- Deterministic checks: {n_run} run, {n_fail} failed{failed_by_type(ccounts)}"
           # det also holds the table-route and cross-reference checks, and findings that were candidates from the
           # start, so it is not a subset of the failed count above
           f"{f'; {n_fail_rev} deterministic-check finding(s) are candidate or refuted, not confirmed' if n_fail_rev else ''}.",

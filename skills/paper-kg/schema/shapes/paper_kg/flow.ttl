@@ -41,7 +41,7 @@ pkgs:FigureValueBand a sh:NodeShape ;
     rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
     sh:targetClass pkg:StatisticValue ;
     sh:sparql [ a sh:SPARQLConstraint ;
-        sh:message "I5: a figure_read value without a printed quote must carry value_low and value_high (digitized values are bands, never exact)." ;
+        sh:message "I5: a figure_read value without a printed quote must carry value_low and value_high (digitized values are bands, never exact; a qualitative trend is a Result statement, not a value)." ;
         sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
         sh:select """SELECT $this WHERE {
             $this pkg:extractionMethod pkgv:ExtractionMethod_figure_read .

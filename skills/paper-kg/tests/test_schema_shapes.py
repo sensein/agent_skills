@@ -64,6 +64,31 @@ class TestValidExample(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertTrue(rep["conforms"], json.dumps(rep["violation_summary"], indent=1))
 
+    def test_qualitative_trend_as_result_with_figure_region_conforms(self):
+        # read_figure.md: a trend is a Result statement whose evidence is the figure region alone (refs #192)
+        kg = copy.deepcopy(EXAMPLE)
+        kg["results"].append({"id": "Rfig1_1", "label": "treated above control at all doses",
+                              "statement_text": "The treated curve lies above the control curve at every dose.",
+                              "produced_by": ["an:ttest"], "reported_in": ["fig1"], "extraction_method": "figure_read",
+                              "generated_by": kg["results"][0]["generated_by"],
+                              "evidence": [{"figure": "fig1", "page": 3, "bbox": "72,400,300,600",
+                                            "verification": "visual_region"}]})
+        problems, rep = build_and_validate(kg)
+        self.assertEqual(problems, [])
+        self.assertTrue(rep["conforms"], json.dumps(rep["violation_summary"], indent=1))
+
+    def test_example_validates_against_the_json_schema(self):
+        # multivalued slots (sample_set, addresses_question, ...) are arrays in the example (refs #192)
+        import merge
+
+        self.assertEqual(merge.schema_errors(_prep(EXAMPLE)), [])
+        bad = copy.deepcopy(EXAMPLE)
+        find(bad, "results", "R1")["sample_set"] = "ss:main"
+        self.assertTrue(any("sample_set" in e for e in merge.schema_errors(_prep(bad))))
+        bad = copy.deepcopy(EXAMPLE)
+        find(bad, "hypotheses", "H1")["addresses_question"] = "RQ1"
+        self.assertTrue(any("addresses_question" in e for e in merge.schema_errors(_prep(bad))))
+
     def test_iris_are_deterministic(self):
         import build_graph
 
@@ -127,6 +152,15 @@ class TestNegativeShapes(unittest.TestCase):
         kg = self.mutate()
         v = find(kg, "results", "R1")["values"][2]
         del v["value_low"], v["value_high"]
+        self.assertViolation(kg, "I5:")
+
+    def test_I5_qualitative_trend_value_without_band_or_quote(self):
+        # a trend recorded as a figure_read StatisticValue (no number, no band, no quote) is what I5 rejects
+        kg = self.mutate()
+        v = find(kg, "results", "R1")["values"][2]
+        for k in ("value", "value_low", "value_high"):
+            del v[k]
+        v["reading_tier"] = "qualitative_trend"
         self.assertViolation(kg, "I5:")
 
     def test_I6_value_outside_interval(self):

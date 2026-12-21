@@ -64,6 +64,16 @@ class CountsTest(unittest.TestCase):
         self.assertEqual(render_report.guideline_counts({"guidelines": ["core"], "n_items": 4}), "core (4 items)")
 
 
+    def test_failed_checks_are_grouped_by_finding_type_not_called_arithmetic(self):
+        # an uncited float is a reporting omission and a GRIM failure an arithmetic error (refs #192)
+        text = render_report.failed_by_type({"float_referenced": {"fail": 2, "pass": 4}, "grim": {"fail": 1},
+                                             "crossref_target_exists": {"pass": 6}})
+        self.assertEqual(text, " (1 arithmetic error, 2 reporting omission)")
+        self.assertEqual(render_report.failed_by_type({"grim": {"pass": 3}}), "")
+        src = (Path(render_report.__file__)).read_text()
+        self.assertNotIn("failed arithmetically", src)
+
+
 class HypothesisRollupTest(unittest.TestCase):
     def test_results_reach_a_hypothesis_through_claims(self):
         links = [{"link_subject": "cl:1", "link_relation": "addresses", "link_object": "hyp:1"},

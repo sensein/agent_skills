@@ -521,6 +521,17 @@ class FigurePassTest(unittest.TestCase):
         self.assertFalse({"caption", "page", "image_path", "figure_label", "label"} & set(props))
         self.assertIn("panels", props)
 
+    def test_schema_offers_values_only_numeric_tiers(self):
+        # a qualitative trend or description has no number: it is a Result statement, never a value (refs #192)
+        defs = L.figure_schema("fig1")["$defs"]
+        self.assertEqual(defs["StatisticValue"]["properties"]["reading_tier"]["enum"],
+                         ["printed_annotation", "digitized_value"])
+        panel_tiers = defs["FigurePanel"]["properties"]["reading_tiers"]
+        self.assertIn("qualitative_trend", json.dumps(panel_tiers) + json.dumps(defs["ReadingTier"]))
+        prompt = (SKILL / "prompts" / "read_figure.md").read_text()
+        self.assertIn("never a StatisticValue", prompt)
+        self.assertNotIn("| omit | omit |", prompt)
+
     def test_resume_of_d_alone_keeps_figures_with_done_f(self):
         from pkglib import mark_pass
         a = args(figures=-1)
