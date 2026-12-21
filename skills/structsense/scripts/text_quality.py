@@ -31,6 +31,7 @@ against real failures.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import re
 from collections import Counter
@@ -53,6 +54,12 @@ MOJIBAKE_RE = re.compile(r"\u00c3[\u0080-\u00bf\u0152\u0153\u0160\u0161\u0178\u0
 LETTER_SPACED_RE = re.compile(r"(?<![^\s(\[])(?:[A-Za-z] ){4,}[A-Za-z](?![^\s.,;:)\]])")
 # A run of 30+ letters with no space: words fused by a lost space ("thecellsweresorted...").
 FUSED_RE = re.compile(r"[A-Za-z]{30,}")
+# ...unless it is a sequence: a primer, sgRNA or probe (nucleotides, either case) or a
+# peptide (upper-case one-letter amino-acid codes). Those are content, not junk.
+SEQUENCE_RE = re.compile(r"[ACGTUNacgtun]+|[ACDEFGHIKLMNPQRSTVWYX]+")
+# A short line that is a gene symbol ("Sst", "Vip", "SST"): supplementary gene lists
+# print one per line, and that is a list, not a column broken into fragments.
+SYMBOL_LINE_RE = re.compile(r"[A-Z][A-Za-z0-9]{1,2}")
 _LETTER = re.compile(r"[^\W\d_]", re.UNICODE)
 
 # --------------------------------------------------------------------------- #
@@ -75,7 +82,19 @@ UNUSABLE_FRACTION = 0.25     # ... above this -> unusable
 MIN_EVIDENCE_CHARS = 20
 MAX_LABEL_CHARS = 100
 MAX_LABEL_WORDS = 12
-GENE_SYMBOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9\-./@_']{0,24}[+\-]?$")
+# Gene symbols: Latin and Greek letters (IL-1β, PDGFRβ, Gαq, TNF-α), digits and the
+# usual joiners, optionally ending in + or - (Pvalb+).
+_SYMBOL_CHARS = "A-Za-z0-9\u0391-\u03a9\u03b1-\u03c9"
+GENE_SYMBOL_RE = re.compile(rf"^[{_SYMBOL_CHARS}][{_SYMBOL_CHARS}\-./@_']{{0,24}}[+\-]?$")
+# A full name with its symbol in parentheses, either way round: "Somatostatin (SST)",
+# "SST (somatostatin)".
+_NAME_WITH_SYMBOL = re.compile(r"^(?P<a>[^()]+?)\s*\((?P<b>[^()]+)\)$")
+# Labels that are names although mostly digits: layers ("L2/3", "L6b", "2/3") and
+# bare cluster ids ("14", "3.2", "12_1").
+_LAYER_OR_CLUSTER = re.compile(r"(?:L|layer\s*)?\d+(?:[/\-]\d+)*[a-z]?|\d+(?:[._]\d+)*", re.IGNORECASE)
+# A one-letter abbreviation before a capital is not a sentence end ("M. musculus",
+# "M. Musculus", "C. elegans").
+_INITIAL = re.compile(r"\b[A-Z]\.(?=\s)")
 
 HARD_LABEL = ("label_glyph_artifact", "label_mojibake", "label_letter_spaced", "label_low_alpha",
               "label_sentence_like", "label_too_long", "label_unbalanced_brackets",
@@ -132,6 +151,11 @@ def _prose_lines(s: str) -> str:
     return "\n".join(keep)
 
 
+def fused_runs(s: str) -> List[str]:
+    """Letter runs that look like words fused by a lost space (sequences excluded)."""
+    return [m.group() for m in FUSED_RE.finditer(s) if not SEQUENCE_RE.fullmatch(m.group())]
+
+
 def _artifact_codes(s: str, prefix: str) -> List[str]:
     out = []
     if GLYPH_RE.search(s) or CONTROL_RE.search(s):
@@ -156,6 +180,15 @@ def _balanced(s: str) -> bool:
     return not stack
 
 
+def is_gene_symbol(label: str) -> bool:
+    """A gene symbol, or a full name with its symbol in parentheses."""
+    s = (label or "").strip()
+    if GENE_SYMBOL_RE.match(s):
+        return True
+    m = _NAME_WITH_SYMBOL.match(s)
+    return bool(m) and any(GENE_SYMBOL_RE.match(x.strip()) for x in (m.group("a"), m.group("b")))
+
+
 def label_issues(label: str, entity_type: str = "") -> List[str]:
     """Codes for a label that is not a readable name."""
     s = (label or "").strip()
@@ -165,15 +198,15 @@ def label_issues(label: str, entity_type: str = "") -> List[str]:
     # a short label made of spaced single letters ("P v a l b") is letter-spaced too
     if "label_letter_spaced" not in out and re.fullmatch(r"(?:[A-Za-z] ){2,}[A-Za-z]", s):
         out.append("label_letter_spaced")
-    if alpha_ratio(s) < 0.3:
+    if alpha_ratio(s) < 0.3 and not _LAYER_OR_CLUSTER.fullmatch(s):
         out.append("label_low_alpha")
     if len(s) > MAX_LABEL_CHARS or len(s.split()) > MAX_LABEL_WORDS:
         out.append("label_too_long")
-    if re.search(r"[.!?]\s+[A-Z]", s) or (s.endswith(".") and len(s.split()) > 6):
+    if re.search(r"[.!?]\s+[A-Z]", _INITIAL.sub("X", s)) or (s.endswith(".") and len(s.split()) > 6):
         out.append("label_sentence_like")
     if not _balanced(s):
         out.append("label_unbalanced_brackets")
-    if entity_type == "gene" and not GENE_SYMBOL_RE.match(s):
+    if entity_type == "gene" and not is_gene_symbol(s):
         out.append("label_not_gene_symbol")
     return out
 
@@ -184,7 +217,7 @@ def evidence_issues(sentence: str) -> List[str]:
     out = _artifact_codes(s, "evidence")
     if len(s.strip()) >= MIN_EVIDENCE_CHARS and letter_symbol_ratio(_prose_lines(s)) < MIN_LETTER_RATIO:
         out.append("evidence_low_alpha")
-    if FUSED_RE.search(s):
+    if fused_runs(s):
         out.append("evidence_fused_words")
     if len(" ".join(s.split())) < MIN_EVIDENCE_CHARS:
         out.append("evidence_too_short")
@@ -205,35 +238,105 @@ def fold_separators(s: str) -> str:
 
 def _fold(s: str) -> str:
     from scripts.ait_evidence import normalize
-    return fold_separators(normalize(s).casefold()).strip()
+    return fold_separators(normalize(s)).strip()
 
 
-def label_in_sentence(labels: Iterable[str], sentence: str) -> bool:
-    """True if any of the labels occurs in this one sentence (case, typography and
-    space/hyphen/slash separators folded)."""
-    return label_in_evidence(labels, [sentence])
+# Line-break hyphenation the normaliser could not join (the newline was lost, or the
+# hyphen was copied into a label): "inter- neurons", "inter-neurons" -> "interneurons".
+# Tried as a second form of both label and text, never instead of the first.
+_SOFT_HYPHEN_BREAK = re.compile(r"(?<=[a-z])-\s*(?=[a-z])")
 
 
-def label_in_evidence(labels: Iterable[str], sentences: Iterable[str]) -> bool:
-    """True if any of the labels occurs (case-insensitively, typography folded) in any sentence."""
-    folded = [_fold(s) for s in sentences if s]
-    for lab in labels:
-        f = _fold(lab or "")
-        if f and any(f in s for s in folded):
+def _unhyphenate(s: str) -> str:
+    from scripts.ait_evidence import normalize
+    return fold_separators(_SOFT_HYPHEN_BREAK.sub("", normalize(s))).strip()
+
+
+def _word_forms(token: str) -> str:
+    """Regex for one word of a label, tolerant of simple plural forms: "cell" and
+    "cells", "class" and "classes", "body" and "bodies". Only plain words of three or
+    more letters with a lower-case letter; symbols and abbreviations are exact."""
+    if not (len(token) >= 3 and token.isalpha() and any(c.islower() for c in token)):
+        return re.escape(token)
+    low = token.lower()
+    stems = {low}
+    if low.endswith("ies"):
+        stems.add(low[:-3] + "y")
+    elif low.endswith("es"):
+        stems.update({low[:-2], low[:-1]})
+    elif low.endswith("s") and not low.endswith("ss"):
+        stems.add(low[:-1])
+    forms = set(stems)
+    for st in stems:
+        forms.update({st + "s", st + "es"})
+        if st.endswith("y"):
+            forms.add(st[:-1] + "ies")
+    return "(?:" + "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True)) + ")"
+
+
+# Short all-caps labels are matched case-sensitively: two-letter abbreviations (IT,
+# PT, ET, NP, CT) are also common lower-case words ("it", "et al."). Longer acronyms
+# rarely are, and gene symbols change case across species (SST, Sst), so those are
+# matched case-insensitively.
+SHORT_CAPS_LETTERS = 2
+
+
+def _is_short_caps(label: str) -> bool:
+    letters = [c for c in label if c.isalpha()]
+    return 0 < len(letters) <= SHORT_CAPS_LETTERS and not any(c.islower() for c in letters)
+
+
+_ARTICLE = re.compile(r"^(?:a|an|the) (?=\S)", re.IGNORECASE)
+
+
+@functools.lru_cache(maxsize=4096)
+def _label_regex(folded: str, short_caps: bool) -> "re.Pattern[str]":
+    folded = _ARTICLE.sub("", folded)  # "a chandelier cell" is named by "chandelier cells"
+    body = " ".join(_word_forms(t) for t in folded.split(" ") if t)
+    return re.compile(r"(?<![^\W_])" + body + r"(?![^\W_])", 0 if short_caps else re.IGNORECASE)
+
+
+@functools.lru_cache(maxsize=8)
+def _text_forms(text: str) -> Tuple[str, str]:
+    return _fold(text), _unhyphenate(text)
+
+
+def _label_found(label: str, text: str) -> bool:
+    """`label` occurs in `text` as whole words, typography and separators folded,
+    plurals and lost line-break hyphens tolerated."""
+    lab = label or ""
+    caps = _is_short_caps(lab)
+    t1, t2 = _text_forms(text)
+    for lf, tf in ((_fold(lab), t1), (_unhyphenate(lab), t2)):
+        if lf and _label_regex(lf, caps).search(tf):
             return True
     return False
 
 
-def label_in_text(labels: Iterable[str], doc_folded: str) -> bool:
-    """True if any of the labels occurs anywhere in the source (`doc_folded` is
-    `fold(text)`, computed once). A label that occurs nowhere was not copied from
-    the paper: it was repaired, invented, or read from text that is not there."""
-    return any(f and f in doc_folded for f in (_fold(lab or "") for lab in labels))
+def label_in_sentence(labels: Iterable[str], sentence: str) -> bool:
+    """True if any of the labels occurs in this one sentence as whole words (case,
+    typography and space/hyphen/slash separators folded; short all-caps labels keep
+    their case; simple plurals and lost line-break hyphens tolerated)."""
+    return label_in_evidence(labels, [sentence])
+
+
+def label_in_evidence(labels: Iterable[str], sentences: Iterable[str]) -> bool:
+    """True if any of the labels occurs (see `label_in_sentence`) in any sentence."""
+    sentences = [s for s in sentences if s]
+    return any(_label_found(lab, s) for lab in labels if lab for s in sentences)
+
+
+def label_in_text(labels: Iterable[str], doc_text: str) -> bool:
+    """True if any of the labels occurs anywhere in the source (`doc_text` is the
+    normalised document, `ait_evidence.Normalized(text).text`). A label that occurs
+    nowhere was not copied from the paper: it was repaired, invented, or read from
+    text that is not there."""
+    return any(_label_found(lab, doc_text) for lab in labels if lab)
 
 
 def fold(text: str) -> str:
-    """The folding every phrase comparison uses: ait_evidence normalisation, casefold,
-    and space/hyphen/slash treated as one separator."""
+    """The folding every phrase comparison uses: ait_evidence normalisation and
+    space/hyphen/slash treated as one separator. Case is handled by the matcher."""
     return _fold(text)
 
 
@@ -284,7 +387,7 @@ def region_metrics(chunk: str) -> Dict[str, object]:
     per_1k = 1000.0 / n
     artifacts = len(GLYPH_RE.findall(chunk)) + len(CONTROL_RE.findall(chunk)) + len(MOJIBAKE_RE.findall(chunk))
     lines = [ln.strip() for ln in chunk.splitlines() if ln.strip()]
-    short = sum(1 for ln in lines if len(ln) <= 3)
+    short = sum(1 for ln in lines if len(ln) <= 3 and not SYMBOL_LINE_RE.fullmatch(ln))
     m = {
         "chars": len(chunk),
         "artifacts_per_1k": round(artifacts * per_1k, 3),
@@ -292,7 +395,7 @@ def region_metrics(chunk: str) -> Dict[str, object]:
         "letter_ratio": round(letter_symbol_ratio(_prose_lines(chunk)), 3),
         "short_line_ratio": round(short / len(lines), 3) if lines else 0.0,
         "lines": len(lines),
-        "fused_per_1k": round(len(FUSED_RE.findall(chunk)) * per_1k, 3),
+        "fused_per_1k": round(len(fused_runs(chunk)) * per_1k, 3),
     }
     reasons = []
     if m["artifacts_per_1k"] >= ARTIFACTS_PER_1K:
@@ -384,12 +487,13 @@ def entity_quality(*, label: str, aliases: Sequence[str], entity_type: str,
                    statuses: Sequence[str], locator_types: Sequence[str],
                    junk_spans: Sequence[Tuple[int, int]],
                    boiler_spans: Sequence[Tuple[int, int]],
-                   doc_folded: Optional[str] = None) -> Dict[str, object]:
+                   doc_text: Optional[str] = None) -> Dict[str, object]:
     """{issues, hold_back} for one entity. Only sentences found in the source
     (status other than not_found) are judged; a not_found sentence is the evidence
-    check's business, not this one's."""
+    check's business, not this one's. `doc_text` is the normalised source text (see
+    `label_in_text`); without it label_not_in_text is not checked."""
     issues: List[str] = list(label_issues(label, entity_type))
-    if doc_folded is not None and not label_in_text([label, *aliases], doc_folded):
+    if doc_text is not None and not label_in_text([label, *aliases], doc_text):
         issues.append("label_not_in_text")
     usable = [i for i, st in enumerate(statuses) if st != "not_found" and i < len(sentences)]
     named = [i for i in usable if label_in_sentence([label, *aliases], sentences[i])]

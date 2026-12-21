@@ -551,6 +551,63 @@ class TextQuality(unittest.TestCase):
             self.assertIn(code, tq.label_issues(label, kind), label)
 
 
+    def test_gene_symbols_with_greek_letters_and_full_names(self):
+        for label in ("IL-1β", "PDGFRβ", "Gαq", "TNF-α", "Somatostatin (SST)", "SST (somatostatin)"):
+            self.assertNotIn("label_not_gene_symbol", tq.label_issues(label, "gene"), label)
+        self.assertIn("label_not_gene_symbol", tq.label_issues("Pvalb expression", "gene"))
+        self.assertIn("label_not_gene_symbol", tq.label_issues("high (in layer 5) expression", "gene"))
+
+    def test_layer_and_cluster_labels_are_not_low_alpha(self):
+        for label in ("L2/3", "L5", "L6b", "2/3", "14", "3.2"):
+            self.assertNotIn("label_low_alpha", tq.label_issues(label, "cell_type"), label)
+        self.assertIn("label_low_alpha", tq.label_issues("12 3 45", "cell_type"))
+        self.assertIn("label_low_alpha", tq.label_issues("#$% 12", "cell_type"))
+
+    def test_binomial_abbreviation_is_not_a_sentence(self):
+        for label in ("M. Musculus", "M. musculus", "C. elegans"):
+            self.assertNotIn("label_sentence_like", tq.label_issues(label, "species"), label)
+        self.assertIn("label_sentence_like", tq.label_issues("cells were sorted. Then we sequenced", "cell_type"))
+
+    def test_sequences_and_gene_lists_are_not_junk(self):
+        primer = "Primers: 5'-ACGTTGCAAGGCTTACGATCGGATCCATGCAAGT-3' and sgRNA GUCAGGUACCAGUUAGCAUCGGAUCCGAAUG."
+        peptide = "The epitope MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ was used."
+        for sentence in (primer, peptide):
+            self.assertNotIn("evidence_fused_words", tq.evidence_issues(sentence), sentence)
+            self.assertNotIn("fused_words", tq.region_metrics(sentence)["junk_reasons"])
+        self.assertIn("evidence_fused_words", tq.evidence_issues("thecellsweresortedbyfacsintotubesandsequenced"))
+        genes = "\n".join(["Sst", "Vip", "Npy", "Cck", "Gad1", "Pvalb", "Lamp5", "Sncg", "Th", "Nos1"] * 4)
+        self.assertNotIn("fragmented_lines", tq.region_metrics(genes)["junk_reasons"])
+        text = CLEAN + "\n\nSupplementary Table 3. Marker genes\n" + genes + "\n"
+        report = tq.document_report(text)
+        self.assertEqual(report["junk_spans"], [])
+
+    def test_short_labels_match_whole_words_only(self):
+        self.assertFalse(tq.label_in_sentence(["IT"], "It was clear that it projects to the striatum."))
+        self.assertFalse(tq.label_in_sentence(["IT"], "These cells were unITed."))
+        self.assertTrue(tq.label_in_sentence(["IT"], "L5 IT neurons project to the striatum."))
+        self.assertFalse(tq.label_in_sentence(["L5"], "GL5 cells and L56 were not."))
+        self.assertTrue(tq.label_in_sentence(["L5"], "Neurons in L5 project."))
+        self.assertFalse(tq.label_in_sentence(["PT"], "Expression was optimal in the apt region."))
+        self.assertFalse(tq.label_in_sentence(["Sst"], "Sstr2 was high."))
+        self.assertTrue(tq.label_in_sentence(["SST"], "Sst neurons were rare."))  # longer acronyms ignore case
+
+    def test_plural_and_hyphenation_tolerant_label_match(self):
+        self.assertTrue(tq.label_in_sentence(["chandelier cells"], "We recorded from a chandelier cell in L2/3."))
+        self.assertTrue(tq.label_in_sentence(["a chandelier cell"], "Chandelier cells innervate axon initial segments."))
+        self.assertTrue(tq.label_in_sentence(["basket cell"], "Basket cells were common."))
+        self.assertTrue(tq.label_in_sentence(["cell body"], "cell bodies were stained"))
+        self.assertTrue(tq.label_in_sentence(["interneurons"], "long-range projecting inter- neurons were rare"))
+        self.assertTrue(tq.label_in_sentence(["inter-neurons"], "Sst interneurons were rare."))
+        self.assertTrue(tq.label_in_text(["interneuron"], ev.Normalized("Sst inter-\nneurons were rare.").text))
+        self.assertFalse(tq.label_in_sentence(["chandelier cells"], "Chandeliers lit the room."))
+        verdict = tq.entity_quality(label="chandelier cells", aliases=[], entity_type="cell_type",
+                                    sentences=["We recorded from a chandelier cell in layer 2/3."],
+                                    spans=[(None, None)], statuses=["exact"], locator_types=[],
+                                    junk_spans=[], boiler_spans=[],
+                                    doc_text="We recorded from a chandelier cell in layer 2/3.")
+        self.assertEqual(verdict["issues"], [])
+
+
 JUNK_TEXT = (
     "Results\n"
     "We identified a population of Sst Chodl interneurons in layer 6 of mouse primary visual cortex. "
@@ -747,8 +804,7 @@ class ParseArtifactsAndLocation(unittest.TestCase):
     def test_hyphenated_variant_in_the_paper_is_found_anywhere_and_anchored(self):
         from scripts import ait_export
         text = "Results\nWe found a population of Sst-Chodl interneurons in layer 6.\n"
-        folded = tq.fold_separators(ev.Normalized(text).text.casefold())
-        self.assertTrue(tq.label_in_text(["Sst Chodl"], folded))
+        self.assertTrue(tq.label_in_text(["Sst Chodl"], ev.Normalized(text).text))
         a, b = ait_export.find_surface(text, 0, len(text), ["Sst Chodl"])
         self.assertEqual(text[a:b], "Sst-Chodl")  # the mention keeps the paper's own characters
 

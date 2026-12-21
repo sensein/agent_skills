@@ -340,7 +340,7 @@ def locate_row(row: Dict[str, str], results: List[Dict[str, object]], layout: di
 
 
 def judge_quality(row: Dict[str, str], results: List[Dict[str, object]], *, junk_spans, boiler_spans,
-                  doc_folded: str) -> Dict[str, object]:
+                  doc_text: str) -> Dict[str, object]:
     """Fill quality_issues and set/reset the parse_artifact hold-back for an entity row."""
     verdict = text_quality.entity_quality(
         label=row.get("label_verbatim", ""), aliases=tables.split_multi(row.get("aliases", "")),
@@ -348,7 +348,7 @@ def judge_quality(row: Dict[str, str], results: List[Dict[str, object]], *, junk
         sentences=tables.split_multi(row.get("evidence_sentence", "")),
         spans=[(r["start"], r["end"]) for r in results], statuses=[r["status"] for r in results],
         locator_types=tables.split_multi(row.get("evidence_locator_type", "")),
-        junk_spans=junk_spans, boiler_spans=boiler_spans, doc_folded=doc_folded)
+        junk_spans=junk_spans, boiler_spans=boiler_spans, doc_text=doc_text)
     row["quality_issues"] = tables.join_multi(verdict["issues"])
     flag = row.get("extraction_flag", "")
     if verdict["hold_back"] and flag != "unverified_evidence":
@@ -368,7 +368,6 @@ def verify_dir(out_dir: Path, text: str, *, threshold: float = FUZZY_THRESHOLD,
     quality = text_quality.document_report(text, layout)
     junk_spans = [tuple(s) for s in quality["junk_spans"]]
     boiler_spans = [tuple(sp) for b in quality["boilerplate"] for sp in b["spans"]]
-    doc_folded = text_quality.fold_separators(doc.text.casefold())
     report: dict = {"threshold": threshold, "tables": {}, "quarantined": [], "parse_artifacts": [],
                     "layout": None if layout is None else {
                         "page_method": layout.get("page_method"), "pages": len(layout.get("pages") or []),
@@ -391,7 +390,7 @@ def verify_dir(out_dir: Path, text: str, *, threshold: float = FUZZY_THRESHOLD,
             if table != "entities.csv":
                 continue
             verdict = judge_quality(row, results, junk_spans=junk_spans, boiler_spans=boiler_spans,
-                                    doc_folded=doc_folded)
+                                    doc_text=doc.text)
             for code in verdict["issues"]:
                 report["quality_issue_counts"][code] = report["quality_issue_counts"].get(code, 0) + 1
             entry = {"mention_id": row.get("mention_id"), "label_verbatim": row.get("label_verbatim")}
