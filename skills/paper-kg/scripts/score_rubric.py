@@ -25,23 +25,34 @@ checks/_rubric.json (all keys optional):
 Rules (the level descriptions are in references/rubric.md):
   D1 data       3 open dataset probe | 2 controlled-access probe or statement naming a process
                 1 "on request" statement | 0 no statement (negative fact)
-                n/a: the checklist answers every data-availability item not_applicable, or nothing empirical
-                     was extracted (no dataset, data statement, dataset probe, result or analysis)
+                n/a: see "Not applicable" below
   D2 code       3 open repo with release/tag and license | 2 open repo | 1 software named, or a repository
                 linked whose access could not be checked | 0 none
-                n/a: the checklist answers every code-availability item not_applicable, or no code or software is
-                     used (no software, code repository, code statement or analysis)
+                n/a: see "Not applicable" below
   D3 env        3 dependency lockfile/container/workflow in repo | 2 versions given | 1 software named | 0
                 (0 rests on the software checklist assessments, else the analyses run without named software)
                 n/a: D2 is n/a and no software is named, or the checklist answers every software item not_applicable
+                     and nothing in the graph contradicts it (see below)
   D4 params     3 >=90% of parameters stated with value and no parameter/method finding | 2 >=60% | 1 steps/params
                 named | 0. A parameter/method finding: not refuted, severity major or critical, and of type
                 reporting_omission or reproducibility_barrier, or of any other non-passing type when it concerns
-                a parameter or a process step. The rationale counts them by type and severity.
+                a parameter or a process step; candidate and not_checkable findings count. The rationale counts them by
+                type and severity, also when only steps (no parameters) were extracted.
   D5 materials  3 all materials open with identifiers | 2 on request/licensed | 1 described only | 0 unavailable | n/a none
   D6 analysis   3 preregistration + analyses with software functions | 2 tests and functions named | 1 tests named | 0
   D7 results    3 source data provided | 2 statistics reported and no failed major/critical checks | 1 partial | 0
   D8 general.   3 external validation | 2 limitations + population/setting described | 1 limitations | 0
+
+Not applicable (D1-D3): an n/a must never hide a reproducibility gap; when it is not allowed the dimension scores
+normally (0 when nothing is shared) and the rationale says why n/a was refused.
+  - "nothing empirical / no code" n/a needs all of: (a) the flow passes completed (state.json stages.flow.passes
+    records every pass A-E done; a missing record is not completed), (b) every declared design type is in
+    NON_EMPIRICAL_DESIGNS (profile.json design_types and StudyDesign records; none declared is not enough), (c) no
+    nf:no-data-statement / nf:no-code-statement and no samples, results with statistics or analyses - plus none of
+    the dimension's own records (D1: dataset, data statement, dataset probe; D2: software, repository probe, code
+    statement).
+  - a checklist n/a answer is refused when the graph contradicts it: a dataset record (withheld ones too), a result
+    or analysis, a software record, an availability negative fact, or the dimension's own statement or probe.
 """
 from __future__ import annotations
 
@@ -65,10 +76,21 @@ def ids(recs) -> list[str]:
     return [r["id"] for r in recs if r.get("id")]
 
 
+def listing(xs: list[str], shown: int = 12) -> str:
+    """Ids for a rationale: the first `shown`, then how many more (never cut silently)."""
+    return ", ".join(xs[:shown]) + (f" and {len(xs) - shown} more" if len(xs) > shown else "")
+
+
 # checklist topics (references/guidelines/*.yaml, profile items) whose answers bear on D1-D3
 TOPICS = {"D1": {"data_availability"}, "D2": {"code_availability", "code"}, "D3": {"software"}}
 # D4: finding types that are about parameters/methods by type alone; other types count when they concern one
 D4_TYPES = {"reporting_omission", "reproducibility_barrier"}
+# Design types (DesignType enum) of work that uses no data and runs no code of its own. The one place this set is
+# defined; references/rubric.md documents it. Systematic reviews and meta-analyses extract data, so they are empirical;
+# `other` and `method_development` are not known to be data-free, so they are not in the set.
+NON_EMPIRICAL_DESIGNS = {"theoretical", "narrative_review", "commentary"}
+# negative facts that are themselves an availability gap: never hidden behind an n/a
+AVAILABILITY_NEGS = {"nf:no-data-statement", "nf:no-code-statement", "nf:no-repository-link", "nf:no-software-versions"}
 
 
 def item_topics() -> dict[str, str]:
@@ -98,8 +120,31 @@ def all_not_applicable(assess: list[dict]) -> bool:
     return bool(assess) and all(a.get("verdict") == "not_applicable" for a in assess)
 
 
-def suggest(kg: dict, topics: dict[str, str] | None = None) -> dict[str, dict]:
+def flow_status(w: Path) -> tuple[bool, str]:
+    """(completed, detail): the flow passes A-E are each recorded done in state.json (stages.flow.passes) and their
+    fragment is on disk. A pass with no recorded status is not completed."""
+    from pkglib import FLOW_PASS_STEMS, load_state
+    rec = (load_state(w).get("stages", {}).get("flow", {}) or {}).get("passes", {}) or {}
+    bad = []
+    for p, stem in FLOW_PASS_STEMS.items():
+        st = (rec.get(p) or {}).get("status")
+        if st != "done":
+            bad.append(f"{p} {st or 'not recorded'}")
+        elif not (w / "extractions" / f"{stem}.json").is_file():
+            bad.append(f"{p} fragment missing")
+    return (not bad), ("flow passes A-E done" if not bad else "flow passes not completed: " + ", ".join(bad))
+
+
+def design_types(kg: dict, ctx: dict) -> list[str]:
+    return sorted({t for t in ctx.get("design_types") or []} |
+                  {t for d in kg.get("study_designs", []) or [] for t in d.get("design_types") or []})
+
+
+def suggest(kg: dict, topics: dict[str, str] | None = None, ctx: dict | None = None) -> dict[str, dict]:
+    """ctx: {"flow_complete": bool, "flow_detail": str, "design_types": [...]} from the work directory (main()).
+    Without it the flow counts as not completed, so no "nothing empirical / no code" n/a is given."""
     topics = item_topics() if topics is None else topics
+    ctx = ctx or {}
     st = kg.get("statements", [])
     probes = kg.get("artifact_probes", [])
     negs = {n["id"]: n for n in kg.get("negative_facts", [])}
@@ -123,99 +168,159 @@ def suggest(kg: dict, topics: dict[str, str] | None = None) -> dict[str, dict]:
         out[dim] = {"not_applicable": True, "based_on": list(dict.fromkeys(b for b in based if b)), "rationale": why}
 
     ca = {d: assessments_for(kg, d, topics) for d in TOPICS}
+    samples = (kg.get("sample_sets") or []) + pops + (kg.get("groups") or [])
+    with_stats = [r for r in results if r.get("values")]
+    avail_negs = sorted(k for k in negs if k in AVAILABILITY_NEGS)
+    dts = design_types(kg, ctx)
+    data_st = [s for s in st if s.get("statement_type") == "data_availability"]
+    code_st = [s for s in st if s.get("statement_type") == "code_availability"]
+    ds_probes = [p for p in probes if p.get("artifact_kind") == "dataset"]
+    code_probes = [p for p in probes if p.get("artifact_kind") == "code_repository"]
+    # records that contradict a checklist n/a answer (any dimension): data, results, analyses, software, gaps
+    contra = ids(datasets) + ids(results) + ids(analyses) + ids(sw) + avail_negs
+    own = {"D1": ids(data_st) + ids(ds_probes), "D2": ids(code_st) + ids(code_probes), "D3": []}
+
+    def checklist_na(dim: str) -> tuple[bool, str]:
+        """(allowed, note): every topic item answered not_applicable and nothing in the graph contradicts it."""
+        if not all_not_applicable(ca[dim]):
+            return False, ""
+        against = own[dim] + contra
+        if against:
+            return False, (f" The checklist answers this not applicable, but the graph contradicts it "
+                           f"({listing(against)}), so it is scored.")
+        return True, ""
+
+    def nothing_na(dim_records: list[str], neg_id: str) -> tuple[bool, str]:
+        """(allowed, why not): the "nothing empirical / no code" n/a, by conditions (a), (b), (c)."""
+        why = []
+        if not ctx.get("flow_complete"):
+            why.append(ctx.get("flow_detail") or "flow pass status not recorded")
+        bad_dt = [t for t in dts if t not in NON_EMPIRICAL_DESIGNS]
+        if not dts:
+            why.append("no design type is declared")
+        elif bad_dt:
+            why.append(f"design type(s) {', '.join(bad_dt)} are empirical")
+        if neg_id in negs:
+            why.append(f"{neg_id} records a missing availability statement")
+        ev = dim_records + ids(samples) + ids(with_stats) + ids(analyses)
+        if ev:
+            why.append(f"records exist ({listing(ev)})")
+        return (not why), ("" if not why else " Not applicable was not allowed: " + "; ".join(why) + ".")
 
     # D1
-    data_st = [s for s in st if s.get("statement_type") == "data_availability"]
     open_ds = [p for p in probes if p.get("artifact_kind") == "dataset" and p.get("access_class") == "open"]
     ctrl = [p for p in probes if p.get("access_class") == "controlled_access"] + \
            [d for d in datasets if d.get("access_class") == "controlled_access"]
-    empirical = bool(datasets or data_st or results or analyses or
-                     any(p.get("artifact_kind") == "dataset" for p in probes))
-    if all_not_applicable(ca["D1"]) and not (open_ds or ctrl or data_st):
-        na("D1_data_availability", ids(ca["D1"]), "The checklist answers data availability as not applicable.")
-    elif not empirical:
-        na("D1_data_availability", [], "No data are used: no dataset, data statement, dataset probe, result or "
-                                       "analysis was extracted.")
+    ck_ok, ck_note = checklist_na("D1")
+    nn_ok, nn_note = nothing_na(ids(datasets) + ids(data_st) + ids(ds_probes), "nf:no-data-statement")
+    d1_note = ck_note  # the refused "nothing empirical" n/a is explained where it mattered: the 0 branch
+    if ck_ok:
+        na("D1_data_availability", ids(ca["D1"]), "The checklist answers data availability as not applicable and "
+                                                  "nothing in the graph contradicts it.")
+    elif nn_ok:
+        na("D1_data_availability", [], f"No data are used: {ctx.get('flow_detail')}, design type(s) {', '.join(dts)} "
+                                       "are non-empirical, and no dataset, data statement, sample, result or analysis "
+                                       "was extracted.")
     elif open_ds:
-        put("D1_data_availability", 3, ids(open_ds), "An open dataset was reachable on the check date.")
+        put("D1_data_availability", 3, ids(open_ds), "An open dataset was reachable on the check date." + d1_note)
     elif ctrl:
-        put("D1_data_availability", 2, ids(ctrl), "Data are in a controlled-access resource with a named process.")
+        put("D1_data_availability", 2, ids(ctrl), "Data are in a controlled-access resource with a named process." + d1_note)
     elif data_st:
         txt = " ".join(s.get("text", "") for s in data_st).lower()
         put("D1_data_availability", 1 if "request" in txt else 2 if any(k in txt for k in ("controlled", "nda", "dbgap", "application")) else 1,
-            ids(data_st), "A data availability statement exists without an open, persistent location.")
+            ids(data_st), "A data availability statement exists without an open, persistent location." + d1_note)
     else:
-        put("D1_data_availability", 0, [k for k in negs if "data" in k] + ids(ca["D1"]) or ["pub"],
-            "No data availability statement.")
+        put("D1_data_availability", 0, [k for k in negs if "data" in k] + ids(ca["D1"]) + ids(datasets) or ["pub"],
+            "No data availability statement." + d1_note + nn_note)
     # D2
-    repos = [p for p in probes if p.get("artifact_kind") == "code_repository" and p.get("access_class") == "open"]
-    linked = [p for p in probes if p.get("artifact_kind") == "code_repository" and p.get("access_class") != "open"]
-    code_st = [s for s in st if s.get("statement_type") == "code_availability"]
-    code_na = (all_not_applicable(ca["D2"]) and not (repos or linked or code_st)) or \
-              not (sw or repos or linked or code_st or analyses)
-    if code_na:
-        na("D2_code_availability", ids(ca["D2"]),
-           "The checklist answers code availability as not applicable." if all_not_applicable(ca["D2"]) else
-           "No code or software is used: no software, code repository, code statement or analysis was extracted.")
+    # a repository whose page answered but whose host API was rate limited: license and release are unchecked
+    limited = [p for p in code_probes if "api_status=rate_limited" in (p.get("repo_features") or [])]
+    repos = [p for p in code_probes if p.get("access_class") == "open" and p not in limited]
+    linked = [p for p in code_probes if p.get("access_class") != "open" or p in limited]
+    ck_ok, ck_note = checklist_na("D2")
+    nn_ok, nn_note = nothing_na(ids(sw) + ids(code_st) + ids(code_probes), "nf:no-code-statement")
+    d2_note = ck_note
+    if ck_ok:
+        na("D2_code_availability", ids(ca["D2"]), "The checklist answers code availability as not applicable and "
+                                                  "nothing in the graph contradicts it.")
+    elif nn_ok:
+        na("D2_code_availability", [], f"No code is used: {ctx.get('flow_detail')}, design type(s) {', '.join(dts)} "
+                                       "are non-empirical, and no software, code repository, code statement, sample, "
+                                       "result or analysis was extracted.")
     elif repos:
         feats = {f.split("=", 1)[0]: f.split("=", 1)[1] for p in repos for f in p.get("repo_features", [])}
         rel = feats.get("has_release") == "True" or feats.get("has_tag") == "True"
         lic = any(p.get("license") and p["license"] != "NOASSERTION" for p in repos)
         put("D2_code_availability", 3 if rel and lic else 2, ids(repos),
-            "Open repository" + (" with a release/tag and a license." if rel and lic else "; no release/tag or no license."))
+            "Open repository" + (" with a release/tag and a license." if rel and lic else "; no release/tag or no license.")
+            + d2_note)
     elif linked:
         dead = [p for p in linked if p.get("access_class") == "dead"]
+        why = sorted({"host API rate limited, so license and release could not be checked" if p in limited else
+                      p.get("failure_reason") or p.get("access_class") for p in linked})
         put("D2_code_availability", 1, ids(linked) + ids(sw),
-            "A code repository is linked but no longer resolves." if len(dead) == len(linked) else
-            "A code repository is linked but its access could not be checked (" +
-            "; ".join(sorted({p.get("failure_reason") or p.get("access_class") for p in linked})) +
-            "); rescore after an online probe.")
+            ("A code repository is linked but no longer resolves." if len(dead) == len(linked) else
+             "A code repository is linked but its access could not be checked (" + "; ".join(why) +
+             "); rescore after an online probe.") + d2_note)
     elif sw:
-        put("D2_code_availability", 1, ids(sw) + [k for k in negs if "code" in k], "Software is named; no code is shared.")
+        put("D2_code_availability", 1, ids(sw) + [k for k in negs if "code" in k],
+            "Software is named; no code is shared." + d2_note)
     else:
         put("D2_code_availability", 0, [k for k in negs if "code" in k] + ids(code_st) + ids(ca["D2"]) or ids(analyses[:20]),
-            "No code is shared and no software is named.")
+            "No code is shared and no software is named." + d2_note + nn_note)
     # D3
     env = [p for p in repos if any(f.startswith(("has_dependency_file", "has_container", "has_workflow")) and not f.endswith("=[]")
                                    for f in p.get("repo_features", []))]
     versioned = [s for s in sw if s.get("version")]
+    d3_ok, d3_note = checklist_na("D3")
     if out["D2_code_availability"].get("not_applicable") and not sw:
         na("D3_computational_environment", ids(ca["D3"]), "No software is used (D2 is not applicable), so there is "
                                                           "no computational environment to describe.")
-    elif all_not_applicable(ca["D3"]) and not (env or sw):
-        na("D3_computational_environment", ids(ca["D3"]), "The checklist answers the software items as not applicable.")
+    elif d3_ok and not env:
+        na("D3_computational_environment", ids(ca["D3"]), "The checklist answers the software items as not applicable "
+                                                          "and nothing in the graph contradicts it.")
     elif env:
-        put("D3_computational_environment", 3, ids(env), "The repository declares dependencies, a container or a workflow.")
+        put("D3_computational_environment", 3, ids(env), "The repository declares dependencies, a container or a workflow."
+            + d3_note)
     elif versioned:
-        put("D3_computational_environment", 2, ids(versioned), "Software versions are given.")
+        put("D3_computational_environment", 2, ids(versioned), "Software versions are given." + d3_note)
     elif sw:
-        put("D3_computational_environment", 1, ids(sw) + [k for k in negs if "version" in k], "Software is named without versions.")
-    else:  # never the publication record: the checklist's software answers, else the analyses run without software
-        put("D3_computational_environment", 0, ids(ca["D3"]) or ids(analyses[:20]) or ids(repos + linked) or ids(code_st),
+        put("D3_computational_environment", 1, ids(sw) + [k for k in negs if "version" in k],
+            "Software is named without versions." + d3_note)
+    else:  # the checklist's software answers, else the analyses run without software, else the availability gaps
+        basis = ids(ca["D3"]) or ids(analyses[:20]) or ids(repos + linked) or ids(code_st) or avail_negs
+        if not d3_note:  # why not n/a: D3 follows D2, which is scored
+            d3_note = " Not applicable was not allowed: D2 is scored, not n/a."
+        # the publication record only when n/a was refused and no other record exists: an unbacked 0 fails SHACL I9
+        if not basis:
+            basis, d3_note = ["pub"], d3_note + " No record bears on the environment, so the basis is the publication."
+        put("D3_computational_environment", 0, basis,
             "No software or environment information" + (" (checklist: " + ", ".join(sorted({a.get("verdict") or "?"
                                                                                            for a in ca["D3"]})) + ")."
-                                                        if ca["D3"] else "."))
+                                                        if ca["D3"] else ".") + d3_note)
     # D4
     method_ids = set(ids(params)) | set(ids(steps))
     omissions = [f for f in findings if f.get("finding_status") != "refuted" and f.get("severity") in ("major", "critical")
                  and f.get("finding_type") != "check_passed"
                  and (f.get("finding_type") in D4_TYPES or method_ids & set(f.get("concerns") or []))]
+    by = {}
+    for f in omissions:
+        k = f"{f.get('finding_type')}/{f.get('severity')}"
+        by[k] = by.get(k, 0) + 1
+    fnote = (f"{len(omissions)} major/critical parameter or method finding(s)" +
+             (" (" + ", ".join(f"{k} {v}" for k, v in sorted(by.items())) + ")" if by else "") + ".")
     if params:
         full = [p for p in params if p.get("parameter_status") in ("stated", "in_code") and (p.get("value_text") or p.get("numeric_value") is not None)]
         frac = len(full) / len(params)
         score = 3 if frac >= 0.9 and not omissions else 2 if frac >= 0.6 else 1
-        by = {}
-        for f in omissions:
-            k = f"{f.get('finding_type')}/{f.get('severity')}"
-            by[k] = by.get(k, 0) + 1
         put("D4_method_parameter_completeness", score, ids(params[:20]) + ids(omissions),
-            f"{len(full)}/{len(params)} parameters stated with a value; {len(omissions)} major/critical "
-            f"parameter or method finding(s)" + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(by.items())) + ")"
-                                                 if by else "") + ".")
+            f"{len(full)}/{len(params)} parameters stated with a value; " + fnote)
     elif steps:
-        put("D4_method_parameter_completeness", 1, ids(steps[:20]), "Steps are named; no parameters were extracted.")
+        put("D4_method_parameter_completeness", 1, ids(steps[:20]) + ids(omissions),
+            "Steps are named; no parameters were extracted; " + fnote)
     else:
-        put("D4_method_parameter_completeness", 0, ["pub"], "No method steps or parameters were extracted.")
+        put("D4_method_parameter_completeness", 0, ids(omissions) or ["pub"],
+            "No method steps or parameters were extracted; " + fnote)
     # D5
     if not mats:
         out["D5_materials_availability"] = {"not_applicable": True, "based_on": [],
@@ -315,7 +420,10 @@ def main() -> int:
     todo = read_json(w / "checks" / "_checklist_todo.json", {}) or {}
     weights = {d: float((todo.get("rubric_weights") or {}).get(d, 1)) for d in DIMS}
     review = read_json(w / "checks" / "_rubric.json", {}) or {}
-    sugg = suggest(kg)
+    done, detail = flow_status(w)
+    prof = read_json(w / "extractions" / "profile.json", {}) or {}
+    sugg = suggest(kg, ctx={"flow_complete": done, "flow_detail": detail,
+                            "design_types": prof.get("design_types") or [] if prof.get("status") == "confirmed" else []})
     # singular slots count too: `publication` ("pub") is the basis of a dimension whose rule found nothing
     known = {r["id"] for slot, recs in kg.items() for r in (recs if isinstance(recs, list) else [recs])
              if isinstance(r, dict) and r.get("id")}
@@ -343,7 +451,7 @@ def main() -> int:
         else:
             rec["score"] = s["score"]
         based = [b for b in s.get("based_on", []) if b in known]
-        # a scored dimension needs a basis (SHACL I9); the publication record is the last resort, except for D3,
+        # a scored dimension needs a basis (SHACL I9); the publication record is the last resort, except for D3
         # whose basis is software or environment records. A not-applicable dimension keeps only its real basis.
         if not based and not s.get("not_applicable") and d != "D3_computational_environment" and "pub" in known:
             based = ["pub"]

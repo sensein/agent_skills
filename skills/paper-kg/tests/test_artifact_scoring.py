@@ -50,13 +50,15 @@ class FakeSession:
 
     def __init__(self):
         self.calls = []
+        self.headers = []
 
     def head(self, url, **_):
         self.calls.append(("HEAD", url))
         return FakeResponse(200, url=url)
 
-    def get(self, url, **_):
+    def get(self, url, headers=None, **_):
         self.calls.append(("GET", url))
+        self.headers.append((url, dict(headers or {})))
         if url == "https://api.github.com/repos/example-lab/rapid-tool":
             return FakeResponse(200, {"license": {"spdx_id": "MIT"}, "pushed_at": "2026-01-02T00:00:00Z",
                                       "archived": False, "default_branch": "main", "stargazers_count": 3}, url)
@@ -89,15 +91,17 @@ def repo_work(root: Path, links: list[dict], statement_quote: str | None = REPO_
         # the statement quotes only the repository sentence, from another version of the text
         kg["statements"] = [{"id": "stmt:code", "label": "code availability", "statement_type": "code_availability",
                              "statement_text": statement_quote, "extraction_method": "text_stated",
-                             "evidence": [{"quote": statement_quote, "block_id": "pdf:p9b2"}]}]
+                             "evidence": [{"quote": statement_quote, "block_id": "pdf:p9b2",
+                                           "verification": "verified_exact"}]}]
         write(w / "extractions" / "verified.json", kg)
     return w
 
 
-def run_probe(w: Path, offline: bool = False) -> tuple[dict, dict, FakeSession]:
-    fake = FakeSession()
+def run_probe(w: Path, offline: bool = False, fake=None, env_extra: dict | None = None) -> tuple[dict, dict, FakeSession]:
+    fake = fake or FakeSession()
     argv = ["probe.py", str(w)] + (["--offline"] if offline else [])
-    env = {k: v for k, v in os.environ.items() if k != "PAPERKG_CONFIDENTIAL"}
+    env = {k: v for k, v in os.environ.items() if k not in ("PAPERKG_CONFIDENTIAL", "GITHUB_TOKEN", "GH_TOKEN")}
+    env.update(env_extra or {})
     with mock.patch.object(probe, "http_session", return_value=fake), mock.patch.object(probe.time, "sleep"), \
             mock.patch.object(sys, "argv", argv), mock.patch.dict(os.environ, env, clear=True), \
             redirect_stdout(io.StringIO()):
@@ -203,11 +207,46 @@ class UnextractedStatementTest(unittest.TestCase):
             write(w / "parsed" / "document.json", doc)
             kg = json.loads((w / "extractions" / "verified.json").read_text())
             kg["statements"] = [{"id": "stmt:data", "label": "data", "statement_type": "data_availability",
-                                 "statement_text": sentence, "evidence": [{"quote": sentence, "block_id": "jats:b15"}]}]
+                                 "statement_text": sentence, "evidence": [{"quote": sentence, "block_id": "jats:b15",
+                                                                           "verification": "verified_exact"}]}]
             write(w / "extractions" / "verified.json", kg)
             _, rep, _ = run_probe(w, offline=True)
         self.assertEqual(rep["unextracted_statements"], [])
         self.assertEqual(rep["already_extracted_statements"], 1)
+
+    def run_with(self, block_text, statement):
+        with tempfile.TemporaryDirectory() as d:
+            w = make_work(Path(d))
+            doc = json.loads((w / "parsed" / "document.json").read_text())
+            doc["blocks"].append({"block_id": "pdf:p1b27", "version": "dv:pdf", "kind": "paragraph", "section_path": "",
+                                  "text": block_text, "text_norm": block_text.lower()})
+            write(w / "parsed" / "document.json", doc)
+            kg = json.loads((w / "extractions" / "verified.json").read_text())
+            kg["statements"] = [{"id": "stmt:data", "label": "data", "statement_type": "data_availability", **statement}]
+            write(w / "extractions" / "verified.json", kg)
+            _, rep, _ = run_probe(w, offline=True)
+        return rep
+
+    def test_a_paraphrase_or_unverified_quote_does_not_hold_the_block(self):
+        block = "Data availability statement: All data files are available on OSF."
+        para = "All data files are available on OSF."
+        # the same words as statement_text only (no verified evidence quote): not held
+        rep = self.run_with(block, {"statement_text": para, "evidence": [{"quote": para, "block_id": "jats:b15",
+                                                                         "verification": "unverified"}]})
+        self.assertEqual(len(rep["unextracted_statements"]), 1)
+        # statement_text matches the block, but the evidence quote is other text: the paraphrase does not count
+        rep = self.run_with(block, {"statement_text": para, "evidence": [{"quote": "Supplementary data are online",
+                                                                         "block_id": "jats:b15",
+                                                                         "verification": "verified_exact"}]})
+        self.assertEqual(len(rep["unextracted_statements"]), 1)
+
+    def test_a_quote_must_match_on_whole_words(self):
+        # "data files are available on OS" is inside the block only as a part of a word ("OSF")
+        q = "data files are available on OS"
+        rep = self.run_with("Data availability statement: All data files are available on OSF.",
+                            {"statement_text": q, "evidence": [{"quote": q, "block_id": "jats:b15",
+                                                                "verification": "verified_exact"}]})
+        self.assertEqual(len(rep["unextracted_statements"]), 1)
 
 
 # --------------------------------------------------------------------------- item 2: unversioned software
@@ -237,10 +276,13 @@ TOPICS = {"core:data-availability": "data_availability", "core:code-availability
           "core:software-versions": "software"}
 
 
+COMPLETE = {"flow_complete": True, "flow_detail": "flow passes A-E done", "design_types": ["theoretical"]}
+
+
 class RubricNotApplicableTest(unittest.TestCase):
     def test_checklist_not_applicable_makes_d1_d2_d3_not_applicable(self):
-        kg = {"analyses": [{"id": "an:1"}], "results": [{"id": "res:1"}],
-              "checklist_assessments": [ca("data-availability", "not_applicable"),
+        # nothing in the graph contradicts the checklist's n/a answers
+        kg = {"checklist_assessments": [ca("data-availability", "not_applicable"),
                                         ca("code-availability", "not_applicable"),
                                         ca("software-versions", "not_applicable")]}
         sc = score_rubric.suggest(kg, topics=TOPICS)
@@ -252,15 +294,97 @@ class RubricNotApplicableTest(unittest.TestCase):
             self.assertEqual(sc[d]["based_on"], [cid], d)
 
     def test_checklist_not_applicable_does_not_override_a_present_artifact(self):
-        kg = {"statements": [{"id": "stmt:d", "statement_type": "data_availability", "text": "on request"}],
-              "checklist_assessments": [ca("data-availability", "not_applicable")]}
-        sc = score_rubric.suggest(kg, topics=TOPICS)
+        nas = [ca("data-availability", "not_applicable"), ca("code-availability", "not_applicable"),
+               ca("software-versions", "not_applicable")]
+        cases = {
+            "data statement": {"statements": [{"id": "stmt:d", "statement_type": "data_availability", "text": "on request"}]},
+            "withheld dataset": {"datasets": [{"id": "ds:1", "access_class": "not_stated"}]},
+            "result": {"results": [{"id": "res:1"}]},
+            "analysis": {"analyses": [{"id": "an:1"}]},
+            "software": {"software": [{"id": "sw:1", "name": "SPSS"}]},
+            "negative fact": {"negative_facts": [{"id": "nf:no-code-statement"}]},
+        }
+        all3 = ("D1_data_availability", "D2_code_availability", "D3_computational_environment")
+        for what, kg in cases.items():
+            sc = score_rubric.suggest({**kg, "checklist_assessments": nas}, topics=TOPICS)
+            # a data statement contradicts only the data answer; the other records contradict all three
+            for d in (all3[:1] if what == "data statement" else all3):
+                self.assertIn("score", sc[d], f"{what}: {d}")
+                self.assertFalse(sc[d].get("not_applicable"), f"{what}: {d}")
+                self.assertIn("graph contradicts it", sc[d]["rationale"], f"{what}: {d}")
+        sc = score_rubric.suggest({**cases["data statement"], "checklist_assessments": nas}, topics=TOPICS)
         self.assertEqual(sc["D1_data_availability"]["score"], 1)
+        self.assertIn("stmt:d", sc["D1_data_availability"]["rationale"])
 
-    def test_no_records_at_all_is_not_applicable(self):
-        sc = score_rubric.suggest({}, topics={})
+    def test_no_records_is_not_applicable_only_for_a_completed_non_empirical_flow(self):
+        # a completed flow, a theoretical paper, nothing extracted: D1-D3 not applicable
+        sc = score_rubric.suggest({}, topics={}, ctx=COMPLETE)
         for d in ("D1_data_availability", "D2_code_availability", "D3_computational_environment"):
             self.assertTrue(sc[d].get("not_applicable"), d)
+        # no flow status (unrecorded = not completed): scored 0, with the reason n/a was refused
+        sc = score_rubric.suggest({}, topics={})
+        for d in ("D1_data_availability", "D2_code_availability", "D3_computational_environment"):
+            self.assertEqual(sc[d].get("score"), 0, d)
+        self.assertIn("Not applicable was not allowed", sc["D1_data_availability"]["rationale"])
+        self.assertIn("flow pass status not recorded", sc["D1_data_availability"]["rationale"])
+        # an empirical (or undeclared) design type: scored 0
+        for dts in (["cross_sectional"], ["theoretical", "other"], []):
+            sc = score_rubric.suggest({}, topics={}, ctx={**COMPLETE, "design_types": dts})
+            self.assertEqual(sc["D1_data_availability"].get("score"), 0, dts)
+            self.assertEqual(sc["D2_code_availability"].get("score"), 0, dts)
+        # design types from the StudyDesign records count too
+        sc = score_rubric.suggest({"study_designs": [{"id": "sd:1", "design_types": ["cohort"]}]}, topics={}, ctx=COMPLETE)
+        self.assertIn("cohort are empirical", sc["D1_data_availability"]["rationale"])
+        # a no-data / no-code negative fact, a sample, a result with statistics, an analysis: scored
+        for kg in ({"negative_facts": [{"id": "nf:no-data-statement"}, {"id": "nf:no-code-statement"}]},
+                   {"sample_sets": [{"id": "ss:1"}]}, {"results": [{"id": "res:1", "values": [{"statistic_kind": "n"}]}]},
+                   {"analyses": [{"id": "an:1"}]}):
+            sc = score_rubric.suggest(kg, topics={}, ctx=COMPLETE)
+            self.assertEqual(sc["D1_data_availability"].get("score"), 0, kg)
+            self.assertEqual(sc["D2_code_availability"].get("score"), 0, kg)
+
+    def test_failed_results_pass_with_extracted_records_scores_zero_not_na(self):
+        # the reviewer's scenario: pass D (results) failed, but samples, steps, claims and both negative facts exist
+        with tempfile.TemporaryDirectory() as d:
+            w = make_work(Path(d))
+            from pkglib import mark_pass
+            for p in "ABCE":
+                mark_pass(w, p, "done")
+            mark_pass(w, "D", "failed", reason="LLMError")
+            kg = json.loads((w / "extractions" / "verified.json").read_text())
+            kg.update(publication={"id": "pub", "label": "a paper", "title": "a paper"},
+                      sample_sets=[{"id": "ss:1", "label": "sample"}],
+                      process_steps=[{"id": "step:1", "label": "step"}], claims=[{"id": "cl:1", "label": "claim"}])
+            write(w / "extractions" / "verified.json", kg)
+            write(w / "checks" / "artifacts.json", {"negative_facts": [
+                {"id": "nf:no-data-statement", "label": "no data", "statement_text": "x", "searched_sections": ["sec:1"]},
+                {"id": "nf:no-code-statement", "label": "no code", "statement_text": "x", "searched_sections": ["sec:1"]}]})
+            write(w / "extractions" / "profile.json", {"status": "confirmed", "design_types": ["theoretical"]})
+            r = run("score_rubric.py", str(w))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            scores = {s["dimension"]: s for s in
+                      json.loads((w / "checks" / "reproducibility.json").read_text())["rubric_scores"]}
+        for dim in ("D1_data_availability", "D2_code_availability", "D3_computational_environment"):
+            self.assertFalse(scores[dim].get("not_applicable"), dim)
+            self.assertEqual(scores[dim]["score"], 0, dim)
+            self.assertTrue(scores[dim].get("based_on"), dim)
+        self.assertIn("D failed", scores["D1_data_availability"]["rationale"])
+        self.assertIn("nf:no-data-statement records a missing availability statement",
+                      scores["D1_data_availability"]["rationale"])
+        self.assertIn("nf:no-data-statement", scores["D1_data_availability"]["based_on"])
+        self.assertIn("nf:no-code-statement", scores["D2_code_availability"]["based_on"])
+
+    def test_flow_status_needs_every_pass_done_and_its_fragment(self):
+        from pkglib import FLOW_PASS_STEMS, mark_pass
+        with tempfile.TemporaryDirectory() as d:
+            w = Path(d) / "P"
+            self.assertFalse(score_rubric.flow_status(w)[0])
+            for p, stem in FLOW_PASS_STEMS.items():
+                mark_pass(w, p, "done")
+            self.assertFalse(score_rubric.flow_status(w)[0])  # fragments missing
+            for stem in FLOW_PASS_STEMS.values():
+                write(w / "extractions" / f"{stem}.json", {})
+            self.assertEqual(score_rubric.flow_status(w), (True, "flow passes A-E done"))
 
     def test_d3_zero_rests_on_records_never_the_publication(self):
         # analyses run, nothing about software: D2 0 and D3 0, D3 based on the checklist answer or the analyses
@@ -278,6 +402,11 @@ class RubricNotApplicableTest(unittest.TestCase):
             kg = json.loads((w / "extractions" / "verified.json").read_text())
             kg["publication"] = {"id": "pub", "label": "a paper", "title": "a paper"}
             write(w / "extractions" / "verified.json", kg)
+            from pkglib import FLOW_PASS_STEMS, mark_pass
+            for p, stem in FLOW_PASS_STEMS.items():
+                mark_pass(w, p, "done")
+                write(w / "extractions" / f"{stem}.json", {})
+            write(w / "extractions" / "profile.json", {"status": "confirmed", "design_types": ["theoretical"]})
             r = run("score_rubric.py", str(w))
             self.assertEqual(r.returncode, 0, r.stderr)
             scores = {s["dimension"]: s for s in
@@ -373,6 +502,247 @@ class MlReproSelectionTest(unittest.TestCase):
         out = self.select(["physics_engineering"], ["simulation"],
                           mentions=[{"text": "a CNN", "type": "model_or_architecture"}])
         self.assertIn("ML-REPRO", out["guidelines"])
+
+
+# --------------------------------------------------------------------------- review fixes (#196)
+class StatusSession(FakeSession):
+    """HEAD and API answers set per test: page status, and the API status for every api.github.com/gitlab call."""
+
+    def __init__(self, page=200, api=None, gist=None):
+        super().__init__()
+        self.page, self.api, self.gist_payload = page, api, gist
+
+    def head(self, url, **_):
+        self.calls.append(("HEAD", url))
+        return FakeResponse(self.page, url=url)
+
+    def get(self, url, headers=None, **kw):
+        if "api.github.com/gists/" in url:
+            self.calls.append(("GET", url))
+            self.headers.append((url, dict(headers or {})))
+            return FakeResponse(200, self.gist_payload, url) if self.gist_payload is not None else FakeResponse(404, None, url)
+        if self.api is not None and ("api.github.com" in url or "gitlab.com/api" in url):
+            self.calls.append(("GET", url))
+            self.headers.append((url, dict(headers or {})))
+            return FakeResponse(self.api, {"message": "rate limit"}, url)
+        return super().get(url, headers=headers, **kw)
+
+
+def one_link_probe(value, kind="url", **sess):
+    with tempfile.TemporaryDirectory() as d:
+        w = repo_work(Path(d), [{"kind": kind, "value": value}], statement_quote=None)
+        frag, rep, fake = run_probe(w, fake=StatusSession(**sess))
+    return [p for p in frag["artifact_probes"] if p["about"] == "pub"], rep, fake
+
+
+class RateLimitAndTokenTest(unittest.TestCase):
+    def test_rate_limited_api_is_recorded_and_scored_as_unchecked(self):
+        for code in (403, 429):
+            probes, _, _ = one_link_probe("https://github.com/example-lab/rapid-tool", api=code)
+            p = probes[0]
+            self.assertEqual(p["artifact_kind"], "code_repository")
+            self.assertIn("api_status=rate_limited", p["repo_features"])
+            self.assertIn("rate limited", p["notes"])
+            self.assertEqual(p["failure_reason"], "network_artifact")
+            self.assertNotEqual(p["access_class"], "dead")
+            sc = score_rubric.suggest({"artifact_probes": probes}, topics={})["D2_code_availability"]
+            self.assertEqual(sc["score"], 1, code)  # not 2 "no release/tag or no license"
+            self.assertIn("rate limited", sc["rationale"])
+            self.assertIn("rescore after an online probe", sc["rationale"])
+            self.assertNotIn("D3_computational_environment", [k for k, v in score_rubric.suggest(
+                {"artifact_probes": probes}, topics={}).items() if v.get("score") == 3])
+
+    def test_github_token_is_sent_but_never_logged(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = repo_work(Path(d), [{"kind": "url", "value": "https://github.com/example-lab/rapid-tool"}],
+                          statement_quote=None)
+            buf = io.StringIO()
+            fake = FakeSession()
+            with redirect_stdout(buf):
+                frag, rep, fake = run_probe(w, fake=fake, env_extra={"GH_TOKEN": "tok-SECRET-123"})
+            written = (w / "checks" / "artifacts.json").read_text() + (w / "checks" / "artifacts_report.json").read_text()
+        api = [h for u, h in fake.headers if u.startswith("https://api.github.com/")]
+        self.assertTrue(api)
+        self.assertTrue(all(h.get("Authorization") == "Bearer tok-SECRET-123" for h in api))
+        self.assertNotIn("tok-SECRET-123", written + buf.getvalue())
+        # GITHUB_TOKEN wins over GH_TOKEN; without either there is no Authorization header
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "a", "GH_TOKEN": "b"}):
+            self.assertEqual(probe.github_headers()["Authorization"], "Bearer a")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertNotIn("Authorization", probe.github_headers())
+
+
+class DeadAndWebpageTest(unittest.TestCase):
+    def test_dead_only_when_api_404_and_page_fails(self):
+        probes, _, _ = one_link_probe("https://github.com/nobody/gone", page=404)
+        self.assertEqual(probes[0]["access_class"], "dead")
+        self.assertIn("API 404 and the page HTTP 404", probes[0]["notes"])
+
+    def test_api_404_with_a_live_page_is_a_webpage(self):
+        # a GitLab group page (gitlab.com/grp/sub looks like a project path): the API 404s, the page is live
+        probes, _, _ = one_link_probe("https://gitlab.com/some-group/sub-group", page=200)
+        self.assertEqual(probes[0]["artifact_kind"], "webpage")
+        self.assertNotEqual(probes[0]["access_class"], "dead")
+        sc = score_rubric.suggest({"artifact_probes": probes, "analyses": [{"id": "an:1"}]}, topics={})
+        self.assertEqual(sc["D2_code_availability"]["score"], 0)  # a webpage is not code
+
+    def test_old_style_gitlab_urls_and_site_pages(self):
+        for v in ("https://gitlab.com/grp/proj/tree/master/src", "https://gitlab.com/grp/proj/blob/main/a.py",
+                  "gitlab.com/grp/proj/issues/3", "https://gitlab.com/grp/proj.git"):
+            self.assertEqual(probe.repo_target(v), ("gitlab", "https://gitlab.com/grp/proj", "grp/proj"), v)
+        self.assertEqual(probe.repo_target("https://gitlab.com/grp/sub/proj/-/blob/main/x")[2], "grp/sub/proj")
+        for page in ("groups", "dashboard", "enterprise", "customer-stories", "readme", "security", "features",
+                     "marketplace", "sponsors", "topics", "collections", "explore"):
+            self.assertIn(page, probe.SITE_PAGES)
+            self.assertIsNone(probe.repo_target(f"https://github.com/{page}/thing"), page)
+        self.assertIsNone(probe.repo_target("https://gitlab.com/groups/some-group"))
+        self.assertIsNone(probe.repo_target("https://gitlab.com/dashboard/projects"))
+
+
+class DatasetOnCodeHostTest(unittest.TestCase):
+    def test_dataset_source_url_on_github_stays_a_dataset(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = repo_work(Path(d), [], statement_quote=None)
+            kg = json.loads((w / "extractions" / "verified.json").read_text())
+            kg["datasets"] = [{"id": "ds:1", "label": "data", "source_url": "https://github.com/example-lab/rapid-tool"}]
+            write(w / "extractions" / "verified.json", kg)
+            frag, _, fake = run_probe(w)
+        p = next(p for p in frag["artifact_probes"] if p["about"] == "ds:1")
+        self.assertEqual(p["artifact_kind"], "dataset")
+        self.assertEqual(p["access_class"], "open")
+        self.assertIn(("GET", "https://api.github.com/repos/example-lab/rapid-tool"), fake.calls)  # probed via the API
+        sc = score_rubric.suggest({"artifact_probes": [p], "datasets": [{"id": "ds:1"}], "analyses": [{"id": "an:1"}]},
+                                  topics={})
+        self.assertEqual(sc["D1_data_availability"]["score"], 3)
+        self.assertEqual(sc["D2_code_availability"]["score"], 0)
+
+
+class CodeHostsTest(unittest.TestCase):
+    def test_bitbucket_and_codeberg_links_count_as_code_links(self):
+        for v in ("https://bitbucket.org/lab/tool", "https://codeberg.org/lab/tool"):
+            with tempfile.TemporaryDirectory() as d:
+                w = repo_work(Path(d), [{"kind": "url", "value": v}], statement_quote=None)
+                frag, rep, _ = run_probe(w, offline=True)
+            self.assertNotIn("nf:no-code-statement", rep["negative_facts"], v)
+            self.assertNotIn("nf:no-repository-link", rep["negative_facts"], v)
+            self.assertEqual([p["artifact_kind"] for p in frag["artifact_probes"]], ["code_repository"], v)
+        self.assertEqual(probe.CODE_HOSTS, {"github", "gist", "gitlab", "bitbucket", "codeberg"})
+
+
+class UrlFormsTest(unittest.TestCase):
+    def test_case_insensitive_hosts_dedupe_lowercased_gitlab_does_not(self):
+        links = [{"kind": "url", "value": "https://github.com/Example-Lab/Rapid-Tool"},
+                 {"kind": "github", "value": "github.com/example-lab/rapid-tool"}]
+        with tempfile.TemporaryDirectory() as d:
+            w = repo_work(Path(d), links, statement_quote=None)
+            frag, _, _ = run_probe(w, offline=True)
+        self.assertEqual(len([p for p in frag["artifact_probes"] if p["artifact_kind"] == "code_repository"]), 1)
+        self.assertEqual(probe.repo_key(probe.repo_target("https://codeberg.org/A/B")), "https://codeberg.org/a/b")
+        self.assertNotEqual(probe.repo_key(probe.repo_target("https://gitlab.com/Grp/Proj")),
+                            probe.repo_key(probe.repo_target("https://gitlab.com/grp/proj")))
+
+    def test_ssh_form(self):
+        self.assertEqual(probe.repo_target("git@github.com:o/r.git"), ("github", "https://github.com/o/r", "o/r"))
+        self.assertEqual(probe.repo_target("ssh://git@gitlab.com/grp/proj.git")[1], "https://gitlab.com/grp/proj")
+        from extract_components import PATTERNS
+        self.assertEqual(PATTERNS["github"].search("clone git@github.com:o/r.git first").group(0), "git@github.com:o/r.git")
+
+    def test_gist_is_probed_as_code(self):
+        self.assertEqual(probe.repo_target("https://gist.github.com/someone/0123456789abcdef"),
+                         ("gist", "https://gist.github.com/someone/0123456789abcdef", "0123456789abcdef"))
+        from extract_components import PATTERNS
+        self.assertEqual(PATTERNS["github"].search("at https://gist.github.com/someone/0123abcd.").group(0),
+                         "gist.github.com/someone/0123abcd")
+        probes, rep, fake = one_link_probe("https://gist.github.com/someone/0123456789abcdef",
+                                           gist={"updated_at": "2026-03-01", "files": {"run.py": {}}})
+        self.assertEqual(probes[0]["artifact_kind"], "code_repository")
+        self.assertEqual(probes[0]["access_class"], "open")
+        self.assertIn(("GET", "https://api.github.com/gists/0123456789abcdef"), fake.calls)
+        self.assertNotIn("nf:no-code-statement", rep["negative_facts"])
+
+
+class RubricD4StepsTest(unittest.TestCase):
+    def test_steps_only_lists_findings(self):
+        f = {"id": "fd:1", "finding_type": "reporting_omission", "severity": "major", "finding_status": "not_checkable"}
+        sc = score_rubric.suggest({"process_steps": [{"id": "step:1"}], "findings": [f]}, topics={})
+        d4 = sc["D4_method_parameter_completeness"]
+        self.assertEqual(d4["score"], 1)
+        self.assertIn("fd:1", d4["based_on"])
+        self.assertIn("reporting_omission/major 1", d4["rationale"])
+
+
+class PdfVersionTypeReviewTest(unittest.TestCase):
+    def test_unpaywall_version_redirects_ppr_and_jats(self):
+        import acquire_source as A
+        self.assertEqual(A.pdf_version_type("unpaywall", "https://repo.example.edu/x.pdf", {},
+                                            oa_version="acceptedVersion"), "accepted_manuscript")
+        self.assertEqual(A.pdf_version_type("unpaywall", "https://repo.example.edu/x.pdf", {},
+                                            oa_version="submittedVersion"), "preprint")
+        meta = {"oa_locations": [{"pdf_url": "https://repo.example.edu/final.pdf", "version": "acceptedVersion"}]}
+        self.assertEqual(A.pdf_version_type("openalex", "https://doi.example/abc", meta,
+                                            final_url="https://repo.example.edu/final.pdf"), "accepted_manuscript")
+        self.assertEqual(A.pdf_version_type("openalex", "https://doi.example/abc", {},
+                                            final_url="https://www.biorxiv.org/content/10.1101/z.full.pdf"), "preprint")
+        self.assertEqual(A.pdf_version_type("openalex", "https://europepmc.org/api/fulltextRepo?pprId=PPR123456&type=FILE"),
+                         "preprint")
+        self.assertEqual(A.pdf_version_type("openalex", "https://x/a.pdf", {"pmcid": "PPR98765"}), "preprint")
+        self.assertEqual(A.pdf_version_type("pmc_cloud", "https://x/PMC1.pdf", jats_version="accepted_manuscript"),
+                         "accepted_manuscript")
+        self.assertTrue(A.jats_is_manuscript('<article-id pub-id-type="manuscript">NIHMS1</article-id>'))
+        self.assertFalse(A.jats_is_manuscript("<article-id pub-id-type=\"pmc\">PMC1</article-id>"))
+
+
+class MlReproTimingTest(unittest.TestCase):
+    def run_select(self, w):
+        import select_checklists as S
+        out = S.select(w)
+        write(w / "checks" / "_checklist_todo.json", out)
+        return out
+
+    def test_decision_is_frozen_and_contradiction_is_flagged(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = Path(d) / "P"
+            write(w / "extractions" / "profile.json", {"status": "confirmed", "profiles": ["physics_engineering"],
+                                                       "design_types": ["simulation"]})
+            first = self.run_select(w)
+            self.assertNotIn("ML-REPRO", first["guidelines"])
+            self.assertFalse(first["ml_decision"]["machine_learning"])
+            # the analyses arrive later and show a classifier: the decision is contradicted
+            write(w / "extractions" / "verified.json", {"analyses": [{"id": "an:1", "analysis_type": "classification"}]})
+            second = self.run_select(w)
+            self.assertIn("ML-REPRO", second["guidelines"])
+            self.assertIn("FLAG: added at re-selection", second["selection_reasons"]["ML-REPRO"])
+            self.assertEqual(second["ml_decision"], first["ml_decision"])  # frozen
+            self.assertTrue(any("ML-REPRO" in n for n in second["notes"]))
+            ml_items = [i for i in second["items"] if i["checklist"] == "ML-REPRO"]
+            self.assertTrue(ml_items)
+            self.assertTrue(all(i.get("added_on_reselect") for i in ml_items))
+
+    def test_positive_decision_is_kept_when_evidence_disappears(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = Path(d) / "P"
+            write(w / "extractions" / "profile.json", {"status": "confirmed", "profiles": ["computational_ml"],
+                                                       "design_types": ["simulation"]})
+            self.assertIn("ML-REPRO", self.run_select(w)["guidelines"])
+            write(w / "extractions" / "profile.json", {"status": "confirmed", "profiles": ["physics_engineering"],
+                                                       "design_types": ["simulation"]})
+            out = self.run_select(w)
+            self.assertIn("ML-REPRO", out["guidelines"])
+            self.assertIn("frozen decision is kept", out["selection_reasons"]["ML-REPRO"])
+
+    def test_regression_with_a_prediction_metric_is_ml_evidence(self):
+        import select_checklists as S
+        with tempfile.TemporaryDirectory() as d:
+            w = Path(d) / "P"
+            write(w / "extractions" / "verified.json", {
+                "analyses": [{"id": "an:reg", "analysis_type": "regression"}],
+                "results": [{"id": "res:1", "produced_by": ["an:reg"], "values": [{"statistic_kind": "rmse"}]}]})
+            why = S.ml_evidence(w, {"profiles": ["physics_engineering"], "design_types": ["simulation"]})
+            self.assertTrue(any("regression" in x and "rmse" in x for x in why), why)
+            write(w / "extractions" / "verified.json", {
+                "analyses": [{"id": "an:reg", "analysis_type": "regression"}],
+                "results": [{"id": "res:1", "produced_by": ["an:reg"], "values": [{"statistic_kind": "r_squared"}]}]})
+            self.assertEqual(S.ml_evidence(w, {"profiles": [], "design_types": []}), [])
 
 
 if __name__ == "__main__":

@@ -654,6 +654,24 @@
     skos:prefLabel "method development"@en ;
     skos:notation "method_development" .
 <https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_method_development> .
+<https://brainkb.org/paper-kg/vocab/DesignType_theoretical> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "theoretical"@en ;
+    skos:notation "theoretical" ;
+    skos:definition "Theory, derivation or formal argument; no data are collected or analysed."@en .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_theoretical> .
+<https://brainkb.org/paper-kg/vocab/DesignType_narrative_review> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "narrative review"@en ;
+    skos:notation "narrative_review" ;
+    skos:definition "A non-systematic review or perspective of prior work; no data are extracted or analysed."@en .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_narrative_review> .
+<https://brainkb.org/paper-kg/vocab/DesignType_commentary> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "commentary"@en ;
+    skos:notation "commentary" ;
+    skos:definition "An editorial, commentary or opinion piece; no data are collected or analysed."@en .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_commentary> .
 <https://brainkb.org/paper-kg/vocab/DesignType_other> a skos:Concept ;
     skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
     skos:prefLabel "other"@en ;

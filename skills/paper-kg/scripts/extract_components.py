@@ -35,8 +35,11 @@ TAB_CAP = re.compile(r"^(?:supplementary\s+)?(tabs?\.?|tables?)\s*([A-Z]?\d+[a-z
 URL_RE = re.compile(r"https?://[^\s<>\")\]]+", re.I)
 DOI_RE = re.compile(r"\b10\.\d{4,9}/[^\s\"<>,;]+")
 PATTERNS = {
-    "github": re.compile(r"github\.com/[\w.-]+/[\w.-]+", re.I),
-    "gitlab": re.compile(r"gitlab\.com/[\w.-]+/[\w.-]+", re.I),
+    # the SSH form (git@github.com:o/r.git) and gists (gist.github.com/u/id) are kept whole for the repository probe
+    "github": re.compile(r"gist\.github\.com/(?:[\w-]+/)?[0-9a-f]{5,}|(?:git@)?github\.com[/:][\w.-]+/[\w.-]+", re.I),
+    "gitlab": re.compile(r"(?:git@)?gitlab\.com[/:][\w.-]+/[\w.-]+", re.I),
+    "bitbucket": re.compile(r"(?:git@)?bitbucket\.org[/:][\w.-]+/[\w.-]+", re.I),
+    "codeberg": re.compile(r"(?:git@)?codeberg\.org[/:][\w.-]+/[\w.-]+", re.I),
     "zenodo": re.compile(r"(zenodo\.org/(records?|doi)/[\w./-]+|10\.5281/zenodo\.\d+)", re.I),
     "osf": re.compile(r"osf\.io/[\w]{4,}", re.I),
     "figshare": re.compile(r"figshare\.com/[\w./-]+|10\.6084/m9\.figshare\.\d+", re.I),

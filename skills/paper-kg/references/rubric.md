@@ -18,24 +18,49 @@ probes, findings, negative facts, parameters); a dimension with nothing to asses
 `scripts/score_rubric.py` suggests each score with fixed rules from the graph (listed in its
 docstring). Rules that decide not-applicable and what counts against D4:
 
-- **D1 not applicable** when the checklist answers every data-availability item (topic
-  `data_availability`) `not_applicable` and no dataset probe or data statement contradicts it, or
-  when nothing empirical was extracted (no dataset, data statement, dataset probe, result or
-  analysis). The basis is the checklist assessments.
-- **D2 not applicable** when the checklist answers every code-availability item (topics
-  `code_availability`, `code`) `not_applicable` and no repository or code statement contradicts
-  it, or when no code or software is used (no software, code repository, code statement or
-  analysis). A code repository that is linked but could not be checked (offline, blocked) or no
-  longer resolves scores 1, with the probe as its basis.
-- **D3 not applicable** when D2 is not applicable and no software is named, or when the checklist
-  answers every software item (topic `software`) `not_applicable`. D3 never rests on the
-  publication record: a 0 rests on the software checklist assessments, else on the analyses that
-  were run without named software.
-- **D4 parameter/method findings**: a finding counts against D4 when it is not refuted, its
-  severity is major or critical, and it is a `reporting_omission` or `reproducibility_barrier`, or
-  any other non-passing type that `concerns` a parameter or process step. A score of 3 needs at
-  least 90% of parameters stated with a value and no such finding. The rationale lists them by
-  type and severity.
+The guiding rule: **a not-applicable answer must never hide a reproducibility gap.** When n/a is
+not allowed, the dimension is scored normally (0 when nothing is shared) and the rationale says
+why n/a was refused.
+
+- **"Nothing empirical / no code" n/a (D1, D2)** needs all three of:
+  (a) the flow passes completed: `state.json` records every pass A–E `done` (stages.flow.passes,
+  written by `local_llm.py flow` or `status.py --pass`) and its fragment exists; a pass with no
+  recorded status counts as not completed, so a failed or unrecorded extraction is never read as
+  "nothing there";
+  (b) every declared design type (profile.json and StudyDesign records) is non-empirical:
+  `theoretical`, `narrative_review` or `commentary` (`NON_EMPIRICAL_DESIGNS` in
+  `score_rubric.py`, the one place the set is defined). No declared design type is not enough;
+  systematic reviews and meta-analyses extract data, and `other` / `method_development` are not
+  known to be data-free, so they do not qualify;
+  (c) no `nf:no-data-statement` (D1) / `nf:no-code-statement` (D2) negative fact, and no samples
+  (sample sets, populations, groups), results with statistics or analyses, nor the dimension's
+  own records (D1: dataset, data statement, dataset probe; D2: software, code repository probe,
+  code statement).
+- **Checklist-driven n/a (D1, D2, D3)**: the checklist answers every item of the dimension's
+  topic (`data_availability`; `code_availability`, `code`; `software`) `not_applicable`, and
+  nothing in the graph contradicts it. A dataset record (withheld ones included), a result or
+  analysis, a software record, an availability negative fact (`nf:no-data-statement`,
+  `nf:no-code-statement`, `nf:no-repository-link`, `nf:no-software-versions`), or the
+  dimension's own statement or probe each block it; the score then follows the normal rules and
+  the rationale names the contradicting records.
+- **D3 not applicable** also when D2 is not applicable and no software is named. D3 rests on the
+  software checklist assessments, else the analyses run without named software, else the
+  availability negative facts; only when n/a was refused and no record at all exists is the
+  publication record its basis (said in the rationale), since a scored dimension needs one (I9).
+- **D2 repositories**: a code repository that is linked but could not be checked (offline,
+  blocked, or the host API rate limited, HTTP 403/429, recorded as `api_status=rate_limited` in
+  the probe's repo features) scores 1 with the probe as its basis and "rescore after an online
+  probe"; a rate-limited API is not read as "no license" or "no release". A repository is dead
+  only when its host API answers 404 and its page does not answer; an API 404 with a live page
+  (a GitLab group, for instance) is recorded as a webpage, not a repository. A Dataset whose
+  `source_url` is on a code host stays a dataset (D1), not code (D2).
+- **D4 parameter/method findings**: a finding counts against D4 when it is not refuted (so
+  `candidate` and `not_checkable` findings count, as well as `confirmed`), its severity is major
+  or critical, and it is a `reporting_omission` or `reproducibility_barrier`, or any other
+  non-passing type that `concerns` a parameter or process step. A score of 3 needs at least 90%
+  of parameters stated with a value and no such finding. The rationale lists them by type and
+  severity, also when only steps (no parameters) were extracted (score 1) or nothing was (0);
+  they are part of the basis in every branch.
 
 The rationale of each score says which rule applied. The model reviews them in `checks/_rubric.json` and may override a dimension with
 a score, a rationale and known `based_on` ids; overrides without these are refused. The report

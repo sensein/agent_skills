@@ -1351,6 +1351,9 @@
                 "meta_analysis",
                 "case_report",
                 "method_development",
+                "theoretical",
+                "narrative_review",
+                "commentary",
                 "other"
             ],
             "title": "DesignType",

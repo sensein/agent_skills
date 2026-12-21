@@ -604,12 +604,14 @@
    "case_control": "https://brainkb.org/paper-kg/vocab/DesignType_case_control",
    "case_report": "https://brainkb.org/paper-kg/vocab/DesignType_case_report",
    "cohort": "https://brainkb.org/paper-kg/vocab/DesignType_cohort",
+   "commentary": "https://brainkb.org/paper-kg/vocab/DesignType_commentary",
    "computational_benchmark": "https://brainkb.org/paper-kg/vocab/DesignType_computational_benchmark",
    "cross_sectional": "https://brainkb.org/paper-kg/vocab/DesignType_cross_sectional",
    "diagnostic_accuracy": "https://brainkb.org/paper-kg/vocab/DesignType_diagnostic_accuracy",
    "laboratory_experiment": "https://brainkb.org/paper-kg/vocab/DesignType_laboratory_experiment",
    "meta_analysis": "https://brainkb.org/paper-kg/vocab/DesignType_meta_analysis",
    "method_development": "https://brainkb.org/paper-kg/vocab/DesignType_method_development",
+   "narrative_review": "https://brainkb.org/paper-kg/vocab/DesignType_narrative_review",
    "non_randomized_trial": "https://brainkb.org/paper-kg/vocab/DesignType_non_randomized_trial",
    "observational_measurement": "https://brainkb.org/paper-kg/vocab/DesignType_observational_measurement",
    "other": "https://brainkb.org/paper-kg/vocab/DesignType_other",
@@ -617,7 +619,8 @@
    "qualitative": "https://brainkb.org/paper-kg/vocab/DesignType_qualitative",
    "randomized_controlled_trial": "https://brainkb.org/paper-kg/vocab/DesignType_randomized_controlled_trial",
    "simulation": "https://brainkb.org/paper-kg/vocab/DesignType_simulation",
-   "systematic_review": "https://brainkb.org/paper-kg/vocab/DesignType_systematic_review"
+   "systematic_review": "https://brainkb.org/paper-kg/vocab/DesignType_systematic_review",
+   "theoretical": "https://brainkb.org/paper-kg/vocab/DesignType_theoretical"
   },
   "ExtractionMethod": {
    "caption_stated": "https://brainkb.org/paper-kg/vocab/ExtractionMethod_caption_stated",

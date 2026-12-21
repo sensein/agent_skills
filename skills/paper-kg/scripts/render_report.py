@@ -509,6 +509,8 @@ def main() -> int:
     if todo:
         L.append(f"Guidelines applied: {guideline_counts(todo)}. "
                  + "; ".join(f"{g}: {r}" for g, r in (todo.get("selection_reasons") or {}).items() if r.startswith("excluded")))
+        for n in todo.get("notes") or []:  # e.g. a guideline added at re-selection on new evidence
+            L.append(f"\nNote: {esc(n)}")
     if cas:
         tab = defaultdict(Counter)
         for c in cas:
