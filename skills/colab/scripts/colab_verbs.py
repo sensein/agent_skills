@@ -465,7 +465,7 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
         raise ValueError(f"{mref['ref']} was {who}'s: say why you are taking it over (--reason); {cp.RULE}")
     branches = [b for b in (_branch_of(gh, config, tr, ti) for tr, ti, _ in read.values()) if b]
     hours = hours if hours is not None else float((config.get("sessions") or {}).get("lease_minutes", 45)) / 60
-    space = (part or {}).get("space") or next(iter(colab.repo_spaces(config).get(colab.repo_key(mref["full"], org), [])), "")
+    space = cp.governing_space(config, mref["full"], (part or {}).get("space") or "")  # as part_view shows it
     held_with = [r for r in read if r != mref["ref"]]
     pause = (f"Please hold pushes to {', '.join(f'`{b}`' for b in branches)} until this is merged or closed"
              if branches else "Please hold pushes to its branch until this is merged or closed")

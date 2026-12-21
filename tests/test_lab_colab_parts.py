@@ -273,6 +273,18 @@ class PartViewTests(unittest.TestCase):
         cp.list_parts(gh, cfg(), MEMBERS, budget=budget)
         self.assertEqual(budget.used, len(cp.SEARCH_QUALIFIERS) + 1 + 1)  # searches, one visibility, one comment page
 
+    def test_a_part_naming_a_space_its_repo_is_not_in_is_shown_under_the_governing_space(self) -> None:
+        body = BLOCK.replace("space: proj", "space: infra")       # proj's repo belongs to the proj space only
+        gh = GH(search=[issue(5, body)])
+        view = cp.list_parts(gh, cfg(), MEMBERS, comments_of=lambda path: [])
+        self.assertEqual([p["space"] for p in view["parts"]], ["proj"])
+        self.assertTrue(cp.part_lines(view)[0] == "## proj")
+        self.assertEqual(cp.list_parts(gh, cfg(), MEMBERS, space="infra", comments_of=lambda p: [])["parts"], [])
+        self.assertEqual(len(cp.list_parts(gh, cfg(), MEMBERS, space="proj", comments_of=lambda p: [])["parts"]), 1)
+        c = cfg()
+        c["tiers"]["restricted"] = ["proj"]
+        self.assertEqual(cp.list_parts(gh, c, MEMBERS, comments_of=lambda path: [])["restricted"], {"proj": 1})
+
     def test_interaction_points_become_asks_for_the_person_named(self) -> None:
         v = cp.part_view(cfg(), issue(5, BLOCK), [], MEMBERS)
         asks = cp.interaction_asks([v], "a", MEMBERS)
@@ -402,6 +414,15 @@ class TakeoverTests(Base):
         self.assertEqual(res["lead_update"], "changed meanwhile")
         self.assertEqual(self.body_patches(5), [])
 
+    def test_the_impact_line_names_the_governing_space_not_the_one_the_body_names(self) -> None:
+        stale = colab.compose_lease("kab", 1, NOW - timedelta(hours=3))
+        self.comments["5"] = [comment(1, f"Picking this up\n\n{stale}", "kab")]
+        gh = self.gh = GH(issues={5: issue(5, BLOCK.replace("space: proj", "space: infra"), by="kab")})
+        cv.pick(cfg(), "sensein/proj#5", gh, "me", worktree=self.wt, takeover=True, reason="kab moved on")
+        note = gh.bodies()[0]
+        self.assertIn("Affects: @kab (their branch), the proj space · Risk: low", note)
+        self.assertNotIn("infra", note)
+
     def test_someone_elses_takeover_or_lead_blocks_pick(self) -> None:
         self.comments["7"] = [take_note("kab", "a", NOW - timedelta(days=2))]
         with self.assertRaises(ValueError) as e:
@@ -469,6 +490,119 @@ class BeatTests(unittest.TestCase):
         cs = [c for c in self.comments() if c["id"] != 2]
         (until, why, _), _sent = self.run_beat("a", cs, ("kab", "a"), NOW - timedelta(minutes=1))
         self.assertEqual((until, why), (None, "held by kab"))
+
+
+class BeatReadTests(unittest.TestCase):
+    """A renewal reads the comments since its last renewal (one page), and only a lab member's takeover counts."""
+
+    def setUp(self):
+        from unittest import mock
+        self.calls = []
+        self.lease = comment(9000, f"Holding it\n\n{colab.compose_lease('me', 1)}", "me")
+        self.thread = [comment(i, "chatter", "a") for i in range(1, 351)] + [self.lease]   # four pages of 100
+        self.recent = [self.lease]
+        self.assignees = ["me", "zed"]
+        self.org = [{"login": m} for m in sorted(MEMBERS)]
+        for target, fn in (("gate_status", lambda *a, **k: None), ("_gh_json", self.api),
+                           ("_gh_send", lambda *a: self.calls.append(("send", a[1])) or {"ok": True})):
+            p = mock.patch.object(colab, target, side_effect=fn)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def api(self, args):
+        path = args[1]
+        self.calls.append(("get", path))
+        if path.endswith("/comments/9000"):
+            return self.lease
+        if path.startswith("orgs/sensein/members"):
+            if callable(self.org):
+                return self.org(path)
+            return self.org if "&page=1" in path else []
+        if "/comments?" in path:
+            if "since=" in path:
+                return self.recent
+            page = int(path.split("&page=")[1].split("&")[0])
+            return self.thread[(page - 1) * 100: page * 100]
+        if path == "repos/sensein/proj/issues/5":
+            return {"assignees": [{"login": a} for a in self.assignees]}
+        return None
+
+    def renew(self, renewed=None, members_of=None):
+        self.calls.clear()
+        return colab._renew_lease(cfg(), "sensein/proj#5", "me", NOW, None, lambda u: None, cached_id=9000,
+                                  renewed=renewed, members_of=members_of)
+
+    def test_a_renewal_after_a_renewal_is_three_calls_and_reads_since_it(self) -> None:
+        until, why, lid = self.renew()                          # no previous renewal: the whole thread
+        self.assertIsNone(why)
+        self.assertEqual(len(self.calls), 1 + 4 + 1)
+        until, why, lid = self.renew(renewed=NOW - timedelta(minutes=15))
+        self.assertEqual((why, lid), (None, 9000))
+        self.assertEqual(len(self.calls), 3)                    # the hold comment, one page, the write
+        since = [p for k, p in self.calls if "since=" in p][0]
+        self.assertIn("since=" + iso(NOW - timedelta(minutes=25)), since)
+        self.recent = [self.lease] * 100                        # a full page may hide more: the whole thread
+        self.renew(renewed=NOW - timedelta(minutes=15))
+        self.assertEqual(len(self.calls), 1 + 1 + 4 + 1)
+
+    def test_a_takeover_since_the_last_renewal_stops_it(self) -> None:
+        self.recent = [self.lease, take_note("kab", "me", NOW - timedelta(minutes=5), cid=77)]
+        until, why, _ = self.renew(renewed=NOW - timedelta(minutes=15), members_of=lambda: set(MEMBERS))
+        self.assertEqual((until, why), (None, "taken over by kab"))
+
+    def test_an_outside_assignees_marker_does_not_stop_a_members_hold(self) -> None:
+        self.recent = [self.lease, take_note("zed", "me", NOW - timedelta(minutes=5), cid=77)]
+        state = {}
+        members_of = lambda refresh=False: colab._beat_members(cfg(), state, NOW, refresh)  # noqa: E731
+        until, why, _ = self.renew(renewed=NOW - timedelta(minutes=15), members_of=members_of)
+        self.assertIsNone(why)
+        self.assertIsNotNone(until)
+        self.assertEqual(sorted(state["members"]["logins"]), sorted(MEMBERS))
+        self.assertTrue(any(p.startswith("orgs/sensein/members") for _, p in self.calls))
+        self.renew(renewed=NOW - timedelta(minutes=15), members_of=members_of)   # read once this beat already
+        self.assertFalse(any(p.startswith("orgs/sensein/members") for _, p in self.calls))
+        state.pop("members_read")                               # a later beat: zed is not on the cached list, so
+        self.renew(renewed=NOW - timedelta(minutes=15), members_of=members_of)   # it is read once more, then decided
+        self.assertEqual(sum(p.startswith("orgs/sensein/members") for _, p in self.calls), 1)
+        self.recent = [self.lease]
+        state.pop("members_read")
+        self.renew(renewed=NOW - timedelta(minutes=15), members_of=members_of)   # no marker: no member read
+        self.assertFalse(any(p.startswith("orgs/sensein/members") for _, p in self.calls))
+        stale = {"members": {"org": "sensein", "logins": ["me"], "t": (NOW - timedelta(days=2)).timestamp()}}
+        self.assertEqual(colab._beat_members(cfg(), stale, NOW), set(MEMBERS))  # refreshed after a day
+        self.org = None                                         # unreadable: assignees' markers count instead
+        self.recent = [self.lease, take_note("zed", "me", NOW - timedelta(minutes=5), cid=77)]
+        until, why, _ = self.renew(renewed=NOW - timedelta(minutes=15),
+                                   members_of=lambda refresh=False: colab._beat_members(cfg(), {}, NOW, refresh))
+        self.assertEqual((until, why), (None, "taken over by zed"))
+
+    def test_a_member_missing_from_the_cached_list_is_looked_up_once_before_the_marker_is_ignored(self) -> None:
+        self.recent = [self.lease, take_note("kab", "me", NOW - timedelta(minutes=5), cid=77)]
+        state = {"members": {"org": "sensein", "logins": ["me", "a"], "t": NOW.timestamp()}}   # kab joined today
+        members_of = lambda refresh=False: colab._beat_members(cfg(), state, NOW, refresh)  # noqa: E731
+        until, why, _ = self.renew(renewed=NOW - timedelta(minutes=15), members_of=members_of)
+        self.assertEqual((until, why), (None, "taken over by kab"))
+        self.assertEqual(sum(p.startswith("orgs/sensein/members") for _, p in self.calls), 1)
+        self.assertIn("kab", state["members"]["logins"])
+
+    def test_a_partial_member_list_is_never_cached(self) -> None:
+        full = [{"login": f"m{i}"} for i in range(100)]
+        self.org = lambda path: full if "&page=1" in path else None   # page 2 fails
+        state = {}
+        self.assertIsNone(colab._beat_members(cfg(), state, NOW))
+        self.assertNotIn("members", state)
+        self.recent = [self.lease, take_note("zed", "me", NOW - timedelta(minutes=5), cid=77)]
+        until, why, _ = self.renew(renewed=NOW - timedelta(minutes=15),
+                                   members_of=lambda refresh=False: colab._beat_members(cfg(), {}, NOW, refresh))
+        self.assertEqual(why, "taken over by zed")                # unknown members: assignees stand in
+
+    def test_the_cached_list_belongs_to_its_org(self) -> None:
+        state = {"members": {"org": "elsewhere", "logins": ["x"], "t": NOW.timestamp()}}
+        self.assertEqual(colab._beat_members(cfg(), state, NOW), set(MEMBERS))
+        self.assertEqual(state["members"]["org"], "sensein")
+        self.assertTrue(any(p.startswith("orgs/sensein/members") for _, p in self.calls))
+        legacy = {"members": {"logins": ["x"], "t": NOW.timestamp()}}   # no org recorded: read again
+        self.assertEqual(colab._beat_members(cfg(), legacy, NOW), set(MEMBERS))
 
 
 class ReportTests(Base):
