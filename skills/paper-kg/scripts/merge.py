@@ -234,27 +234,57 @@ def merge_fragments(frags: list[tuple[str, dict]], paper_id: str) -> tuple[dict,
 
 
 def scrub(kg: dict, dropped: set[str]) -> None:
-    """Remove records whose id is in `dropped` and every reference to them (review drops)."""
-    def clean(rec):
+    """Remove records whose id is in `dropped` and every reference to them (review drops). An inlined object
+    in a list (an entity's record link, a group count) whose single-valued reference to another record pointed
+    at a dropped one goes with it: without that reference it states nothing, and a required slot would be left
+    empty. Which slots are references comes from the schema (rdf_map): an Evidence object is never removed this
+    way (its figure or table is where a record is stated), a value in a multivalued slot only leaves that list,
+    and generated_by is provenance, not a reference. The ids of objects removed so are scrubbed in turn."""
+    classes = container_classes()
+
+    def clean(rec: dict, cls: str | None, gone: list) -> bool:
+        """Clean in place; True when `rec` lost a single-valued record reference."""
+        lost = False
+        slots = RDFMAP["slots"].get(cls or "", {})
         for k in list(rec):
             v = rec[k]
+            meta = slots.get(k) or {}
             if isinstance(v, str) and v in dropped and k != "id":
                 del rec[k]
+                lost = lost or (meta.get("kind") == "ref" and not meta.get("multivalued") and k != "generated_by")
             elif isinstance(v, list):
-                rec[k] = [x for x in v if not (isinstance(x, str) and x in dropped)]
-                for x in rec[k]:
-                    if isinstance(x, dict):
-                        clean(x)
+                child = meta.get("range") if meta.get("kind") == "inlined" else None
+                kept = []
+                for x in v:
+                    if isinstance(x, str) and x in dropped:
+                        continue
+                    if isinstance(x, dict) and clean(x, child, gone) and child and child != "Evidence":
+                        if x.get("id"):
+                            gone.append(x["id"])
+                        continue  # an inlined link whose target is gone
+                    kept.append(x)
+                rec[k] = kept
                 if not rec[k]:
                     del rec[k]
             elif isinstance(v, dict):
-                clean(v)
-    for key, val in list(kg.items()):
-        if isinstance(val, list):
-            kg[key] = [r for r in val if not (isinstance(r, dict) and r.get("id") in dropped)]
-            for r in kg[key]:
-                if isinstance(r, dict):
-                    clean(r)
+                clean(v, meta.get("range") if meta.get("kind") == "inlined" else None, gone)
+        return lost
+
+    dropped = set(dropped)
+    while True:
+        gone: list = []
+        for key, val in list(kg.items()):
+            if isinstance(val, list):
+                kg[key] = [r for r in val if not (isinstance(r, dict) and r.get("id") in dropped)]
+                for r in kg[key]:
+                    if isinstance(r, dict):
+                        clean(r, classes.get(key), gone)
+            elif isinstance(val, dict):  # publication, reproducibility
+                clean(val, classes.get(key), gone)
+        new = set(gone) - dropped
+        if not new:
+            break
+        dropped |= new  # a removed inlined object may itself be referenced (a finding's concerns)
     kg["evidence_links"] = [l for l in kg.get("evidence_links", []) if l.get("link_subject") and l.get("link_object")]
     kg["findings"] = [f for f in kg.get("findings", []) if f.get("concerns")]
     for k in ("evidence_links", "findings"):

@@ -347,5 +347,50 @@ class DomainLeakTest(unittest.TestCase):
         self.assertEqual(hits, [], "\n".join(hits))
 
 
+
+
+class ScrubTest(unittest.TestCase):
+    """A review drop removes the record and the references to it; an inlined link to it goes too."""
+
+    def test_inline_link_to_dropped_record_is_removed(self):
+        from merge import scrub
+        kg = {"claims": [{"id": "C1"}, {"id": "C2"}],
+              "entities": [{"id": "ent:a", "record_links": [{"id": "rl:1", "linked_record": "C2", "link_basis": "evidence_overlap"},
+                                                            {"id": "rl:2", "linked_record": "C1", "link_basis": "names"}],
+                            "evidence": [{"quote": "q", "block_id": "b1"}]},
+                           {"id": "ent:b", "record_links": [{"linked_record": "C2", "link_basis": "names"}]}],
+              "sample_sets": [{"id": "ss1", "group_counts": [{"group": "g2", "n": 3}, {"group": "g1", "n": 4}]}],
+              "groups": [{"id": "g1"}, {"id": "g2"}],
+              "evidence_links": [{"id": "lk1", "link_subject": "r1", "link_object": "C2"}]}
+        scrub(kg, {"C2", "g2"})
+        self.assertEqual([c["id"] for c in kg["claims"]], ["C1"])
+        self.assertEqual(kg["entities"][0]["record_links"], [{"id": "rl:2", "linked_record": "C1", "link_basis": "names"}])
+        self.assertEqual(kg["entities"][0]["evidence"], [{"quote": "q", "block_id": "b1"}])
+        self.assertNotIn("record_links", kg["entities"][1])
+        self.assertEqual(kg["sample_sets"][0]["group_counts"], [{"group": "g1", "n": 4}])
+        self.assertNotIn("evidence_links", kg)
+
+    def test_evidence_and_multivalued_refs_survive(self):
+        from merge import scrub
+        kg = {"figures": [{"id": "fig3"}],
+              "extraction_runs": [{"id": "run:x"}],
+              "results": [{"id": "r1", "values": [
+                  {"id": "r1/values/0", "statistic_kind": "mean", "value": 1.2,
+                   "evidence": [{"id": "r1/values/0/evidence/0", "figure": "fig3", "page": 6}]},
+                  {"id": "r1/values/1", "statistic_kind": "sd", "value": 0.3, "reported_in": "fig3"},
+                  {"id": "r1/values/2", "statistic_kind": "n", "value": 9, "generated_by": "run:x"}]}],
+              "findings": [{"id": "f1", "concerns": ["ss1/group_counts/0", "r1"]}],
+              "sample_sets": [{"id": "ss1", "group_counts": [{"id": "ss1/group_counts/0", "group": "g2", "n": 3}]}],
+              "publication": {"id": "pub", "funded_by": ["gr1", "gr2"]},
+              "grants": [{"id": "gr1"}, {"id": "gr2"}]}
+        scrub(kg, {"fig3", "run:x", "g2", "gr2"})
+        vals = kg["results"][0]["values"]
+        self.assertEqual([v["id"] for v in vals], ["r1/values/0", "r1/values/1", "r1/values/2"])
+        self.assertEqual(vals[0]["evidence"], [{"id": "r1/values/0/evidence/0", "page": 6}])
+        self.assertNotIn("group_counts", kg["sample_sets"][0])
+        self.assertEqual(kg["findings"][0]["concerns"], ["r1"])  # the removed group count's id is scrubbed too
+        self.assertEqual(kg["publication"]["funded_by"], ["gr1"])
+
+
 if __name__ == "__main__":
     unittest.main()
