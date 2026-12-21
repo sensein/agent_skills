@@ -13,10 +13,10 @@ Confidential paper: do not read the file yourself; use `python scripts/local_llm
 ## What to write
 
 One fragment, `extractions/25_gap.json`, with any of: `materials`, `variables`, `process_steps`,
-`parameters`, `software`, `datasets`, `populations`, `eligibility_criteria`, `statements`.
+`parameters`, `software`, `datasets`, `populations`, `eligibility_criteria`, `statements`, `assumptions`.
 
 - **New ids carry a `g`**: `mat:g1`, `step:g2`, `par:g3`, `var:g1`, `sw:g1`, `ds:g1`, `pop:g1`,
-  `crit:g1`, `stmt:g1`. Refer to records that already exist by their ids (`verified.json`).
+  `crit:g1`, `stmt:g1`, `asm:g1`. Refer to records that already exist by their ids (`verified.json`).
 - **Quotes come from the listed sentence**, verbatim, and cite its `block_id`.
 - **Apparatus arrangement.** Each device or fixture is a `Material` (`material_type:
   instrument_device`). Containment or mounting ("a sensor mounted on the back of the
@@ -36,6 +36,8 @@ One fragment, `extractions/25_gap.json`, with any of: `materials`, `variables`, 
   with its id, `label`, `extraction_method`, the new sentence as `evidence`, and
   `has_parameters: ["par:g1"]`. Merge adds the parameter and the evidence to the step (a later
   declaration may add slots and list items; it may not change a value the step already has).
+- **Assumptions** ("we assume the flow is incompressible", "neglecting higher-order terms") are
+  `Assumption`s (see `prompts/extract_flow.md`, "Theoretical and numerical papers").
 - A sentence that states nothing extractable (a transition, a restatement) is skipped; do not
   force a record.
 

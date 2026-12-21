@@ -239,6 +239,7 @@ person's check.
 | profiles and reporting guidelines | `references/profiles/`, `references/guidelines/` (see its README) |
 | local models (orcd-llm, vLLM) | [`references/local_models.md`](references/local_models.md), `scripts/local_llm.py` |
 | deterministic checks | `scripts/checks/stats_core.py` (each returns formula, expected, observed, tolerance) |
+| theoretical and numerical papers (assumptions, derivation steps, analytic results) | [`references/graph_model.md`](references/graph_model.md) ("Theoretical and numerical work"), `references/guidelines/theory_numerical.yaml` |
 | how printed numbers are matched | [`references/graph_model.md`](references/graph_model.md) ("Numbers in quotes") |
 | sentence coverage, coverage ledger, run comparison | `scripts/coverage.py`, `scripts/ledger.py`, `scripts/compare_runs.py` |
 | one-command run, resume, backends | `scripts/paperkg.py` (state in `WORK/runner.json`) |
@@ -253,5 +254,5 @@ person's check.
 
 ## Tests
 
-`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes tests.test_refinements tests.test_runner tests.test_entities tests.test_pdf_sources tests.test_pdf_layer tests.test_privacy tests.test_ledger tests.test_agreement_checks tests.test_numread tests.test_glyph_ocr`
+`python -m unittest tests.test_schema_shapes tests.test_stats_core tests.test_pipeline_scripts tests.test_local_llm tests.test_publication_entities tests.test_review_fixes tests.test_refinements tests.test_runner tests.test_entities tests.test_pdf_sources tests.test_pdf_layer tests.test_privacy tests.test_ledger tests.test_agreement_checks tests.test_numread tests.test_glyph_ocr tests.test_theory_papers`
 (includes a lint that fails if paper-specific words enter the core).

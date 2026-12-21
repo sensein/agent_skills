@@ -33,7 +33,7 @@ from coverage import coverage  # noqa: E402
 
 MODEL_TYPES = ["study_designs", "populations", "eligibility_criteria", "groups", "sample_sets", "materials",
                "variables", "process_steps", "parameters", "software", "datasets", "analyses", "results",
-               "research_questions", "hypotheses", "claims", "limitations", "evidence_links"]
+               "research_questions", "hypotheses", "claims", "limitations", "evidence_links", "assumptions"]
 ORIGINS = ["this_study", "prior_literature", "mixed", "speculative"]
 ORIGIN_TYPES = [f"claims:{o}" for o in ORIGINS]
 

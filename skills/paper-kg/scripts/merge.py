@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import GEN_DIR, now_iso, read_json, say, write_json  # noqa: E402
+from pkglib import GEN_DIR, empirical_evidence, normalize_design_types, now_iso, read_json, say, write_json  # noqa: E402
 
 SKIP = {"merged.json", "verified.json", "verification_report.json", "merge_report.json",
         "profile.json", "profile.detected.json", "quantity_index.json"}
@@ -421,11 +421,59 @@ def load_fragments(w: Path, problems: list[str] | None = None) -> list[tuple[str
             continue
         frag = read_json(f)
         strip_supplied_verification(frag)
+        normalize_design_types(frag, str(f.relative_to(w)))
         late = drop_late_starts(frag, str(f.relative_to(w))) + late_start_notes(frag, f, str(f.relative_to(w)))
         if problems is not None:
             problems += late
         frags.append((str(f.relative_to(w)), frag))
     return frags
+
+
+DESIGN_NA = "checklist_design_na.json"
+
+
+# what the last rule_precedence() call did, for the report: {"dropped": [ids], "withheld": [evidence ids]}
+LAST_PRECEDENCE: dict = {}
+
+
+def rule_precedence(frags: list[tuple[str, dict]]) -> list[str]:
+    """The design rule (checks/checklist_design_na.json, written by select_checklists.py select while the rule
+    applies, removed when it does not) decides its items: a model ChecklistAssessment with the same id in another
+    fragment (a stale checks/checklists.json from an assessment run before the rule applied) is dropped, with a
+    note naming the ids. The rule file can itself be stale (select ran before the flow extracted empirical records):
+    it is applied only when pkglib.empirical_evidence finds nothing in the other inputs; otherwise it is removed
+    from the inputs (withheld) and the model records stay, with a note to re-run select. Edits `frags` in place;
+    returns the dropped ids. LAST_PRECEDENCE records the outcome for the report."""
+    LAST_PRECEDENCE.clear()
+    rule = next((d for name, d in frags if Path(name).name == DESIGN_NA), None)
+    if not rule:
+        return []
+    others: dict = {}
+    for name, d in frags:
+        if Path(name).name != DESIGN_NA and isinstance(d, dict):
+            for k, v in d.items():
+                if isinstance(v, list):
+                    others.setdefault(k, []).extend(v)
+    ev = [e["id"] for e in empirical_evidence(others)]
+    if ev:
+        frags[:] = [(n, d) for n, d in frags if Path(n).name != DESIGN_NA]
+        LAST_PRECEDENCE["withheld"] = ev
+        print(f"merge: the design rule ({DESIGN_NA}) is withheld: the inputs hold {len(ev)} empirical record(s) "
+              f"({', '.join(ev)}); re-run select_checklists.py select", file=sys.stderr)
+        return []
+    na_ids = {r.get("id") for r in rule.get("checklist_assessments") or [] if isinstance(r, dict)}
+    dropped = []
+    for name, d in frags:
+        if Path(name).name == DESIGN_NA or not isinstance(d.get("checklist_assessments"), list):
+            continue
+        keep = [r for r in d["checklist_assessments"] if not (isinstance(r, dict) and r.get("id") in na_ids)]
+        dropped += [r["id"] for r in d["checklist_assessments"] if isinstance(r, dict) and r.get("id") in na_ids]
+        d["checklist_assessments"] = keep
+    LAST_PRECEDENCE["dropped"] = dropped
+    if dropped:  # ids only
+        print(f"merge: {len(dropped)} model checklist assessment(s) superseded by the design rule ({DESIGN_NA}): "
+              + ", ".join(dropped), file=sys.stderr)
+    return dropped
 
 
 def load_kg_inputs(w: Path, inputs: list[Path] | None = None, time_notes: bool = False) -> dict:
@@ -453,6 +501,9 @@ def load_kg_inputs(w: Path, inputs: list[Path] | None = None, time_notes: bool =
         # the base document was cleaned and reported by merge.py; the checks/ fragments are checked here
         late = [p for f, (fname, d) in list(zip(files, frags))[1:]
                 for p in drop_late_starts(d, fname) + late_start_notes(d, f, fname)]
+    for fname, d in frags:
+        normalize_design_types(d, fname)
+    rule_precedence(frags)
     kg, problems = merge_fragments(frags, paper_id or w.name)
     if not inputs and time_notes:
         problems = late + problems

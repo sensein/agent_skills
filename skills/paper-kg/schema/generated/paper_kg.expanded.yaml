@@ -178,6 +178,10 @@ classes:
         range: Limitation
         multivalued: true
         inlined_as_list: true
+      assumptions:
+        range: Assumption
+        multivalued: true
+        inlined_as_list: true
       evidence_links:
         range: EvidenceLink
         multivalued: true
@@ -597,6 +601,11 @@ classes:
     class_uri: pkg:ProcessStep
     close_mappings:
     - prov:Activity
+    description: One step of the method as the paper describes it. A derivation step
+      (step_type derivation) names the equations it starts from in inputs, the equation
+      it arrives at in outputs and the equations it applies in implements_equations,
+      and the assumptions it invokes in assumes; this is how links between equations
+      are stated.
     slots:
     - step_type
     - order
@@ -607,6 +616,7 @@ classes:
     - has_parameters
     - precedes
     - implements_equations
+    - assumes
   Parameter:
     is_a: EvidencedNode
     class_uri: pkg:Parameter
@@ -634,6 +644,7 @@ classes:
     - validation_scheme
     - has_parameters
     - order
+    - assumes
   Software:
     is_a: EvidencedNode
     class_uri: schema:SoftwareSourceCode
@@ -667,6 +678,8 @@ classes:
     - direction
     - reported_in
     - values
+    - derived_by
+    - assumes
   StatisticValue:
     is_a: EvidencedNode
     class_uri: pkg:StatisticValue
@@ -698,6 +711,7 @@ classes:
     - hedged
     - scope
     - cites_references
+    - assumes
   Limitation:
     is_a: EvidencedNode
     class_uri: pkg:Limitation
@@ -705,6 +719,20 @@ classes:
     - statement_text
     - author_stated
     - qualifies
+  Assumption:
+    is_a: EvidencedNode
+    class_uri: pkg:Assumption
+    description: Something a model, derivation or analysis takes as given (a modeling
+      assumption, an ansatz, a boundary or initial condition, an approximation, a
+      parameter regime), as the paper states it. Records that rest on it name it in
+      assumes. An assumption is not a Limitation (a stated weakness) nor a Hypothesis
+      (a prediction put to a test).
+    slots:
+    - statement_text
+    - local_label
+    - assumption_kind
+    - scope
+    - author_stated
   EvidenceLink:
     is_a: EvidencedNode
     class_uri: pkg:EvidenceLink
@@ -1542,6 +1570,14 @@ slots:
     slot_uri: pkg:implementsEquation
     range: Equation
     multivalued: true
+  assumes:
+    slot_uri: pkg:assumes
+    range: Assumption
+    multivalued: true
+    description: Assumptions this record rests on (an Assumption of this paper).
+  assumption_kind:
+    slot_uri: pkg:assumptionKind
+    range: AssumptionKind
   value_text:
     slot_uri: pkg:valueText
     description: The value as printed.
@@ -1588,6 +1624,14 @@ slots:
     slot_uri: pkg:producedBy
     range: Analysis
     multivalued: true
+  derived_by:
+    slot_uri: pkg:derivedBy
+    range: ProcessStep
+    multivalued: true
+    description: 'The derivation step(s) a result was derived by (an analytic result:
+      a closed form, a bound, an asymptotic value), when no statistical Analysis produced
+      it. Use produced_by for the analysis behind a computed or measured result; a
+      result can have both (an analytic value checked by a numerical analysis).'
   sample_set:
     slot_uri: pkg:sampleSet
     range: SampleSet
@@ -2458,6 +2502,19 @@ enums:
         meaning: pkgv:DesignType_computational_benchmark
       simulation:
         meaning: pkgv:DesignType_simulation
+      theoretical_derivation:
+        description: 'Theoretical work: an analytic or mathematical derivation of
+          a result (closed form, bound, proof, asymptotics) or a formal argument,
+          from stated assumptions; deterministic, no data collected or analysed, no
+          sampled units. The one value for theory: it also covers what an earlier
+          general value `theoretical` named, so the classifier never chooses between
+          two names for the same work; profiles and graphs that still carry `theoretical`
+          are renamed on load (pkglib.LEGACY_DESIGN_TYPES).'
+        meaning: pkgv:DesignType_theoretical_derivation
+      numerical_verification:
+        description: Deterministic numerical computation that checks an analytic result
+          or a solver against it (error norms, convergence order); no sampled units.
+        meaning: pkgv:DesignType_numerical_verification
       observational_measurement:
         meaning: pkgv:DesignType_observational_measurement
       qualitative:
@@ -2470,10 +2527,6 @@ enums:
         meaning: pkgv:DesignType_case_report
       method_development:
         meaning: pkgv:DesignType_method_development
-      theoretical:
-        description: Theory, derivation or formal argument; no data are collected
-          or analysed.
-        meaning: pkgv:DesignType_theoretical
       narrative_review:
         description: A non-systematic review or perspective of prior work; no data
           are extracted or analysed.
@@ -2484,6 +2537,29 @@ enums:
         meaning: pkgv:DesignType_commentary
       other:
         meaning: pkgv:DesignType_other
+  AssumptionKind:
+    permissible_values:
+      modeling:
+        description: A modeling assumption about the system (linearity, homogeneity,
+          isotropy, independence).
+        meaning: pkgv:AssumptionKind_modeling
+      ansatz:
+        description: An assumed form of the solution (a trial function, a separable
+          form, a scaling form).
+        meaning: pkgv:AssumptionKind_ansatz
+      boundary_condition:
+        meaning: pkgv:AssumptionKind_boundary_condition
+      initial_condition:
+        meaning: pkgv:AssumptionKind_initial_condition
+      approximation:
+        description: An approximation or truncation (small parameter, leading order,
+          neglected term).
+        meaning: pkgv:AssumptionKind_approximation
+      parameter_regime:
+        description: A range of parameters the result is restricted to.
+        meaning: pkgv:AssumptionKind_parameter_regime
+      other:
+        meaning: pkgv:AssumptionKind_other
   TriState:
     permissible_values:
       'yes':
@@ -2618,6 +2694,11 @@ enums:
         meaning: pkgv:StepType_model_evaluation
       simulation:
         meaning: pkgv:StepType_simulation
+      derivation:
+        description: 'An analytic derivation step: from the equations in inputs, applying
+          implements_equations and the assumptions in assumes, to the equation in
+          outputs.'
+        meaning: pkgv:StepType_derivation
       sample_preparation:
         meaning: pkgv:StepType_sample_preparation
       measurement:
@@ -2664,6 +2745,10 @@ enums:
         meaning: pkgv:AnalysisType_meta_analysis
       simulation:
         meaning: pkgv:AnalysisType_simulation
+      numerical_verification:
+        description: Compares a numerical solution with an analytic one or a reference
+          solution (error norms, convergence order).
+        meaning: pkgv:AnalysisType_numerical_verification
       qualitative_coding:
         meaning: pkgv:AnalysisType_qualitative_coding
       other:
@@ -2730,6 +2815,19 @@ enums:
         meaning: pkgv:StatisticKind_error_rate
       rmse:
         meaning: pkgv:StatisticKind_rmse
+      error_norm:
+        description: A norm of the difference between a numerical and an analytic
+          or reference solution (L1, L2, L-infinity, energy norm); name the norm in
+          measured_quantity.
+        meaning: pkgv:StatisticKind_error_norm
+      convergence_order:
+        description: Observed or proven order of convergence (the exponent p in error
+          ~ h^p), with the discretization quantity in measured_quantity.
+        meaning: pkgv:StatisticKind_convergence_order
+      asymptotic_value:
+        description: A limiting or asymptotic value of a quantity (a limit, a leading-order
+          coefficient), with the limit taken in measured_quantity.
+        meaning: pkgv:StatisticKind_asymptotic_value
       other:
         meaning: pkgv:StatisticKind_other
   UncertaintyKind:

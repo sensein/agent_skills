@@ -276,7 +276,7 @@ TOPICS = {"core:data-availability": "data_availability", "core:code-availability
           "core:software-versions": "software"}
 
 
-COMPLETE = {"flow_complete": True, "flow_detail": "flow passes A-E done", "design_types": ["theoretical"]}
+COMPLETE = {"flow_complete": True, "flow_detail": "flow passes A-E done", "design_types": ["theoretical_derivation"]}
 
 
 class RubricNotApplicableTest(unittest.TestCase):
@@ -328,7 +328,7 @@ class RubricNotApplicableTest(unittest.TestCase):
         self.assertIn("Not applicable was not allowed", sc["D1_data_availability"]["rationale"])
         self.assertIn("flow pass status not recorded", sc["D1_data_availability"]["rationale"])
         # an empirical (or undeclared) design type: scored 0
-        for dts in (["cross_sectional"], ["theoretical", "other"], []):
+        for dts in (["cross_sectional"], ["theoretical_derivation", "other"], []):
             sc = score_rubric.suggest({}, topics={}, ctx={**COMPLETE, "design_types": dts})
             self.assertEqual(sc["D1_data_availability"].get("score"), 0, dts)
             self.assertEqual(sc["D2_code_availability"].get("score"), 0, dts)
@@ -359,7 +359,7 @@ class RubricNotApplicableTest(unittest.TestCase):
             write(w / "checks" / "artifacts.json", {"negative_facts": [
                 {"id": "nf:no-data-statement", "label": "no data", "statement_text": "x", "searched_sections": ["sec:1"]},
                 {"id": "nf:no-code-statement", "label": "no code", "statement_text": "x", "searched_sections": ["sec:1"]}]})
-            write(w / "extractions" / "profile.json", {"status": "confirmed", "design_types": ["theoretical"]})
+            write(w / "extractions" / "profile.json", {"status": "confirmed", "design_types": ["theoretical_derivation"]})
             r = run("score_rubric.py", str(w))
             self.assertEqual(r.returncode, 0, r.stderr)
             scores = {s["dimension"]: s for s in
@@ -406,7 +406,7 @@ class RubricNotApplicableTest(unittest.TestCase):
             for p, stem in FLOW_PASS_STEMS.items():
                 mark_pass(w, p, "done")
                 write(w / "extractions" / f"{stem}.json", {})
-            write(w / "extractions" / "profile.json", {"status": "confirmed", "design_types": ["theoretical"]})
+            write(w / "extractions" / "profile.json", {"status": "confirmed", "design_types": ["theoretical_derivation"]})
             r = run("score_rubric.py", str(w))
             self.assertEqual(r.returncode, 0, r.stderr)
             scores = {s["dimension"]: s for s in

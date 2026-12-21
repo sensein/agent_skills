@@ -28,14 +28,22 @@ why n/a was refused.
   recorded status counts as not completed, so a failed or unrecorded extraction is never read as
   "nothing there";
   (b) every declared design type (profile.json and StudyDesign records) is non-empirical:
-  `theoretical`, `narrative_review` or `commentary` (`NON_EMPIRICAL_DESIGNS` in
-  `score_rubric.py`, the one place the set is defined). No declared design type is not enough;
+  the analytic designs `theoretical_derivation` and `numerical_verification`, or
+  `narrative_review` or `commentary` (`pkglib.NON_EMPIRICAL_DESIGN_TYPES`, the one place the set is
+  defined, built from `pkglib.ANALYTIC_DESIGN_TYPES`). No declared design type is not enough;
   systematic reviews and meta-analyses extract data, and `other` / `method_development` are not
   known to be data-free, so they do not qualify;
-  (c) no `nf:no-data-statement` (D1) / `nf:no-code-statement` (D2) negative fact, and no samples
-  (sample sets, populations, groups), results with statistics or analyses, nor the dimension's
-  own records (D1: dataset, data statement, dataset probe; D2: software, code repository probe,
-  code statement).
+  (c) no `nf:no-data-statement` (D1) / `nf:no-code-statement` (D2) negative fact, no empirical
+  record (`pkglib.empirical_evidence`, the same test as the analytic consistency guard:
+  populations, sample sets, groups, ethics or consent statements, analyses other than a
+  numerical verification naming no test, and statistic values other than a numerical check's error norm, convergence order or asymptotic value (a review that reports pooled
+  numbers is scored, never n/a), nor
+  the dimension's own records (D1: dataset, data statement, dataset probe; D2: software, code
+  repository probe, code statement, and any analysis, since an analysis runs code; so a numerical
+  verification keeps D2 and D3 scored).
+- **D4 not applicable** when D1 and D2 are both not applicable by the rule above, no parameter
+  was extracted and no parameter/method finding exists: a derivation rests on its assumptions and
+  equations, which D6 and D8 score.
 - **Checklist-driven n/a (D1, D2, D3)**: the checklist answers every item of the dimension's
   topic (`data_availability`; `code_availability`, `code`; `software`) `not_applicable`, and
   nothing in the graph contradicts it. A dataset record (withheld ones included), a result or
@@ -61,6 +69,25 @@ why n/a was refused.
   of parameters stated with a value and no such finding. The rationale lists them by type and
   severity, also when only steps (no parameters) were extracted (score 1) or nothing was (0);
   they are part of the basis in every branch.
+
+**Analytic studies.** When every design type of the paper is `theoretical_derivation` or
+`numerical_verification` (deterministic work with no sampled units), the rules change for three
+dimensions, by rule and stated in each rationale. One decision, `pkglib.analytic_study`, is used by
+the rubric, `claim_evidence.py`, checklist selection and the extraction passes: the design types of
+the confirmed `extractions/profile.json` (the graph's `study_designs` only when there is no
+confirmed profile), overruled when the graph holds empirical records (populations, sample sets,
+groups, ethics or consent statements, analyses other than a test-free numerical verification, statistic values other than a numerical check's error norm, convergence order or asymptotic value):
+- D6: preregistration, randomization and blinding do not apply. 3 = derivation steps name their
+  equations, assumptions are stated and every analysis is tied to software (or there is none);
+  2 = derivation steps with equations plus assumptions or software-tied analyses; 1 = derivation
+  steps, equations or tests named; 0 = nothing.
+- D7: a result counts as supported when it carries statistics **or** is `derived_by` a derivation
+  step that names its equations (`implements_equations`, or an Equation among its inputs or
+  outputs). This applies to analytic studies only: in an empirical or mixed study a derivation step
+  does not stand in for statistics. The levels are otherwise unchanged.
+- D8: the validity range stated by assumptions (a `scope`, or kind `parameter_regime`) counts as the
+  setting described; with no limitation stated it scores 1.
+A study mixing analytic and empirical design types is scored by the general rules.
 
 The rationale of each score says which rule applied. The model reviews them in `checks/_rubric.json` and may override a dimension with
 a score, a rationale and known `based_on` ids; overrides without these are refused. The report

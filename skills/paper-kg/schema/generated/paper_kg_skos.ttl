@@ -122,6 +122,12 @@
     skos:prefLabel "simulation"@en ;
     skos:notation "simulation" .
 <https://brainkb.org/paper-kg/vocab/AnalysisType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AnalysisType_simulation> .
+<https://brainkb.org/paper-kg/vocab/AnalysisType_numerical_verification> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AnalysisType> ;
+    skos:prefLabel "numerical verification"@en ;
+    skos:notation "numerical_verification" ;
+    skos:definition "Compares a numerical solution with an analytic one or a reference solution (error norms, convergence order)."@en .
+<https://brainkb.org/paper-kg/vocab/AnalysisType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AnalysisType_numerical_verification> .
 <https://brainkb.org/paper-kg/vocab/AnalysisType_qualitative_coding> a skos:Concept ;
     skos:inScheme <https://brainkb.org/paper-kg/vocab/AnalysisType> ;
     skos:prefLabel "qualitative coding"@en ;
@@ -185,6 +191,48 @@
     skos:prefLabel "webpage"@en ;
     skos:notation "webpage" .
 <https://brainkb.org/paper-kg/vocab/ArtifactKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ArtifactKind_webpage> .
+
+<https://brainkb.org/paper-kg/vocab/AssumptionKind> a skos:ConceptScheme ; skos:prefLabel "AssumptionKind"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/AssumptionKind> .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind_modeling> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AssumptionKind> ;
+    skos:prefLabel "modeling"@en ;
+    skos:notation "modeling" ;
+    skos:definition "A modeling assumption about the system (linearity, homogeneity, isotropy, independence)."@en .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AssumptionKind_modeling> .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind_ansatz> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AssumptionKind> ;
+    skos:prefLabel "ansatz"@en ;
+    skos:notation "ansatz" ;
+    skos:definition "An assumed form of the solution (a trial function, a separable form, a scaling form)."@en .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AssumptionKind_ansatz> .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind_boundary_condition> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AssumptionKind> ;
+    skos:prefLabel "boundary condition"@en ;
+    skos:notation "boundary_condition" .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AssumptionKind_boundary_condition> .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind_initial_condition> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AssumptionKind> ;
+    skos:prefLabel "initial condition"@en ;
+    skos:notation "initial_condition" .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AssumptionKind_initial_condition> .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind_approximation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AssumptionKind> ;
+    skos:prefLabel "approximation"@en ;
+    skos:notation "approximation" ;
+    skos:definition "An approximation or truncation (small parameter, leading order, neglected term)."@en .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AssumptionKind_approximation> .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind_parameter_regime> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AssumptionKind> ;
+    skos:prefLabel "parameter regime"@en ;
+    skos:notation "parameter_regime" ;
+    skos:definition "A range of parameters the result is restricted to."@en .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AssumptionKind_parameter_regime> .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind_other> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AssumptionKind> ;
+    skos:prefLabel "other"@en ;
+    skos:notation "other" .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AssumptionKind_other> .
 
 <https://brainkb.org/paper-kg/vocab/ChecklistVerdict> a skos:ConceptScheme ; skos:prefLabel "ChecklistVerdict"@en .
 <https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/ChecklistVerdict> .
@@ -624,6 +672,18 @@
     skos:prefLabel "simulation"@en ;
     skos:notation "simulation" .
 <https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_simulation> .
+<https://brainkb.org/paper-kg/vocab/DesignType_theoretical_derivation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "theoretical derivation"@en ;
+    skos:notation "theoretical_derivation" ;
+    skos:definition "Theoretical work: an analytic or mathematical derivation of a result (closed form, bound, proof, asymptotics) or a formal argument, from stated assumptions; deterministic, no data collected or analysed, no sampled units. The one value for theory: it also covers what an earlier general value `theoretical` named, so the classifier never chooses between two names for the same work; profiles and graphs that still carry `theoretical` are renamed on load (pkglib.LEGACY_DESIGN_TYPES)."@en .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_theoretical_derivation> .
+<https://brainkb.org/paper-kg/vocab/DesignType_numerical_verification> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "numerical verification"@en ;
+    skos:notation "numerical_verification" ;
+    skos:definition "Deterministic numerical computation that checks an analytic result or a solver against it (error norms, convergence order); no sampled units."@en .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_numerical_verification> .
 <https://brainkb.org/paper-kg/vocab/DesignType_observational_measurement> a skos:Concept ;
     skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
     skos:prefLabel "observational measurement"@en ;
@@ -654,12 +714,6 @@
     skos:prefLabel "method development"@en ;
     skos:notation "method_development" .
 <https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_method_development> .
-<https://brainkb.org/paper-kg/vocab/DesignType_theoretical> a skos:Concept ;
-    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
-    skos:prefLabel "theoretical"@en ;
-    skos:notation "theoretical" ;
-    skos:definition "Theory, derivation or formal argument; no data are collected or analysed."@en .
-<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_theoretical> .
 <https://brainkb.org/paper-kg/vocab/DesignType_narrative_review> a skos:Concept ;
     skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
     skos:prefLabel "narrative review"@en ;
@@ -1812,6 +1866,24 @@
     skos:prefLabel "rmse"@en ;
     skos:notation "rmse" .
 <https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_rmse> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_error_norm> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "error norm"@en ;
+    skos:notation "error_norm" ;
+    skos:definition "A norm of the difference between a numerical and an analytic or reference solution (L1, L2, L-infinity, energy norm); name the norm in measured_quantity."@en .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_error_norm> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_convergence_order> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "convergence order"@en ;
+    skos:notation "convergence_order" ;
+    skos:definition "Observed or proven order of convergence (the exponent p in error ~ h^p), with the discretization quantity in measured_quantity."@en .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_convergence_order> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_asymptotic_value> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "asymptotic value"@en ;
+    skos:notation "asymptotic_value" ;
+    skos:definition "A limiting or asymptotic value of a quantity (a limit, a leading-order coefficient), with the limit taken in measured_quantity."@en .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_asymptotic_value> .
 <https://brainkb.org/paper-kg/vocab/StatisticKind_other> a skos:Concept ;
     skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
     skos:prefLabel "other"@en ;
@@ -1885,6 +1957,12 @@
     skos:prefLabel "simulation"@en ;
     skos:notation "simulation" .
 <https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_simulation> .
+<https://brainkb.org/paper-kg/vocab/StepType_derivation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "derivation"@en ;
+    skos:notation "derivation" ;
+    skos:definition "An analytic derivation step: from the equations in inputs, applying implements_equations and the assumptions in assumes, to the equation in outputs."@en .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_derivation> .
 <https://brainkb.org/paper-kg/vocab/StepType_sample_preparation> a skos:Concept ;
     skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
     skos:prefLabel "sample preparation"@en ;

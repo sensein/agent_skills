@@ -14,14 +14,14 @@ generates, into `schema/generated/`:
   external term (e.g. CiTO citation intents, Micropublication `mp:supports`)
 - `rdf_map.json`: slot → predicate and range map used by `build_graph.py`
 
-`schema/shapes/` holds the invariant shapes (I1–I24) as modules, listed in load order in
+`schema/shapes/` holds the invariant shapes (I1–I25) as modules, listed in load order in
 `schema/shapes/manifest.json`:
 
 | module IRI (`https://brainkb.org/paper-kg/shapes/…`) | file | reusable | rules |
 |---|---|---|---|
 | `core/evidence` | `core/evidence.ttl` | yes | I14 evidence locates something and has a verification status; I2 text/table/caption-stated records have verified evidence; I3 figure reads point at a figure |
 | `core/provenance` | `core/provenance.ttl` | yes | I1 generating run and evidence; I4 rationale for inferred and computed records; I12 ontology terms are IRIs |
-| `paper_kg/flow` | `paper_kg/flow.ttl` | no | I4 implied hypotheses; I5 figure-read bands; I6 intervals contain their value; I7 results linked to an analysis |
+| `paper_kg/flow` | `paper_kg/flow.ttl` | no | I4 implied hypotheses; I5 figure-read bands; I6 intervals contain their value; I7 results linked to an analysis or a derivation step; I20 acyclic apparatus; I21–I23 claim links and origin; I25 derivation steps name their equations |
 | `paper_kg/audit` | `paper_kg/audit.ttl` | no | I8 findings; I9 rubric; I10 searched negatives; I13 deferred items; I24 claim evidence inputs are pointers or declared gaps |
 | `paper_kg/naming` | `paper_kg/naming.ttl` | no | I11 labels at most 60 characters, one per node (kept out of core: it would reject imported or multilingual labels) |
 | `paper_kg/bindings` | `paper_kg/bindings.ttl` | no | binds the core shapes to `pkg:EvidencedNode` and `pkg:Evidence` |
@@ -160,6 +160,35 @@ A device or fixture is a `Material`. `part_of` names the material it is mounted 
 (`pkg:partOf`, acyclic by shape I20); the arrangement as stated (opposite walls, a height, a
 distance) goes in `description` with the stating sentence as evidence, and any number in it is a
 `Parameter` of the step that uses the apparatus.
+
+## Theoretical and numerical work
+
+A derivation, proof or analytic solution (`DesignType` `theoretical_derivation`) and a deterministic
+numerical check of it (`numerical_verification`) use the same flow records, plus:
+
+| need | record | how |
+|---|---|---|
+| assumptions, ansatz, boundary and initial conditions, approximations, parameter regimes | `pkg:Assumption` (container key `assumptions`, ids `asm:`) | `statement_text`, `assumption_kind`, `scope`, `author_stated`; records that rest on one name it in `pkg:assumes` (ProcessStep, Analysis, Result, Claim) |
+| derivation steps and links between equations | `ProcessStep` with `step_type` `derivation` | `hasInput` the equations it starts from, `hasOutput` the equation it reaches, `implementsEquation` the equations it applies; I25 rejects a derivation step that names no equation (unless it carries a rationale) |
+| analytic result | `Result` with `pkg:derivedBy` (range ProcessStep) | added beside `producedBy` (range Analysis, unchanged), so a derivation is never recorded as an invented analysis; I7 accepts either, or a rationale |
+| numerical verification | `Analysis` with `analysis_type` `numerical_verification` | its results carry `producedBy` the analysis and, when they check a derived result, `derivedBy` the same step |
+| error norms, convergence order, asymptotic values | `StatisticKind` `error_norm`, `convergence_order`, `asymptotic_value` | the norm, the refined quantity or the limit taken goes in `measured_quantity` |
+
+All of this is additive: existing graphs, slots and their meanings are unchanged. A study whose
+design types are **all** analytic (`pkglib.ANALYTIC_DESIGN_TYPES`; one decision, `pkglib.analytic_study`,
+from the confirmed profile, overruled by empirical records in the graph) is treated as such by the audit:
+`select_checklists.py` sets the core items about sampled units, allocation and statistical
+inference not applicable by rule (`checks/checklist_design_na.json`) and selects the `THEORY-NUM`
+checklist (any study with one of its design types gets it); the rubric's D6 rule scores derivation
+detail instead of preregistration, D7 counts a result derived by a step that names its equations as
+supported, and D8 takes the validity range stated by assumptions (`references/rubric.md`);
+`claim_evidence.py` does not list sample, control, allocation or uncertainty inputs as missing. A
+mixed study (an analytic model fitted to sampled data) is audited as an empirical one. A classification
+the graph contradicts (populations, sample sets, groups, ethics or consent statements, analyses other than a
+test-free numerical verification, or statistic values other than a numerical check's error norm, convergence order
+or asymptotic value, in an "analytic" paper; `pkglib.empirical_evidence`) is a major `internal_inconsistency` finding
+(`design_classification_consistent`), the not-applicable items go back on the worklist, and the empirical
+rules apply.
 
 ## Claim origin
 

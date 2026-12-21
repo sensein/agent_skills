@@ -30,6 +30,174 @@ _KB_NS = uuid.uuid5(uuid.NAMESPACE_URL, KB_BASE)
 # Work-directory layout (one per paper)
 STAGE_DIRS = ("source", "parsed", "extractions", "checks", "graph", "report", "inbox")
 
+# DesignType values of deterministic analytic work (derivations and the numerical checks of them): no sampled units,
+# so randomization, blinding and preregistration do not apply, and a derived result is supported by its derivation.
+ANALYTIC_DESIGN_TYPES = frozenset({"theoretical_derivation", "numerical_verification"})
+# DesignType values of work with no data of its own: the analytic designs plus reviews of prior work without data
+# extraction and commentaries. The one place this set is defined (score_rubric's D1-D4 not-applicable rules use it;
+# references/rubric.md documents it). numerical_verification uses no data but runs code: whether code was run is
+# decided by the records (software, analyses), never by the design type. Systematic reviews and meta-analyses extract
+# data, and `other` / `method_development` are not known to be data-free, so they are not in the set.
+NON_EMPIRICAL_DESIGN_TYPES = ANALYTIC_DESIGN_TYPES | frozenset({"narrative_review", "commentary"})
+
+
+def analytic_designs(design_types) -> bool:
+    """True when there is at least one design type and every one is analytic (a mixed study is not)."""
+    dts = {t for t in (design_types or []) if isinstance(t, str)}
+    return bool(dts) and dts <= ANALYTIC_DESIGN_TYPES
+
+
+# Records a study with no data of its own does not have: their presence contradicts an analytic or non-empirical
+# design classification. Every StatisticValue counts except the kinds of a deterministic numerical check (an error
+# norm, a convergence order, an asymptotic value) without a confidence interval: a reported mean, AUC, accuracy,
+# correlation or test statistic comes from data, so an n/a never hides it. Statements of ethics approval or consent
+# (human or animal subjects) count too.
+NUMERICAL_CHECK_STAT_KINDS = frozenset({"error_norm", "convergence_order", "asymptotic_value"})
+EMPIRICAL_STATEMENT_TYPES = frozenset({"ethics_approval", "consent"})
+
+
+def _refs(v) -> list[str]:
+    return [v] if isinstance(v, str) else [x for x in (v or []) if isinstance(x, str)]
+
+
+# DesignType values renamed: graphs and profiles written before the rename are read with the current value
+LEGACY_DESIGN_TYPES = {"theoretical": "theoretical_derivation"}
+
+
+def normalize_design_types(doc, where: str = "") -> int:
+    """Rename LEGACY_DESIGN_TYPES in place in a profile (`design_types`) or a graph/fragment (`study_designs[*].
+    design_types`); prints one note (file name and values only) and returns how many values were renamed."""
+    if not isinstance(doc, dict):
+        return 0
+    n = 0
+
+    def fix(lst):
+        nonlocal n
+        if not isinstance(lst, list):
+            return lst
+        out = []
+        for t in lst:
+            if t in LEGACY_DESIGN_TYPES:
+                n += 1
+                t = LEGACY_DESIGN_TYPES[t]
+            if t not in out:
+                out.append(t)
+        return out
+    if "design_types" in doc:
+        doc["design_types"] = fix(doc["design_types"])
+    for d in doc.get("study_designs") or []:
+        if isinstance(d, dict) and "design_types" in d:
+            d["design_types"] = fix(d["design_types"])
+    if n:
+        print(f"note: {where or 'input'}: {n} design type value(s) renamed ("
+              + ", ".join(f"{k} -> {v}" for k, v in LEGACY_DESIGN_TYPES.items()) + ")", file=sys.stderr)
+    return n
+
+
+def load_profile(w: Path) -> dict:
+    """extractions/profile.json ({} when absent), legacy design types renamed (normalize_design_types)."""
+    prof = read_json(Path(w) / "extractions" / "profile.json", {}) or {}
+    normalize_design_types(prof, "extractions/profile.json")
+    return prof
+
+
+def extracted_kg(w: Path) -> dict:
+    """The work directory's extracted graph: extractions/verified.json, else merged.json, else {} (legacy design types
+    renamed)."""
+    ex = Path(w) / "extractions"
+    for name in ("verified.json", "merged.json"):
+        kg = read_json(ex / name)
+        if kg:
+            normalize_design_types(kg, f"extractions/{name}")
+            return kg
+    return {}
+
+
+def study_design_types(w: Path | None = None, kg: dict | None = None) -> tuple[list[str], str]:
+    """The ONE source of a study's design types, and its name: the confirmed extractions/profile.json (the classify
+    step's decision, which selects the checklists), else, only when there is no confirmed profile, the union of the
+    graph's study_designs (`kg`, or the work directory's extracted graph). Returns ([], "none") when neither has any."""
+    if w is not None:
+        prof = load_profile(w)
+        if prof.get("status") == "confirmed":
+            return [t for t in (prof.get("design_types") or []) if isinstance(t, str)], "profile"
+    if kg is None and w is not None:
+        kg = extracted_kg(w)
+    dts = list(dict.fromkeys(t for d in (kg or {}).get("study_designs") or [] if isinstance(d, dict)
+                             for t in _refs(d.get("design_types"))))
+    return (dts, "study_designs") if dts else ([], "none")
+
+
+def empirical_evidence(kg: dict) -> list[dict]:
+    """Records in the graph that a study with no data of its own does not have, each {"id", "kind", "why"}:
+    populations, sample sets, groups, ethics or consent statements, analyses (any, except a numerical_verification
+    analysis that names no statistical test), and every StatisticValue except one of NUMERICAL_CHECK_STAT_KINDS
+    without a confidence interval. Every such record is listed. The one test of "something empirical was extracted": the analytic
+    consistency guard (select_checklists, run_checks, analytic_study) and score_rubric's not-applicable rules use it."""
+    out: list[dict] = []
+    for key, why in (("populations", "a population"), ("sample_sets", "a sample set"), ("groups", "a group")):
+        out += [{"id": r["id"], "kind": key, "why": why} for r in kg.get(key) or [] if isinstance(r, dict) and r.get("id")]
+    out += [{"id": s["id"], "kind": "statements", "why": f"a {s['statement_type']} statement"}
+            for s in kg.get("statements") or [] if isinstance(s, dict) and s.get("id")
+            and s.get("statement_type") in EMPIRICAL_STATEMENT_TYPES]
+    out += [{"id": a["id"], "kind": "analyses",
+             "why": "an analysis naming a statistical test" if a.get("test_name") else
+                    f"an analysis of type {a.get('analysis_type') or 'unstated'}"}
+            for a in kg.get("analyses") or [] if isinstance(a, dict) and a.get("id")
+            and (a.get("test_name") or a.get("analysis_type") != "numerical_verification")]
+    seen = {o["id"] for o in out}
+
+    def walk(x, owner: str | None):
+        if isinstance(x, dict):
+            own = x.get("id") if isinstance(x.get("id"), str) else owner
+            if "statistic_kind" in x:
+                ci = x.get("ci_low") is not None or x.get("ci_high") is not None
+                kind = x.get("statistic_kind")
+                if (kind not in NUMERICAL_CHECK_STAT_KINDS or ci) and own and own not in seen:
+                    seen.add(own)
+                    out.append({"id": own, "kind": "statistic_values",
+                                "why": f"a {kind} value" + (" with a confidence interval" if ci else "")})
+            for k, v in x.items():
+                if k != "evidence":
+                    walk(v, own)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v, owner)
+    for key in ("results", "analyses", "statistic_values"):
+        walk(kg.get(key) or [], None)
+    return out
+
+
+def analytic_study(w: Path | None = None, kg: dict | None = None) -> bool:
+    """The one decision "this study is analytic" (score_rubric, claim_evidence, select_checklists, local_llm's
+    required record types): every design type from study_design_types() is analytic, and, when a graph `kg` is
+    given, the graph holds no empirical_evidence() contradicting that (a contradicted classification is treated
+    as not analytic: the empirical rules apply, and run_checks raises design_classification_consistent)."""
+    dts, _ = study_design_types(w, kg)
+    if not analytic_designs(dts):
+        return False
+    return not (kg is not None and empirical_evidence(kg))
+
+
+def derivation_steps(kg: dict) -> tuple[list[dict], list[dict]]:
+    """(derivation steps, those that name their equations: implements_equations or an Equation in inputs/outputs).
+    A derivation step outside the second list is what SHACL rule I25 flags (unless it carries a rationale)."""
+    eqs = {e.get("id") for e in kg.get("equations") or [] if isinstance(e, dict)}
+    steps = [s for s in kg.get("process_steps") or [] if isinstance(s, dict) and s.get("step_type") == "derivation"]
+    with_eq = [s for s in steps if _refs(s.get("implements_equations"))
+               or eqs & set(_refs(s.get("inputs")) + _refs(s.get("outputs")))]
+    return steps, with_eq
+
+
+def derivation_supported(results: list[dict], kg: dict, analytic: bool) -> list[dict]:
+    """Results supported through `derived_by` (score_rubric D7, claim_evidence): only in an analytic study, and only
+    when a deriving step names its equations (derivation_steps' second list). In an empirical study a derivation
+    step does not stand in for statistics."""
+    if not analytic:
+        return []
+    eq_steps = {s.get("id") for s in derivation_steps(kg)[1]}
+    return [r for r in results if isinstance(r, dict) and eq_steps & set(_refs(r.get("derived_by")))]
+
 
 def now_iso() -> str:
     return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat()

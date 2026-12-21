@@ -1,0 +1,63 @@
+id: THEORY-NUM
+title: Theoretical derivations and their numerical verification (internal)
+url: null   # internal paper-kg checklist; no external source
+license_note: >-
+  Original paper-kg checklist written for audit use. It synthesizes common expectations for
+  analytic results (stated assumptions, followable derivations, limiting cases) and for the
+  numerical checks of them (error norms, convergence under refinement, available code); it
+  is not copied from any published guideline.
+applies_to_design_types: [theoretical_derivation, numerical_verification]
+# Selected whenever the confirmed design types include one of the above, whichever profiles
+# were confirmed: a derivation is audited the same way in any field (select_checklists.py).
+select_by_design_type: true
+items:
+  - id: THEORY-NUM:assumptions
+    topic: assumptions
+    text: "State every assumption the result depends on (modeling assumptions, ansatz, approximations, boundary and initial conditions, parameter regime), and where in the derivation each is used."
+    look_in: [methods, results, appendix]
+    default_severity_if_missing: major
+  - id: THEORY-NUM:notation
+    topic: notation
+    text: "Define every symbol with its meaning and units or dimensions, and use the notation consistently across text, equations and figures."
+    look_in: [methods, results, appendix]
+    default_severity_if_missing: minor
+  - id: THEORY-NUM:derivation-steps
+    topic: derivation
+    text: "Give the derivation in enough steps (intermediate equations, the identities, theorems or substitutions applied) that a reader can reproduce it, or point to the appendix or supplement that does."
+    look_in: [methods, results, appendix, supplement]
+    default_severity_if_missing: major
+  - id: THEORY-NUM:validity-range
+    topic: scope
+    text: "State the range of parameters or the regime in which the result holds, and what is known outside it."
+    look_in: [results, discussion]
+    default_severity_if_missing: minor
+  - id: THEORY-NUM:limiting-cases
+    topic: checks
+    text: "Check the result against known limiting or special cases, symmetries, conservation laws or dimensional consistency, and report the outcome."
+    look_in: [results, discussion, appendix]
+    default_severity_if_missing: major
+  - id: THEORY-NUM:numerical-method
+    topic: numerics
+    text: "When a result is computed or verified numerically, name the numerical method, discretization, resolution, solver tolerances and stopping criteria."
+    look_in: [methods, appendix, supplement]
+    default_severity_if_missing: major
+  - id: THEORY-NUM:error-norms
+    topic: numerics
+    text: "Quantify agreement between numerical and analytic results with stated error measures (which norm, absolute or relative, over which domain), not only by visual comparison."
+    look_in: [results, caption]
+    default_severity_if_missing: major
+  - id: THEORY-NUM:convergence
+    topic: numerics
+    text: "Report how the error changes under refinement (grid, time step, basis size, iteration count), with the observed order of convergence compared with the expected order."
+    look_in: [results, appendix, supplement]
+    default_severity_if_missing: major
+  - id: THEORY-NUM:code
+    topic: code
+    text: "Make the code that produces the numerical results and figures available (repository, version or archived release, license), with the parameter values needed to regenerate them."
+    look_in: [methods, declarations, supplement]
+    default_severity_if_missing: major
+  - id: THEORY-NUM:prior-results
+    topic: novelty
+    text: "Relate the result to previously published solutions or bounds, saying which it reproduces, generalizes or contradicts."
+    look_in: [introduction, discussion]
+    default_severity_if_missing: minor

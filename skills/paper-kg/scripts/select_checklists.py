@@ -14,6 +14,21 @@
           kept (ml_decision); new contradicting evidence adds it with a flag. Writes
           checks/_checklist_todo.json, the worklist for prompts/assess_gaps.md,
           and the deterministic check names the profiles enable.
+          A guideline marked `select_by_design_type: true` applies whenever the
+          design types meet its applies_to_design_types, whichever profiles were
+          confirmed. An item listing `not_applicable_to_design_types` is set
+          not_applicable by rule when EVERY confirmed design type is in that list
+          (an analytic study has no sampled units to randomize, blind or
+          preregister): it leaves the worklist and is written, with the rule as
+          its rationale, to checks/checklist_design_na.json. Consistency guard: when every
+          confirmed design type is analytic but the extracted graph (verified.json or
+          merged.json, once the flow has run) holds empirical records (pkglib.empirical_evidence:
+          populations, sample sets, groups, ethics/consent statements, analyses other than a
+          test-free numerical verification, statistic values other than a numerical check's),
+          the rule is withheld: those items stay on the worklist,
+          the contradicting records are listed under `design_na_withheld`, and run_checks raises
+          design_classification_consistent. A re-run of select (the audit runs it first, and
+          local_llm assess before reading the worklist) applies this as soon as the graph exists.
 
     python scripts/select_checklists.py detect WORK/PAPER
     python scripts/select_checklists.py select WORK/PAPER
@@ -28,7 +43,8 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import SKILL_DIR, mark_stage, now_iso, read_json, write_json  # noqa: E402
+from pkglib import (SKILL_DIR, analytic_designs, empirical_evidence, extracted_kg, load_profile, mark_stage, now_iso,  # noqa: E402
+                    read_json, write_json)
 
 PROFILES = SKILL_DIR / "references" / "profiles"
 GUIDELINES = SKILL_DIR / "references" / "guidelines"
@@ -108,7 +124,7 @@ def ml_evidence(w: Path, prof: dict) -> list[str]:
 
 
 def select(w: Path) -> dict:
-    prof = read_json(w / "extractions" / "profile.json")
+    prof = load_profile(w) or None
     if not prof or prof.get("status") != "confirmed":
         sys.exit("extractions/profile.json is not confirmed; follow prompts/classify_study.md")
     profiles = load_yaml_dir(PROFILES)
@@ -162,10 +178,25 @@ def select(w: Path) -> dict:
                 reasons[gid] += f"; machine learning (decided at the first select): {'; '.join(frozen.get('reasons') or [])}"
                 if prev and not ml_why:
                     reasons[gid] += "; the current evidence no longer shows machine learning, the frozen decision is kept"
-    items = []
+    # guidelines that apply by design type alone (e.g. the theory checklist), kept apart from the profile rule above
+    for gid, g in guides.items():
+        if g.get("select_by_design_type") and gid not in selected and gid not in excluded:
+            inter = dts & set(g.get("applies_to_design_types", []))
+            if inter:
+                selected.append(gid)
+                reasons[gid] = f"design types {sorted(inter)}; selected by design type (select_by_design_type)"
+    # the consistency guard (module docstring): empirical records in the graph withhold the design rule
+    contradicting = empirical_evidence(extracted_kg(w)) if analytic_designs(dts) else []
+    items, design_na, withheld = [], [], []
     for gid in selected:
         for it in guides[gid]["items"]:
-            items.append({"checklist": gid, **it, **({"added_on_reselect": True} if gid in readded else {})})
+            entry = {"checklist": gid, **it, **({"added_on_reselect": True} if gid in readded else {})}
+            na_for = set(entry.pop("not_applicable_to_design_types", None) or [])
+            if dts and na_for and dts <= na_for:
+                (withheld if contradicting else design_na).append(entry)
+            else:
+                items.append(entry)
+    items += withheld
     for p in chosen:
         for it in p.get("checklist_items", []):
             items.append({"checklist": f"profile:{p['id']}", **it})
@@ -181,7 +212,36 @@ def select(w: Path) -> dict:
            "repository_patterns": sorted({r for p in chosen for r in p.get("repository_patterns", [])}),
            "ontologies": sorted({o for p in chosen for o in p.get("ontologies", [])}),
            "ml_decision": frozen, "notes": notes, "n_items": len(items), "items": items}
+    if withheld:
+        out["design_na_withheld"] = {
+            "reason": "every confirmed design type is analytic, but the extracted graph holds empirical records; the "
+                      "not-applicable rule is withheld and these items stay on the worklist",
+            "items": [{"checklist": it["checklist"], "id": it["id"]} for it in withheld],
+            "contradicting": contradicting}
+    if design_na:
+        out["design_not_applicable"] = [{"checklist": it["checklist"], "id": it["id"]} for it in design_na]
+    out["_design_na_items"] = design_na
     return out
+
+
+NA_RUN = "run:select-checklists"
+
+
+def design_na_fragment(design_na: list[dict], dts: list[str]) -> dict:
+    """ChecklistAssessment records (verdict not_applicable, computed) for items the confirmed design types rule out."""
+    recs = []
+    for it in design_na:
+        item_id = str(it["id"]).split(":")[-1]
+        recs.append({"id": f"ca:{it['checklist']}:{item_id}", "label": f"{it['checklist']} {item_id}"[:60],
+                     "checklist": it["checklist"], "item_id": item_id, "item_text": it.get("text", ""),
+                     "verdict": "not_applicable", "extraction_method": "computed", "generated_by": NA_RUN,
+                     "rationale": f"Rule: every confirmed design type ({', '.join(dts)}) is in this item's "
+                                  f"not_applicable_to_design_types; the item concerns sampled units, allocation or "
+                                  f"statistical inference, which a deterministic analytic study does not have."})
+    return {"extraction_runs": [{"id": NA_RUN, "label": "checklist selection", "stage": "classify",
+                                 "started_at": now_iso(), "associated_agent": ["agent:paper-kg"]}],
+            "agents": [{"id": "agent:paper-kg", "label": "paper-kg scripts", "agent_kind": "software"}],
+            "checklist_assessments": recs}
 
 
 def main() -> int:
@@ -203,7 +263,18 @@ def main() -> int:
         mark_stage(a.work, "classify", "draft")
     else:
         out = select(a.work)
+        design_na = out.pop("_design_na_items")
         write_json(a.work / "checks" / "_checklist_todo.json", out)
+        na_path = a.work / "checks" / "checklist_design_na.json"
+        if design_na:
+            write_json(na_path, design_na_fragment(design_na, out["design_types"]))
+            print(f"{len(design_na)} item(s) not applicable by design type -> {na_path.relative_to(a.work)}")
+        elif na_path.exists():
+            na_path.unlink()  # a stale rule result from an earlier design classification
+        held = out.get("design_na_withheld")
+        if held:  # ids and counts only (confidential papers included)
+            print(f"{len(held['items'])} item(s) kept on the worklist: the design types are analytic but the graph holds "
+                  f"{len(held['contradicting'])} empirical record(s): {', '.join(c['id'] for c in held['contradicting'])}")
         mark_stage(a.work, "classify", "done", guidelines=out["guidelines"], items=out["n_items"])
         print(f"profiles={out['profiles']} design_types={out['design_types']}")
         print(f"guidelines={out['guidelines']} items={out['n_items']} deterministic_checks={out['deterministic_checks']}")
