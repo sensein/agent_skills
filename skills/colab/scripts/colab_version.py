@@ -64,16 +64,20 @@ PLUGIN, SKILL = "sensein", "colab"
 
 
 def newest_synced(name: str = PLUGIN, root: str = "~/.claude/plugins/synced") -> dict:
-    """The newest synced copy on disk (highest ~gN), as the hooks' launcher picks it."""
-    best, bestn = None, -1
+    """The newest synced copy on disk, ranked as the hooks' launcher ranks it (colab_launcher.copy_key: not marked
+    stale, then plugin.json version, then ~gN, then folder time)."""
+    from colab_launcher import copy_key  # noqa: PLC0415
+    best, bestkey = None, None
     dirs = glob.glob(os.path.expanduser(f"{root}/*/{name}")) + glob.glob(os.path.expanduser(f"{root}/*/{name}~g*"))
     for d in dirs:
         if not (os.path.isfile(os.path.join(d, "SKILL.md")) or os.path.isfile(os.path.join(d, "skills", SKILL, "SKILL.md"))):
             continue
-        m = re.search(r"~g(\d+)$", d)
-        n = int(m.group(1)) if m else 0
-        if n > bestn:
-            best, bestn = d, n
+        try:
+            key = copy_key(d, name=name)
+        except OSError:
+            continue
+        if key is not None and (bestkey is None or key > bestkey):
+            best, bestkey = d, key
     if not best:
         return {}
     v = str(_plugin_json(Path(best)).get("version") or "")

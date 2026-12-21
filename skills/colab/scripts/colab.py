@@ -2538,6 +2538,17 @@ def launcher_path(env, home: Path) -> Path:
     return Path(env.get("XDG_DATA_HOME") or home / ".local" / "share") / "sensein" / "colab" / "bin" / "colab.py"
 
 
+def old_launcher_paths(env, home: Path) -> list[Path]:
+    """Where an earlier setup (2026-12-02) put its launcher, ${XDG_DATA_HOME:-~/.local/share}/lab-colab/bin/colab.py.
+    Hooks on it are moved onto launcher_path(); the file itself is left for the member to remove."""
+    bases = ([Path(env["XDG_DATA_HOME"])] if env.get("XDG_DATA_HOME") else []) + [home / ".local" / "share"]
+    return [b / "lab-colab" / "bin" / "colab.py" for b in dict.fromkeys(bases)]
+
+
+def is_old_launcher(script: str | None, env, home: Path) -> bool:
+    return bool(script) and any(_same_file(script, str(p)) for p in old_launcher_paths(env, home))
+
+
 def launcher_text(skill_dir: Path = SKILL_DIR) -> str:
     """scripts/colab_launcher.py, with FALLBACK set to the skill that runs setup."""
     text = LAUNCHER_SOURCE.read_text()
@@ -2972,7 +2983,10 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
     # heartbeat hooks
     # A plugin install moves to a new folder on each update, so its hooks run a stable launcher (outside the plugin)
     # that finds the newest copy; a hook naming a plugin folder's colab.py directly is moved onto the launcher.
-    use_launcher = in_plugin_folder(str(skill_dir))
+    # A hook on an earlier setup's launcher (lab-colab/bin) is moved onto this one too, wherever setup runs from.
+    old_hooks = sorted({beat_script(c) for e in HOOK_EVENTS for c in _hook_commands(settings, e)
+                        if beat_hook_live(c) and is_old_launcher(beat_script(c), env, home)})
+    use_launcher = in_plugin_folder(str(skill_dir)) or bool(old_hooks)
     launcher = launcher_path(env, home) if use_launcher else None
 
     def beat_cmd(cfg, py):
@@ -2983,6 +2997,8 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
 
     def pinned(command: str) -> bool:
         script = beat_script(command)
+        if use_launcher and is_old_launcher(script, env, home):
+            return True
         if stranded(command) and not (use_launcher and _same_file(script, str(launcher))):
             return True  # setup's launcher below is rewritten to find this copy; another one is repointed
         return bool(use_launcher and in_plugin_folder(script) and not _same_file(script, str(launcher)))
@@ -2992,9 +3008,12 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
     dead = sorted({beat_script(c) or c for e in HOOK_EVENTS for c in _hook_commands(settings, e)
                    if is_beat_hook(c) and not beat_hook_live(c)})
     others = [o for o in other_beat_scripts(settings, beat_cmd(cfg_abs or "<cfg>", python or "python3.11"))
-              if not (use_launcher and in_plugin_folder(o))]
-    pinned_live = [c for e in HOOK_EVENTS for c in _hook_commands(settings, e) if beat_hook_live(c) and pinned(c)]
+              if not (use_launcher and in_plugin_folder(o)) and not is_old_launcher(o, env, home)]
+    pinned_live = [c for e in HOOK_EVENTS for c in _hook_commands(settings, e)
+                   if beat_hook_live(c) and pinned(c) and not is_old_launcher(beat_script(c), env, home)]
     other_note = " ".join(x for x in (
+        f"A heartbeat hook runs the launcher an earlier setup wrote ({', '.join(old_hooks)}); it will be updated: "
+        f"re-run `colab.py setup --install-hooks` to move it onto {launcher_path(env, home)}." if old_hooks and not install_hooks else "",
         f"A heartbeat hook runs a different colab.py ({', '.join(others)}); setup leaves it alone. If that "
         "copy is not meant to stay (an old checkout, a second lab config), edit or remove that hook by hand." if others else "",
         "A heartbeat hook names the plugin's own folder, which the next plugin update replaces; re-run "
@@ -3018,6 +3037,12 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
                     launcher_note = (f"; stable launcher written at {launcher}"
                                      + (f" (previous copy kept at {old_launcher})" if old_launcher else ""))
             changed = [] if launcher_err else merge_hooks(settings, beat_cmd(cfg_abs, python), repoint=pinned)
+            in_use = {beat_script(c) for e in HOOK_EVENTS for c in _hook_commands(settings, e)}
+            leftover = [str(f) for p in old_launcher_paths(env, home) if not any(_same_file(u, str(p)) for u in in_use)
+                        for f in sorted(p.parent.glob(p.name + "*")) if f.is_file()]
+            if leftover and not launcher_err:
+                other_note = " ".join(x for x in (other_note, "Your hooks no longer use the launcher an earlier setup "
+                                                  f"wrote; you can remove {', '.join(leftover)}.") if x)
             if launcher_err:
                 add("hooks", "fail", "Setup could not yet let your assistant tell the lab when it is working.",
                     f"not installed: the stable launcher could not be written at {launcher} ({launcher_err})",

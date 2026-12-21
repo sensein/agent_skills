@@ -12,6 +12,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SKILL = REPO_ROOT / "skills" / "colab"
+REL_COLAB = "skills/colab/scripts/colab.py"
 
 
 def _load(name: str, rel: str):
@@ -1590,6 +1591,153 @@ class SetupTests(unittest.TestCase):
             home = Path(tmp) / "home"
             self.run_setup(home, cfg=cfg, install=True)
             self.assertFalse((home / ".local" / "share" / "sensein" / "colab" / "bin" / "colab.py").exists())
+
+    OLD_LAUNCHER = '''"""Stable launcher: runs the newest synced copy of the colab skill's scripts/colab.py."""
+import glob, os, re, sys
+def newest():
+    best, bestkey = None, (-1, -1)
+    for pattern, rel, rank in [("~/.claude/plugins/synced/*/sensein*", "skills/colab/scripts/colab.py", 1)]:
+        for d in glob.glob(os.path.expanduser(pattern)):
+            script = os.path.join(d, rel)
+            if not os.path.isfile(script):
+                continue
+            m = re.search(r"~g(\\d+)$", d)
+            key = (rank, int(m.group(1)) if m else 0)
+            if key > bestkey:
+                best, bestkey = script, key
+    return best
+'''
+
+    def _old_launcher_home(self, tmp, data: Path | None = None):
+        """A home whose hooks run the launcher an earlier setup wrote at <data>/lab-colab/bin/colab.py (and a .bak)."""
+        home = Path(tmp) / "home"
+        old = (data or home / ".local" / "share") / "lab-colab" / "bin" / "colab.py"
+        old.parent.mkdir(parents=True)
+        old.write_text(self.OLD_LAUNCHER)
+        (old.parent / "colab.py.bak-2026-12-02").write_text("# older still\n")
+        cmd = f"COLAB_CONFIG=/lab2/cfg.toml /usr/bin/python3.11 {old} beat --from-hook --background 2>/dev/null || true"
+        other = {"type": "command", "command": "echo keep-me"}
+        settings = home / ".claude" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps({"model": "keep", "env": {"A": "1"}, "hooks": {
+            "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": cmd, "timeout": 30}]},
+                            {"matcher": "Bash", "hooks": [other]}],
+            "Stop": [{"matcher": "*", "hooks": [{"type": "command", "command": cmd, "timeout": 30}, other]}],
+            "PreToolUse": [{"matcher": "*", "hooks": [other]}]}}))
+        return home, old, settings
+
+    def _assert_moved(self, settings: Path, launcher: Path, old: Path) -> None:
+        data = json.loads(settings.read_text())
+        self.assertEqual((data["model"], data["env"]), ("keep", {"A": "1"}))  # every other key kept
+        self.assertEqual(data["hooks"]["PreToolUse"], [{"matcher": "*", "hooks": [{"type": "command", "command": "echo keep-me"}]}])
+        self.assertEqual(data["hooks"]["PostToolUse"][1], {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo keep-me"}]})
+        self.assertEqual(data["hooks"]["Stop"][0]["hooks"][1], {"type": "command", "command": "echo keep-me"})
+        for e in colab.HOOK_EVENTS:
+            beats = [h for entry in data["hooks"][e] for h in entry["hooks"] if colab.is_beat_hook(h["command"])]
+            self.assertEqual(len(beats), 1, beats)  # moved in place, not added
+            self.assertEqual(colab.beat_script(beats[0]["command"]), str(launcher))
+            self.assertTrue(beats[0]["command"].startswith("COLAB_CONFIG=/lab2/cfg.toml /usr/bin/python3.11 "), beats[0])
+            self.assertEqual(beats[0]["timeout"], 30)
+        self.assertTrue(old.is_file())  # never deleted
+        self.assertTrue(old.with_name("colab.py.bak-2026-12-02").is_file())
+
+    def test_old_launcher_hooks_move_onto_the_new_launcher(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = self.cfg_file(tmp)
+            home, old, settings = self._old_launcher_home(tmp)
+            skill = self.plugin_skill(home, 3)
+            before = settings.read_text()
+            checks, rc = colab.cmd_setup(None, False, home=home, env={"COLAB_CONFIG": str(cfg)}, runner=self._runner(),
+                                         which=lambda n: f"/usr/bin/{n}", skill_dir=skill)
+            hooks = self.by_name(checks)["hooks"]
+            self.assertEqual(hooks["status"], "ok")  # not a failure
+            self.assertIn("will be updated", hooks["note"])
+            self.assertNotIn("different colab.py", hooks["note"])  # not reported as foreign
+            self.assertEqual(settings.read_text(), before)  # the check changes nothing
+            checks, rc = colab.cmd_setup(cfg, True, home=home, env={}, runner=self._runner(), which=lambda n: f"/usr/bin/{n}",
+                                         skill_dir=skill)
+            self.assertEqual(rc, 0, [c for c in checks if c["status"] == "fail"])
+            hooks = self.by_name(checks)["hooks"]
+            self.assertNotIn("different colab.py", hooks["note"])
+            self.assertIn(f"you can remove {old}, {old}.bak-2026-12-02", hooks["note"])
+            launcher = home / ".local" / "share" / "sensein" / "colab" / "bin" / "colab.py"
+            self.assertTrue(colab.is_launcher(launcher))
+            self._assert_moved(settings, launcher, old)
+            checks, rc = colab.cmd_setup(None, False, home=home, env={"COLAB_CONFIG": str(cfg)}, runner=self._runner(),
+                                         which=lambda n: f"/usr/bin/{n}", skill_dir=skill)
+            hooks = self.by_name(checks)["hooks"]
+            self.assertEqual(hooks["status"], "ok")
+            self.assertNotIn("will be updated", hooks["note"])
+
+    def test_old_launcher_under_xdg_moves_even_from_a_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = self.cfg_file(tmp)
+            data = Path(tmp) / "xdg"
+            home, old, settings = self._old_launcher_home(tmp, data)
+            hooks = self.by_name(self.run_setup(home, env={"COLAB_CONFIG": str(cfg), "XDG_DATA_HOME": str(data)})[0])["hooks"]
+            self.assertIn("will be updated", hooks["note"])
+            self.assertIn(str(data / "sensein" / "colab" / "bin" / "colab.py"), hooks["note"])
+            checks, rc = self.run_setup(home, cfg=cfg, install=True, env={"XDG_DATA_HOME": str(data)})
+            self.assertEqual(rc, 0, [c for c in checks if c["status"] == "fail"])
+            launcher = data / "sensein" / "colab" / "bin" / "colab.py"
+            self._assert_moved(settings, launcher, old)
+            self.assertEqual(colab.launcher_target(launcher, home), f"{SKILL}/scripts/colab.py")  # falls back to this copy
+
+    def _synced(self, home: Path, folder: str, version: str | None = None, colab_skill: bool = True) -> Path:
+        root = home / ".claude" / "plugins" / "synced" / "org1" / folder
+        (root / "skills" / ("colab" if colab_skill else "duct") / "scripts").mkdir(parents=True)
+        if colab_skill:
+            (root / "skills" / "colab" / "SKILL.md").write_text("x")
+            (root / REL_COLAB).write_text(f"print({folder!r})\n")
+        if version:
+            (root / ".claude-plugin").mkdir()
+            (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": "sensein", "version": version}))
+        (root.parent / f"{folder}.meta.json").write_text(json.dumps({"server_plugin_id": "p", "marketplace_name": "m"}))
+        return root
+
+    def _pick(self, home: Path) -> str:
+        import colab_version as cv
+        from unittest import mock
+        import os
+        launcher = home / "bin" / "colab.py"
+        colab.install_launcher(launcher, home / "gone")
+        got = colab.launcher_target(launcher, home)
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            synced = cv.newest_synced().get("path")
+        self.assertEqual(synced and synced + "/" + REL_COLAB, got)  # the version check agrees with the launcher
+        return Path(got).relative_to(home / ".claude" / "plugins" / "synced" / "org1").parts[0] if got else ""
+
+    def test_launcher_ranks_plain_sensein_by_version_not_by_name(self) -> None:
+        import os, time
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self._synced(home, "sensein~g2")
+            plain = self._synced(home, "sensein")
+            os.utime(plain, (time.time() + 100,) * 2)  # newer folder, but no version: the suffix decides
+            self.assertEqual(self._pick(home), "sensein~g2")
+        with tempfile.TemporaryDirectory() as tmp:  # what a member's machine had: the new version synced into plain `sensein`
+            home = Path(tmp)
+            self._synced(home, "sensein~g2", "2026.12.18+269d89f")
+            self._synced(home, "sensein", "2026.12.20+829c34b")
+            self.assertEqual(self._pick(home), "sensein")
+            self._synced(home, "sensein~g3", "2026.12.20+829c34b")  # same version: the generation breaks the tie
+            self.assertEqual(self._pick(home), "sensein~g3")
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self._synced(home, "sensein~g2", "2026.12.18+269d89f")
+            self._synced(home, "sensein", "2026.12.30+aaaaaaa", colab_skill=False)  # no colab skill: never chosen
+            self._synced(home, "sensein-foo", "2027.1.1+bbbbbbb")  # a lookalike: never matches
+            self._synced(home, "sensein~gx", "2027.1.1+ccccccc")
+            self.assertEqual(self._pick(home), "sensein~g2")
+
+    def test_launcher_passes_over_a_folder_the_sync_marked_stale(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self._synced(home, "sensein~g2", "2026.12.18+269d89f")
+            self._synced(home, "sensein")
+            self.assertEqual(self._pick(home), "sensein~g2")
+            (home / ".claude" / "plugins" / "synced" / "org1" / "manifest.json").write_text(json.dumps({"staleDirs": ["sensein~g2"]}))
+            self.assertEqual(self._pick(home), "sensein")
 
     def test_hook_command_quotes_paths_with_spaces(self) -> None:
         import shlex
