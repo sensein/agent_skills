@@ -60,7 +60,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -209,7 +209,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -436,7 +436,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -555,7 +555,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -717,7 +717,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -904,7 +904,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -1045,7 +1045,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -1202,7 +1202,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -1308,7 +1308,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -1426,7 +1426,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -1543,7 +1543,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -1718,7 +1718,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -1832,7 +1832,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -1925,7 +1925,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -1983,7 +1983,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -2067,7 +2067,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -2182,7 +2182,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -2297,7 +2297,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -2411,7 +2411,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -2492,7 +2492,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -2579,7 +2579,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -2728,7 +2728,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -2839,7 +2839,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -2993,7 +2993,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -3161,7 +3161,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -3281,7 +3281,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -3339,7 +3339,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -3492,7 +3492,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -3594,7 +3594,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -3697,7 +3697,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -3850,7 +3850,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -3960,7 +3960,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -4029,7 +4029,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -4155,7 +4155,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -4702,7 +4702,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -4879,7 +4879,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -5046,7 +5046,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -5175,7 +5175,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -5411,7 +5411,7 @@
                     ]
                 },
                 "reference_list": {
-                    "description": "The entries of the publication's reference list. Set by scripts/build_graph.py from the references container, so every Reference is linked to the paper whether or not a citing sentence was located.",
+                    "description": "The entries of the publication's reference list. Set by scripts/build_graph.py from the references container, so every Reference is linked to the paper whether or not a citing sentence was located. Not biro:references, which runs the other way: in BiRO it goes from a bibliographic reference or record to the work it cites (domain biro:BibliographicReference or biro:BibliographicRecord, range frbr:Endeavour). BiRO links a paper to its entries through an intermediate list (paper frbr:part biro:ReferenceList, whose co:List items are the biro:BibliographicReference entries); this graph has no list node, so the paper-to-entry link is its own property, a narrower case of frbr:part (each entry is a part of the paper's text). Not dcterms:references either: the objects are the entries, not the cited works.",
                     "items": {
                         "type": "string"
                     },
@@ -5431,7 +5431,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -5607,7 +5607,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -5691,7 +5691,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -5796,7 +5796,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -5925,7 +5925,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -6092,7 +6092,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -6194,7 +6194,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -6292,7 +6292,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -6456,7 +6456,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -6575,7 +6575,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -6802,7 +6802,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -6996,7 +6996,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -7139,7 +7139,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -7298,7 +7298,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -7400,7 +7400,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },
@@ -7538,7 +7538,7 @@
                     ]
                 },
                 "revised_by": {
-                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py.",
+                    "description": "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected.",
                     "items": {
                         "type": "string"
                     },

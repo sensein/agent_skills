@@ -241,8 +241,8 @@ def out_path(stem: Path, suffix: str) -> Path:
 
 
 def link_reference_list(kg: dict) -> None:
-    """The publication lists every Reference in its reference list (biro:references), so a reference no
-    located sentence cites is still connected to the paper. Replaces any value: the list is derived."""
+    """The publication lists every Reference in its reference list (pkg:referenceListEntry), so a reference
+    no located sentence cites is still connected to the paper. Replaces any value: the list is derived."""
     pub = kg.get("publication")
     refs = [r["id"] for r in kg.get("references") or [] if isinstance(r, dict) and isinstance(r.get("id"), str)]
     if isinstance(pub, dict) and pub.get("id"):
@@ -332,7 +332,7 @@ def main() -> int:
     ap.add_argument("--out-stem", type=Path)
     ap.add_argument("--allow-dangling", action="store_true")
     a = ap.parse_args()
-    kg = load_kg_inputs(a.work, a.inputs)
+    kg = load_kg_inputs(a.work, a.inputs, time_notes=True)  # start-time notes once per audit, here
     stem = a.out_stem or (a.work / "graph" / kg["paper_id"])
     link_reference_list(kg)
     write_json(a.work / "graph" / f"{kg['paper_id']}.paperkg.json", kg)

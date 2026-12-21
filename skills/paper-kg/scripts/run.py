@@ -9,7 +9,9 @@
     python scripts/run.py reparse WORK         # the ingest stages from parse_pdf on (after glyphs were read: glyph_ocr.py)
     python scripts/status.py WORK              # what is done and what to do next
 
-A failing blocking stage stops the run with its exit code; earlier outputs stay in place. Advisory stages
+A failing blocking stage stops the run with its exit code; earlier outputs stay in place. The review is
+blocking: a failed apply_review.py (a schema error in its overlay) stops `audit` before claim evidence, the
+rubric, the graph and the report, since those would otherwise be built without the corrections it holds. Advisory stages
 (coverage, quotes, validate, cqs, entities, claim_evidence) never stop it: the report is always rendered, with a "graph does not conform"
 section when SHACL validation fails, and `audit` then exits 3 so a caller still sees the non-conformance
 (status.py shows it too). Any other advisory failure, or a crash of an advisory stage (validate included), exits 4;

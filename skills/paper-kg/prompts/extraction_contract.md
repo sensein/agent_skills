@@ -19,8 +19,8 @@ validate. **You never write Turtle, IRIs or UUIDs.**
 
 - One run per fragment. Records without `generated_by` inherit it.
 - `started_at` is the actual current time read from a clock (UTC, ISO 8601), or leave it out.
-  Never estimate it: merge removes, and reports, a `started_at` later than the time the fragment
-  file was written.
+  Never estimate it: merge removes, and reports, a `started_at` later than the run's own
+  `ended_at`, and notes one later than the time the fragment file was written.
 - Parallel passes: omit `agents` (merge supplies `agent:host-model`) or copy the block above
   byte for byte; two different definitions of one agent id are reported as a conflict.
 - Top-level keys are the `PaperKG` attributes in `schema/paper_kg.yaml` (e.g. `hypotheses`,

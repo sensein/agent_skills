@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -359,36 +358,59 @@ def dangling_refs(kg: dict, known: set[str] | None = None) -> list[str]:
     return out
 
 
-def _parse_time(v) -> datetime | None:
+def _comparable(a: str, b: str) -> tuple[datetime, datetime] | None:
+    """Two ISO times, parsed, when they can be compared without assuming a time zone: both carry an offset, or
+    neither does (then both were written on the same clock). None otherwise, or when either does not parse."""
     try:
-        t = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        ta, tb = datetime.fromisoformat(str(a).replace("Z", "+00:00")), datetime.fromisoformat(str(b).replace("Z", "+00:00"))
     except ValueError:
         return None
-    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)  # a time without offset is read as UTC
+    return (ta, tb) if (ta.tzinfo is None) == (tb.tzinfo is None) else None
 
 
-def drop_late_starts(frag: dict, path: Path, fname: str) -> list[str]:
-    """A run cannot start after the file holding its output was written. A started_at later than the fragment
-    file's modification time (or than now, if the clock was set back) was not read from a clock: it is removed
-    (the slot is optional) and reported, so hand-written times never put a run after the stages that read it.
-    Copies only move a file's mtime later, so a true start time is never removed. The bound is rounded up to
-    the whole second: run stamps have one-second resolution, and a file server's clock may trail this one's."""
+def drop_late_starts(frag: dict, fname: str) -> list[str]:
+    """A run cannot start after it ended. A run whose started_at is later than its own ended_at (both in the same
+    fragment) holds at least one time that was not read from a clock; started_at is removed (the slot is optional;
+    ended_at is kept) and the removal is returned as a problem. Decided from the fragment's content only. Record
+    times (checked_at, retrieved_at) are not compared: scripts stamp a run's started_at when they write the fragment,
+    which can be a second after the records they stamped first."""
+    if not isinstance(frag, dict):
+        return []
+    out = []
+    for r in frag.get("extraction_runs") or []:
+        if not isinstance(r, dict) or "started_at" not in r or "ended_at" not in r:
+            continue
+        both = _comparable(r["started_at"], r["ended_at"])
+        if both and both[0] > both[1]:
+            out.append(f"{fname}: run {r.get('id')!r} started_at {r['started_at']} is after its ended_at "
+                       f"{r['ended_at']}; started_at removed (write the actual time or leave it out)")
+            del r["started_at"]
+    return out
+
+
+def late_start_notes(frag: dict, path: Path, fname: str) -> list[str]:
+    """Notes only, nothing removed: a started_at later than the time the fragment file was last modified. A
+    hand-written start time later than the audit stages that read the fragment, with no ended_at or a consistent
+    one (issue 190), is not visible in the content; the file time is the only hint, and it is not reliable enough
+    to remove anything (archives round it, copies may keep or reset it, file servers and time zones shift it)."""
     if not isinstance(frag, dict):
         return []
     try:
-        bound = min(path.stat().st_mtime, datetime.now(timezone.utc).timestamp())
+        written = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
     except OSError:
         return []
-    bound = datetime.fromtimestamp(math.ceil(bound), timezone.utc)
     out = []
     for r in frag.get("extraction_runs") or []:
         if not isinstance(r, dict) or "started_at" not in r:
             continue
-        t = _parse_time(r["started_at"])
-        if t is not None and t > bound:
-            out.append(f"{fname}: run {r.get('id')!r} started_at {r['started_at']} is after the file was written "
-                       f"({bound.isoformat(timespec='seconds')}); removed (write the actual current time or leave it out)")
-            del r["started_at"]
+        try:
+            t = datetime.fromisoformat(str(r["started_at"]).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if t.tzinfo is not None and t > written:  # a time without offset is not compared (its zone is unknown)
+            out.append(f"note: {fname}: run {r.get('id')!r} started_at {r['started_at']} is later than the file's "
+                       f"modification time ({written.isoformat(timespec='seconds')}); kept, check that it was read "
+                       "from a clock")
     return out
 
 
@@ -399,15 +421,17 @@ def load_fragments(w: Path, problems: list[str] | None = None) -> list[tuple[str
             continue
         frag = read_json(f)
         strip_supplied_verification(frag)
-        late = drop_late_starts(frag, f, str(f.relative_to(w)))
+        late = drop_late_starts(frag, str(f.relative_to(w))) + late_start_notes(frag, f, str(f.relative_to(w)))
         if problems is not None:
             problems += late
         frags.append((str(f.relative_to(w)), frag))
     return frags
 
 
-def load_kg_inputs(w: Path, inputs: list[Path] | None = None) -> dict:
-    """Base document (verified > merged) plus checks/ and rubric fragments."""
+def load_kg_inputs(w: Path, inputs: list[Path] | None = None, time_notes: bool = False) -> dict:
+    """Base document (verified > merged) plus checks/ and rubric fragments. A started_at after its run's ended_at is
+    removed on every load; the removal, and the file-time notes (late_start_notes), are printed only with
+    time_notes (build_graph.py, once per audit), not by every stage that loads the inputs."""
     state = read_json(w / "source" / "metadata.json", {})
     paper_id = state.get("paper_id")
     if inputs:
@@ -426,9 +450,11 @@ def load_kg_inputs(w: Path, inputs: list[Path] | None = None) -> dict:
             if isinstance(d, dict) and any(k in container_classes() for k in d):
                 frags.append((str(f.relative_to(w)), d))
                 files.append(f)
-        late = [p for f, (fname, d) in zip(files, frags) for p in drop_late_starts(d, f, fname)]
+        # the base document was cleaned and reported by merge.py; the checks/ fragments are checked here
+        late = [p for f, (fname, d) in list(zip(files, frags))[1:]
+                for p in drop_late_starts(d, fname) + late_start_notes(d, f, fname)]
     kg, problems = merge_fragments(frags, paper_id or w.name)
-    if not inputs:
+    if not inputs and time_notes:
         problems = late + problems
     if problems:
         for p in problems:

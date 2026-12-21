@@ -3,6 +3,7 @@
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix pkgv: <https://brainkb.org/paper-kg/vocab/> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix frbr: <http://purl.org/vocab/frbr/core#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix pkg: <https://brainkb.org/paper-kg/> .
 @prefix fabio: <http://purl.org/spar/fabio/> .
@@ -1525,7 +1526,8 @@ pkg:ref_number a owl:DatatypeProperty ;
 pkg:reference_list a owl:ObjectProperty ;
 	rdfs:label "reference_list" ;
 	rdfs:range pkg:Reference ;
-	skos:definition "The entries of the publication's reference list. Set by scripts/build_graph.py from the references container, so every Reference is linked to the paper whether or not a citing sentence was located." ;
+	skos:broadMatch frbr:part ;
+	skos:definition "The entries of the publication's reference list. Set by scripts/build_graph.py from the references container, so every Reference is linked to the paper whether or not a citing sentence was located. Not biro:references, which runs the other way: in BiRO it goes from a bibliographic reference or record to the work it cites (domain biro:BibliographicReference or biro:BibliographicRecord, range frbr:Endeavour). BiRO links a paper to its entries through an intermediate list (paper frbr:part biro:ReferenceList, whose co:List items are the biro:BibliographicReference entries); this graph has no list node, so the paper-to-entry link is its own property, a narrower case of frbr:part (each entry is a part of the paper's text). Not dcterms:references either: the objects are the entries, not the cited works." ;
 	skos:inScheme pkg:schema .
 pkg:referenced_in a owl:ObjectProperty ;
 	rdfs:label "referenced_in" ;
@@ -1596,7 +1598,7 @@ pkg:retrieved_at a owl:DatatypeProperty ;
 pkg:revised_by a owl:ObjectProperty ;
 	rdfs:label "revised_by" ;
 	rdfs:range pkg:ExtractionRun ;
-	skos:definition "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py." ;
+	skos:definition "Runs that changed this record after it was generated (an independent review's overlay). generated_by stays the run that first generated it; set by scripts/apply_review.py, and by scripts/score_rubric.py on a rubric score the review corrected." ;
 	skos:inScheme pkg:schema .
 pkg:robustness_flags a owl:DatatypeProperty ;
 	rdfs:label "robustness_flags" ;

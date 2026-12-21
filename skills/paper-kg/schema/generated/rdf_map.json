@@ -951,6 +951,7 @@
   "deo": "http://purl.org/spar/deo/",
   "doco": "http://purl.org/spar/doco/",
   "fabio": "http://purl.org/spar/fabio/",
+  "frbr": "http://purl.org/vocab/frbr/core#",
   "kb": "https://brainkb.org/kb/",
   "linkml": "https://w3id.org/linkml/",
   "mp": "http://purl.org/mp/",
@@ -6129,7 +6130,7 @@
     "kind": "ref",
     "multivalued": true,
     "range": "Reference",
-    "uri": "http://purl.org/spar/biro/references",
+    "uri": "https://brainkb.org/paper-kg/referenceListEntry",
     "xsd": null
    },
    "related_articles": {
