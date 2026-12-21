@@ -81,8 +81,11 @@ done and what comes next.
 
 A flow pass that fails or is blocked (a content filter, a lost context) is recorded with
 `python scripts/status.py WORK --pass D blocked --reason "..."`; the other passes go on, `status.py`
-names the pass as the next step, and the report lists it as a coverage gap. Pass D owns figure
-panels and table transcriptions.
+names the pass as the next step, and the report lists it as a coverage gap. Pass D owns table
+transcriptions and the results read from text; figure panels come from pass F, which the host agent
+does inside pass D (one figure at a time, with its image) and a scripted run does as its own pass:
+one request per figure, each with that figure's image and caption, writing `extractions/45_figures.json`
+(`--figures N` limits it, `--figures 0` skips it; a backend that cannot see images skips it and says so). Images that are not a figure record's (supplement pages) stay with pass D.
 
 **Local models instead of the host agent.** Steps 2, 3, 5 and 7 can run on a local open-model
 server (MIT ORCD through orcd-llm, or any OpenAI-compatible vLLM/SGLang endpoint) with

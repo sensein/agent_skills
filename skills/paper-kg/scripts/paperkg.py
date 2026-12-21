@@ -9,7 +9,7 @@ existing work directory (resume). The steps, each skipped when already done:
 
     ingest     run.py ingest (acquire, parse, components, detect)            new input only
     classify   local_llm.py classify -> extractions/profile.json (confirmed)
-    flow       local_llm.py flow (id plan + passes A-E + links); done only when every pass is recorded done
+    flow       local_llm.py flow (id plan + passes A-E, F for figures + links); done only when every pass is recorded done
                with its fragment written; a flow that wrote no pass fails (exit 1) and reruns on the next call
     verify     run.py verify (merge, verify quotes, sentence coverage)
     gap        local_llm.py gap on uncited Methods sentences, then run.py verify   (skipped when none)
@@ -309,6 +309,8 @@ class Pipeline:
             return "done"
         if step == "flow":
             wanted = [x.strip().upper() for x in a.passes.split(",") if x.strip()]
+            if "D" in wanted and "F" not in wanted:  # the figure pass goes with the results pass
+                wanted.append("F")
             # passes already done (with their fragment) from an earlier call are kept; the rest run
             passes = flow_outcome(w, wanted)[1] or wanted
             rc = self.execute(self.local("flow", w, "--passes", ",".join(passes), chat=m["chat"]))
