@@ -131,8 +131,11 @@ class CaptionTest(unittest.TestCase):
                          line({"text": "2. Methods", "top": 140, "bottom": 150, "size": 9.5}),
                          line({"text": "A. Participants", "top": 180, "bottom": 190, "size": 9.5}),
                          line({"text": "1. The data are available on request.", "top": 220, "bottom": 230, "size": 9.5}),
-                         line({"text": "3 Our sample was drawn from two sites.", "top": 260, "bottom": 270, "size": 9.5})])
-        self.assertEqual([k for k, _ in ks], ["heading", "heading", "heading", "paragraph", "paragraph"])
+                         line({"text": "3 Our sample was drawn from two sites.", "top": 260, "bottom": 270, "size": 9.5}),
+                         line({"text": "3. Experimental design", "top": 300, "bottom": 310, "size": 9.5}),
+                         line({"text": "4. Data analysis", "top": 340, "bottom": 350, "size": 9.5})])
+        self.assertEqual([k for k, _ in ks], ["heading", "heading", "heading", "paragraph", "paragraph", "heading",
+                                              "heading"])
 
     def test_body_size_within_measurement_precision_is_not_smaller(self):
         self.assertFalse(parse_pdf.smaller_than_body(9.97, 10.0))

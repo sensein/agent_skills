@@ -322,11 +322,24 @@ def smaller_than_body(size: float, body_size: float) -> bool:
 # a footnote starts with a footnote mark, with a number glued to its text ("1The data"), or with a single number
 # whose text goes on in lower case ("1 The slight dependence ...", "1. The data are ..."); a multi-level number
 # ("2.1 Stimuli") or a number followed by a name ("2. Methods") is a heading
-FOOTNOTE_START = re.compile(r"^(?:[*\u2020\u2021\u00a7\u00b6\u2016#\u00b9\u00b2\u00b3\u2070-\u2079]|\d+[A-Za-z]|\d+\.?\s+\S+\s+[a-z])")
+# a footnote mark, or a number glued to its text ("1The data", "12Present address")
+FOOTNOTE_MARK = re.compile(r"^(?:[*\u2020\u2021\u00a7\u00b6\u2016#\u00b9\u00b2\u00b3\u2070-\u2079]|\d+[A-Za-z])")
+NUMBERED_TEXT = re.compile(r"^\d+\.?\s+(?P<rest>\S.*)$")
+# words that make a line read as a sentence, not a section title: finite verbs, personal pronouns, "see"
+SENTENCE_WORD = re.compile(r"\b(?:is|are|was|were|be|been|has|have|had|we|our|us|they|their|it|see|cf)\b", re.I)
 
 
 def looks_like_footnote(t: str) -> bool:
-    return bool(FOOTNOTE_START.match(t))
+    """A footnote mark or a number glued to text; or a numbered line whose text reads as a sentence (it ends in
+    sentence punctuation or contains a finite verb or pronoun). A sentence-case section title such as
+    "3. Experimental design" or "2 Data analysis" does not, so it stays a heading."""
+    if FOOTNOTE_MARK.match(t):
+        return True
+    m = NUMBERED_TEXT.match(t)
+    if not m:
+        return False
+    rest = m.group("rest").strip()
+    return bool(re.search(r"[.;,!]$", rest) or SENTENCE_WORD.search(rest))
 
 
 # a bold weight in the font name: Bold, SemiBold/DemiBold, Medium, Heavy, Black, and TeX's bold extended (CMBX10,
