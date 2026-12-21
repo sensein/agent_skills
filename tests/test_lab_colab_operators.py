@@ -612,7 +612,7 @@ class MissingProjectFieldTests(unittest.TestCase):
         gh, state = self.GH(), {}
         with tempfile.TemporaryDirectory() as tmp:
             project, stats = self.sync(gh, state, tmp)
-            project.add({"id": "proj:issue:1:opened", "node_id": "I_1", "kind": "issue", "spaces": ["proj"], "transition": "opened"})
+            project.add({"id": "proj:issue:1:opened", "repo": "proj", "node_id": "I_1", "kind": "issue", "spaces": ["proj"], "transition": "opened"})
             project.sweep()
             self.assertEqual(stats["errors"], 0)
             sets = [v for n, v in gh.mutations if n == "updateProjectV2ItemFieldValue"]

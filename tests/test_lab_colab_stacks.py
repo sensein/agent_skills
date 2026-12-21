@@ -316,8 +316,8 @@ class BoardTests(unittest.TestCase):
         return {"id": f"PVTI_{n}", "content": {"__typename": "PullRequest", "number": n, "url": f"u{n}", "state": "OPEN",
                                                "baseRefName": base, "headRefName": head,
                                                "headRepository": {"nameWithOwner": "sensein/proj"},
-                                               "repository": {"nameWithOwner": "sensein/proj"}},
-                "contributions": {"text": contributions} if contributions else None}
+                                               "repository": {"nameWithOwner": "sensein/proj", "isPrivate": True}},
+                "contributions": {"text": contributions} if contributions else None}  # unknown visibility: counts only
 
     def test_prune_lists_then_removes_pieces_moving_contributions_to_the_goal(self) -> None:
         board = [self.board_item(5, "stack/x", "p1", "kab: review"), self.board_item(8, "main", "q"),
@@ -361,6 +361,7 @@ class BoardTests(unittest.TestCase):
         res = sync.prune_board(gh, cfg, "me", {}, yes=True, now_t=NOW, sleep=lambda s: None)
         self.assertEqual(res["removed"], [])
         self.assertTrue(res["failed"] and "kept" in res["failed"][0])
+        self.assertIn("sensein/lab-colab#47", res["failed"][0])  # a Goal that is not restricted is named
 
 
 if __name__ == "__main__":

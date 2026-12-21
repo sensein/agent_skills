@@ -9,6 +9,7 @@ delivery text rules (external summaries quoted and marked untrusted). Nothing he
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -282,39 +283,202 @@ def matches(sub: dict, env: dict) -> bool:
 # --------------------------------------------------------------------------- GitHub I/O
 
 
+class GitHubUnavailable(urllib.error.URLError):
+    """GitHub kept failing with a transient error (a 5xx, a dropped or truncated reply, a reset connection) after the
+    client's retries. A URLError (so an OSError): every caller that stops cleanly on a network error stops on it too."""
+
+
+class GitHubTimeUp(GitHubUnavailable):
+    """The deadline set with `bounded` passed: no request, retry or pause runs past it."""
+
+
+def stop_note(err: BaseException) -> str:
+    """A calm line for a run that stopped on `err` (no urlopen text)."""
+    if isinstance(err, GitHubTimeUp):
+        return "the time for this run ran out"
+    reason = getattr(err, "reason", None) if isinstance(err, urllib.error.URLError) and \
+        not isinstance(err, urllib.error.HTTPError) else None
+    return f"stopped early: {str(reason if reason is not None else err)[:200]}"
+
+
+# Mutations that are safe to send twice: retried like reads. Any other mutation (an issue or a comment) is sent once.
+IDEMPOTENT_MUTATIONS = ("updateProjectV2ItemFieldValue", "clearProjectV2ItemFieldValue", "addProjectV2ItemById",
+                        "archiveProjectV2Item", "unarchiveProjectV2Item", "deleteProjectV2Item")
+RETRY_DELAYS = (2.0, 5.0, 15.0)  # seconds before each retry of a transient failure
+RETRY_AFTER_MAX = 60.0  # a 429 or secondary rate limit asking for a longer wait is not retried here
+WRITE_GAP_SECONDS = 1.0  # the client never sends two writes less than this apart, whatever the caller's pacing
+QUICK_SECONDS = 8.0  # the version check: one retry, this much time in all
+QUICK_PAUSE = 2.0  # the automatic sync in next/inbox: one retry, after at most this pause (no overall deadline)
+
+
+def _is_timeout(err: BaseException) -> bool:
+    import socket  # noqa: PLC0415
+    reason = getattr(err, "reason", None)
+    return isinstance(err, (TimeoutError, socket.timeout)) or isinstance(reason, (TimeoutError, socket.timeout)) \
+        or "timed out" in str(reason or err).lower()
+
+
+class bounded:
+    """`with bounded(gh, seconds=..., deadline=..., retries=..., retry_timeouts=..., max_pause=...)`: for the block, the
+    client stops (requests, retries and pauses) at the deadline (a time.monotonic() value, or `seconds` from now),
+    retries at most `retries` times, never pauses longer than `max_pause` before a retry (a longer Retry-After is not
+    retried), and with retry_timeouts=False never retries a timeout. A client without these settings (a test fake) is
+    left alone. Settings only tighten: an outer block's stricter ones are kept, and come back after the block."""
+
+    def __init__(self, gh, seconds: float | None = None, deadline: float | None = None, retries: int | None = None,
+                 retry_timeouts: bool | None = None, max_pause: float | None = None):
+        import time  # noqa: PLC0415
+        self.gh = gh
+        if seconds is not None:
+            deadline = time.monotonic() + seconds if deadline is None else min(deadline, time.monotonic() + seconds)
+        self.want = {"deadline": deadline, "max_retries": retries, "retry_timeouts": retry_timeouts, "max_pause": max_pause}
+        self.prev: dict | None = None
+
+    def __enter__(self):
+        if isinstance(self.gh, GitHub):
+            self.prev = {k: getattr(self.gh, k) for k in self.want}
+            for k, v in self.want.items():
+                if v is None:
+                    continue
+                if k == "deadline" and self.prev[k] is not None:
+                    v = min(v, self.prev[k])
+                if k in ("max_retries", "max_pause") and self.prev[k] is not None:
+                    v = min(v, self.prev[k])
+                if k == "retry_timeouts" and self.prev[k] is False:
+                    v = False  # never loosened by an inner block
+                setattr(self.gh, k, v)
+        return self.gh
+
+    def __exit__(self, *exc):
+        if self.prev is not None:
+            for k, v in self.prev.items():
+                setattr(self.gh, k, v)
+        return False
+
+
+def transient(err: BaseException) -> float | None:
+    """Seconds to wait before retrying `err`, or None when it is not transient. Transient: 5xx, 429 or a 403 with
+    Retry-After (up to RETRY_AFTER_MAX), a truncated or undecodable reply, a reset or dropped connection, a timeout."""
+    import http.client  # noqa: PLC0415
+    if isinstance(err, urllib.error.HTTPError):
+        if err.code in (500, 502, 503, 504):
+            return 0.0
+        if err.code in (403, 429):
+            try:
+                wait = float((err.headers or {}).get("Retry-After") or "")
+            except (TypeError, ValueError):
+                return 0.0 if err.code == 429 else None
+            return wait if wait <= RETRY_AFTER_MAX else None
+        return None
+    if isinstance(err, (http.client.IncompleteRead, http.client.RemoteDisconnected, http.client.BadStatusLine,
+                        ConnectionError, TimeoutError, json.JSONDecodeError)):
+        return 0.0
+    if isinstance(err, urllib.error.URLError):  # no HTTP status: DNS, refused, reset, timed out
+        return 0.0
+    return None
+
+
 class GitHub:
-    def __init__(self, token, state: dict):
+    """A small REST/GraphQL client. Transient failures are retried with backoff (RETRY_DELAYS) and, when they persist,
+    raised as GitHubUnavailable; writes (mutations and REST sends) are spaced at least WRITE_GAP_SECONDS apart."""
+
+    def __init__(self, token, state: dict, sleep=None):
+        import time  # noqa: PLC0415
         self.token = token  # a string, or a callable that returns a current token (an App's installation token)
         self.etags: dict = state.setdefault("etags", {})
         self.cache: dict = state.setdefault("cache", {})
         self._mixed = {k.lower(): k for k in self.etags if k != k.lower()}  # paths saved before keys were lower-cased
+        self._sleep = sleep or time.sleep
+        self._clock = time.monotonic
+        self._last_write = None
+        self.retries = 0  # transient failures retried in this client's life (reported by sync)
+        self.deadline: float | None = None  # with `bounded`: no retry, sleep or request past this monotonic time
+        self.max_retries: int | None = None  # with `bounded`: at most this many retries per call
+        self.retry_timeouts: bool | None = None  # with `bounded`: False never retries a timeout
+        self.max_pause: float | None = None  # with `bounded`: the longest pause before a retry
 
     def _headers(self) -> dict:
         token = self.token() if callable(self.token) else self.token
         return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28"}
 
+    def _left(self) -> float | None:
+        """Seconds left before the deadline (None: no deadline)."""
+        return None if self.deadline is None else self.deadline - self._clock()
+
+    def _timeout(self, default: float) -> float:
+        left = self._left()
+        if left is not None and left <= 0:
+            raise GitHubTimeUp("the time for this run ran out")
+        return default if left is None else max(0.5, min(default, left))
+
+    def _retrying(self, what: str, call, retry: bool = True):
+        """call() with retries on transient failures; GitHubUnavailable when they persist. Within `bounded`, at most
+        max_retries retries, none after the deadline (a sleep never runs past it), none on a timeout with
+        retry_timeouts=False."""
+        limit = len(RETRY_DELAYS) if self.max_retries is None else max(0, min(self.max_retries, len(RETRY_DELAYS)))
+        for attempt in range(limit + 1):
+            try:
+                return call()
+            except Exception as err:  # noqa: BLE001  classified below; anything else is re-raised as it was
+                if isinstance(err, GitHubTimeUp):
+                    raise
+                wait = transient(err)
+                if wait is not None and self.retry_timeouts is False and _is_timeout(err):
+                    retry = False
+                if wait is None or not retry:
+                    if wait is not None and not isinstance(err, OSError):
+                        raise GitHubUnavailable(f"{what}: {type(err).__name__}: {str(err)[:150]}") from err
+                    raise
+                pause = max(wait, RETRY_DELAYS[attempt]) if attempt < limit else 0.0
+                if self.max_pause is not None:
+                    if wait > self.max_pause:
+                        limit = attempt  # asked to wait longer than this step may: not retried
+                    pause = min(pause, self.max_pause)
+                left = self._left()
+                if left is not None and attempt < limit and pause >= left:
+                    raise GitHubTimeUp(f"{what}: the time for this run ran out") from err
+                if attempt == limit:
+                    raise GitHubUnavailable(f"{what}: {type(err).__name__}: {str(err)[:150]} "
+                                            f"(after {attempt} retries)") from err
+                self.retries += 1
+                self._sleep(pause)
+
+    def _write_gap(self) -> None:
+        if self._last_write is not None:
+            gap = WRITE_GAP_SECONDS - (self._clock() - self._last_write)
+            left = self._left()
+            if left is not None and gap >= left:
+                raise GitHubTimeUp("the time for this run ran out before the next write")
+            if gap > 0:
+                self._sleep(gap)
+        self._last_write = self._clock()
+
     def get(self, path: str, cache: bool = False, conditional: bool = True):
         """GET with ETag. A 304 (unchanged) returns None, or the cached body when cache=True.
         conditional=False sends no ETag and stores none (item details, read only when the item changed)."""
-        headers = self._headers()
         self._adopt_case(path)
-        if conditional and path in self.etags:
-            headers["If-None-Match"] = self.etags[path]
-        try:
-            with urllib.request.urlopen(urllib.request.Request(API + path, headers=headers), timeout=30) as resp:
-                body = json.loads(resp.read() or b"null")
-                if conditional and resp.headers.get("ETag"):
-                    self.etags[path] = resp.headers["ETag"]
-                if cache:
-                    self.cache[path] = body
-                return body
-        except urllib.error.HTTPError as err:
-            if err.code == 304:
-                return self.cache.get(path) if cache else None
-            if err.code == 404:
-                return None
-            raise
+
+        def once():
+            headers = self._headers()
+            if conditional and path in self.etags:
+                headers["If-None-Match"] = self.etags[path]
+            try:
+                with urllib.request.urlopen(urllib.request.Request(API + path, headers=headers),
+                                            timeout=self._timeout(30)) as resp:
+                    body = json.loads(resp.read() or b"null")
+                    if conditional and resp.headers.get("ETag"):
+                        self.etags[path] = resp.headers["ETag"]
+                    if cache:
+                        self.cache[path] = body
+                    return body
+            except urllib.error.HTTPError as err:
+                if err.code == 304:
+                    return self.cache.get(path) if cache else None
+                if err.code == 404:
+                    return None
+                raise
+        return self._retrying(f"GET {path.split('?')[0]}", once)
 
     def _adopt_case(self, path: str) -> None:
         """Paths are built from lower-case repo keys now; reuse an ETag (and cached body) saved under an
@@ -328,26 +492,44 @@ class GitHub:
                 self.cache[path] = self.cache.pop(old)
 
     def send(self, method: str, path: str, body: dict) -> dict:
-        req = urllib.request.Request(API + path, method=method, data=json.dumps(body).encode(),
-                                     headers={**self._headers(), "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read() or b"{}")
+        """A REST write, sent once (it may create an issue or a comment): a transient failure is not retried, but a
+        truncated reply or a dropped connection is still raised as GitHubUnavailable (an OSError)."""
+        self._write_gap()
 
+        def once():
+            req = urllib.request.Request(API + path, method=method, data=json.dumps(body).encode(),
+                                         headers={**self._headers(), "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=self._timeout(30)) as resp:
+                return json.loads(resp.read() or b"{}")
+        return self._retrying(f"{method} {path.split('?')[0]}", once, retry=False)
 
     def graphql(self, query: str, variables: dict | None = None) -> dict:
-        """POST a GraphQL query with the same auth; raises GraphQLError when the response carries errors."""
-        req = urllib.request.Request(GRAPHQL_URL, method="POST",
-                                     data=json.dumps({"query": query, "variables": variables or {}}).encode(),
-                                     headers={**self._headers(), "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            body = json.loads(resp.read() or b"{}")
+        """POST a GraphQL query with the same auth; raises GraphQLError when the response carries errors.
+        Queries and the idempotent Project mutations are retried on transient failures; other mutations are not."""
+        mutation = query.lstrip().startswith("mutation")
+        if mutation:
+            self._write_gap()
+
+        def once():
+            req = urllib.request.Request(GRAPHQL_URL, method="POST",
+                                         data=json.dumps({"query": query, "variables": variables or {}}).encode(),
+                                         headers={**self._headers(), "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=self._timeout(60)) as resp:
+                return json.loads(resp.read() or b"{}")
+        retry = not mutation or any(m in query for m in IDEMPOTENT_MUTATIONS)
+        body = self._retrying("GraphQL " + ("mutation" if mutation else "query"), once, retry=retry)
         if body.get("errors"):
-            raise GraphQLError(json.dumps(body["errors"])[:500])
+            raise GraphQLError(json.dumps(body["errors"])[:500], data=body.get("data"))
         return body.get("data") or {}
 
 
 class GraphQLError(RuntimeError):
-    pass
+    """GraphQL errors in a reply. `data` is whatever the reply carried besides them (GitHub answers what it can: a
+    board read by someone who cannot read some repos has those items' content null, plus one error each)."""
+
+    def __init__(self, message: str = "", data=None):
+        super().__init__(message)
+        self.data = data
 
 
 def already_delivered(gh, repo_path: str, key: str, since: str, writers: set[str] | frozenset = frozenset()) -> bool:
@@ -684,7 +866,7 @@ def _vis_memo(gh) -> dict:
             try:
                 saved = json.loads(_vis_cache_path().read_text())
                 cutoff = time.time() - VIS_TTL_HOURS * 3600
-                memo = {k: v for k, v in saved.items() if isinstance(v, list) and len(v) == 2 and v[1] > cutoff}
+                memo = {k: v for k, v in saved.items() if isinstance(v, list) and len(v) in (2, 3) and v[1] > cutoff}
             except (OSError, ValueError):
                 memo = {}
         try:
@@ -706,11 +888,15 @@ def save_vis_cache(gh) -> None:
         pass
 
 
-def _repo_vis(gh, ref: str, budget: Budget) -> str | None:
+def _repo_vis(gh, ref: str, budget: Budget, names: dict | None = None) -> str | None:
+    """The repo's visibility (None when it cannot be read). With `names`, also its current full name as GitHub gives
+    it (lower case), under ref.lower(), when known: a renamed repo answers its old name through a redirect."""
     import time  # noqa: PLC0415
     memo = _vis_memo(gh)
     key = ref.lower()
     if key in memo:
+        if names is not None and len(memo[key]) == 3 and memo[key][2]:
+            names[key] = memo[key][2]
         return memo[key][0]
     budget.spend()
     try:
@@ -720,8 +906,11 @@ def _repo_vis(gh, ref: str, budget: Budget) -> str | None:
             return None  # not cached: access can change
         raise
     vis = str(meta.get("visibility") or "").lower() or None if isinstance(meta, dict) else None
+    full = str(meta.get("full_name") or "").lower() if isinstance(meta, dict) else ""
+    if names is not None and full:
+        names[key] = full
     if vis in ("private", "internal"):  # only the stricter answer is kept: a repo made private is never seen as public
-        memo[key] = [vis, time.time()]
+        memo[key] = [vis, time.time(), full]
     return vis
 
 
@@ -831,9 +1020,174 @@ def restricted_switch(gh, config: dict, cache: dict) -> dict:
     return (cache["rollout"] or {}).get("spaces") or {}
 
 
+# --------------------------------------------------------------------------- spaces decide what is on the board
+#
+# The board holds only items whose repo belongs to a configured space ([spaces] <name>.repos). Every path that adds
+# items (sync, its Goals, the relay) checks that first; `sync --prune` lists (and with --yes removes) the items already
+# there from repos in no space. Within the spaces, [bus] project_add, [bus] external_track, [sync] external_private and
+# the board window still decide which items join. A repo renamed on GitHub still answers its old name through a
+# redirect, so a space that lists the old name keeps its items: they are matched by the repo's current name, and sync
+# notes the rename so the config can be updated.
+
+Q_BOARD_SPACES = ("query($org: String!, $number: Int!, $after: String) { organization(login: $org) { projectV2(number: $number) { "
+                  "items(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id isArchived "
+                  "content { __typename "
+                  "... on Issue { id number repository { nameWithOwner isPrivate } labels(first: 50) { nodes { name } } } "
+                  "... on PullRequest { id number repository { nameWithOwner isPrivate } labels(first: 50) { nodes { name } } } } "
+                  "spaces: fieldValueByName(name: \"Spaces\") { ... on ProjectV2ItemFieldMultiSelectValue { options { name } } } "
+                  "lastActivity: fieldValueByName(name: \"Last activity\") { ... on ProjectV2ItemFieldDateValue { date } } "
+                  "contributions: fieldValueByName(name: \"Contributions\") { ... on ProjectV2ItemFieldTextValue { text } } "
+                  "} } } } }")
+# One board item's own values, by its id: an issue or PR in another org does not list this org's Project among its
+# projectItems, so sync reads the board item directly instead of guessing (and rewriting) its values.
+Q_PITEM = ("query($id: ID!) { node(id: $id) { ... on ProjectV2Item { id isArchived project { id } "
+           "lastActivity: fieldValueByName(name: \"Last activity\") { ... on ProjectV2ItemFieldDateValue { date } } "
+           "spaces: fieldValueByName(name: \"Spaces\") { ... on ProjectV2ItemFieldMultiSelectValue { options { name } } } "
+           "contributions: fieldValueByName(name: \"Contributions\") { ... on ProjectV2ItemFieldTextValue { text } } } } }")
+Q_WORKFLOWS = ("query($org: String!, $number: Int!) { organization(login: $org) { projectV2(number: $number) { "
+               "workflows(first: 50) { nodes { name enabled } } } } }")
+SPACE_PAGES = 200  # 20,000 board items; one call per 100
+
+
+def space_aliases(config: dict, state: dict) -> dict[str, str]:
+    """{a configured repo's current full name on GitHub (lower case): its config key}, for repos renamed since they
+    were listed in [spaces]. Learned by sync from each repo's metadata (state["visibility"][key]["name"])."""
+    from colab import repo_key, repo_ref, repo_spaces  # noqa: PLC0415
+    org = config["org"]["name"]
+    out: dict[str, str] = {}
+    for key in repo_spaces(config):
+        name = str(((state.get("visibility") or {}).get(key) or {}).get("name") or "").lower()
+        if name and name != repo_ref(key, org).lower() and repo_key(name, org) not in repo_spaces(config):
+            out[name] = key
+    return out
+
+
+def space_key(full: str, config: dict, aliases: dict[str, str]) -> str | None:
+    """The [spaces] key a board item's repo (owner/name, as GitHub gives it) belongs to, or None: in no space."""
+    from colab import repo_key, repo_spaces  # noqa: PLC0415
+    if not full:
+        return None
+    key = repo_key(full, config["org"]["name"])
+    return key if key in repo_spaces(config) else aliases.get(full.lower())
+
+
+def _pitem_of(n: dict, project: str) -> dict:
+    """A board node (Q_BOARD_SPACES or Q_PITEM) in the shape Q_SYNC_PARTS gives a content's projectItems."""
+    return {"id": n.get("id"), "isArchived": bool(n.get("isArchived")), "project": {"id": project},
+            "spaces": n.get("spaces") or {}, "lastActivity": n.get("lastActivity") or {},
+            "contributions": n.get("contributions") or {}}
+
+
+def read_pitem(gh, item_id: str, project: str, budget: Budget) -> dict | None:
+    """The board item `item_id` with its Spaces, Last activity and Contributions; None when it is not on `project`."""
+    budget.spend()
+    n = (gh.graphql(Q_PITEM, {"id": item_id}) or {}).get("node") or {}
+    if not isinstance(n, dict) or n.get("id") != item_id or ((n.get("project") or {}).get("id") not in (None, project)):
+        return None
+    return _pitem_of(n, project)
+
+
+def spaces_backfill(gh, config: dict, state: dict, ids: dict, budget: Budget, write, report: dict, reserve: int,
+                    aliases: dict[str, str]) -> dict[str, dict]:
+    """Set Spaces on every board item whose value is empty or differs from its repo's spaces (plus its space:
+    labels), whatever its age and whatever --since says. Values already right are never rewritten. Items from repos in
+    no space are left alone (`sync --prune` lists them) and counted. Writes stop when the budget falls to `reserve`
+    (the rest of the run's work keeps that much); the page it stopped on is kept in state["spaces_scan"], and the next
+    run starts there. Returns {content node id: its board item} for the pages read, so the rest of the run reads
+    values from the board instead of re-adding items."""
+    from colab import declared_tiers, is_external, label_space_tiers, lab_opt_in, repo_spaces  # noqa: PLC0415
+    org, number = config["org"]["name"], int(config["org"]["project_number"])
+    member_of = repo_spaces(config)
+    declared, opt_in = declared_tiers(config), lab_opt_in(config)
+    index: dict[str, dict] = {}
+    scan = state.get("spaces_scan") or {}
+    after = scan.get("after") if scan.get("project") == ids["project"] else None
+    report.setdefault("spaces_backfilled", [])
+    report.setdefault("spaces_backfilled_restricted", 0)
+    report.setdefault("board_out_of_space", 0)
+    report.setdefault("board_unreadable", 0)
+    if not ids.get("field"):
+        return index
+    for _ in range(SPACE_PAGES):
+        if budget.left <= reserve:
+            state["spaces_scan"] = {"project": ids["project"], "after": after}
+            report["notes"].append("the Spaces check of the board stopped for the budget; the next sync continues from here")
+            return index
+        budget.spend()
+        try:
+            data = gh.graphql(Q_BOARD_SPACES, {"org": org, "number": number, "after": after}) or {}
+        except GraphQLError as err:
+            data = err.data if isinstance(err.data, dict) else None  # GitHub answers what it can
+            if not (((data or {}).get("organization") or {}).get("projectV2") or {}).get("items"):
+                # never let the check block the sync: start the next one from the top, and go on to the repos
+                state.pop("spaces_scan", None)
+                report["notes"].append(f"the Spaces check of the board could not read it ({str(err)[:120]}); "
+                                       "it starts again from the top next time")
+                return index
+        items = (((data.get("organization") or {}).get("projectV2") or {}).get("items")) or {}
+        nodes = items.get("nodes")
+        if not isinstance(nodes, list):
+            break  # no board in the reply: nothing checked, nothing written
+        for i, n in enumerate(nodes):
+            c = (n or {}).get("content") or {}
+            if not c:
+                report["board_unreadable"] += 1  # a repo this login cannot read: its items are redacted, skipped
+                continue
+            if c.get("__typename") not in ("Issue", "PullRequest"):
+                continue
+            repo = c.get("repository") or {}
+            full = str(repo.get("nameWithOwner") or "")
+            pitem = _pitem_of(n, ids["project"])
+            if c.get("id"):
+                index[c["id"]] = pitem
+            key = space_key(full, config, aliases)
+            if key is None:
+                report["board_out_of_space"] += 1
+                continue
+            labels = [str((x or {}).get("name") or "") for x in ((c.get("labels") or {}).get("nodes") or [])]
+            want = [x for x in desired_spaces(key, labels, member_of) if x in ids["options"]]
+            have = sorted(o.get("name") for o in ((pitem["spaces"] or {}).get("options") or []))
+            if not want or want == have:
+                continue
+            if budget.left <= reserve:  # this page again next run: what is right by then is skipped, not rewritten
+                state["spaces_scan"] = {"project": ids["project"], "after": after}
+                report["notes"].append("the Spaces check of the board stopped for the budget; the next sync continues "
+                                       "from here")
+                return index
+            write(f"set Spaces {full}#{c.get('number')}", M_SET, {"project": ids["project"], "item": n["id"],
+                                                                  "field": ids["field"],
+                                                                  "options": [ids["options"][x] for x in want]})
+            pitem["spaces"] = {"options": [{"name": x} for x in want]}
+            vis = {False: "public", True: "private"}.get(repo.get("isPrivate"))
+            tier = tier_of(vis, labels, _strictest(declared.get(key), *label_space_tiers(config, key, labels)),
+                           is_external(key), key in opt_in)
+            if tier == "restricted":
+                report["spaces_backfilled_restricted"] += 1  # counted, never named
+            else:
+                report["spaces_backfilled"].append(f"{full}#{c.get('number')}")
+        if not (items.get("pageInfo") or {}).get("hasNextPage"):
+            break
+        after = items["pageInfo"].get("endCursor")
+    state.pop("spaces_scan", None)  # the whole board was checked (or there was none to check)
+    return index
+
+
+def auto_add_workflows(gh, config: dict, budget: Budget) -> list[str]:
+    """Names of the Project's enabled built-in workflows that add items on their own (GitHub's "Auto-add to project",
+    "Auto-add sub-issues to project"): they ignore [spaces], so `sync --prune` names them. [] when unreadable."""
+    try:
+        budget.spend()
+        data = gh.graphql(Q_WORKFLOWS, {"org": config["org"]["name"], "number": int(config["org"]["project_number"])})
+    except (urllib.error.URLError, OSError, GraphQLError):
+        return []
+    nodes = ((((data or {}).get("organization") or {}).get("projectV2") or {}).get("workflows") or {}).get("nodes")
+    return sorted(str(w.get("name")) for w in nodes or [] if isinstance(w, dict) and w.get("enabled")
+                  and "auto-add" in str(w.get("name") or "").lower())
+
+
 def sync_once(gh, config: dict, login: str, state: dict, space: str | None = None, mode: str = "lab",
               members: set[str] | None = None, since: str | None = None, budget_calls: int | None = None,
-              dry_run: bool = False, sleep=None, now_t=None) -> dict:
+              dry_run: bool = False, sleep=None, now_t=None, backfill: bool = False) -> dict:
     """One sync under the caller's login: for each space repo in scope that the caller can read, list items updated
     since the caller's cursor, add the ones that belong on the Project ([bus] project_add kinds; external repos only
     when they involve the group, or every item with [bus] external_track = "all"), and set their Spaces and the caller's
@@ -843,7 +1197,11 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
     Never comments, delivers, or prints item text. Returns a report (refs and counts only).
     The board window: an item whose own last update is older than [sync] board_days is never added, with or without
     `since` (`too_old` counts them); each item handled gets "Last activity" (its updated_at date), and an archived board
-    item that is active again is unarchived."""
+    item that is active again is unarchived.
+    Only items whose repo is in a space are added (a Goal too). With `backfill` (every `colab.py sync` but the automatic
+    one) the run first checks Spaces on every board item (spaces_backfill), within half the budget and resumably.
+    A transient GitHub failure is retried by the client; one that persists stops the run with a note (never a
+    traceback), keeping each repo's cursor and the repo to resume from."""
     import time  # noqa: PLC0415
     from datetime import datetime, timedelta, timezone  # noqa: PLC0415
     from colab import (LOGIN_RX, declared_tiers, format_contributions, involved_by, is_external, lab_opt_in,  # noqa: PLC0415
@@ -864,7 +1222,7 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
     report = {"login": login, "dry_run": dry_run, "mode": mode, "space": space, "repos": 0, "items_seen": 0, "added": [],
               "spaces_set": [], "contributions_set": [], "unreadable": [], "personal_only": [], "carried": [], "notes": [], "writes": 0,
               "stacked": [], "goals_credited": [], "closed_prs_skipped": 0, "too_old": 0, "last_activity_set": [],
-              "unarchived": []}
+              "unarchived": [], "renamed": []}
     if not number:
         report["notes"].append("[org] project_number is not set: nothing to sync (run the bootstrap plan)")
         return report
@@ -883,6 +1241,9 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
     items_state = state.setdefault("items", {})
     seen_vis = state.setdefault("visibility", {})
     current = {"repo": None, "resume": None}
+    last = None  # the updated_at of the last item handled in the current repo (its cursor on a stop)
+    full_names: dict[str, str] = {}  # repo ref (lower) -> its current full name on GitHub, read with its visibility
+    board_index: dict[str, dict] = {}  # content node id -> its board item, from the Spaces check
     cache: dict = {}
     default_since = (now_t - timedelta(days=int(settings["lookback_days"]))).strftime("%Y-%m-%dT%H:%M:%SZ")
     cutoff = board_cutoff(config, now_t)  # nothing older joins the board, whatever `since` says
@@ -916,17 +1277,24 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
             state["project_ids"] = {"number": number, "at": now_t.isoformat(), "ids": ids}
             report["notes"] += [f"the Project has no {m} field (run plan/apply); it is skipped" for m in missing
                                 if m in ("Contributions", "Last activity")]
+        if backfill:
+            board_index = spaces_backfill(gh, config, state, ids, budget, write, report, budget.left // 2,
+                                          space_aliases(config, state))
         for repo in repos:
             current["repo"] = repo
+            last = None
             external = is_external(repo)
             ref = repo_ref(repo, org)
             known = seen_vis.get(repo) or {}
-            if known.get("v") and known.get("at", "") >= (now_t - timedelta(days=1)).isoformat():
-                vis = known["v"]  # visibility read within a day: no call
+            if known.get("v") and "name" in known and known.get("at", "") >= (now_t - timedelta(days=1)).isoformat():
+                vis = known["v"]  # visibility (and current name) read within a day: no call
             else:
-                vis = _repo_vis(gh, ref, budget)
+                vis = _repo_vis(gh, ref, budget, full_names)
                 if vis:
-                    seen_vis[repo] = {"v": vis, "at": now_t.isoformat()}
+                    seen_vis[repo] = {"v": vis, "at": now_t.isoformat(), "name": full_names.get(ref.lower())}
+            now_named = (seen_vis.get(repo) or {}).get("name")
+            if now_named and now_named != ref.lower() and repo_key(now_named, org) not in member_of:
+                report["renamed"].append(f"{ref} -> {now_named}")  # GitHub redirects the old name; the config should follow
             if vis is None:
                 report["unreadable"].append(repo)
                 continue
@@ -1005,7 +1373,8 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
                 if seen.get("updated_at") == item.get("updated_at") and seen.get("project_item") and since is None:
                     last = item.get("updated_at")
                     continue  # unchanged since this person last synced it
-                if budget.left < 5:  # an item can cost 5: read, add or unarchive, Spaces, Last activity, Contributions
+                if budget.left < 7:  # an item can cost 7: read, board read, add or unarchive, board read after the add,
+                    # Spaces, Last activity, Contributions: an external item is never left half written
                     carried = True
                     break
                 budget.spend()
@@ -1025,13 +1394,20 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
                     continue
                 pitem = next((p for p in ((node.get("projectItems") or {}).get("nodes") or [])
                               if ((p or {}).get("project") or {}).get("id") == ids["project"]), None)
+                if not pitem:  # another org's issue or PR never lists this Project: the board's own record, if any
+                    pitem = board_index.get(item["node_id"])
+                if not pitem and external and seen.get("project_item"):
+                    pitem = read_pitem(gh, seen["project_item"], ids["project"], budget)
                 item_id = (pitem or {}).get("id")
                 if not item_id:
                     item_id = write(f"add {key}", M_ADD, {"project": ids["project"], "content": item["node_id"]})
-                    report["added"].append(f"{ref}#{item.get('number')}")
                     if not isinstance(item_id, str):
                         last = item.get("updated_at")
                         continue
+                    if external and item_id != "dry-run":  # adding is idempotent: it may have been there all along
+                        pitem = read_pitem(gh, item_id, ids["project"], budget)
+                    if not pitem or not any((pitem.get(f) or {}) for f in ("spaces", "lastActivity", "contributions")):
+                        report["added"].append(f"{ref}#{item.get('number')}")
                 elif (pitem or {}).get("isArchived"):  # archived when it aged out; active again, so back on the board
                     write(f"unarchive {key}", M_UNARCHIVE, {"project": ids["project"], "item": item_id})
                     report["unarchived"].append(f"{ref}#{item.get('number')}")
@@ -1084,6 +1460,8 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
             if not item_id:
                 if not kinds_mine:
                     continue  # only the caller's own kinds put a Goal on the board; its pieces' activity alone does not
+                if space_key(goal_ref.split("#")[0], config, space_aliases(config, state)) is None:
+                    continue  # spaces decide what is on the board: a Goal in a repo in no space stays off it
                 item_id = write(f"add {goal_ref}", M_ADD, {"project": ids["project"], "content": g["node_id"]})
                 report["added"].append(goal_ref)
             elif pitem.get("isArchived"):  # its stack is active again: back on the board
@@ -1116,8 +1494,15 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
         current["resume"] = current["resume"] or current["repo"]
     except ProjectLookupError as err:
         report["notes"].append(f"could not read the Project ({err.what}); nothing was written")
-    except (urllib.error.URLError, OSError, GraphQLError) as err:
-        report["notes"].append(f"stopped early: {str(err)[:200]}")
+    except (urllib.error.URLError, OSError, GraphQLError, http.client.HTTPException) as err:
+        report["notes"].append(f"{stop_note(err)}; the next run continues from here")
+        current["resume"] = current["resume"] or current["repo"]
+    if current["repo"] and current["resume"] == current["repo"] and last and not dry_run and since is None:
+        cursors[current["repo"]] = max(cursors.get(current["repo"]) or "", last)  # what was handled stays handled
+    if report["renamed"]:
+        report["notes"].append("renamed on GitHub (the old name still works through a redirect): "
+                               + ", ".join(report["renamed"]) + "; update [spaces] to the new names")
+    report["retries"] = int(getattr(gh, "retries", 0) or 0)
     report["calls_used"] = budget.used
     if not dry_run:
         state["last_sync"] = now_t.isoformat()
@@ -1131,25 +1516,89 @@ def sync_once(gh, config: dict, login: str, state: dict, space: str | None = Non
 Q_BOARD_PRS = ("query($org: String!, $number: Int!, $after: String) { organization(login: $org) { projectV2(number: $number) { "
                "items(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id "
                "content { __typename ... on PullRequest { number url state baseRefName headRefName "
-               "headRepository { nameWithOwner } repository { nameWithOwner } } } "
+               "headRepository { nameWithOwner } repository { id nameWithOwner isPrivate } labels(first: 50) { nodes { name } } } "
+               "... on Issue { number url state repository { id nameWithOwner isPrivate } labels(first: 50) { nodes { name } } } } "
                "contributions: fieldValueByName(name: \"Contributions\") { ... on ProjectV2ItemFieldTextValue { text } } } } } } }")
 M_DELETE = ("mutation($project: ID!, $item: ID!) { deleteProjectV2Item(input: {projectId: $project, itemId: $item}) "
             "{ deletedItemId } }")
 BOARD_PAGES = 30
+OUT_OF_SPACE_CAP = 25  # more removals than this (or than OUT_OF_SPACE_SHARE of the board) need --force-many
+OUT_OF_SPACE_SHARE = 0.10
+
+
+def live_space_repos(gh, config: dict, budget: Budget) -> tuple[dict[str, str], dict[str, str], list[str]]:
+    """Every configured repo read live, never from a cache: ({repository node id: config key}, {current full name
+    (lower case): config key}, [config keys that could not be read]). GitHub follows a rename or a transfer on these
+    reads, and a repository's node id survives both, so a renamed repo is matched whatever the config still calls it."""
+    from colab import repo_ref, repo_spaces  # noqa: PLC0415
+    org = config["org"]["name"]
+    by_id: dict[str, str] = {}
+    by_name: dict[str, str] = {}
+    unresolved: list[str] = []
+    for key in sorted(repo_spaces(config)):
+        budget.spend()
+        try:
+            meta = gh.get(f"/repos/{repo_ref(key, org)}", conditional=False)
+        except urllib.error.HTTPError as err:
+            if err.code not in (401, 403, 404):
+                raise
+            meta = None
+        if isinstance(meta, dict) and (meta.get("node_id") or meta.get("full_name")):
+            if meta.get("node_id"):
+                by_id[str(meta["node_id"])] = key
+            if meta.get("full_name"):
+                by_name[str(meta["full_name"]).lower()] = key
+        else:
+            unresolved.append(key)
+    return by_id, by_name, unresolved
+
+
+def meta_spaces_match(gh, config: dict) -> str | None:
+    """None when the local [spaces] is the one on the meta repo's default branch (.colab/config.toml, read now);
+    otherwise why not. Removing items from the board on a stale or partial local config could empty it."""
+    import base64  # noqa: PLC0415
+    import tomllib  # noqa: PLC0415
+    from colab import repo_spaces  # noqa: PLC0415
+    org, meta = config["org"]["name"], config["org"].get("meta_repo") or ""
+    try:
+        blob = gh.get(f"/repos/{org}/{meta}/contents/.colab/config.toml", conditional=False)
+        remote = tomllib.loads(base64.b64decode(blob["content"]).decode()) if isinstance(blob, dict) else None
+    except (urllib.error.URLError, OSError, KeyError, TypeError, ValueError) as err:
+        return f"the meta repo's config could not be read ({str(err)[:100]})"
+    if not isinstance(remote, dict):
+        return f"the meta repo's config ({org}/{meta} .colab/config.toml) could not be read"
+    mine = {k: sorted(v) for k, v in repo_spaces(config).items()}
+    theirs = {k: sorted(v) for k, v in repo_spaces({**remote, "org": config["org"]}).items()}
+    if mine != theirs:
+        return (f"your local [spaces] differs from {org}/{meta}'s default branch: pull the meta clone (or point "
+                "COLAB_CONFIG at it) and run the dry run again")
+    return None
 
 
 def prune_board(gh, config: dict, login: str, state: dict, yes: bool = False, budget_calls: int = 400,
-                sleep=None, now_t=None) -> dict:
-    """Open PRs that do not belong on the board, removed with the caller's login: stack pieces (a stack is one unit,
-    and its Goal stands for it) and, when [bus] project_add leaves out "pull_request", every PR. A dry run unless
-    `yes`. Closed and merged PRs are never touched, and a PR holding Contributions with no Goal to move them to is
-    kept (listed under `kept`), so no credit is lost.
+                sleep=None, now_t=None, force_many: bool = False) -> dict:
+    """Items that do not belong on the board, removed from the Project with the caller's login (the issues and PRs
+    themselves are never touched). A dry run unless `yes`.
+    Spaces decide what is on the board: an issue or PR, in any state, whose repo is in no space ([spaces]
+    <name>.repos) is listed (`out_of_space` counts them by repo) and removed. Safeguards, so a bad config can never
+    empty the board: nothing is removed for this when [spaces] lists no repos; each configured repo is read live
+    (by node id and current name, so a renamed or transferred repo counts as itself), and while one cannot be read
+    nothing is removed for this; an item holding Contributions is kept (credit is never removed); with `yes`, the
+    local [spaces] must match the meta repo's default branch; and more than OUT_OF_SPACE_CAP removals, or more than
+    OUT_OF_SPACE_SHARE of the board, need `force_many`. Enabled built-in Project workflows that add items on their
+    own are named in the notes.
+    Then open PRs from repos in a space: stack pieces (a stack is one unit, and its Goal stands for it) and, when
+    [bus] project_add leaves out "pull_request", every PR. Closed and merged PRs are never touched there, and a PR
+    holding Contributions with no Goal to move them to is kept (listed under `kept`), so no credit is lost.
     Before a planned-stack piece is removed, its Contributions are merged into the Goal's board item (every login's
     kinds: they move, nothing is invented), so `credit` keeps them. Removing an item drops its other field values
-    (Status, Lead, Iteration...): the report lists each one, with why. Returns refs and counts only."""
+    (Status, Lead, Iteration...): the report lists each one, with why. Returns refs and counts only; items of
+    restricted repos (by repo tier, declared tier, or tier/space labels, and non-public repos outside the org) as
+    counts only, as prune_aged does."""
     import time  # noqa: PLC0415
     from datetime import datetime, timezone  # noqa: PLC0415
-    from colab import LOGIN_RX, format_contributions, parse_contributions  # noqa: PLC0415
+    from colab import (LOGIN_RX, declared_tiers, format_contributions, is_external, label_space_tiers, lab_opt_in,  # noqa: PLC0415
+                       parse_contributions, repo_key, repo_spaces)
     from colab_stack import stack_groups  # noqa: PLC0415
     sleep = sleep or time.sleep
     now_t = now_t or datetime.now(timezone.utc)
@@ -1160,25 +1609,109 @@ def prune_board(gh, config: dict, login: str, state: dict, yes: bool = False, bu
     number = int(config["org"].get("project_number") or 0)
     wanted = (config.get("bus") or {}).get("project_add", ["issue"])
     wanted = [wanted] if isinstance(wanted, str) else list(wanted or [])
-    report = {"login": login, "dry_run": not yes, "remove": [], "removed": [], "kept": [], "carried": [], "failed": [], "notes": []}
+    member_of = repo_spaces(config)
+    declared, opt_in = declared_tiers(config), lab_opt_in(config)
+    report = {"login": login, "dry_run": not yes, "remove": [], "remove_restricted": 0, "removed": [], "removed_restricted": 0,
+              "kept": [], "kept_restricted": 0, "carried": [], "failed": [], "out_of_space": {}, "out_of_space_restricted": 0,
+              "notes": []}
     if not number:
         report["notes"].append("[org] project_number is not set: nothing to prune")
         return report
+    plan: list[dict] = []  # what to remove: ref, board item id, why, goal, contributions, hidden
+
+    def hidden_of(c: dict) -> bool:
+        repo = c.get("repository") or {}
+        key = repo_key(str(repo.get("nameWithOwner") or ""), org)
+        labels = [str((x or {}).get("name") or "") for x in ((c.get("labels") or {}).get("nodes") or [])]
+        vis = {False: "public", True: "private"}.get(repo.get("isPrivate"))
+        return tier_of(vis, labels, _strictest(declared.get(key), *label_space_tiers(config, key, labels)),
+                       is_external(key), key in opt_in) == "restricted"
+
+    def keep(ref: str, why: str, hidden: bool) -> None:
+        if hidden:
+            report["kept_restricted"] += 1
+        else:
+            report["kept"].append({"item": ref, "why": why})
+
     try:
         budget.spend(LOOKUP_CALLS)
         ids, _ = project_field_ids(gh, org, number)
-        board: list[dict] = []
+        content_items: list[dict] = []
+        board_total = 0
         after = None
         for _ in range(BOARD_PAGES):
             budget.spend()
             data = gh.graphql(Q_BOARD_PRS, {"org": org, "number": number, "after": after}) or {}
             items = ((((data.get("organization") or {}).get("projectV2") or {}).get("items")) or {})
-            board += [n for n in items.get("nodes") or [] if ((n or {}).get("content") or {}).get("__typename") == "PullRequest"]
+            board_total += len(items.get("nodes") or [])
+            content_items += [n for n in items.get("nodes") or []
+                              if ((n or {}).get("content") or {}).get("__typename") in ("Issue", "PullRequest")]
             if not (items.get("pageInfo") or {}).get("hasNextPage"):
                 break
             after = items["pageInfo"]["endCursor"]
         else:
             report["notes"].append(f"the board has more than {BOARD_PAGES * 100} items; only the first were checked")
+        # spaces decide: items from repos in no space leave the board, whatever their kind or state
+        def full_of(n):
+            return str((n["content"].get("repository") or {}).get("nameWithOwner") or "")
+        candidates = [n for n in content_items if full_of(n) and repo_key(full_of(n), org) not in member_of]
+        live_names: dict[str, str] = {}
+        if candidates and not member_of:
+            report["notes"].append("[spaces] lists no repos: nothing is removed for being in no space (check the config)")
+            candidates = []
+        if candidates:  # never from a cache: a stale name must not make an in-space repo look out of space
+            by_id, live_names, unresolved = live_space_repos(gh, config, budget)
+            renamed: set[str] = set()
+            out: list[dict] = []
+            for n in candidates:
+                repo = n["content"].get("repository") or {}
+                key = by_id.get(str(repo.get("id") or "")) or live_names.get(full_of(n).lower())
+                if key:
+                    renamed.add(f"{key} -> {full_of(n).lower()}")
+                else:
+                    out.append(n)
+            if renamed:
+                report["notes"].append("listed in [spaces] under an old name (kept on the board): "
+                                       + ", ".join(sorted(renamed)) + "; update [spaces] to the new names")
+            if out and unresolved:
+                report["notes"].append(f"{len(unresolved)} configured repo(s) could not be read with your login "
+                                       f"({', '.join(unresolved[:5])}): an item that looks out of space may be one of "
+                                       "them, so none is removed for being in no space")
+            for n in out:
+                c = n["content"]
+                full, hidden = full_of(n).lower(), hidden_of(c)
+                ref = f"{full}#{c.get('number')}"
+                contrib = ((n.get("contributions") or {}).get("text") or "")
+                if hidden:
+                    report["out_of_space_restricted"] += 1
+                else:
+                    report["out_of_space"][full] = report["out_of_space"].get(full, 0) + 1
+                if unresolved:
+                    keep(ref, "its repo is in no space, but a configured repo could not be read", hidden)
+                elif contrib.strip():  # credit is never removed
+                    keep(ref, "its repo is in no space; it holds Contributions, so it stays", hidden)
+                else:
+                    plan.append({"item": ref, "id": n.get("id"), "why": "its repo is in no space ([spaces])", "goal": "",
+                                 "contributions": "", "hidden": hidden, "out_of_space": True})
+            n_out = sum(1 for p in plan if p.get("out_of_space"))
+            if n_out > OUT_OF_SPACE_CAP or n_out > OUT_OF_SPACE_SHARE * max(board_total, 1):
+                report["needs_force_many"] = True
+                if not force_many:
+                    report["notes"].append(f"{n_out} items from repos in no space is more than {OUT_OF_SPACE_CAP} or "
+                                           f"{int(OUT_OF_SPACE_SHARE * 100)}% of the board ({board_total}): check [spaces]; "
+                                           "removing them needs --force-many")
+        workflows = auto_add_workflows(gh, config, budget)
+        if workflows:
+            report["notes"].append("the Project's own workflows add items without checking [spaces]: "
+                                   + ", ".join(workflows) + "; turn them off in the Project's settings (Workflows), or "
+                                   "run `sync --prune` again after they add items")
+
+        def in_space(full: str) -> bool:
+            return repo_key(full, org) in member_of or full.lower() in live_names
+
+        out_refs = {p["item"] for p in plan} | {k["item"] for k in report["kept"]}
+        board = [n for n in content_items if n["content"].get("__typename") == "PullRequest" and in_space(full_of(n))
+                 and f"{full_of(n).lower()}#{n['content'].get('number')}" not in out_refs]
         rows = []
         for n in board:
             c = n["content"]
@@ -1209,17 +1742,34 @@ def prune_board(gh, config: dict, login: str, state: dict, yes: bool = False, bu
             else:
                 continue
             contrib = ((r["_item"].get("contributions") or {}).get("text") or "")
+            hidden = hidden_of(r["_item"]["content"])
             if contrib.strip() and not goal:  # nowhere to move them: removing would lose credit, so it stays
-                report["kept"].append({"item": ref, "why": why + "; it holds Contributions with no Goal to move them to"})
+                keep(ref, why + "; it holds Contributions with no Goal to move them to", hidden)
                 continue
-            report["remove"].append({"item": ref, "why": why, "goal": goal, "contributions": contrib})
-        if not yes or not report["remove"]:
+            plan.append({"item": ref, "id": r["_item"].get("id"), "why": why, "goal": goal, "contributions": contrib,
+                         "hidden": hidden})
+        for entry in plan:
+            if entry["hidden"]:
+                report["remove_restricted"] += 1  # counted, never named
+            else:
+                report["remove"].append({k: entry[k] for k in ("item", "why", "goal", "contributions")})
+        if not yes or not plan:
             return report
+        if any(e.get("out_of_space") for e in plan):  # removing for [spaces]: only on the lab's own, current config
+            why_not = meta_spaces_match(gh, config)
+            if not why_not and report.get("needs_force_many") and not force_many:
+                why_not = "too many items from repos in no space; check [spaces], then run again with --force-many"
+            if why_not:
+                report["refused"] = why_not
+                report["notes"].append(f"nothing was removed for being in no space: {why_not}")
+                plan = [e for e in plan if not e.get("out_of_space")]
         goal_items: dict[str, dict] = {}
-        for entry in report["remove"]:
+        for entry in plan:
+            failed_ref = "(restricted)" if entry["hidden"] else entry["item"]
             g = next((x for x in goals if x["ref"] == entry["goal"]), None) if entry["goal"] else None
             if entry["goal"] and entry["contributions"] and (not g or not g.get("node_id") or not ids.get("contributions")):
-                report["failed"].append(f"{entry['item']}: its Contributions could not be moved to {entry['goal']}; kept")
+                report["failed"].append(f"{failed_ref}: its Contributions could not be moved to "
+                                        f"{'its Goal' if entry['hidden'] else entry['goal']}; kept")
                 continue
             if g and entry["contributions"]:
                 if g["ref"] not in goal_items:  # the Goal's board item (added if missing), read once
@@ -1227,7 +1777,9 @@ def prune_board(gh, config: dict, login: str, state: dict, yes: bool = False, bu
                     node = (gh.graphql(Q_SYNC_ITEM, {"id": g["node_id"]}) or {}).get("node") or {}
                     pitem = next((p for p in ((node.get("projectItems") or {}).get("nodes") or [])
                                   if ((p or {}).get("project") or {}).get("id") == ids["project"]), None)
-                    if not pitem:
+                    if not pitem and not in_space(g["ref"].split("#")[0]):
+                        pitem = {"id": None, "contributions": {}}  # spaces decide: a Goal in no space never joins
+                    elif not pitem:
                         budget.spend()
                         reply = gh.graphql(M_ADD, {"project": ids["project"], "content": g["node_id"]}) or {}
                         sleep(interval)
@@ -1243,24 +1795,36 @@ def prune_board(gh, config: dict, login: str, state: dict, yes: bool = False, bu
                                         "text": format_contributions(merged)})
                     sleep(interval)
                     gi["text"] = format_contributions(merged)
-                    report["carried"].append(f"{entry['item']} -> {g['ref']}")
+                    if not entry["hidden"]:
+                        report["carried"].append(f"{entry['item']} -> {g['ref']}")
                 elif not gi["id"]:
-                    report["failed"].append(f"{entry['item']}: its Goal could not be put on the board; kept")
+                    report["failed"].append(f"{failed_ref}: its Goal "
+                                            f"{'' if entry['hidden'] else g['ref'] + ' '}could not be put on the board; kept")
                     continue
-            item_id = next(r["_item"]["id"] for r in rows if f"{r['repo']}#{r['number']}" == entry["item"])
+            if not entry.get("id"):
+                report["failed"].append(f"{failed_ref}: no board item id; kept")
+                continue
             try:
                 budget.spend()
-                gh.graphql(M_DELETE, {"project": ids["project"], "item": item_id})
+                try:
+                    gh.graphql(M_DELETE, {"project": ids["project"], "item": entry["id"]})
+                except GraphQLError as err:
+                    # a resent delete whose first send went through finds nothing left: the item is gone, as wanted
+                    if "NOT_FOUND" not in str(err) and "Could not resolve" not in str(err):
+                        raise
                 sleep(interval)
-                report["removed"].append(entry["item"])
+                if entry["hidden"]:
+                    report["removed_restricted"] += 1
+                else:
+                    report["removed"].append(entry["item"])
             except (urllib.error.URLError, OSError, GraphQLError) as err:
-                report["failed"].append(f"{entry['item']}: {str(err)[:120]}")
+                report["failed"].append(f"{failed_ref}: {str(err)[:120]}")
     except DetailBudget:
         report["notes"].append("the call budget ran out; run again for the rest")
     except ProjectLookupError as err:
         report["notes"].append(f"could not read the Project ({err.what}); nothing was removed")
-    except (urllib.error.URLError, OSError, GraphQLError) as err:
-        report["notes"].append(f"stopped early: {str(err)[:200]}")
+    except (urllib.error.URLError, OSError, GraphQLError, http.client.HTTPException) as err:
+        report["notes"].append(f"{stop_note(err)}; run again for the rest")
     return report
 
 
@@ -1358,7 +1922,7 @@ def prune_aged(gh, config: dict, login: str, yes: bool = False, budget_calls: in
         report["notes"].append(f"could not read the Project ({err.what}); nothing was changed")
         return report
     except (urllib.error.URLError, OSError, GraphQLError) as err:
-        report["notes"].append(f"stopped early while reading the board: {str(err)[:200]}")
+        report["notes"].append(f"{stop_note(err)} while reading the board")
     plan.sort(key=lambda p: p["do"] != "archive")  # archives first: they take items off the board
     for p in plan:
         if p["hidden"]:
@@ -1479,7 +2043,8 @@ def inbox_events(gh, config: dict, topics: list[dict], since: str, budget_calls:
 
     from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
     skipped: list[str] = []
-    with ThreadPoolExecutor(max_workers=INBOX_WORKERS) as pool:
+    with bounded(gh, deadline=budget.deadline), ThreadPoolExecutor(max_workers=INBOX_WORKERS) as pool:
+        # the inbox's deadline bounds the client too: no retry or sleep runs past it
         # Repos behind (with their own cursor) go first, oldest first, so a deadline never skips the same ones twice.
         behind = sorted((r for r in sources if (since_by_repo or {}).get(r)), key=lambda r: since_by_repo[r])
         order = behind + sorted(r for r in sources if r not in set(behind))
@@ -1487,7 +2052,7 @@ def inbox_events(gh, config: dict, topics: list[dict], since: str, budget_calls:
         for repo, fut in futures.items():
             try:
                 res = fut.result()
-            except DetailBudget:
+            except (DetailBudget, GitHubTimeUp):  # out of calls or time, in flight or not: read next time
                 skipped.append(repo)
                 continue
             except (urllib.error.URLError, OSError) as err:
