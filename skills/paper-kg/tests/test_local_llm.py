@@ -452,10 +452,6 @@ class OpenAILayoutTest(unittest.TestCase):
             self.assertEqual(calls, [["text", "image_url", "text"], ["text", "text"]])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class FigurePassTest(unittest.TestCase):
     """Pass F reads each figure image in its own request and writes extractions/45_figures.json."""
 
@@ -501,6 +497,44 @@ class FigurePassTest(unittest.TestCase):
         self.assertEqual((out["unread"], be.calls), (2, []))
         self.assertEqual(json.loads((self.w / "extractions" / "45_figures.json").read_text()), {})
 
-    def test_pass_d_reads_no_images_when_pass_f_runs(self):
-        a = args(chat="m", figures=-1, figure_pass=True)
-        self.assertFalse(a.figures and not getattr(a, "figure_pass", False))
+    def test_pass_d_reads_only_images_pass_f_does_not_cover(self):
+        from PIL import Image
+        self.assertEqual(L.d_images(args(figures=-1, figure_pass=True), self.w), [])
+        self.assertEqual(len(L.d_images(args(figures=-1, figure_pass=False), self.w)), 2)
+        page = self.w / "supp" / "s1_p1.png"
+        page.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (20, 20), "white").save(page)
+        (self.w / "parsed" / "supplements.json").write_text(json.dumps({"supplements": [
+            {"status": "image", "pages": [{"path": "supp/s1_p1.png"}]}]}))
+        self.assertEqual([p.name for p in L.d_images(args(figures=-1, figure_pass=True), self.w)], ["s1_p1.png"])
+
+    def test_figures_zero_still_writes_the_fragment(self):
+        be = FakeBackend([])
+        runner = L.Runner(args(chat="m", repair=0, figures=0, concurrency=1, sees=True), be)
+        be.sees_images = True
+        out = L.figure_pass(runner.a, runner, self.w, {})
+        self.assertEqual((out["unread"], be.calls), (2, []))
+        self.assertEqual(json.loads((self.w / "extractions" / "45_figures.json").read_text()), {})
+
+    def test_schema_leaves_component_slots_alone(self):
+        props = L.figure_schema("fig1")["$defs"]["Figure"]["properties"]
+        self.assertFalse({"caption", "page", "image_path", "figure_label", "label"} & set(props))
+        self.assertIn("panels", props)
+
+    def test_failed_figure_costs_only_that_figure(self):
+        class Flaky(FakeBackend):
+            sees_images = True
+
+            def chat_json(self, model, prompt, files, schema, *rest):
+                if any(Path(f).name == "fig1.png" for f in files):
+                    raise OSError("unreadable image")
+                return super().chat_json(model, prompt, files, schema, *rest)
+
+        runner = L.Runner(args(chat="m", repair=0, figures=-1, concurrency=2), Flaky([self.reply("fig2")]))
+        out = L.figure_pass(runner.a, runner, self.w, {})
+        self.assertEqual((out["read"], out["panels"]), (1, 1))
+        self.assertIn("fig1", out["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

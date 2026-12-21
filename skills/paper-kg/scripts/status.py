@@ -79,14 +79,14 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("work", type=Path)
     ap.add_argument("--pass", dest="pass_", nargs=2, metavar=("PASS", "STATUS"),
-                    help="record a flow pass outcome: PASS in A-E, STATUS in done, failed, blocked")
+                    help="record a flow pass outcome: PASS in A-F (F: figures, scripted runs), STATUS in done, failed, blocked")
     ap.add_argument("--reason", default="", help="why a pass failed or was blocked (no paper text)")
     a = ap.parse_args()
     w = a.work
     if a.pass_:
         p, status = a.pass_[0].upper(), a.pass_[1].lower()
-        if p not in FLOW_PASS_STEMS or status not in ("done", "failed", "blocked"):
-            ap.error("--pass takes a pass A-E and a status done|failed|blocked")
+        if p not in (*FLOW_PASS_STEMS, "F") or status not in ("done", "failed", "blocked"):
+            ap.error("--pass takes a pass A-F and a status done|failed|blocked")
         info = {"reason": a.reason} if a.reason else {}
         if status != "done":
             info["recover"] = pass_recovery(w, p)

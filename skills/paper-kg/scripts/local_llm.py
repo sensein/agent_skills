@@ -54,7 +54,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
-from pkglib import CAPTURED_CHILD_ENV, CONFIDENTIAL_ENV, GEN_DIR, confidential, mark_pass, mark_stage, now_iso, org_tokens, read_json, redact, write_json  # noqa: E402
+from pkglib import CAPTURED_CHILD_ENV, CONFIDENTIAL_ENV, GEN_DIR, confidential, load_state, mark_pass, mark_stage, now_iso, org_tokens, read_json, redact, write_json  # noqa: E402
 
 PY = sys.executable
 PROMPTS = ROOT / "prompts"
@@ -743,6 +743,21 @@ def figure_files(w: Path, limit: int) -> list[Path]:
     return figs
 
 
+def uncovered_images(w: Path, limit: int) -> list[Path]:
+    """The images pass F does not read (supplement pages, and the parsed/figures fallback when no figure record has
+    an image): pass D keeps attaching these when F runs, so no image goes unread."""
+    covered = {readable_image(w, t["image"]) for t in figure_targets(w)}
+    rest = [p for p in figure_files(w, -1) if p not in covered]
+    return rest[:limit] if 0 <= limit < len(rest) else rest
+
+
+def d_images(a, w: Path) -> list[Path]:
+    """Pass D's images: every image without pass F, only the ones F does not cover with it."""
+    if not a.figures:
+        return []
+    return uncovered_images(w, a.figures) if getattr(a, "figure_pass", False) else figure_files(w, a.figures)
+
+
 def validate(frag_path: Path, w: Path) -> list[str]:
     # the validator's full messages go back to the local model for repair and are never echoed: captured here with
     # the confidential console switch off for this one child (counts-only output would leave nothing to repair)
@@ -1074,6 +1089,12 @@ def run_pass(a, runner: Runner, w: Path, p: str, plan: dict, scope: str = "", pa
     """One flow pass. With `part` (split retry), the reply covers only `scope` and goes to llm/<stem>.part<k>.json;
     split_pass combines the parts into the fragment."""
     stem, keys, extra = PASSES[p]
+    files = [w / "parsed" / "fulltext.md"]
+    if p == "D":
+        files += d_images(a, w) if figures is None else figures
+    f_owns = p == "D" and getattr(a, "figure_pass", False)
+    if f_owns and len(files) == 1:
+        extra = [x for x in extra if x != "read_figure.md"]  # no image to read in this pass
     others = {q: OWNERS[q] for q in OWNERS if q != p}
     extra_props = None
     if p == "E":
@@ -1102,13 +1123,14 @@ def run_pass(a, runner: Runner, w: Path, p: str, plan: dict, scope: str = "", pa
               + ("Every StatisticValue carries its own evidence. A value read from a table is ONE cell: "
                  "extraction_method table_cell, evidence {table, cell: \"row,col\" from the grid, quote: that "
                  "cell's exact text}; a mean and its CI in two cells are two values.\n" if p == "D" else "")
+              + ("Pass F reads the numbered figures (their panels and figure_read values) from their images: write "
+                 "no figure_read values for them here; results the text states about a figure stay yours"
+                 + (", and read only the attached images (supplement pages and other images pass F does not cover)"
+                    if len(files) > 1 else "") + ".\n" if f_owns else "")
               + ("Result ids do not exist yet: write every result->claim link as a pending_links entry; write "
                  "claim->hypothesis, analysis->hypothesis and limitation->claim links as evidence_links.\n" if p == "E" else "")
               + "\n## Id plan (extractions/_idplan.json)\n```json\n" + json.dumps(plan, ensure_ascii=False) + "\n```\n"
               "\n## Existing ids\n" + existing_ids(w) + (f"\n\n## Scope of this request\n\n{scope}\n" if scope else ""))
-    files = [w / "parsed" / "fulltext.md"]
-    if p == "D" and a.figures and not getattr(a, "figure_pass", False):
-        files += figure_files(w, a.figures) if figures is None else figures
     if not part:
         PASS_INPUTS[p] = (prompt, files, schema)
     dest = w / "extractions" / f"{stem}.json" if not part else w / "llm" / f"{stem}.part{part}.json"
@@ -1208,7 +1230,7 @@ def split_pass(a, runner: Runner, w: Path, p: str, plan: dict, k: int) -> dict:
     groups = section_parts(w, k)
     if len(groups) < 2:
         raise LLMError(f"pass {p}: cannot split (fewer than two sections)", kind="cannot-split")
-    figs = figure_files(w, a.figures) if p == "D" and a.figures and not getattr(a, "figure_pass", False) else []
+    figs = d_images(a, w) if p == "D" else []
     parts, sides = [], []
     for i, secs in enumerate(groups, 1):
         share = figs[(i - 1) * len(figs) // len(groups): i * len(figs) // len(groups)]
@@ -1387,9 +1409,12 @@ def figure_targets(w: Path) -> list[dict]:
     for f in comp.get("figures", []) or []:
         img = f.get("image_path")
         if f.get("id") and img and (w / img).exists():
-            out.append({"id": f["id"], "caption": f.get("caption") or "", "page": f.get("page"),
+            out.append({"id": f["id"], "caption": f.get("caption") or "", "page": f.get("page"), "record": f,
                         "label": f.get("figure_label") or f.get("label") or f["id"], "image": w / img})
     return out
+
+
+F_FIGURE_SLOTS = {"id", "extraction_method", "evidence", "panels", "confidence", "rationale", "notes"}
 
 
 def figure_schema(fig_id: str) -> dict:
@@ -1399,6 +1424,9 @@ def figure_schema(fig_id: str) -> dict:
     figs = schema["properties"]["figures"]
     figs.update(minItems=1, maxItems=1)
     fd = schema["$defs"]["Figure"]
+    # only what F adds: caption, page, image path and label come from 02_components and must not be restated
+    fd["properties"] = {k: v for k, v in fd["properties"].items() if k in F_FIGURE_SLOTS}
+    fd["required"] = [k for k in fd.get("required", []) if k in F_FIGURE_SLOTS]
     fd["properties"]["id"] = {"type": "string", "enum": [fig_id]}
     fd["properties"]["panels"]["type"] = "array"
     fd["properties"]["panels"]["minItems"] = 1
@@ -1429,7 +1457,10 @@ def figure_pass(a, runner: Runner, w: Path, plan: dict) -> dict:
     if 0 <= a.figures < len(targets):
         print(f"  pass F: reading {a.figures} of {len(targets)} figure(s) (--figures); the rest stay unread",
               file=sys.stderr)
-        targets = targets[:a.figures]
+        n_all, targets = len(targets), targets[:a.figures]
+        if not targets:
+            write_json(dest, {})
+            return {"fragment": str(dest), "records": 0, "figures": n_all, "unread": n_all}
     base = (prompt_text("extraction_contract.md", "read_figure.md") + "\n\n" + LOCAL_RULES +
             "\n## Your task: pass F, ONE figure\n\nThe attached image is the figure named below; the full text is attached "
             "for context and ids. Write `figures` with exactly one record (this figure's id, extraction_method figure_read) "
@@ -1439,6 +1470,8 @@ def figure_pass(a, runner: Runner, w: Path, plan: dict) -> dict:
             "statement_text) and, only for simple axis-aligned plots, digitized values with value_low/value_high. Every "
             "evidence item names the figure (`figure`: its id) and the page. Result ids are 'R<figure id>_<n>' and "
             "value ids 'sv:<figure id>_<n>'; refer to analyses, groups and variables only by the planned or existing ids. "
+            "Every result names the analysis that produced it (produced_by, a planned or existing id) or says in "
+            "`rationale` why the paper describes none. "
             "If the figure is a micrograph, photo or diagram with nothing to digitize, describe it (reading_tier "
             "descriptive) and write no values.\n"
             "\n## Id plan (extractions/_idplan.json)\n```json\n" + json.dumps(plan, ensure_ascii=False) + "\n```\n"
@@ -1449,21 +1482,34 @@ def figure_pass(a, runner: Runner, w: Path, plan: dict) -> dict:
         prompt = base + (f"\n\n## This figure\n\nid: {t['id']}  label: {t['label']}  page: {t['page']}\n"
                          f"caption: {t['caption']}\n")
         files = [w / "parsed" / "fulltext.md", readable_image(w, t["image"])]
-        dest = w / "llm" / f"45_figures.part{k}.json"
+        dest = w / "llm" / f"45_figures.{re.sub(r'[^A-Za-z0-9_.-]', '_', t['id'])}.json"
         return runner.fragment(w, a.chat, prompt, files, figure_schema(t["id"]), f"pass_F_{t['id']}", dest,
                                "run:local-flow-F", f"read figures ({a.chat})", "extract")
 
-    parts, failed = [], []
+    by_k, failed = {}, []
     with cf.ThreadPoolExecutor(max_workers=max(1, a.concurrency)) as ex:
-        futs = {ex.submit(one, k, t): t["id"] for k, t in enumerate(targets, 1)}
+        futs = {ex.submit(one, k, t): (k, t) for k, t in enumerate(targets, 1)}
         for f in cf.as_completed(futs):
+            k, t = futs[f]
             try:
-                parts.append(read_json(Path(f.result()["fragment"]), {}) or {})
-            except LLMError as e:
-                failed.append(futs[f])
-                print(f"  pass F: {futs[f]}: {redact(e)}", file=sys.stderr)
+                part = read_json(Path(f.result()["fragment"]), {}) or {}
+            except Exception as e:  # noqa: BLE001 - an image or validator error costs this figure, not the pass
+                failed.append(t["id"])
+                print(f"  pass F: {t['id']}: {redact(e)}", file=sys.stderr)
+                continue
+            off = [r.get("id") for r in part.get("results") or [] if isinstance(r, dict)
+                   and not str(r.get("id", "")).startswith(f"R{t['id']}_")]
+            if off:
+                print(f"  pass F: {t['id']}: {len(off)} result id(s) without the prefix R{t['id']}_", file=sys.stderr)
+            for fig in part.get("figures") or []:  # the record's own label, so the merge sees no new scalar
+                if isinstance(fig, dict):
+                    fig["label"] = t["record"].get("label") or t["label"]
+            by_k[k] = part
+    parts = [by_k[k] for k in sorted(by_k)]  # figure order, whatever order the replies came in
+    failed.sort(key=[t["id"] for t in targets].index)
     conflicts: list[str] = []
     frag = combine_parts(parts, set(), conflicts) if parts else {}
+
     if parts:
         write_json(dest, frag)
     errs = (validate(dest, w) + contract_problems(frag)) if parts else []
@@ -1484,8 +1530,10 @@ def cmd_flow(a) -> int:
     plan = read_json(w / "extractions" / "_idplan.json") if (w / "extractions" / "_idplan.json").exists() and not a.replan \
         else idplan(a, runner, w)
     passes = [p.strip().upper() for p in a.passes.split(",") if p.strip()]
-    # pass F (figures) runs with pass D unless --figures 0, or alone when named
-    fig_pass = "F" in passes or ("D" in passes and a.figures != 0)
+    # pass F (figures) runs with pass D unless --figures 0 or it is already done, and whenever it is named
+    rec = (load_state(w).get("stages", {}).get("flow", {}) or {}).get("passes", {}) or {}
+    f_done = (rec.get("F") or {}).get("status") == "done" and (w / "extractions" / "45_figures.json").is_file()
+    fig_pass = "F" in passes or ("D" in passes and a.figures != 0 and not f_done)
     passes = [p for p in passes if p != "F"]
     a.figure_pass = fig_pass  # pass F reads the figures; pass D then reads the text and tables only
     report = {}

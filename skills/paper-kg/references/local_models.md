@@ -68,7 +68,7 @@ outputs (see the data rule in the orcd-llm skill).
 A pass that has no valid reply after `--attempts` is retried as `--split-retry` (default 2) smaller
 requests, each covering a contiguous group of sections; the parts are combined into the pass's
 fragment. Figures are read by pass F, one request per figure with its own image (no split needed);
-a figure whose request fails is named in the report and `flow --passes F` reruns the pass. A pass that still fails is recorded in
+each reply is kept in `llm/45_figures.<figure id>.json`, a figure whose request fails is named in the report, and `flow --passes F` reruns the pass. Pass D still gets the images F does not cover (supplement pages), and a later `flow --passes D` does not reread figures already done. A pass that still fails is recorded in
 `state.json` (`stages.flow.passes.<P>`), so `status.py` names it as the next step, `run.py audit`
 lists it in the report as a coverage gap, and `flow --passes D` reruns only that pass (the other
 fragments stay). Parameters whose `value_text` holds exactly one number that is also in their quote
