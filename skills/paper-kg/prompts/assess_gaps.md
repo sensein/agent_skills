@@ -25,7 +25,9 @@ Then run `python scripts/run_checks.py WORK` and `python scripts/compare_tables.
 
 ## Conventions (ids, runs, citing checks)
 
-- **Runs.** Each file you write declares its own `extraction_runs` entry with `stage: "assess"`
+- **Runs.** `checks/check_requests.json` is an instruction file for `run_checks.py`, not a
+  fragment: it holds `requests` only (the findings it yields carry `run:checks`). Each other
+  file you write declares its own `extraction_runs` entry with `stage: "assess"`
   (e.g. `run:assess-checklists`, `run:assess-judgment`), `associated_agent: ["agent:host-model"]`,
   and `used` naming the document versions you read.
 - **Checklist ids.** `checklist` is the worklist item's `checklist` value (`profile:<name>` for

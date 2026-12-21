@@ -35,6 +35,7 @@ prefixes:
   doco: http://purl.org/spar/doco/
   deo: http://purl.org/spar/deo/
   biro: http://purl.org/spar/biro/
+  frbr: http://purl.org/vocab/frbr/core#
   cito: http://purl.org/spar/cito/
   mp: http://purl.org/mp/
   oa: http://www.w3.org/ns/oa#
@@ -112,7 +113,7 @@ classes:
   Node:
     abstract: true
     description: Anything with a stable identifier and a short label.
-    slots: [id, label, description, notes]
+    slots: [id, label, description, notes, revised_by]
 
   EvidencedNode:
     abstract: true
@@ -143,7 +144,7 @@ classes:
             pages, authors, license, oa_status, publisher, crossref_relations,
             update_notices, author_records, editors, keywords_of, received_date,
             accepted_date, published_date, copyright_statement, copyright_holder,
-            article_type, subjects, related_articles, funded_by, generated_by]
+            article_type, subjects, related_articles, funded_by, reference_list, generated_by]
 
   DocumentVersion:
     is_a: Node
@@ -488,7 +489,7 @@ classes:
   ExtractionRun:
     is_a: Node
     class_uri: prov:Activity
-    slots: [stage, started_at, ended_at, associated_agent, used, run_parameters]
+    slots: [stage, started_at, ended_at, associated_agent, used, informed_by, run_parameters]
 
   Agent:
     is_a: Node
@@ -511,6 +512,14 @@ slots:
   extraction_method: {slot_uri: pkg:extractionMethod, range: ExtractionMethod, required: true}
   confidence: {slot_uri: pkg:confidence, range: float, minimum_value: 0, maximum_value: 1}
   generated_by: {slot_uri: prov:wasGeneratedBy, range: ExtractionRun}
+  revised_by:
+    slot_uri: prov:wasInfluencedBy
+    range: ExtractionRun
+    multivalued: true
+    description: >-
+      Runs that changed this record after it was generated (an independent review's overlay).
+      generated_by stays the run that first generated it; set by scripts/apply_review.py, and by
+      scripts/score_rubric.py on a rubric score the review corrected.
 
   # evidence
   quote: {slot_uri: oa:exact}
@@ -627,6 +636,21 @@ slots:
   citation_intents: {slot_uri: pkg:citationIntent, range: CitationIntent, multivalued: true}
   load_bearing: {slot_uri: pkg:loadBearing, range: boolean, description: "The paper relies on this reference for a method, instrument, parameter or validation."}
   retraction_status: {slot_uri: pkg:retractionStatus}
+  reference_list:
+    slot_uri: pkg:referenceListEntry
+    range: Reference
+    multivalued: true
+    broad_mappings: [frbr:part]
+    description: >-
+      The entries of the publication's reference list. Set by scripts/build_graph.py from the
+      references container, so every Reference is linked to the paper whether or not a citing
+      sentence was located. Not biro:references, which runs the other way: in BiRO it goes from a
+      bibliographic reference or record to the work it cites (domain biro:BibliographicReference or
+      biro:BibliographicRecord, range frbr:Endeavour). BiRO links a paper to its entries through an
+      intermediate list (paper frbr:part biro:ReferenceList, whose co:List items are the
+      biro:BibliographicReference entries); this graph has no list node, so the paper-to-entry link
+      is its own property, a narrower case of frbr:part (each entry is a part of the paper's text).
+      Not dcterms:references either: the objects are the entries, not the cited works.
   citing_evidence: {slot_uri: pkg:citingEvidence, range: Evidence, multivalued: true, inlined_as_list: true}
   supplement_label: {slot_uri: pkg:supplementLabel}
   retrieved: {slot_uri: pkg:retrieved, range: boolean}
@@ -853,6 +877,13 @@ slots:
   ended_at: {slot_uri: prov:endedAtTime, range: datetime}
   associated_agent: {slot_uri: prov:wasAssociatedWith, range: Agent, multivalued: true}
   used: {slot_uri: prov:used, range: DocumentVersion, multivalued: true}
+  informed_by:
+    slot_uri: prov:wasInformedBy
+    range: ExtractionRun
+    multivalued: true
+    description: >-
+      Earlier runs whose output this run read and acted on (the review: the runs that generated
+      the records it confirmed, changed, dropped or added a finding about).
   run_parameters: {slot_uri: pkg:runParameter, multivalued: true}
   agent_kind: {slot_uri: pkg:agentKind, range: AgentKind}
 

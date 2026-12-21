@@ -15,7 +15,26 @@ independent. Local runs use a different model instead (`local_llm.py review --ch
 
 Write `checks/_review.json` (underscore: it is an instruction file, not a fragment). Then run
 `python scripts/apply_review.py WORK`, which applies the operations, logs each one in
-`checks/review_log.json`, and records the review as its own `ExtractionRun`.
+`checks/review_log.json`, and records the review as its own `ExtractionRun`. A changed record
+keeps the run that generated it and gains `revised_by: run:review`; the review run is
+`informed_by` the runs whose records your operations name. `run.py audit` applies the review
+before it derives claim evidence, scores the rubric and grounds entities, so those stages see
+your corrections. Their own records are rebuilt afterwards, so:
+
+- **Rubric scores** (`rubric:<dimension>`): change one with `correct` on slot `score` (0-3) or
+  `not_applicable` (`true`), with a `note` (the rationale) and `based_on` (the record ids you
+  relied on; required). `apply_review.py` logs it as `deferred`, and the rubric stage
+  (`score_rubric.py`) applies it on top of the rule score and any `checks/_rubric.json`
+  override; the score then carries `revised_by: run:review`. Other operations on a score are refused.
+- **Claim evidence** (`claim_evidence`) is computed from the claims and their links and cannot be
+  corrected: correct the claim or the link instead.
+- **Entities** (`entities`, `entity_mentions`) cannot be edited.
+- `drop` works on any of these records: the review overlay is merged last.
+
+```json
+{"op": "correct", "target": "rubric:D1_data_availability", "slot": "score", "value": 2,
+ "based_on": ["st:data"], "note": "The data statement names a controlled-access process."}
+```
 
 ```json
 {"reviewer": {"id": "agent:judge", "label": "independent judge", "agent_kind": "language_model"},

@@ -14,6 +14,23 @@ Nothing in extractions/ or checks/ is edited. The result is checks/zz_review.jso
 marked `_overlay` (its records replace earlier ones with the same id) with `_drop` ids and its
 own ExtractionRun and reviewer Agent, so the graph records who changed what. Every operation,
 applied or refused, is logged in checks/review_log.json.
+
+Provenance (PROV-O): a changed record keeps generated_by (the run that first generated it) and
+gains revised_by run:review (prov:wasInfluencedBy). run:review is informed_by (prov:wasInformedBy)
+the runs that generated the records its operations name (targets, and the concerns of added
+findings); when no operation names a known record, by every run of the graph it reviewed.
+
+The review runs before the rubric, claim evidence and entity stages (run.py AUDIT), which rebuild
+their records afterwards, so an overlay edit of one of those records is not applied here (an overlay
+would replace the rebuilt record with a stale copy):
+  - `correct` / `set_status` on a rubric score (`rubric:*`) is logged as `deferred`: score_rubric.py reads
+    it from checks/_review.json and applies a valid `correct` itself (revised_by run:review);
+  - any other edit of a rubric score, the reproducibility assessment, claim evidence (computed from the
+    claims and their links: correct those instead) or an entity record is refused;
+  - `drop` is applied to any record, these included: zz_review.json is the last checks/ fragment merged,
+    so its drop list also removes records the later stages write.
+run:review is never informed_by the runs of those later stages (run:rubric, run:claim-evidence,
+run:entities-*): they run after the review, and the link would make a cycle in the run order.
 """
 from __future__ import annotations
 
@@ -31,6 +48,9 @@ RUN = "run:review"
 
 
 MAX_LABEL = 60  # shapes/paper_kg/naming.ttl, I11
+# containers rebuilt by stages that run after the review (run.py AUDIT: rubric, claim_evidence, entities)
+LATER_STAGE_KEYS = {"rubric_scores": "rubric", "reproducibility": "rubric", "claim_evidence": "claim_evidence",
+                    "entities": "entities", "entity_mentions": "entities", "entity_types": "entities"}
 
 
 def main() -> int:
@@ -56,6 +76,24 @@ def main() -> int:
     changed: dict[str, tuple[str, dict]] = {}
     drops, added, log = [], [], []
 
+    named: set[str] = set()  # known record ids the operations name (for informed_by)
+    revised: set[str] = set()  # ids an applied operation changed
+
+    class Deferred(Exception):
+        pass
+
+    def later(tid, kind):
+        key = index[tid][0] if tid in index else ("rubric_scores" if isinstance(tid, str) and tid.startswith("rubric:")
+                                                  else None)
+        if key not in LATER_STAGE_KEYS:
+            return
+        if key == "rubric_scores" and kind in ("correct", "set_status"):
+            raise Deferred("applied by the rubric stage (score_rubric.py reads it from checks/_review.json)")
+        hint = {"rubric_scores": " (correct a rubric score with `correct` on slot score or not_applicable)",
+                "reproducibility": " (use checks/_rubric.json)",
+                "claim_evidence": " (claim evidence is computed: correct the claim or its links instead)"}.get(key, "")
+        raise ValueError(f"{key} records are rebuilt by the {LATER_STAGE_KEYS[key]} stage after the review{hint}")
+
     def rec_for(tid):
         if tid in changed:
             return changed[tid]
@@ -71,7 +109,11 @@ def main() -> int:
     for i, op in enumerate(rev.get("operations", [])):
         kind, tid = op.get("op"), op.get("target")
         entry = {"i": i, "op": kind, "target": tid, "note": op.get("note")}
+        if isinstance(tid, str) and tid in index:
+            named.add(tid)
         try:
+            if kind not in ("add_finding", "drop"):  # a new finding may concern any record; a drop applies last
+                later(tid, kind)
             if kind == "add_finding":
                 r = dict(op["record"])
                 r.setdefault("generated_by_kind", "reviewer")
@@ -82,6 +124,7 @@ def main() -> int:
                     if tid not in index:
                         raise ValueError("add_finding needs concerns (I8): the record(s) the finding is about")
                     r["concerns"] = [tid]
+                named.update(c for c in r["concerns"] if isinstance(c, str) and c in index)
                 if len(str(r.get("label") or "")) > MAX_LABEL:
                     raise ValueError(f"label longer than {MAX_LABEL} characters (I11): a label is a name; put the "
                                      "sentence in title or rationale")
@@ -149,19 +192,36 @@ def main() -> int:
                             f"{json.dumps(op.get('value'), ensure_ascii=False)}. {op['note']}")
                 else:
                     raise ValueError(f"unknown op {kind!r}")
+                revised.add(tid)
                 entry["status"] = "applied"
+        except Deferred as ex:
+            entry["status"] = "deferred"
+            entry["reason"] = str(ex)
         except (ValueError, KeyError, TypeError) as ex:
             entry["status"] = "refused"
             entry["reason"] = str(ex)
         log.append(entry)
 
-    frag: dict = {"_overlay": True, "_drop": drops,
-                  "extraction_runs": [{"id": RUN, "label": "independent review", "stage": "review",
-                                       "started_at": now_iso(), "associated_agent": [reviewer["id"]]}],
-                  "agents": [reviewer]}
+    def runs_of(ids):
+        return {index[t][1]["generated_by"] for t in ids if isinstance(index[t][1].get("generated_by"), str)}
+
+    run_ids = {r.get("id") for r in kg.get("extraction_runs", []) if isinstance(r, dict)}
+    # runs of the stages after the review (their records, or their stage) never inform it: no cycle in the run order
+    after = runs_of(t for t, (key, _) in index.items() if key in LATER_STAGE_KEYS) | {
+        r.get("id") for r in kg.get("extraction_runs", []) if isinstance(r, dict)
+        and r.get("stage") in set(LATER_STAGE_KEYS.values())}
+    informed = runs_of(named) - after or runs_of(index) - after  # nothing named: the review read the whole graph
+    informed = sorted(x for x in informed if x in run_ids and x != RUN)
+    run = {"id": RUN, "label": "independent review", "stage": "review", "started_at": now_iso(),
+           "associated_agent": [reviewer["id"]]}
+    if informed:
+        run["informed_by"] = informed
+    frag: dict = {"_overlay": True, "_drop": drops, "extraction_runs": [run], "agents": [reviewer]}
     for tid, (key, r) in changed.items():
-        if tid in drops:
+        if tid in drops or tid not in revised:  # a refused operation changes nothing
             continue
+        if RUN not in (r.get("revised_by") or []):
+            r["revised_by"] = list(r.get("revised_by") or []) + [RUN]
         frag.setdefault(key, []).append(r)
     if added:
         frag.setdefault("findings", []).extend(added)
@@ -178,9 +238,9 @@ def main() -> int:
     mark_stage(w, "review", "done", **{k.replace(":", "_"): v for k, v in counts.items()})
     print("review:", json.dumps(counts))
     for e in log:
-        if e["status"] == "refused":
-            say(f"  refused op {e['i']} {e['op']} {e['target']}: {e['reason']}",
-                quiet=f"  refused op {e['i']} {e['op']} {e['target']}")
+        if e["status"] in ("refused", "deferred"):
+            say(f"  {e['status']} op {e['i']} {e['op']} {e['target']}: {e['reason']}",
+                quiet=f"  {e['status']} op {e['i']} {e['op']} {e['target']}")
     for e in errs:  # jsonschema messages embed the offending value
         say("  schema:", e, quiet=f"  schema: at /{e.split(': ', 1)[0]} (message withheld: confidential mode)")
     return 1 if errs else 0

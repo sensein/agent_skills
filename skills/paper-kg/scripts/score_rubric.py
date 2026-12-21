@@ -7,6 +7,14 @@ override any dimension, with a rationale and the ids it relied on; an override w
 `based_on` (or `not_applicable` with a reason) is refused. The report shows both the rule
 suggestion and the final score, so overrides are visible.
 
+The independent review (checks/_review.json, prompts/judge_review.md) may also correct a score. The
+review runs before this stage and apply_review.py leaves operations on `rubric:*` ids to it: a
+`correct` with slot `score` (0-3) or `not_applicable` (true), a `note` (the rationale) and `based_on`
+(known record ids, the same requirement as above) replaces the rule or checks/_rubric.json score;
+the record then gains `revised_by: [run:review]`, so the judge's change is told apart from the host
+model's overrides (source `judge` in rubric_report.json). Any other operation on a rubric score
+(`set_status`: scores have no status) is refused and listed with the other refused overrides.
+
 checks/_rubric.json (all keys optional):
   {"scores": {"D4_method_parameter_completeness": {"score": 2, "based_on": ["par:m", "jf:x"],
                                                     "rationale": "..."},
@@ -37,6 +45,7 @@ from merge import load_kg_inputs  # noqa: E402
 from pkglib import mark_stage, now_iso, read_json, write_json  # noqa: E402
 
 RUN = "run:rubric"
+REVIEW_RUN = "run:review"
 DIMS = ["D1_data_availability", "D2_code_availability", "D3_computational_environment",
         "D4_method_parameter_completeness", "D5_materials_availability", "D6_analysis_transparency",
         "D7_result_verifiability", "D8_generalizability"]
@@ -172,6 +181,42 @@ def suggest(kg: dict) -> dict[str, dict]:
     return out
 
 
+def review_overrides(w: Path, known: set[str]) -> tuple[dict[str, dict], list[str]]:
+    """Operations of checks/_review.json that target rubric:<dimension>: {dimension: override}, refused ones.
+    Applied only when the review overlay exists (apply_review.py ran), so revised_by names a run of the graph."""
+    rev = read_json(w / "checks" / "_review.json", {}) or {}
+    out: dict[str, dict] = {}
+    problems: list[str] = []
+    for i, op in enumerate(rev.get("operations") or []):
+        tid = op.get("target") if isinstance(op, dict) else None
+        if not (isinstance(tid, str) and tid.startswith("rubric:")):
+            continue
+        d, kind = tid.split(":", 1)[1], op.get("op")
+        where = f"review op {i} {kind} {tid}"
+        based = op.get("based_on") or []
+        based = [based] if isinstance(based, str) else list(based)
+        unknown = [b for b in based if b not in known]
+        if d not in DIMS:
+            problems.append(f"{where}: refused (unknown dimension)")
+        elif kind == "drop":
+            continue  # applied as a drop by the review overlay (zz_review.json)
+        elif kind != "correct":
+            problems.append(f"{where}: refused (a rubric score is changed with `correct` on slot score or "
+                            "not_applicable)")
+        elif REVIEW_RUN not in known:
+            problems.append(f"{where}: refused (apply_review.py has not run: no {REVIEW_RUN} in the graph)")
+        elif not op.get("note") or not based or unknown:
+            problems.append(f"{where}: refused (needs a note and known based_on ids; unknown={unknown})")
+        elif op.get("slot") == "not_applicable" and op.get("value") is True:
+            out[d] = {"not_applicable": True, "based_on": based, "rationale": op["note"]}
+        elif op.get("slot") == "score" and isinstance(op.get("value"), (int, float, str)) \
+                and str(op["value"]).strip() in ("0", "1", "2", "3"):
+            out[d] = {"score": int(str(op["value"]).strip()), "based_on": based, "rationale": op["note"]}
+        else:
+            problems.append(f"{where}: refused (slot must be score with a value 0-3, or not_applicable with true)")
+    return out, problems
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("work", type=Path)
@@ -185,7 +230,8 @@ def main() -> int:
     # singular slots count too: `publication` ("pub") is the basis of a dimension whose rule found nothing
     known = {r["id"] for slot, recs in kg.items() for r in (recs if isinstance(recs, list) else [recs])
              if isinstance(r, dict) and r.get("id")}
-    problems, scores, table = [], [], []
+    judged, problems = review_overrides(w, known)
+    scores, table = [], []
     for d in DIMS:
         s = dict(sugg[d])
         ov = (review.get("scores") or {}).get(d)
@@ -199,6 +245,8 @@ def main() -> int:
                 problems.append(f"{d}: override refused (needs score, rationale and known based_on ids; unknown={unknown})")
             else:
                 s, source = {"score": int(ov["score"]), "based_on": based, "rationale": ov["rationale"]}, "review"
+        if d in judged:  # the independent review reads the rule and host scores and has the last word
+            s, source = judged[d], "judge"
         rec = {"id": f"rubric:{d}", "label": d.replace("_", " ")[:60], "dimension": d, "extraction_method": "computed",
                "generated_by": RUN, "rationale": f"[{source}] {s['rationale']}"}
         if s.get("not_applicable"):
@@ -206,6 +254,8 @@ def main() -> int:
         else:
             rec["score"] = s["score"]
         rec["based_on"] = [b for b in s.get("based_on", []) if b in known] or (["pub"] if "pub" in known else [])
+        if source == "judge":
+            rec["revised_by"] = [REVIEW_RUN]  # generated_by stays run:rubric (prov:wasInfluencedBy run:review)
         scores.append(rec)
         table.append({"dimension": d, "rule_score": sugg[d].get("score"), "final": rec.get("score"),
                       "not_applicable": rec.get("not_applicable", False), "source": source, "weight": weights[d]})

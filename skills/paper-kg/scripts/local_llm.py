@@ -2780,6 +2780,8 @@ def review_schema() -> dict:
                          "slot": {"type": "string", "maxLength": 120},
                          "value": {"type": ["string", "number", "boolean"], "maxLength": 3000},
                          "evidence": {"type": "array", "items": {"$ref": "#/$defs/Evidence"}},
+                         # the record ids a rubric score correction relies on (score_rubric.py requires them)
+                         "based_on": {"type": "array", "items": {"type": "string", "maxLength": 200}},
                          "record": {"$ref": "#/$defs/Finding"}}}
     schema = {"type": "object", "additionalProperties": False, "required": ["operations"], "$defs": fs["$defs"],
               "properties": {

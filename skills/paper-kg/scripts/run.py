@@ -4,12 +4,14 @@
     python scripts/run.py ingest --pdf paper.pdf --out WORK_ROOT --privacy private|public  # S0-S3 + detect
     python scripts/run.py ingest --doi 10.xxxx/yyy --out WORK_ROOT --privacy private|public [--proxy]
     python scripts/run.py verify WORK          # merge + verify quotes after the model's flow passes
-    python scripts/run.py audit WORK           # select, checks, artifacts, rubric, review, claim evidence, graph, CQs, report
+    python scripts/run.py audit WORK           # select, checks, artifacts, review, claim evidence, rubric, graph, CQs, report
     python scripts/run.py stage NAME WORK      # one stage (see STAGES)
     python scripts/run.py reparse WORK         # the ingest stages from parse_pdf on (after glyphs were read: glyph_ocr.py)
     python scripts/status.py WORK              # what is done and what to do next
 
-A failing blocking stage stops the run with its exit code; earlier outputs stay in place. Advisory stages
+A failing blocking stage stops the run with its exit code; earlier outputs stay in place. The review is
+blocking: a failed apply_review.py (a schema error in its overlay) stops `audit` before claim evidence, the
+rubric, the graph and the report, since those would otherwise be built without the corrections it holds. Advisory stages
 (coverage, quotes, validate, cqs, entities, claim_evidence) never stop it: the report is always rendered, with a "graph does not conform"
 section when SHACL validation fails, and `audit` then exits 3 so a caller still sees the non-conformance
 (status.py shows it too). Any other advisory failure, or a crash of an advisory stage (validate included), exits 4;
@@ -67,8 +69,10 @@ STAGES = {
 }
 INGEST = ["acquire", "inbox", "parse_pdf", "structure", "parse_jats", "segment", "components", "supplements", "merge", "verify", "detect"]
 VERIFY = ["merge", "verify", "coverage"]
-AUDIT = ["select", "tables", "checks", "artifacts", "rubric", "review", "claim_evidence", "entities", "quotes", "coverage", "ledger", "build", "validate",
-         "cqs", "report"]
+# review before the stages that read its overlay (claim_evidence, rubric) so its corrections reach them in the same
+# pass; it runs after the checks and artifact probes whose findings it reviews
+AUDIT = ["select", "tables", "checks", "artifacts", "review", "claim_evidence", "rubric", "entities", "quotes", "coverage", "ledger",
+         "build", "validate", "cqs", "report"]
 # stages whose failure is information for the report, not a reason to withhold it
 # entities: the optional entity step; claim_evidence: derived inputs per claim that nothing downstream depends on
 ADVISORY = {"coverage", "ledger", "quotes", "validate", "cqs", "entities", "claim_evidence"}

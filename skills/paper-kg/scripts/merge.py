@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,6 +23,9 @@ from pkglib import GEN_DIR, now_iso, read_json, say, write_json  # noqa: E402
 
 SKIP = {"merged.json", "verified.json", "verification_report.json", "merge_report.json",
         "profile.json", "profile.detected.json", "quantity_index.json"}
+# checks/ files that are work files, not fragments: instructions a script reads (check requests, table
+# transcriptions) or logs it writes; a run block in one does not make its other keys records
+CHECK_WORK_FILES = {"check_requests.json", "table_transcriptions.json", "review_log.json", "coverage_ledger.json"}
 RDFMAP = read_json(GEN_DIR / "rdf_map.json")
 EVIDENCED = {c for c, m in RDFMAP["classes"].items() if "EvidencedNode" in m["ancestors"]}
 
@@ -354,19 +358,80 @@ def dangling_refs(kg: dict, known: set[str] | None = None) -> list[str]:
     return out
 
 
-def load_fragments(w: Path) -> list[tuple[str, dict]]:
+def _comparable(a: str, b: str) -> tuple[datetime, datetime] | None:
+    """Two ISO times, parsed, when they can be compared without assuming a time zone: both carry an offset, or
+    neither does (then both were written on the same clock). None otherwise, or when either does not parse."""
+    try:
+        ta, tb = datetime.fromisoformat(str(a).replace("Z", "+00:00")), datetime.fromisoformat(str(b).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (ta, tb) if (ta.tzinfo is None) == (tb.tzinfo is None) else None
+
+
+def drop_late_starts(frag: dict, fname: str) -> list[str]:
+    """A run cannot start after it ended. A run whose started_at is later than its own ended_at (both in the same
+    fragment) holds at least one time that was not read from a clock; started_at is removed (the slot is optional;
+    ended_at is kept) and the removal is returned as a problem. Decided from the fragment's content only. Record
+    times (checked_at, retrieved_at) are not compared: scripts stamp a run's started_at when they write the fragment,
+    which can be a second after the records they stamped first."""
+    if not isinstance(frag, dict):
+        return []
+    out = []
+    for r in frag.get("extraction_runs") or []:
+        if not isinstance(r, dict) or "started_at" not in r or "ended_at" not in r:
+            continue
+        both = _comparable(r["started_at"], r["ended_at"])
+        if both and both[0] > both[1]:
+            out.append(f"{fname}: run {r.get('id')!r} started_at {r['started_at']} is after its ended_at "
+                       f"{r['ended_at']}; started_at removed (write the actual time or leave it out)")
+            del r["started_at"]
+    return out
+
+
+def late_start_notes(frag: dict, path: Path, fname: str) -> list[str]:
+    """Notes only, nothing removed: a started_at later than the time the fragment file was last modified. A
+    hand-written start time later than the audit stages that read the fragment, with no ended_at or a consistent
+    one (issue 190), is not visible in the content; the file time is the only hint, and it is not reliable enough
+    to remove anything (archives round it, copies may keep or reset it, file servers and time zones shift it)."""
+    if not isinstance(frag, dict):
+        return []
+    try:
+        written = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+    except OSError:
+        return []
+    out = []
+    for r in frag.get("extraction_runs") or []:
+        if not isinstance(r, dict) or "started_at" not in r:
+            continue
+        try:
+            t = datetime.fromisoformat(str(r["started_at"]).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if t.tzinfo is not None and t > written:  # a time without offset is not compared (its zone is unknown)
+            out.append(f"note: {fname}: run {r.get('id')!r} started_at {r['started_at']} is later than the file's "
+                       f"modification time ({written.isoformat(timespec='seconds')}); kept, check that it was read "
+                       "from a clock")
+    return out
+
+
+def load_fragments(w: Path, problems: list[str] | None = None) -> list[tuple[str, dict]]:
     frags = []
     for f in sorted((w / "extractions").glob("*.json")):
         if f.name in SKIP or f.name.startswith("_"):
             continue
         frag = read_json(f)
         strip_supplied_verification(frag)
+        late = drop_late_starts(frag, str(f.relative_to(w))) + late_start_notes(frag, f, str(f.relative_to(w)))
+        if problems is not None:
+            problems += late
         frags.append((str(f.relative_to(w)), frag))
     return frags
 
 
-def load_kg_inputs(w: Path, inputs: list[Path] | None = None) -> dict:
-    """Base document (verified > merged) plus checks/ and rubric fragments."""
+def load_kg_inputs(w: Path, inputs: list[Path] | None = None, time_notes: bool = False) -> dict:
+    """Base document (verified > merged) plus checks/ and rubric fragments. A started_at after its run's ended_at is
+    removed on every load; the removal, and the file-time notes (late_start_notes), are printed only with
+    time_notes (build_graph.py, once per audit), not by every stage that loads the inputs."""
     state = read_json(w / "source" / "metadata.json", {})
     paper_id = state.get("paper_id")
     if inputs:
@@ -377,13 +442,20 @@ def load_kg_inputs(w: Path, inputs: list[Path] | None = None) -> dict:
         if not base.exists():
             base = w / "extractions" / "merged.json"
         frags = [(str(base.relative_to(w)), read_json(base))]
+        files = [base]
         for f in sorted((w / "checks").glob("*.json")):
-            if f.name.endswith("_report.json") or f.name.startswith("_"):
+            if f.name.endswith("_report.json") or f.name.startswith("_") or f.name in CHECK_WORK_FILES:
                 continue
             d = read_json(f)
             if isinstance(d, dict) and any(k in container_classes() for k in d):
                 frags.append((str(f.relative_to(w)), d))
+                files.append(f)
+        # the base document was cleaned and reported by merge.py; the checks/ fragments are checked here
+        late = [p for f, (fname, d) in list(zip(files, frags))[1:]
+                for p in drop_late_starts(d, fname) + late_start_notes(d, f, fname)]
     kg, problems = merge_fragments(frags, paper_id or w.name)
+    if not inputs and time_notes:
+        problems = late + problems
     if problems:
         for p in problems:
             print("merge:", p, file=sys.stderr)  # ids, file names and key names only
@@ -432,8 +504,10 @@ def main() -> int:
               f"{len(pending)} reference(s) to planned ids not yet written (pending)")
         return 1 if (errs or missing or labels) else 0
     meta = read_json(a.work / "source" / "metadata.json", {})
-    frags = load_fragments(a.work)
+    late: list[str] = []
+    frags = load_fragments(a.work, late)
     kg, problems = merge_fragments(frags, meta.get("paper_id") or a.work.name)
+    problems = late + problems
     problems += fill_unknown_origin(kg)
     errs = schema_errors(kg)
     dangling = dangling_refs(kg)

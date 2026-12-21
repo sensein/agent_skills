@@ -371,7 +371,8 @@ class ShapesTest(unittest.TestCase):
         p.update({"design_types": ["randomized_controlled_trial", "laboratory_experiment"], "randomized": ["no", "yes"],
                   "blinded": ["not_reported"], "preregistration": ["no"], "units_of_analysis": ["pot"],
                   "contradicting_results": ["R1"], "findings_against": ["F1"], "findings_on_contradicting": ["F1"],
-                  "notes": "designs: every study design of the paper", "description": "synthetic"})
+                  "notes": "designs: every study design of the paper", "description": "synthetic",
+                  "revised_by": [ce.RUN]})  # a Node slot (set by apply_review.py); any run id resolves
         slots = set(json.loads((SKILL / "schema" / "generated" / "rdf_map.json").read_text())["slots"]["ClaimEvidence"])
         self.assertEqual(slots - set(p), set())  # every slot of the class is exercised
         self.assertEqual(merge.schema_errors(kg), [])
