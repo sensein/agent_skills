@@ -41,6 +41,15 @@ Traversal (all through records already in the graph):
                it support it, so matching the contradicting side alone never puts a finding in for/against.
                A finding that bears on both sides (an analysis behind a supporting and a contradicting
                result, or one naming results on both sides) is listed in both.
+  analytic     when the study is analytic (pkglib.analytic_study, the one decision score_rubric and
+               select_checklists use too: every design type of the confirmed profile, or without one of the
+               graph's study_designs, is theoretical_derivation or numerical_verification, and no empirical
+               record contradicts it), the sample, control, allocation (randomized, blinded, preregistration) and
+               uncertainty inputs do not apply and are not listed as missing (said in notes); "no statistic values"
+               is not listed when every supporting result is derived_by a derivation step that names its equations
+               (pkglib.derivation_supported, the rule of rubric D7).
+               The derivation steps (`derived_by`) and the assumptions (`assumes`) of the supporting results are
+               listed in based_on.
 
     python scripts/claim_evidence.py WORK
 """
@@ -52,7 +61,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from merge import load_kg_inputs  # noqa: E402
-from pkglib import mark_stage, now_iso, write_json  # noqa: E402
+from pkglib import analytic_study, derivation_supported, mark_stage, now_iso, write_json  # noqa: E402
 
 RUN = "run:claim-evidence"
 OUT = "claim_evidence.json"
@@ -167,7 +176,7 @@ def against(f: dict) -> bool:
             and f.get("severity") != "info")
 
 
-def profile(claim: dict, kg: dict, by_id: dict, links: list[dict]) -> dict:
+def profile(claim: dict, kg: dict, by_id: dict, links: list[dict], analytic: bool = False) -> dict:
     cid = claim["id"]
     kinds = {k: {i for r in as_list(kg.get(k)) if isinstance(r, dict) for i in ids(r)} for k in ("results", "analyses")}
     result_scope = kinds["results"] | value_ids([r for r in as_list(kg.get("results")) if isinstance(r, dict)])
@@ -293,26 +302,42 @@ def profile(claim: dict, kg: dict, by_id: dict, links: list[dict]) -> dict:
             missing.append("no statistic values")
         elif supporting and not unc:
             missing.append("no uncertainty reported")
+    if missing and analytic:
+        skip = {"no sample set traced", "no sample size", "no unit of analysis", "no control group",
+                "no uncertainty reported", *(f"{slot} not stated" for slot in TRISTATE_SLOTS)}
+        if sup_recs and len(derivation_supported(sup_recs, kg, analytic)) == len(sup_recs):
+            skip.add("no statistic values")
+        kept = [m for m in missing if m not in skip]
+        if len(kept) < len(missing):
+            notes.append("analytic design: sample, control, allocation and uncertainty inputs do not apply")
+        missing = kept
     if missing:
         rec["missing_inputs"] = missing
     if notes:
         rec["notes"] = "; ".join(notes)
+    derivations = uniq(d for r in sup_recs for d in ids(r.get("derived_by")))
+    assumptions = uniq(x for r in sup_recs + [by_id[d] for d in derivations if isinstance(by_id.get(d), dict)]
+                       for x in ids(r.get("assumes")))
     based = ([i for l in sup_links + con_links for i in ids(l)] + supporting + contradicting + analyses + con_analyses
-             + ss_ids + group_ids + design_ids + f_for + f_against + f_con)
+             + derivations + assumptions + ss_ids + group_ids + design_ids + f_for + f_against + f_con)
     rec["based_on"] = [b for b in uniq(based) if b in by_id]
     if not rec["based_on"]:
         del rec["based_on"]
     return rec
 
 
-def compute(kg: dict) -> list[dict]:
+def compute(kg: dict, analytic: bool | None = None) -> list[dict]:
+    """Evidence inputs per claim. `analytic` is pkglib.analytic_study's decision (main passes it with the work
+    directory, so the confirmed profile decides); None decides from this graph alone."""
+    if analytic is None:
+        analytic = analytic_study(None, kg)
     by_id = {i: r for k, v in kg.items() if isinstance(v, list) for r in v if isinstance(r, dict) for i in ids(r)[:1]}
     for r in as_list(kg.get("results")):  # inlined statistic values have path ids after merge
         for v in as_list(r.get("values") if isinstance(r, dict) else None):
             for i in ids(v)[:1]:
                 by_id.setdefault(i, v)
     links = [l for l in as_list(kg.get("evidence_links")) if isinstance(l, dict)]
-    return [profile(c, kg, by_id, links) for c in as_list(kg.get("claims")) if isinstance(c, dict) and isinstance(c.get("id"), str)]
+    return [profile(c, kg, by_id, links, analytic) for c in as_list(kg.get("claims")) if isinstance(c, dict) and isinstance(c.get("id"), str)]
 
 
 def fragment(kg: dict, recs: list[dict]) -> dict:
@@ -333,7 +358,7 @@ def main() -> int:
     if out.exists():
         out.unlink()  # never read an earlier run's profiles back in
     kg = load_kg_inputs(w)
-    recs = compute(kg)
+    recs = compute(kg, analytic_study(w, kg))
     write_json(out, fragment(kg, recs))
     # linked = a result or analysis is linked (supporting or contradicting), the complement of "no result linked"
     with_result = sum(1 for r in recs if "no result linked" not in (r.get("missing_inputs") or []))

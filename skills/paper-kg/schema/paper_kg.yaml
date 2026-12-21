@@ -94,6 +94,7 @@ classes:
       results: {range: Result, multivalued: true, inlined_as_list: true}
       claims: {range: Claim, multivalued: true, inlined_as_list: true}
       limitations: {range: Limitation, multivalued: true, inlined_as_list: true}
+      assumptions: {range: Assumption, multivalued: true, inlined_as_list: true}
       evidence_links: {range: EvidenceLink, multivalued: true, inlined_as_list: true}
       checklist_assessments: {range: ChecklistAssessment, multivalued: true, inlined_as_list: true}
       findings: {range: Finding, multivalued: true, inlined_as_list: true}
@@ -303,8 +304,13 @@ classes:
     is_a: EvidencedNode
     class_uri: pkg:ProcessStep
     close_mappings: [prov:Activity]
+    description: >-
+      One step of the method as the paper describes it. A derivation step (step_type
+      derivation) names the equations it starts from in inputs, the equation it arrives at
+      in outputs and the equations it applies in implements_equations, and the assumptions
+      it invokes in assumes; this is how links between equations are stated.
     slots: [step_type, order, inputs, outputs, uses_software, uses_materials,
-            has_parameters, precedes, implements_equations]
+            has_parameters, precedes, implements_equations, assumes]
 
   Parameter:
     is_a: EvidencedNode
@@ -317,7 +323,7 @@ classes:
     slots: [analysis_type, test_name, ontology_term, software_function,
             uses_software, applied_to, variables, covariates,
             multiplicity_correction, sidedness, validation_scheme,
-            has_parameters, order]
+            has_parameters, order, assumes]
 
   Software:
     is_a: EvidencedNode
@@ -335,7 +341,7 @@ classes:
     class_uri: pkg:Result
     close_mappings: [mp:Data]
     slots: [statement_text, produced_by, sample_set, groups, variables,
-            direction, reported_in, values]
+            direction, reported_in, values, derived_by, assumes]
 
   StatisticValue:
     is_a: EvidencedNode
@@ -348,12 +354,22 @@ classes:
   Claim:
     is_a: EvidencedNode
     class_uri: mp:Claim
-    slots: [statement_text, claim_origin, claim_strength, claim_location, hedged, scope, cites_references]
+    slots: [statement_text, claim_origin, claim_strength, claim_location, hedged, scope, cites_references, assumes]
 
   Limitation:
     is_a: EvidencedNode
     class_uri: pkg:Limitation
     slots: [statement_text, author_stated, qualifies]
+
+  Assumption:
+    is_a: EvidencedNode
+    class_uri: pkg:Assumption
+    description: >-
+      Something a model, derivation or analysis takes as given (a modeling assumption, an
+      ansatz, a boundary or initial condition, an approximation, a parameter regime), as
+      the paper states it. Records that rest on it name it in assumes. An assumption is
+      not a Limitation (a stated weakness) nor a Hypothesis (a prediction put to a test).
+    slots: [statement_text, local_label, assumption_kind, scope, author_stated]
 
   EvidenceLink:
     is_a: EvidencedNode
@@ -720,6 +736,8 @@ slots:
   has_parameters: {slot_uri: pkg:hasParameter, range: Parameter, multivalued: true}
   precedes: {slot_uri: pkg:precedes, range: Node, multivalued: true}
   implements_equations: {slot_uri: pkg:implementsEquation, range: Equation, multivalued: true}
+  assumes: {slot_uri: pkg:assumes, range: Assumption, multivalued: true, description: "Assumptions this record rests on (an Assumption of this paper)."}
+  assumption_kind: {slot_uri: pkg:assumptionKind, range: AssumptionKind}
   value_text: {slot_uri: pkg:valueText, description: The value as printed.}
   numeric_value: {slot_uri: pkg:numericValue, range: float}
   justification: {slot_uri: pkg:justification}
@@ -738,6 +756,15 @@ slots:
 
   # results
   produced_by: {slot_uri: pkg:producedBy, range: Analysis, multivalued: true}
+  derived_by:
+    slot_uri: pkg:derivedBy
+    range: ProcessStep
+    multivalued: true
+    description: >-
+      The derivation step(s) a result was derived by (an analytic result: a closed form, a bound,
+      an asymptotic value), when no statistical Analysis produced it. Use produced_by for the
+      analysis behind a computed or measured result; a result can have both (an analytic value
+      checked by a numerical analysis).
   sample_set: {slot_uri: pkg:sampleSet, range: SampleSet, multivalued: true, description: 'One or more sample sets the result was computed on (e.g. one per task or condition).'}
   groups: {slot_uri: pkg:concernsGroup, range: Group, multivalued: true}
   direction: {slot_uri: pkg:direction}
@@ -1073,6 +1100,8 @@ enums:
       animal_study: {}
       computational_benchmark: {}
       simulation: {}
+      theoretical_derivation: {description: "Analytic or mathematical derivation of a result (closed form, bound, proof, asymptotics) from stated assumptions; deterministic, with no sampled units."}
+      numerical_verification: {description: "Deterministic numerical computation that checks an analytic result or a solver against it (error norms, convergence order); no sampled units."}
       observational_measurement: {}
       qualitative: {}
       systematic_review: {}
@@ -1082,6 +1111,15 @@ enums:
       theoretical: {description: "Theory, derivation or formal argument; no data are collected or analysed."}
       narrative_review: {description: "A non-systematic review or perspective of prior work; no data are extracted or analysed."}
       commentary: {description: "An editorial, commentary or opinion piece; no data are collected or analysed."}
+      other: {}
+  AssumptionKind:
+    permissible_values:
+      modeling: {description: "A modeling assumption about the system (linearity, homogeneity, isotropy, independence)."}
+      ansatz: {description: "An assumed form of the solution (a trial function, a separable form, a scaling form)."}
+      boundary_condition: {}
+      initial_condition: {}
+      approximation: {description: "An approximation or truncation (small parameter, leading order, neglected term)."}
+      parameter_regime: {description: "A range of parameters the result is restricted to."}
       other: {}
   TriState:
     permissible_values:
@@ -1157,6 +1195,7 @@ enums:
       model_training: {}
       model_evaluation: {}
       simulation: {}
+      derivation: {description: "An analytic derivation step: from the equations in inputs, applying implements_equations and the assumptions in assumes, to the equation in outputs."}
       sample_preparation: {}
       measurement: {}
       other: {}
@@ -1180,6 +1219,7 @@ enums:
       survival: {}
       meta_analysis: {}
       simulation: {}
+      numerical_verification: {description: "Compares a numerical solution with an analytic one or a reference solution (error norms, convergence order)."}
       qualitative_coding: {}
       other: {}
   StatisticKind:
@@ -1214,6 +1254,9 @@ enums:
       f1: {}
       error_rate: {}
       rmse: {}
+      error_norm: {description: "A norm of the difference between a numerical and an analytic or reference solution (L1, L2, L-infinity, energy norm); name the norm in measured_quantity."}
+      convergence_order: {description: "Observed or proven order of convergence (the exponent p in error ~ h^p), with the discretization quantity in measured_quantity."}
+      asymptotic_value: {description: "A limiting or asymptotic value of a quantity (a limit, a leading-order coefficient), with the limit taken in measured_quantity."}
       other: {}
   UncertaintyKind:
     description: >-

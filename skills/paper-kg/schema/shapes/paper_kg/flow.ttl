@@ -63,12 +63,29 @@ pkgs:IntervalContainsValue a sh:NodeShape ;
             FILTER ((BOUND(?lo) && ?v < ?lo) || (BOUND(?hi) && ?v > ?hi) || (BOUND(?a) && ?v < ?a) || (BOUND(?b) && ?v > ?b))
         }""" ] .
 
-# I7. Results are linked to the analysis that produced them, or say why not.
+# I7. Results are linked to the analysis that produced them (or, for an analytic result, the derivation step it
+# was derived by), or say why not.
 pkgs:ResultLinked a sh:NodeShape ;
     rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
     sh:targetClass pkg:Result ;
-    sh:or ( [ sh:path pkg:producedBy ; sh:minCount 1 ] [ sh:path pkg:rationale ; sh:minCount 1 ] ) ;
-    sh:message "I7: a Result needs producedBy (its analysis) or a rationale explaining why no analysis is described." .
+    sh:or ( [ sh:path pkg:producedBy ; sh:minCount 1 ] [ sh:path pkg:derivedBy ; sh:minCount 1 ]
+            [ sh:path pkg:rationale ; sh:minCount 1 ] ) ;
+    sh:message "I7: a Result needs producedBy (its analysis), derivedBy (its derivation step) or a rationale explaining why neither is described." .
+
+# I25. A derivation step names the equations it works with (implementsEquation, or an Equation among its inputs or
+# outputs): a derivation with no equation cannot be followed.
+pkgs:DerivationHasEquation a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+    sh:targetClass pkg:ProcessStep ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I25: a derivation step needs implementsEquation, or an Equation in hasInput or hasOutput, or a rationale." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:stepType pkgv:StepType_derivation .
+            FILTER NOT EXISTS { $this pkg:implementsEquation ?e }
+            FILTER NOT EXISTS { { $this pkg:hasInput ?x } UNION { $this pkg:hasOutput ?x } ?x a <http://purl.org/spar/doco/Formula> }
+            FILTER NOT EXISTS { $this pkg:rationale ?r }
+        }""" ] .
 
 # I20. Apparatus containment is a hierarchy: a material is never part of itself, directly or through a cycle.
 pkgs:MaterialPartOfAcyclic a sh:NodeShape ;

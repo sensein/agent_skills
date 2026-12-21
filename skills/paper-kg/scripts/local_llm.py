@@ -55,7 +55,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
-from pkglib import CAPTURED_CHILD_ENV, CONFIDENTIAL_ENV, GEN_DIR, confidential, load_state, mark_pass, mark_stage, now_iso, org_tokens, read_json, redact, write_json  # noqa: E402
+from pkglib import CAPTURED_CHILD_ENV, CONFIDENTIAL_ENV, GEN_DIR, analytic_study, confidential, load_state, mark_pass, mark_stage, now_iso, org_tokens, read_json, redact, write_json  # noqa: E402
 
 PY = sys.executable
 PROMPTS = ROOT / "prompts"
@@ -69,7 +69,8 @@ if "unknown" in (DEFS.get("ClaimOrigin") or {}).get("enum", []):
 PASSES = {
     "A": ("10_design", ["study_designs", "populations", "eligibility_criteria", "groups", "sample_sets", "statements",
                                  "organizations", "grants"], []),
-    "B": ("20_methods", ["materials", "variables", "process_steps", "parameters", "software", "datasets"], []),
+    "B": ("20_methods", ["materials", "variables", "process_steps", "parameters", "software", "datasets", "assumptions"],
+          []),
     "C": ("30_analyses", ["analyses"], []),
     "D": ("40_results", ["results"], ["read_figure.md"]),
     "E": ("50_argument", ["research_questions", "hypotheses", "claims", "limitations", "evidence_links"], []),
@@ -79,8 +80,34 @@ PASSES = {
 # record types every empirical paper has at least one of (an empty pass is a failed read, not a finding)
 NONEMPTY = {"A": ["study_designs", "sample_sets"], "B": ["variables", "process_steps"], "C": ["analyses"],
             "D": ["results"], "E": ["claims"]}
-OWNERS = {"A": ["grp:", "ss:", "pop:", "crit:", "sd:", "org:a", "grant:a"], "B": ["mat:", "var:", "step:", "par:", "sw:", "ds:"],
+OWNERS = {"A": ["grp:", "ss:", "pop:", "crit:", "sd:", "org:a", "grant:a"], "B": ["mat:", "var:", "step:", "par:", "sw:", "ds:", "asm:"],
           "C": ["an:"], "D": ["R", "sv:"], "E": ["RQ", "H", "C", "L", "link:"]}
+# an analytic study (pkglib.analytic_study: every design type of the confirmed profile theoretical_derivation or
+# numerical_verification) has no sampled units and may have no statistical analysis: those record types are not
+# required of it. The decision is made from the design types alone (the graph is what the passes are writing); a pass
+# that then returns none of them prints a warning (relaxed_empty), and the audit's checks compare the classification
+# with the finished graph (run_checks design_classification_consistent).
+ANALYTIC_OPTIONAL = {"sample_sets", "analyses"}
+
+
+def nonempty_keys(p: str, w: Path) -> list[str]:
+    keys = NONEMPTY.get(p, [])
+    if analytic_study(w):
+        keys = [k for k in keys if k not in ANALYTIC_OPTIONAL]
+    return keys
+
+
+def relaxed_empty(p: str, required: list[str], dest: Path) -> list[str]:
+    """Record types NONEMPTY requires of pass p that the analytic rule relaxed (absent from `required`) and that the
+    written fragment holds none of; each is printed as a warning (key names only)."""
+    frag = read_json(dest, {}) or {}
+    empty = [k for k in NONEMPTY.get(p, []) if k not in required and not frag.get(k)]
+    for k in empty:
+        print(f"warning: pass {p} returned no {k}; accepted because every confirmed design type is analytic "
+              "(the audit's design_classification_consistent check compares that classification with the graph)")
+    return empty
+
+
 PLAN_KEYS = ["groups", "sample_sets", "variables", "process_steps", "analyses", "hypotheses", "research_questions"]
 # Retry schedule after a failed or unparseable reply: a little more temperature each time breaks repetition
 # loops (the pattern of allenai/olmocr's pipeline); the first attempt is deterministic.
@@ -1199,7 +1226,7 @@ def run_pass(a, runner: Runner, w: Path, p: str, plan: dict, scope: str = "", pa
                                                                    "does_not_address"]},
                            "rationale": {"type": "string"}}}}}
     # a record type the id plan reserved ids for is not optional for its owner pass
-    nonempty = sorted(set(NONEMPTY.get(p, [])) | {k for k in keys if plan.get(k)})
+    nonempty = sorted(set(nonempty_keys(p, w)) | {k for k in keys if plan.get(k)})
     schema = sub_schema(keys, extra_props, nonempty)
     if p != "D":
         quoted(schema)
@@ -1233,6 +1260,8 @@ def run_pass(a, runner: Runner, w: Path, p: str, plan: dict, scope: str = "", pa
                           split=pending_split if p == "E" else None)
     if part:
         return res
+    if dest.exists():
+        relaxed_empty(p, nonempty, dest)
     if p == "B":
         fill_parameter_numbers(dest)
     if p == "A":
@@ -1344,6 +1373,7 @@ def split_pass(a, runner: Runner, w: Path, p: str, plan: dict, k: int) -> dict:
         write_json(w / "llm" / f"{stem}.part_conflicts.json", conflicts)
         print(f"  pass {p}: {len(conflicts)} record(s) the parts disagree on (ids in llm/{stem}.part_conflicts.json)",
               file=sys.stderr)
+    relaxed_empty(p, sorted(set(nonempty_keys(p, w)) | {kk for kk in PASSES[p][1] if plan.get(kk)}), dest)
     if p == "B":
         fill_parameter_numbers(dest)
     if p == "A":
@@ -1697,8 +1727,8 @@ def cmd_flow(a) -> int:
 
 
 GAP_KEYS = ["materials", "variables", "process_steps", "parameters", "software", "datasets", "populations",
-            "eligibility_criteria", "statements"]
-GAP_PREFIXES = ["mat:g", "var:g", "step:g", "par:g", "sw:g", "ds:g", "pop:g", "crit:g", "stmt:g"]
+            "eligibility_criteria", "statements", "assumptions"]
+GAP_PREFIXES = ["mat:g", "var:g", "step:g", "par:g", "sw:g", "ds:g", "pop:g", "crit:g", "stmt:g", "asm:g"]
 
 
 
@@ -2488,6 +2518,10 @@ def loose(props: dict) -> dict:
 def cmd_assess(a) -> int:
     w = a.work
     runner = Runner(a, make_backend(a))
+    if (read_json(w / "extractions" / "profile.json", {}) or {}).get("status") == "confirmed":
+        # select again now that the graph exists: its consistency guard puts items an analytic classification set
+        # not applicable back on the worklist when the graph holds empirical records (select_checklists.py)
+        subprocess.call([PY, str(HERE / "select_checklists.py"), "select", str(w)])
     todo = read_json(w / "checks" / "_checklist_todo.json")
     if todo is None:
         raise SystemExit("checks/_checklist_todo.json missing: confirm the profile (classify) and run "

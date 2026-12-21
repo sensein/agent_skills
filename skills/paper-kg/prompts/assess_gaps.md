@@ -117,6 +117,9 @@ the results and claims whose evidence cites the blocks; do not request them agai
 
 For **every** item in `_checklist_todo.json` → `items`, write one record. Search the sections
 the item's `look_in` names, then the rest of the paper, then retrieved supplements.
+Items listed under `design_not_applicable` are not in `items`: `select_checklists.py` already set
+them not applicable by rule (every confirmed design type is analytic) in
+`checks/checklist_design_na.json`; do not assess them again.
 
 ```json
 {"id": "ca:STROBE-2007:12a", "label": "STROBE 12a statistical methods",

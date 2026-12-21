@@ -22,6 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from merge import load_kg_inputs  # noqa: E402
 from pkglib import SKILL_VERSION, load_state, mark_stage, now_iso, read_json, shacl_rule_of  # noqa: E402
+from pkglib import derivation_steps as derivation_split  # noqa: E402
 
 SEV_ORDER = {"critical": 0, "major": 1, "minor": 2, "info": 3}
 STATUS_ORDER = {"confirmed": 0, "candidate": 1, "not_checkable": 2, "refuted": 3}
@@ -121,6 +122,34 @@ def guideline_counts(todo: dict) -> str:
     if prof:
         parts.append(" and ".join(f"{v} items of the {k.split(':', 1)[1]} profile" for k, v in sorted(prof.items())))
     return ", ".join(parts) + f"; {len(items)} items in all"
+
+def derivation_steps(kg: dict) -> list[dict]:
+    return derivation_split(kg)[0]
+
+
+def design_rationale_lines(profile: dict, dts: list[str]) -> list[str]:
+    """The classify step's quoted rationale for the design types (extractions/profile.json `rationale`, entries whose
+    `for` names one of them; every entry when none does), as a list for the reader to check the classification."""
+    rat = [r for r in profile.get("rationale") or [] if isinstance(r, dict)]
+    mine = [r for r in rat if any(d in str(r.get("for") or "") for d in dts)] or rat
+    if not mine:
+        return ["The classification has no recorded rationale (`extractions/profile.json`).", ""]
+    return (["Classification rationale (`extractions/profile.json`):", ""]
+            + [f"- {esc(r.get('for'))}: \"{esc(r.get('quote'))}\"" for r in mine] + [""])
+
+
+def theory_counts(kg: dict) -> str:
+    """', 3 assumptions, 2 derivation steps' when the paper has either (empty otherwise, so other reports keep
+    their summary line)."""
+    n_a, n_d = len(kg.get("assumptions") or []), len(derivation_steps(kg))
+    if not (n_a or n_d):
+        return ""
+    return (f", {n_a} assumption{'s' if n_a != 1 else ''}, {n_d} derivation step{'s' if n_d != 1 else ''}")
+
+
+def refs(v) -> list[str]:
+    return [v] if isinstance(v, str) else [x for x in (v or []) if isinstance(x, str)]
+
 
 def origin_counts(claims: list) -> str:
     c = Counter(x.get("claim_origin") for x in claims if isinstance(x, dict))
@@ -267,7 +296,7 @@ def main() -> int:
           f"- Experimental flow: {len(kg.get('research_questions', []))} research questions, {len(kg.get('hypotheses', []))} hypotheses, "
           f"{len(kg.get('analyses', []))} analyses, {len(kg.get('results', []))} results, {len(kg.get('claims', []))} claims"
           f"{origin_counts(kg.get('claims', []))}, "
-          f"{limitation_counts(kg.get('limitations', []))}.",
+          f"{limitation_counts(kg.get('limitations', []))}{theory_counts(kg)}.",
           f"- Open findings: {len(active)} ({', '.join(f'{sev[k]} {k}' for k in SEV_ORDER if sev[k]) or 'none'}); "
           f"{refuted_text(findings)}; "
           f"{sum(1 for f in findings if f.get('finding_status') == 'not_checkable')} not checkable.",
@@ -389,6 +418,11 @@ def main() -> int:
         pb = r.get("produced_by") or []
         for aid in ([pb] if isinstance(pb, str) else pb):
             edges.append(f"  {re.sub(r'[^A-Za-z0-9_]', '_', aid)} --> {n}")
+    for st in derivation_steps(kg)[:20]:
+        node(st["id"], "[]")
+    for r in kg.get("results", [])[:30]:
+        for sid in refs(r.get("derived_by")):
+            edges.append(f"  {re.sub(r'[^A-Za-z0-9_]', '_', sid)} --> {re.sub(r'[^A-Za-z0-9_]', '_', r['id'])}")
     for c in kg.get("claims", [])[:20]:
         node(c["id"], "{}")
     for l in links:
@@ -406,6 +440,38 @@ def main() -> int:
         # an edge to a node the size limit left out would make mermaid draw it as a bare id: kept only between shown nodes
         kept = [e for e in dict.fromkeys(edges) if all(x in drawn for x in mermaid_ends(e))]
         L += ["```mermaid", "flowchart LR"] + list(dict.fromkeys(nodes)) + kept + ["```", ""]
+    if kg.get("assumptions") or derivation_steps(kg):
+        # analytic work: what the derivations take as given, and which equations each step works with
+        L += ["**Assumptions and derivations**", ""]
+        if kg.get("assumptions"):
+            L += ["| assumption | kind | scope | relied on by |", "|---|---|---|---|"]
+            users = defaultdict(list)
+            for key in ("process_steps", "analyses", "results", "claims"):
+                for r in kg.get(key) or []:
+                    if isinstance(r, dict):
+                        for aid in refs(r.get("assumes")):
+                            users[aid].append(r.get("id"))
+            for a_ in kg["assumptions"]:
+                L.append(f"| {esc(a_.get('statement_text') or a_.get('label'), 140)} | {a_.get('assumption_kind', '')} | "
+                         f"{esc(a_.get('scope') or '', 80)} | {', '.join(lab(u) for u in users.get(a_.get('id'), [])) or '—'} |")
+            L.append("")
+        steps = derivation_steps(kg)
+        if steps:
+            L += ["| derivation step | from | applies | to | assumes | results |", "|---|---|---|---|---|---|"]
+            for st in steps:
+                res_ = [r.get("id") for r in kg.get("results", []) if st.get("id") in refs(r.get("derived_by"))]
+                L.append(f"| {esc(st.get('label'), 60)} | {', '.join(lab(x) for x in refs(st.get('inputs'))) or '—'} | "
+                         f"{', '.join(lab(x) for x in refs(st.get('implements_equations'))) or '—'} | "
+                         f"{', '.join(lab(x) for x in refs(st.get('outputs'))) or '—'} | "
+                         f"{', '.join(lab(x) for x in refs(st.get('assumes'))) or '—'} | {', '.join(lab(x) for x in res_) or '—'} |")
+            L.append("")
+            named = {x.get("id") for x in derivation_split(kg)[1]}
+            no_eq = [st for st in steps if st.get("id") not in named]
+            if no_eq:  # what SHACL rule I25 flags (a step with a rationale passes I25 and is listed with it)
+                L += [f"Derivation steps that name no equation (rule I25; {len(no_eq)}): "
+                      + "; ".join(f"`{st.get('id')}` {esc(st.get('label'), 60)}"
+                                  + (" (has a rationale, so I25 passes)" if st.get("rationale") else "") for st in no_eq)
+                      + ".", ""]
     if kg.get("hypotheses"):
         L += ["| hypothesis | kind | tested by | addressed by claims | results | status in paper's results |",
               "|---|---|---|---|---|---|"]
@@ -511,6 +577,23 @@ def main() -> int:
                  + "; ".join(f"{g}: {r}" for g, r in (todo.get("selection_reasons") or {}).items() if r.startswith("excluded")))
         for n in todo.get("notes") or []:  # e.g. a guideline added at re-selection on new evidence
             L.append(f"\nNote: {esc(n)}")
+        if todo.get("design_not_applicable"):
+            na = todo["design_not_applicable"]
+            L.append(f"{len(na)} item(s) were set not applicable by rule: every confirmed design "
+                     f"type ({', '.join(todo.get('design_types') or [])}) is analytic, and these items concern sampled "
+                     "units, allocation or statistical inference (`checks/checklist_design_na.json`): "
+                     + ", ".join(f"`{x.get('checklist')}:{str(x.get('id')).split(':')[-1]}`" for x in na) + ".")
+            L += [""] + design_rationale_lines(profile, todo.get("design_types") or [])
+        held = todo.get("design_na_withheld")
+        if held:
+            L.append(f"The not-applicable rule was withheld for {len(held.get('items') or [])} item(s), which stayed on the "
+                     f"worklist: every confirmed design type ({', '.join(todo.get('design_types') or [])}) is analytic, "
+                     f"but the graph holds {len(held.get('contradicting') or [])} empirical record(s) (finding "
+                     "design_classification_consistent): "
+                     + "; ".join(f"`{c.get('id')}` ({c.get('why')})" for c in held.get("contradicting") or []) + ". Items: "
+                     + ", ".join(f"`{x.get('checklist')}:{str(x.get('id')).split(':')[-1]}`" for x in held.get("items") or [])
+                     + ".")
+            L += [""] + design_rationale_lines(profile, todo.get("design_types") or [])
     if cas:
         tab = defaultdict(Counter)
         for c in cas:

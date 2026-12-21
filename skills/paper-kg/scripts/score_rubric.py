@@ -40,8 +40,22 @@ Rules (the level descriptions are in references/rubric.md):
                 type and severity, also when only steps (no parameters) were extracted.
   D5 materials  3 all materials open with identifiers | 2 on request/licensed | 1 described only | 0 unavailable | n/a none
   D6 analysis   3 preregistration + analyses with software functions | 2 tests and functions named | 1 tests named | 0
+                analytic study (every design type theoretical_derivation or numerical_verification; preregistration,
+                randomization and blinding do not apply): 3 derivation steps with their equations + assumptions stated
+                + every analysis tied to software | 2 derivation steps with equations + assumptions or software-tied
+                analyses | 1 derivation steps, equations or tests named | 0
   D7 results    3 source data provided | 2 statistics reported and no failed major/critical checks | 1 partial | 0
+                a result counts as supported when it carries statistics OR, in an analytic study only, is derived_by
+                a derivation step that names its equations (an analytic result's support is its derivation, not a
+                statistic; in an empirical study a derivation step does not stand in for statistics;
+                pkglib.derivation_supported)
   D8 general.   3 external validation | 2 limitations + population/setting described | 1 limitations | 0
+                analytic study: the validity range stated by assumptions (a scope, or kind parameter_regime) counts as
+                the setting described; alone it scores 1
+  "Analytic study" is one decision, pkglib.analytic_study: every design type of the confirmed
+  extractions/profile.json (or, without a confirmed profile, of the graph's study_designs) is analytic, and the
+  graph holds no empirical records (populations, sample sets, ethics/consent statements, tests, p-values, effect
+  sizes, confidence intervals) that contradict it.
 
 Not applicable (D1-D3): an n/a must never hide a reproducibility gap; when it is not allowed the dimension scores
 normally (0 when nothing is shared) and the rationale says why n/a was refused.
@@ -63,7 +77,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from merge import load_kg_inputs  # noqa: E402
-from pkglib import mark_stage, now_iso, read_json, write_json  # noqa: E402
+from pkglib import (analytic_study, derivation_steps, derivation_supported, mark_stage, now_iso,  # noqa: E402
+                    read_json, write_json)
 
 RUN = "run:rubric"
 REVIEW_RUN = "run:review"
@@ -140,9 +155,14 @@ def design_types(kg: dict, ctx: dict) -> list[str]:
                   {t for d in kg.get("study_designs", []) or [] for t in d.get("design_types") or []})
 
 
-def suggest(kg: dict, topics: dict[str, str] | None = None, ctx: dict | None = None) -> dict[str, dict]:
+def suggest(kg: dict, topics: dict[str, str] | None = None, ctx: dict | None = None,
+            analytic: bool | None = None) -> dict[str, dict]:
     """ctx: {"flow_complete": bool, "flow_detail": str, "design_types": [...]} from the work directory (main()).
-    Without it the flow counts as not completed, so no "nothing empirical / no code" n/a is given."""
+    Without it the flow counts as not completed, so no "nothing empirical / no code" n/a is given.
+    `analytic` is pkglib.analytic_study's decision (main passes it with the work directory, so the confirmed profile
+    decides); None decides from this graph alone (its study_designs and empirical records)."""
+    if analytic is None:
+        analytic = analytic_study(None, kg)
     topics = item_topics() if topics is None else topics
     ctx = ctx or {}
     st = kg.get("statements", [])
@@ -336,10 +356,28 @@ def suggest(kg: dict, topics: dict[str, str] | None = None, ctx: dict | None = N
         else:
             put("D5_materials_availability", 1, ids(mats), "Materials are described but no access route is given.")
     # D6
+    derivs, derivs_eq = derivation_steps(kg)
     prereg = [d for d in designs if d.get("preregistration") == "yes"] + [s for s in st if s.get("statement_type") == "preregistration"]
     named = [a for a in analyses if a.get("test_name")]
     funcs = [a for a in analyses if a.get("software_function") or a.get("uses_software")]
-    if prereg and funcs:
+    if analytic:
+        asm = kg.get("assumptions", [])
+        all_tied = len(funcs) == len(analyses)
+        na = " Preregistration, randomization and blinding do not apply to an analytic study (rule)."
+        if derivs_eq and asm and all_tied:
+            put("D6_analysis_transparency", 3, ids(derivs_eq[:20]) + ids(asm[:20]) + ids(funcs),
+                "Derivation steps name their equations, assumptions are stated"
+                + (" and every analysis is tied to software." if analyses else " and no numerical analysis is described.") + na)
+        elif derivs_eq and (asm or funcs):
+            put("D6_analysis_transparency", 2, ids(derivs_eq[:20]) + ids(asm[:20]) + ids(funcs),
+                "Derivation steps name their equations; " + ("assumptions are stated" if asm else "no assumption is stated")
+                + ("" if all_tied else f"; {len(analyses) - len(funcs)} analysis/analyses not tied to software") + "." + na)
+        elif derivs or kg.get("equations") or named:
+            put("D6_analysis_transparency", 1, ids(derivs[:20]) + ids(kg.get("equations", [])[:20]) + ids(named),
+                "Derivation steps, equations or tests are named, without derivation steps tied to equations." + na)
+        else:
+            put("D6_analysis_transparency", 0, ["pub"], "No derivation or analysis detail was extracted." + na)
+    elif prereg and funcs:
         put("D6_analysis_transparency", 3, ids(prereg) + ids(funcs), "Preregistered, with analyses tied to software functions.")
     elif funcs:
         put("D6_analysis_transparency", 2, ids(funcs) + [k for k in negs if "registration" in k], "Tests and software functions are named; no preregistration.")
@@ -351,25 +389,35 @@ def suggest(kg: dict, topics: dict[str, str] | None = None, ctx: dict | None = N
     source = [d for d in datasets if (d.get("dataset_role") or "").lower() in ("source_data", "source data", "figure_source_data")]
     failed = [f for f in findings if f.get("generated_by_kind") == "deterministic_check" and f.get("finding_status") == "confirmed"
               and f.get("finding_type") != "check_passed" and f.get("severity") in ("major", "critical")]
-    with_stats = [r for r in results if r.get("values")]
+    derived = [r for r in derivation_supported(results, kg, analytic) if not r.get("values")]
+    with_stats = [r for r in results if r.get("values")] + derived
     if source:
         put("D7_result_verifiability", 3, ids(source), "Source data for results are provided.")
     elif with_stats and not failed and len(with_stats) >= 0.6 * max(1, len(results)):
-        put("D7_result_verifiability", 2, ids(with_stats[:20]), "Results carry statistics and the deterministic checks raise no major failure.")
+        put("D7_result_verifiability", 2, ids(with_stats[:20]) + ids(derivs_eq[:20] if derived else []),
+            ("Results carry statistics or a derivation with its equations" if derived else "Results carry statistics")
+            + " and the deterministic checks raise no major failure.")
     elif with_stats:
         put("D7_result_verifiability", 1, ids(with_stats[:10]) + ids(failed),
-            f"{len(with_stats)}/{len(results)} results carry statistics; {len(failed)} major/critical check failure(s).")
+            f"{len(with_stats)}/{len(results)} results carry statistics"
+            + (f" ({len(derived)} derived by a derivation step with its equations)" if derived else "")
+            + f"; {len(failed)} major/critical check failure(s).")
     else:
-        put("D7_result_verifiability", 0, ids(results[:10]) or ["pub"], "Results are stated without statistics.")
+        put("D7_result_verifiability", 0, ids(results[:10]) or ["pub"],
+            "Results are stated without statistics" + (" or derivations." if analytic else "."))
     # D8
     ext = [a for a in analyses if "external" in (a.get("validation_scheme") or "").lower()]
     described = [p for p in pops if p.get("population_description") or p.get("recruitment")] + [d for d in designs if d.get("setting")]
+    if analytic:
+        described += [x for x in kg.get("assumptions", []) if x.get("scope") or x.get("assumption_kind") == "parameter_regime"]
     if ext:
         put("D8_generalizability", 3, ids(ext), "An external validation is reported.")
     elif lims and described:
         put("D8_generalizability", 2, ids(lims) + ids(described), "Limitations are stated and the population and setting are described.")
     elif lims:
         put("D8_generalizability", 1, ids(lims), "Limitations are stated.")
+    elif analytic and described:
+        put("D8_generalizability", 1, ids(described), "The validity range is stated through the assumptions; no limitation is stated.")
     else:
         put("D8_generalizability", 0, ["pub"], "Generalizability is not discussed.")
     return out
@@ -422,7 +470,9 @@ def main() -> int:
     review = read_json(w / "checks" / "_rubric.json", {}) or {}
     done, detail = flow_status(w)
     prof = read_json(w / "extractions" / "profile.json", {}) or {}
-    sugg = suggest(kg, ctx={"flow_complete": done, "flow_detail": detail,
+    # one decision for every analytic rule (pkglib.analytic_study): the confirmed profile's design types, else the
+    # graph's study_designs; empirical records in the graph overrule an analytic classification
+    sugg = suggest(kg, analytic=analytic_study(w, kg), ctx={"flow_complete": done, "flow_detail": detail,
                             "design_types": prof.get("design_types") or [] if prof.get("status") == "confirmed" else []})
     # singular slots count too: `publication` ("pub") is the basis of a dimension whose rule found nothing
     known = {r["id"] for slot, recs in kg.items() for r in (recs if isinstance(recs, list) else [recs])

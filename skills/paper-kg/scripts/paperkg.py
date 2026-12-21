@@ -472,7 +472,7 @@ def print_summary(s: dict) -> None:
 KEEP_FOR_REPEAT = ["source", "parsed", "inbox", PRIVACY_FILE]
 INGEST_STAGES = {"acquire", "inbox", "parse_pdf", "structure", "parse_jats", "segment", "components", "supplements", "detect", "classify"}
 KEEP_EXTRACTIONS = ["00_metadata.json", "01_sources.json", "02_components.json", "profile.json"]
-KEEP_CHECKS = ["_checklist_todo.json"]  # classify's checklist selection (select_checklists.py select), shared like profile.json
+KEEP_CHECKS = ["_checklist_todo.json", "checklist_design_na.json"]  # classify's checklist selection (select_checklists.py select), shared like profile.json
 
 
 def clone_for_repeat(base: Path, r: int) -> Path:

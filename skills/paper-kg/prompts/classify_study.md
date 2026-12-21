@@ -14,6 +14,12 @@ Input: `extractions/profile.json` (draft from `select_checklists.py detect`), `p
    these let the rubric call data and code availability not applicable (and only when the flow
    passes completed and nothing empirical was extracted), so do not use them for a paper that
    analyses any data.
+   - an analytic solution, bound or proof → `theoretical_derivation`; a deterministic numerical
+     computation that checks it (error norms, convergence under refinement) → add
+     `numerical_verification`. Use `simulation` instead for stochastic or exploratory simulation
+     studies (Monte Carlo, agent-based, parameter sweeps that are the result themselves). A study
+     whose design types are all analytic gets core checklist items about sampled units, allocation and
+     statistical inference set not applicable by rule, and the THEORY-NUM checklist.
 3. Confirm **profiles** (mixable). Keep a candidate only if the paper's own methods need its
    checklist (cue counts are a hint, not a decision). Fall back to `generic` if nothing fits.
 4. Write, for each design type and profile, one rationale entry with a verbatim quote:
@@ -34,4 +40,5 @@ Input: `extractions/profile.json` (draft from `select_checklists.py detect`), `p
 5. Run `python scripts/select_checklists.py select WORK` and also write a `study_designs`
    record (fragment `extractions/10_design.json`) with the same design types, setting,
    `n_sites`, `randomized`/`blinded`/`preregistration`/`prospective` (TriState; use
-   `not_reported` when the paper is silent) and quoted evidence.
+   `not_reported` when the paper is silent; `not_applicable` for a deterministic analytic design,
+   which has no units to randomize, blind or preregister) and quoted evidence.

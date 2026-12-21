@@ -14,6 +14,11 @@ Two sources of checks, both executed by code in scripts/checks/stats_core.py:
    - cross-references (Fig./Table/Eq./Appendix/Supplementary) that point at nothing,
      floats that are never referenced, and gaps in float numbering
    - StatisticValue records linked by same_quantity_as whose printed values disagree
+   - design_classification_consistent: every confirmed design type is analytic (pkglib.study_design_types),
+     but the graph holds empirical records (pkglib.empirical_evidence: populations, sample sets, ethics or
+     consent statements, analyses naming a test, p-value, effect-size or CI values). A failure is a major
+     internal_inconsistency concerning every contradicting record and the study designs; select_checklists
+     withholds the analytic not-applicable rule on the same evidence. Not run for a study that is not analytic
    - statements printed in two places that must agree: one test statistic with two p-values, a caption's
      significance legend vs the Methods' significance level (plus its ordering, and one mark across captions),
      a caption's error bars vs the spread the Methods declare for all data. A failure is a finding about the
@@ -55,7 +60,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from checks import stats_core as sc  # noqa: E402
 from merge import container_classes  # noqa: E402
-from pkglib import mark_stage, now_iso, number_tokens, numbers_in, read_json, say, write_json  # noqa: E402
+from pkglib import (analytic_designs, empirical_evidence, mark_stage, now_iso, number_tokens, numbers_in,  # noqa: E402
+                    read_json, say, study_design_types, write_json)
 
 RUN = "run:checks"
 SCRIPT = "scripts/checks/stats_core.py"
@@ -91,6 +97,7 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "legend_vs_alpha": ("internal_inconsistency", "major"),
     "significance_marker_consistent": ("internal_inconsistency", "minor"),
     "dispersion_convention": ("internal_inconsistency", "minor"),
+    "design_classification_consistent": ("internal_inconsistency", "major"),
 }
 
 DEFAULT_SUGGESTION = {
@@ -111,6 +118,9 @@ DEFAULT_SUGGESTION = {
     "same_quantity_equal": "Use one value for this quantity throughout, or explain why the values differ.",
     "parts_sum_to_whole": "Reconcile subgroup counts with the total, or report the missing category.",
     "percents_sum": "Check that the categories are exhaustive and the percentages share one denominator.",
+    "design_classification_consistent": "Review the study's design classification (extractions/profile.json): an "
+                                         "analytic design has no sampled units or statistical inference. Reclassify and "
+                                         "rerun select_checklists.py select, or correct the records if they are wrong.",
 }
 
 # names used in references/profiles/*.yaml -> what implements them
@@ -720,6 +730,34 @@ def auto_record_checks(kg: KGIndex, em: Emitter) -> None:
                    (rec.get("evidence") or []) + (orec.get("evidence") or []))
 
 
+def auto_design_check(w: Path, kg_doc: dict, kg: KGIndex, em: Emitter) -> None:
+    """design_classification_consistent (module docstring); runs only when every design type is analytic. The
+    evidence is the first quote of each contradicting record."""
+    dts, source = study_design_types(w, kg_doc)
+    if not analytic_designs(dts):
+        return
+    found = empirical_evidence(kg_doc)
+    kinds: dict[str, int] = defaultdict(int)
+    for e in found:
+        kinds[e["kind"]] += 1
+    designs = [d["id"] for d in kg_doc.get("study_designs") or [] if isinstance(d, dict) and d.get("id")]
+    res = {"passed": not found, "expected": "no empirical records in an analytic study",
+           "observed": f"{len(found)} empirical record(s)" + (f" ({dict(kinds)})" if found else ""),
+           "formula": "design types all in ANALYTIC_DESIGN_TYPES => no populations, sample_sets, ethics/consent "
+                      "statements, analyses with test_name, or p_value/effect-size/CI StatisticValues",
+           "tolerance": "none (any one record contradicts)",
+           "inputs": {"design_types": dts, "design_source": source,
+                      "contradicting": [{"id": e["id"], "why": e["why"]} for e in found]}}
+    if found:
+        res["note"] = (f"the {source} classifies every design as analytic ({', '.join(dts)}), but the graph holds "
+                       f"{len(found)} empirical record(s): " + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items()))
+                       + "; every one is listed in concerns and computation inputs")
+    ev = [x for e in found for x in (kg.records.get(e["id"], ("", {}))[1].get("evidence") or [])[:1]
+          if isinstance(x, dict)]
+    em.add("design_classification_consistent", res, [e["id"] for e in found] + designs,
+           "analytic design classification vs empirical records", ev)
+
+
 # --------------------------------------------------------------------------- model-written requests
 def run_requests(reqs: list[dict], kg: KGIndex, em: Emitter) -> list[dict]:
     rejected = []
@@ -1026,6 +1064,7 @@ def main() -> int:
     auto_crossref_checks(blocks, kg, sec_ids, em)
     auto_agreement_checks(blocks, kg, sec_ids, em)
     auto_record_checks(kg, em)
+    auto_design_check(w, kg_doc, kg, em)
     rejected: list[dict] = []
     req_doc = read_json(w / "checks" / "check_requests.json", {}) or {}
     if not a.auto_only:

@@ -115,6 +115,16 @@
                         "null"
                     ]
                 },
+                "assumes": {
+                    "description": "Assumptions this record rests on (an Assumption of this paper).",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
                 "confidence": {
                     "maximum": 1,
                     "minimum": 0,
@@ -281,6 +291,7 @@
                 "survival",
                 "meta_analysis",
                 "simulation",
+                "numerical_verification",
                 "qualitative_coding",
                 "other"
             ],
@@ -465,6 +476,123 @@
             "title": "ArtifactProbe",
             "type": "object"
         },
+        "Assumption": {
+            "additionalProperties": false,
+            "description": "Something a model, derivation or analysis takes as given (a modeling assumption, an ansatz, a boundary or initial condition, an approximation, a parameter regime), as the paper states it. Records that rest on it name it in assumes. An assumption is not a Limitation (a stated weakness) nor a Hypothesis (a prediction put to a test).",
+            "properties": {
+                "assumption_kind": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/AssumptionKind"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ]
+                },
+                "author_stated": {
+                    "type": [
+                        "boolean",
+                        "null"
+                    ]
+                },
+                "confidence": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "evidence": {
+                    "items": {
+                        "$ref": "#/$defs/Evidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "extraction_method": {
+                    "$ref": "#/$defs/ExtractionMethod"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "local_label": {
+                    "description": "The paper's own label (H1, RQ2, (a))",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "rationale": {
+                    "description": "Required when extraction_method is inferred or computed.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "scope": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "statement_text": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "extraction_method",
+                "id"
+            ],
+            "title": "Assumption",
+            "type": "object"
+        },
+        "AssumptionKind": {
+            "description": "",
+            "enum": [
+                "modeling",
+                "ansatz",
+                "boundary_condition",
+                "initial_condition",
+                "approximation",
+                "parameter_regime",
+                "other"
+            ],
+            "title": "AssumptionKind",
+            "type": "string"
+        },
         "ChecklistAssessment": {
             "additionalProperties": false,
             "description": "",
@@ -620,6 +748,16 @@
             "additionalProperties": false,
             "description": "",
             "properties": {
+                "assumes": {
+                    "description": "Assumptions this record rests on (an Assumption of this paper).",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
                 "cites_references": {
                     "description": "References cited inside the claim's own verified evidence span (its citation markers). Set by verify_quotes.py from the markers in the citation syntax the paper uses; a reference no marker confirms is removed; never inferred from topic.",
                     "items": {
@@ -1345,6 +1483,8 @@
                 "animal_study",
                 "computational_benchmark",
                 "simulation",
+                "theoretical_derivation",
+                "numerical_verification",
                 "observational_measurement",
                 "qualitative",
                 "systematic_review",
@@ -4228,6 +4368,15 @@
                         "null"
                     ]
                 },
+                "assumptions": {
+                    "items": {
+                        "$ref": "#/$defs/Assumption"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
                 "checklist_assessments": {
                     "items": {
                         "$ref": "#/$defs/ChecklistAssessment"
@@ -5068,8 +5217,18 @@
         },
         "ProcessStep": {
             "additionalProperties": false,
-            "description": "",
+            "description": "One step of the method as the paper describes it. A derivation step (step_type derivation) names the equations it starts from in inputs, the equation it arrives at in outputs and the equations it applies in implements_equations, and the assumptions it invokes in assumes; this is how links between equations are stated.",
             "properties": {
+                "assumes": {
+                    "description": "Assumptions this record rests on (an Assumption of this paper).",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
                 "confidence": {
                     "maximum": 1,
                     "minimum": 0,
@@ -5837,11 +5996,31 @@
             "additionalProperties": false,
             "description": "",
             "properties": {
+                "assumes": {
+                    "description": "Assumptions this record rests on (an Assumption of this paper).",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
                 "confidence": {
                     "maximum": 1,
                     "minimum": 0,
                     "type": [
                         "number",
+                        "null"
+                    ]
+                },
+                "derived_by": {
+                    "description": "The derivation step(s) a result was derived by (an analytic result: a closed form, a bound, an asymptotic value), when no statistical Analysis produced it. Use produced_by for the analysis behind a computed or measured result; a result can have both (an analytic value checked by a numerical analysis).",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
                         "null"
                     ]
                 },
@@ -6662,6 +6841,9 @@
                 "f1",
                 "error_rate",
                 "rmse",
+                "error_norm",
+                "convergence_order",
+                "asymptotic_value",
                 "other"
             ],
             "title": "StatisticKind",
@@ -6876,6 +7058,7 @@
                 "model_training",
                 "model_evaluation",
                 "simulation",
+                "derivation",
                 "sample_preparation",
                 "measurement",
                 "other"
@@ -7647,6 +7830,15 @@
         "artifact_probes": {
             "items": {
                 "$ref": "#/$defs/ArtifactProbe"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "assumptions": {
+            "items": {
+                "$ref": "#/$defs/Assumption"
             },
             "type": [
                 "array",

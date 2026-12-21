@@ -428,6 +428,31 @@ def load_fragments(w: Path, problems: list[str] | None = None) -> list[tuple[str
     return frags
 
 
+DESIGN_NA = "checklist_design_na.json"
+
+
+def rule_precedence(frags: list[tuple[str, dict]]) -> list[str]:
+    """The design rule (checks/checklist_design_na.json, written by select_checklists.py select while the rule
+    applies, removed when it does not) decides its items: a model ChecklistAssessment with the same id in another
+    fragment (a stale checks/checklists.json from an assessment run before the rule applied) is dropped, with a
+    note naming the ids. Edits the fragments in place; returns the dropped ids."""
+    rule = next((d for name, d in frags if Path(name).name == DESIGN_NA), None)
+    if not rule:
+        return []
+    na_ids = {r.get("id") for r in rule.get("checklist_assessments") or [] if isinstance(r, dict)}
+    dropped = []
+    for name, d in frags:
+        if Path(name).name == DESIGN_NA or not isinstance(d.get("checklist_assessments"), list):
+            continue
+        keep = [r for r in d["checklist_assessments"] if not (isinstance(r, dict) and r.get("id") in na_ids)]
+        dropped += [r["id"] for r in d["checklist_assessments"] if isinstance(r, dict) and r.get("id") in na_ids]
+        d["checklist_assessments"] = keep
+    if dropped:  # ids only
+        print(f"merge: {len(dropped)} model checklist assessment(s) superseded by the design rule ({DESIGN_NA}): "
+              + ", ".join(dropped), file=sys.stderr)
+    return dropped
+
+
 def load_kg_inputs(w: Path, inputs: list[Path] | None = None, time_notes: bool = False) -> dict:
     """Base document (verified > merged) plus checks/ and rubric fragments. A started_at after its run's ended_at is
     removed on every load; the removal, and the file-time notes (late_start_notes), are printed only with
@@ -453,6 +478,7 @@ def load_kg_inputs(w: Path, inputs: list[Path] | None = None, time_notes: bool =
         # the base document was cleaned and reported by merge.py; the checks/ fragments are checked here
         late = [p for f, (fname, d) in list(zip(files, frags))[1:]
                 for p in drop_late_starts(d, fname) + late_start_notes(d, f, fname)]
+    rule_precedence(frags)
     kg, problems = merge_fragments(frags, paper_id or w.name)
     if not inputs and time_notes:
         problems = late + problems

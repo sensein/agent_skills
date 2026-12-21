@@ -62,6 +62,25 @@ why n/a was refused.
   severity, also when only steps (no parameters) were extracted (score 1) or nothing was (0);
   they are part of the basis in every branch.
 
+**Analytic studies.** When every design type of the paper is `theoretical_derivation` or
+`numerical_verification` (deterministic work with no sampled units), the rules change for three
+dimensions, by rule and stated in each rationale. One decision, `pkglib.analytic_study`, is used by
+the rubric, `claim_evidence.py`, checklist selection and the extraction passes: the design types of
+the confirmed `extractions/profile.json` (the graph's `study_designs` only when there is no
+confirmed profile), overruled when the graph holds empirical records (populations, sample sets,
+ethics or consent statements, analyses naming a test, p-value, effect-size or CI values):
+- D6: preregistration, randomization and blinding do not apply. 3 = derivation steps name their
+  equations, assumptions are stated and every analysis is tied to software (or there is none);
+  2 = derivation steps with equations plus assumptions or software-tied analyses; 1 = derivation
+  steps, equations or tests named; 0 = nothing.
+- D7: a result counts as supported when it carries statistics **or** is `derived_by` a derivation
+  step that names its equations (`implements_equations`, or an Equation among its inputs or
+  outputs). This applies to analytic studies only: in an empirical or mixed study a derivation step
+  does not stand in for statistics. The levels are otherwise unchanged.
+- D8: the validity range stated by assumptions (a `scope`, or kind `parameter_regime`) counts as the
+  setting described; with no limitation stated it scores 1.
+A study mixing analytic and empirical design types is scored by the general rules.
+
 The rationale of each score says which rule applied. The model reviews them in `checks/_rubric.json` and may override a dimension with
 a score, a rationale and known `based_on` ids; overrides without these are refused. The report
 shows the rule score next to the final score.

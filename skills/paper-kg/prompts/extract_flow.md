@@ -23,7 +23,7 @@ the coordinator reads the abstract, methods and results once and writes
  "hypotheses": {"H1": "...", "H2": "..."},
  "research_questions": {"RQ1": "..."},
  "owners": {"A": ["grp:", "ss:", "pop:", "crit:", "sd:", "stmt:a", "org:a", "grant:a"],
-            "B": ["mat:", "var:", "step:", "par:", "sw:", "ds:"],
+            "B": ["mat:", "var:", "step:", "par:", "sw:", "ds:", "asm:"],
             "C": ["an:"], "D": ["R", "sv:"], "E": ["RQ", "H", "C", "L", "link:"]}}
 ```
 
@@ -40,9 +40,9 @@ final message so the coordinator can reconcile). After all passes, `merge.py` mu
 | pass | fragment | records |
 |---|---|---|
 | A design & sample | `extractions/10_design.json` | `study_designs`, `populations`, `eligibility_criteria`, `groups`, `sample_sets` (one per analysis whose N differs; `unit_of_analysis` names what one counted unit is, in the paper's words: participant, animal, session, trial, cell, image, site), `statements` missing from 02_components (ethics/IRB, consent, data/code availability); `organizations` and `grants` that a statement or the methods name but `02_components` does not already hold from the front matter (funders named only in the funding or competing-interests text, ethics committees, recruitment sites, data owners), each quoted, with ids `org:a1`, `grant:a1`, …; a statement you write yourself links them with `mentions_organizations` / `mentions_grants` (do not re-declare a `02_components` statement) |
-| B materials & methods | `extractions/20_methods.json` | `materials` (stimuli, instruments, devices, questionnaires, pretrained models, reagents; apparatus arrangement: a device housed in or mounted on another names it in `part_of`, and the arrangement itself, such as opposite walls or a height, goes in `description` with its sentence as evidence), `variables`, `process_steps` (ordered with `order` and `precedes`), `parameters` (every number that configures a step: thresholds, windows, rates, cutoffs, hyperparameters, seeds; `parameter_status: stated_without_value` when a parameter is named but not given), `software` (name, version only if printed), `datasets` |
+| B materials & methods | `extractions/20_methods.json` | `materials` (stimuli, instruments, devices, questionnaires, pretrained models, reagents; apparatus arrangement: a device housed in or mounted on another names it in `part_of`, and the arrangement itself, such as opposite walls or a height, goes in `description` with its sentence as evidence), `variables`, `process_steps` (ordered with `order` and `precedes`), `parameters` (every number that configures a step: thresholds, windows, rates, cutoffs, hyperparameters, seeds; `parameter_status: stated_without_value` when a parameter is named but not given), `software` (name, version only if printed), `datasets`, `assumptions` (ids `asm:`; see "Theoretical and numerical papers"), derivation steps (`process_steps` with `step_type: derivation`) |
 | C analyses | `extractions/30_analyses.json` | `analyses` (test/model, software function as printed, `applied_to` sample sets, variables, covariates, `multiplicity_correction` as stated or absent, `validation_scheme`, `has_parameters`) |
-| D results | `extractions/40_results.json` | `results` with `values` (StatisticValue: kind, value, comparator, CI, df, unit, groups, raw_text) from text, tables (`table_cell`) and figures (`figure_read`, see `read_figure.md`); `produced_by` the analysis; `sample_set`; `reported_in` figure/table ids |
+| D results | `extractions/40_results.json` | `results` with `values` (StatisticValue: kind, value, comparator, CI, df, unit, groups, raw_text) from text, tables (`table_cell`) and figures (`figure_read`, see `read_figure.md`); `produced_by` the analysis (or `derived_by` the derivation step, for an analytic result); `sample_set`; `reported_in` figure/table ids |
 | E argument | `extractions/50_argument.json` | `research_questions`, `hypotheses` (stated vs implied; confirmatory vs exploratory; predicted direction), `claims` (abstract, results, discussion, conclusion separately; `claim_origin`; `claim_strength`; `hedged`; `cites_references`), `limitations` (author-stated), `evidence_links` (result→claim supports/partially_supports/contradicts/does_not_address; claim→hypothesis addresses; analysis→hypothesis tests; limitation→claim qualifies), each link with a rationale |
 
 ### One agent, in sequence
@@ -88,6 +88,36 @@ the numeral in `value` and the words, verbatim, in `raw_text` and the evidence q
 verifier reads number words ("seventeen", "twenty-five", "two hundred"), so `value: 25` matches
 the quote "twenty-five participants". The other printed forms it accepts are listed in
 `references/graph_model.md` ("Numbers in quotes").
+
+## Theoretical and numerical papers
+
+A derivation, proof or analytic solution (design type `theoretical_derivation`), and a deterministic
+numerical check of it (`numerical_verification`), are extracted with the same records, plus these:
+
+- **Assumptions** (pass B, ids `asm:`): every assumption, ansatz, boundary or initial condition,
+  approximation or parameter regime the paper states, as an `Assumption` with `statement_text`,
+  `assumption_kind` (modeling, ansatz, boundary_condition, initial_condition, approximation,
+  parameter_regime, other), `scope` when stated, and `author_stated`. Do not record them as
+  limitations or hypotheses: a Limitation is a stated weakness, a Hypothesis a prediction put to a
+  test. Records that rest on an assumption name it in `assumes` (a derivation step, an analysis, a
+  result or a claim).
+- **Derivation steps** (pass B): a `ProcessStep` with `step_type: derivation` per step the paper
+  takes, `inputs` the equations it starts from, `outputs` the equation it arrives at,
+  `implements_equations` the equations or identities it applies, `assumes` the assumptions it
+  invokes, ordered with `order` and `precedes`. Equation ids come from `02_components.json`. This is
+  how links between equations are stated; SHACL rule I25 rejects a derivation step that names no
+  equation (or a rationale saying why).
+- **Analytic results** (pass D): a `Result` derived analytically names its step in `derived_by`
+  (SHACL I7 accepts `produced_by`, `derived_by` or a rationale); do not invent an Analysis for a
+  derivation. A numerical verification is an `Analysis` (`analysis_type: numerical_verification`,
+  software and resolution parameters as stated), and its results carry `produced_by` that analysis
+  and, when they check a derived result, the same `derived_by`.
+- **Numbers** of a verification are StatisticValues: `error_norm` (name the norm and whether it is
+  absolute or relative in `measured_quantity`), `convergence_order` (the observed or proven order,
+  with the refined quantity, grid spacing or time step, in `measured_quantity`), `asymptotic_value`
+  (a limit or leading-order coefficient, with the limit taken in `measured_quantity`).
+- **Design** (pass A): no populations or sample sets when there are no sampled units (a run at one
+  resolution is not a sample); `randomized`, `blinded` and `preregistration` are `not_applicable`.
 
 ## What "complete" means
 
