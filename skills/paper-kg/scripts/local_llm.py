@@ -1599,6 +1599,79 @@ GAP_KEYS = ["materials", "variables", "process_steps", "parameters", "software",
 GAP_PREFIXES = ["mat:g", "var:g", "step:g", "par:g", "sw:g", "ds:g", "pop:g", "crit:g", "stmt:g"]
 
 
+
+GAP_TEXT_KEYS = {"id", "label", "quote", "notes", "rationale", "description", "statement_text", "text", "raw_text",
+                 "value_text", "name", "value", "justification", "operationalization", "evidence"}
+
+
+def _gap_key(r: dict) -> tuple[str, frozenset]:
+    label = re.sub(r"\W+", " ", str(r.get("label") or "").lower()).strip()
+    quotes = frozenset(re.sub(r"\s+", " ", e.get("quote") or "").strip().lower()
+                       for e in r.get("evidence") or [] if isinstance(e, dict) and e.get("quote"))
+    return label, quotes
+
+
+def drop_gap_duplicates(frag: dict, kg: dict, replaced: set | None = None) -> tuple[dict, dict[str, str]]:
+    """Gap records that restate one already extracted, or one an earlier chunk gave: dropped, and the references
+    to them pointed at the record kept. The chunks are read separately, so the model cannot see what another
+    chunk named, and a sentence near an extracted record's quote can name the same thing again.
+
+    A restatement is the same class and a shared quote, with the same label or one label's words inside the
+    other's. A label alone is not enough ("temperature" at 37 C and at 4 C are two parameters), nor a quote alone
+    (one sentence often names two materials). Records an earlier gap pass wrote (run:local-gap, or an id in
+    `replaced`, the 25_gap.json this pass overwrites) are not compared: this pass replaces them."""
+    replaced = replaced or set()
+    dups: dict[str, str] = {}
+    for k, recs in frag.items():
+        if not isinstance(recs, list) or k in ("extraction_runs", "agents"):
+            continue
+        known: list[tuple[str, str, frozenset]] = []
+        for r in kg.get(k) or []:
+            if isinstance(r, dict) and r.get("id") and r.get("generated_by") != "run:local-gap" \
+                    and r["id"] not in replaced:
+                known.append((r["id"], *_gap_key(r)))
+        kept = []
+        for r in recs:
+            if not isinstance(r, dict) or not r.get("id"):
+                kept.append(r)
+                continue
+            lab, qs = _gap_key(r)
+            words = set(lab.split())
+            same = None
+            for kid, klab, kqs in known:
+                kw = set(klab.split())
+                if kid != r["id"] and qs & kqs and words and kw and (lab == klab or words <= kw or kw <= words):
+                    same = kid
+                    break
+            if same:
+                dups[r["id"]] = same
+                continue
+            kept.append(r)
+            known.append((r["id"], lab, qs))
+        frag[k] = kept
+    if not dups:
+        return frag, dups
+
+    def remap(v, key=None):
+        if key in GAP_TEXT_KEYS:
+            return v
+        if isinstance(v, str):
+            return dups.get(v, v)
+        if isinstance(v, list):
+            out = [remap(x) for x in v]
+            if any(isinstance(x, str) and x in dups for x in v):
+                out = list(dict.fromkeys(out))  # two references that now name one record
+            return out
+        if isinstance(v, dict):
+            return {kk: remap(vv, kk) for kk, vv in v.items()}
+        return v
+    frag = {k: (v if k in ("extraction_runs", "agents") else remap(v)) for k, v in frag.items()}
+    for k, recs in frag.items():  # a link between two records that are now one would be a self-loop
+        if isinstance(recs, list):
+            frag[k] = [r for r in recs if not (isinstance(r, dict) and r.get("link_subject")
+                                                and r.get("link_subject") == r.get("link_object"))]
+    return frag, dups
+
 def cmd_gap(a) -> int:
     """prompts/extract_gaps.md on a local model: only the Methods sentences no record cites
     (checks/_uncited_methods.json, from coverage.py) are sent, in chunks; the reply is extractions/25_gap.json."""
@@ -1633,6 +1706,13 @@ def cmd_gap(a) -> int:
         parts.append(read_json(Path(res["fragment"]), {}) or {})
     dest = w / "extractions" / "25_gap.json"
     frag = combine_parts(parts, set())
+    old = read_json(dest, {}) or {}
+    frag, dups = drop_gap_duplicates(frag, kg, {r["id"] for v in old.values() if isinstance(v, list)
+                                                for r in v if isinstance(r, dict) and r.get("id")})
+    if dups:
+        write_json(w / "llm" / "25_gap.duplicates.json", dups)
+        print(f"gap: {len(dups)} record(s) restated an existing one and were folded into it "
+              "(llm/25_gap.duplicates.json)")
     write_json(dest, frag)
     fill_parameter_numbers(dest)
     errs = validate(dest, w)

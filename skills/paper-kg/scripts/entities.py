@@ -58,6 +58,21 @@ RELATION_OPTIONS = {
     "none": "not a correct grounding for this entity"}
 
 
+
+def source_label(c: dict) -> str:
+    """Where a grounding came from, naming the term's own ontology when the lexicon it was found in is another's:
+    an ontology file imports terms (UBERON's carries CHEBI and NCBITaxon classes), so 'structsense:trusted:uberon'
+    alone would credit a CHEBI term to UBERON. The lexicon's own prefix comes from structsense's priority table
+    (cell_taxonomy's terms are BKE); without it, the lexicon's name is compared."""
+    src = c["source"]
+    pre = (c.get("curie") or "").split(":", 1)[0]
+    if not src.startswith("structsense:") or not pre or src == "structsense:curated":
+        return src
+    own = c.get("source_prefix") or src.rsplit(":", 1)[-1]
+    if pre.lower() != str(own).lower():
+        return f"{src} (a {pre} term found in that lexicon)"
+    return src
+
 def edir(w: Path) -> Path:
     d = w / "entities"
     d.mkdir(exist_ok=True)
@@ -759,7 +774,7 @@ def build_fragment(w: Path, inv: dict, ents: list[dict], mrun: dict, extracted_b
             rec["identifiers"] = sorted(set(e["identifiers"]) | set(e.get("printed") or []))
         gs = []
         for c in e["accepted"]:
-            g = {"mapped_term": c["term"], "mapping_relation": c["relation"], "grounding_source": c["source"],
+            g = {"mapped_term": c["term"], "mapping_relation": c["relation"], "grounding_source": source_label(c),
                  "decided_by": c["decided_by"], "generated_by": "run:entities-ground"}
             for k, v in (("mapped_curie", c.get("curie")), ("mapped_label", c.get("label")), ("match_type", c.get("match_type")),
                          ("mapping_query", c.get("query")), ("resource_version", c.get("version")),

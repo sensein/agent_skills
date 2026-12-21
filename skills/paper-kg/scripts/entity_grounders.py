@@ -158,6 +158,15 @@ class StructsenseGrounder:
         v = self.versions.get(source_name) or {}
         return v.get("version_iri") or (f"fetched {v['fetched']}" if v.get("fetched") else None), v.get("sha256"), source_name
 
+    def _own_prefix(self, source: str) -> str | None:
+        """The CURIE prefix of a lexicon's own terms (structsense's priority table), to tell its terms from the
+        ones its file imports."""
+        name = source.split(":", 1)[-1]
+        for s in getattr(getattr(self.tm, "lexicon", None), "sources", None) or []:
+            if getattr(s, "name", None) == name:
+                return getattr(s, "own_prefix", None)
+        return None
+
     def _curie(self, iri: str) -> str | None:
         try:
             c = self.cm._registry().compact(iri)
@@ -184,6 +193,7 @@ class StructsenseGrounder:
             out.append(candidate(iri, m.get("ontology_label"), f"structsense:{m['mapping_source']}",
                                  m.get("ontology_match_type") or "label", curie=self._curie(iri),
                                  relation=m.get("match_tier"), tool_accepted=True, version=ver, sha256=sha, query=query))
+            out[-1]["source_prefix"] = self._own_prefix(m["mapping_source"])
             return out
         seen = set()
         for a in m.get("trusted_ambiguous") or []:
@@ -193,6 +203,7 @@ class StructsenseGrounder:
             out.append(candidate(a["ontology_id"], a.get("ontology_label"), f"structsense:{a['source']}",
                                  f"ambiguous_{a.get('match_type')}", curie=self._curie(a["ontology_id"]),
                                  relation=self.tiers.get(a.get("match_type")), version=ver, sha256=sha, query=query))
+            out[-1]["source_prefix"] = self._own_prefix(a["source"])
         if self.sem is not None:
             try:
                 hits = self.sem.search_many([(query, label, context)], k=self.k)[0]
@@ -207,6 +218,7 @@ class StructsenseGrounder:
                                      "index_candidate:" + "+".join(sorted(h.get("signals") or {})),
                                      curie=self._curie(h["ontology_id"]), version=ver, sha256=sha,
                                      definition=h.get("definition"), query=query))
+                out[-1]["source_prefix"] = self._own_prefix(h["source"])
         return out[: self.k]
 
     def summary(self) -> dict:

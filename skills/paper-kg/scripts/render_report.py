@@ -32,6 +32,71 @@ ORIGIN_NAMES = {"this_study": "this study", "prior_literature": "earlier work", 
                 "speculative": "speculative"}
 
 
+
+def limitation_counts(lims: list[dict]) -> str:
+    """'N limitations (M stated by the authors)': a limitation the extraction inferred (author_stated false) is not
+    the authors' own."""
+    lims = [x for x in lims if isinstance(x, dict)]
+    n = len(lims)
+    own = sum(1 for x in lims if x.get("author_stated") is not False)
+    word = "limitation" if n == 1 else "limitations"
+    return f"{n} {word}" + (f" ({own} stated by the authors)" if own != n else (" (all stated by the authors)" if n else ""))
+
+
+def refuted_text(findings: list[dict]) -> str:
+    """Refuted findings, with those the review refuted counted apart (apply_review.py notes 'review (...): status ...
+    -> refuted', or 'finding_status corrected from ... to "refuted"'); a finding the extractor or a check set to
+    refuted was not refuted on review."""
+    ref = [f for f in findings if f.get("finding_status") == "refuted"]
+    by_review = sum(1 for f in ref if re.search(r'review \([^)]*\): status \S+ -> refuted|finding_status corrected '
+                                                r'from \S+ to "refuted"', f.get("notes") or ""))
+    if not ref:
+        return "0 refuted"
+    return f"{len(ref)} refuted ({by_review} on review)" if by_review != len(ref) else f"{len(ref)} refuted on review"
+
+
+def mermaid_ends(edge: str) -> tuple[str, ...]:
+    """The two node names of a mermaid edge line ('  a -->|rel| b')."""
+    toks = edge.split()
+    return (toks[0], toks[-1]) if len(toks) >= 3 else ()
+
+
+def hypothesis_rollup(hid: str, links: list[dict], claim_ids: set | None = None) -> tuple[list[str], list[dict], str]:
+    """(claims that address the hypothesis, result links that bear on it, status). Results bear on a hypothesis
+    directly (result -> hypothesis, including a result that 'addresses' it) or through a claim that addresses it
+    (result -> claim -> hypothesis); each result is counted once, its direct link first."""
+    rel_ok = ("supports", "partially_supports", "contradicts", "does_not_address")
+    addr = [l for l in links if l.get("link_object") == hid and l.get("link_relation") == "addresses"]
+    is_claim = (lambda i: i in claim_ids) if claim_ids is not None else (lambda i: True)
+    claims_ = list(dict.fromkeys(l["link_subject"] for l in addr if is_claim(l.get("link_subject"))))
+    direct = [l for l in links if l.get("link_object") == hid and l.get("link_relation") in rel_ok] + \
+             [l for l in addr if not is_claim(l.get("link_subject"))]
+    via = [l for l in links if l.get("link_object") in claims_ and l.get("link_relation") in rel_ok]
+    res, seen = [], set()
+    for l in direct + via:
+        if l.get("link_subject") not in seen:
+            seen.add(l.get("link_subject"))
+            res.append(l)
+    if res:
+        verdict = Counter(r["link_relation"] for r in res).most_common(1)[0][0]
+    else:
+        verdict = "addressed by claims; no result linked" if claims_ else "not linked"
+    return claims_, res, verdict
+
+
+def guideline_counts(todo: dict) -> str:
+    """Each guideline with its own item count, and the profile items apart ('core (43), ARRIVE-2.0 (38), and 14
+    profile items; 95 in all')."""
+    items = [i for i in todo.get("items") or [] if isinstance(i, dict)]
+    if not items:
+        return f"{', '.join(todo.get('guidelines', []))} ({todo.get('n_items', 0)} items)"
+    c = Counter(i.get("checklist") for i in items)
+    parts = [f"{g} ({c.get(g, 0)})" for g in todo.get("guidelines", [])]
+    prof = {k: v for k, v in c.items() if str(k).startswith("profile:")}
+    if prof:
+        parts.append(" and ".join(f"{v} items of the {k.split(':', 1)[1]} profile" for k, v in sorted(prof.items())))
+    return ", ".join(parts) + f"; {len(items)} items in all"
+
 def origin_counts(claims: list) -> str:
     c = Counter(x.get("claim_origin") for x in claims if isinstance(x, dict))
     parts = [f"{c[k]} {v}" for k, v in ORIGIN_NAMES.items() if c[k]]
@@ -50,6 +115,17 @@ def esc(s, n: int | None = None) -> str:
 def mm(s: str) -> str:
     return re.sub(r'["\[\](){}<>|]', " ", esc(s, 48))
 
+
+
+def page_one_title(pdf: dict) -> str | None:
+    """The page-1 text set in the largest font, a stand-in title for a paper no lookup named."""
+    blocks = [b for b in pdf.get("blocks") or [] if b.get("page") == 1 and (b.get("text") or "").strip()
+              and b.get("size")]
+    if not blocks:
+        return None
+    top = max(b["size"] for b in blocks)
+    text = " ".join(b["text"].strip() for b in blocks if b["size"] >= top - 0.01)
+    return text if len(text) > 3 else None
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -93,8 +169,12 @@ def main() -> int:
     findings.sort(key=lambda f: (STATUS_ORDER.get(f.get("finding_status"), 9) > 1, SEV_ORDER.get(f.get("severity"), 9),
                                  STATUS_ORDER.get(f.get("finding_status"), 9), f["id"]))
     L: list[str] = []
-    title = pub.get("title") or meta.get("title") or pid
-    L += [f"# Audit report: {esc(title)}", ""]
+    title = (meta.get("title") if meta.get("title_source") == "user" else None) or pub.get("title") or meta.get("title")
+    guessed = None if title else page_one_title(read_json(w / "parsed" / "pdf_blocks.json", {}) or {})
+    L += [f"# Audit report: {esc(title or guessed or pid)}", ""]
+    if guessed:
+        L += ["*Title taken from the largest text on page 1 (no lookup gave one; `paperkg.py run WORK --title "
+              "\"...\"` records the real one).*", ""]
     ids = [f"DOI [{pub.get('doi')}](https://doi.org/{pub.get('doi')})" if pub.get("doi") else None,
            f"PMID {meta.get('pmid')}" if meta.get("pmid") else None, f"PMCID {meta.get('pmcid')}" if meta.get("pmcid") else None]
     L += [" · ".join(x for x in ids if x), "",
@@ -121,12 +201,14 @@ def main() -> int:
           f"- Experimental flow: {len(kg.get('research_questions', []))} research questions, {len(kg.get('hypotheses', []))} hypotheses, "
           f"{len(kg.get('analyses', []))} analyses, {len(kg.get('results', []))} results, {len(kg.get('claims', []))} claims"
           f"{origin_counts(kg.get('claims', []))}, "
-          f"{len(kg.get('limitations', []))} author-stated limitations.",
+          f"{limitation_counts(kg.get('limitations', []))}.",
           f"- Open findings: {len(active)} ({', '.join(f'{sev[k]} {k}' for k in SEV_ORDER if sev[k]) or 'none'}); "
-          f"{sum(1 for f in findings if f.get('finding_status') == 'refuted')} refuted on review; "
+          f"{refuted_text(findings)}; "
           f"{sum(1 for f in findings if f.get('finding_status') == 'not_checkable')} not checkable.",
           f"- Deterministic checks: {n_run} run, {n_fail} failed arithmetically"
-          f"{f' ({n_fail_rev} of those moved to candidate or refuted on review)' if n_fail_rev else ''}.",
+          # det also holds the table-route and cross-reference checks, and findings that were candidates from the
+          # start, so it is not a subset of the failed count above
+          f"{f'; {n_fail_rev} deterministic-check finding(s) are candidate or refuted, not confirmed' if n_fail_rev else ''}.",
           f"- Reproducibility rubric: {rs.get('weighted_total', 'n/a')} / {rs.get('max_total', 'n/a')} (weighted; details in section 7)."]
     if cov.get("methods", {}).get("sentences"):
         m = cov["methods"]
@@ -220,11 +302,12 @@ def main() -> int:
     out_links = defaultdict(list)
     for l in links:
         out_links[l.get("link_subject")].append(l)
-    nodes, edges = [], []
+    nodes, edges, drawn = [], [], set()
 
     def node(i, shape="[]"):
         nm = re.sub(r"[^A-Za-z0-9_]", "_", i)
         nodes.append(f'  {nm}{shape[0]}"{mm(by_id.get(i, {}).get("label") or i)}"{shape[1]}')
+        drawn.add(nm)
         return nm
 
     for h in kg.get("hypotheses", [])[:12]:
@@ -254,16 +337,22 @@ def main() -> int:
         if over:
             L += [f"The diagram is kept readable: it shows {', '.join(over)}. Every node is in the graph and the "
                   "viewer (report/viewer.html).", ""]
-        L += ["```mermaid", "flowchart LR"] + list(dict.fromkeys(nodes)) + list(dict.fromkeys(edges)) + ["```", ""]
+        # an edge to a node the size limit left out would make mermaid draw it as a bare id: kept only between shown nodes
+        kept = [e for e in dict.fromkeys(edges) if all(x in drawn for x in mermaid_ends(e))]
+        L += ["```mermaid", "flowchart LR"] + list(dict.fromkeys(nodes)) + kept + ["```", ""]
     if kg.get("hypotheses"):
-        L += ["| hypothesis | kind | tested by | results | status in paper's results |", "|---|---|---|---|---|"]
+        L += ["| hypothesis | kind | tested by | addressed by claims | results | status in paper's results |",
+              "|---|---|---|---|---|---|"]
         for h in kg["hypotheses"]:
             tests = [l["link_subject"] for l in links if l.get("link_object") == h["id"] and l.get("link_relation") == "tests"]
-            res = [l for l in links if l.get("link_object") == h["id"] and l.get("link_relation") in ("supports", "partially_supports", "contradicts", "does_not_address")]
-            res_txt = ", ".join(f"{lab(r['link_subject'])} ({r['link_relation']})" for r in res) or "—"
-            verdict = Counter(r["link_relation"] for r in res).most_common(1)[0][0] if res else "not linked"
+            claims_, res, verdict = hypothesis_rollup(h["id"], links, {c.get("id") for c in kg.get("claims", [])
+                                                                       if isinstance(c, dict)})
+            res_txt = ", ".join(f"{lab(r['link_subject'])} ({r['link_relation']}"
+                                + (f" {lab(r['link_object'])}" if r.get("link_object") != h["id"] else "") + ")"
+                                for r in res) or "—"
             L.append(f"| {esc(h.get('statement_text') or h.get('label'), 140)} ({h.get('hypothesis_status', '')}) | "
-                     f"{h.get('hypothesis_kind', '')} | {', '.join(lab(t) for t in tests) or '—'} | {res_txt} | {verdict} |")
+                     f"{h.get('hypothesis_kind', '')} | {', '.join(lab(t) for t in tests) or '—'} | "
+                     f"{', '.join(lab(c) for c in claims_) or '—'} | {res_txt} | {verdict} |")
         L.append("")
     if kg.get("claims"):
         # claims by origin: this study's own findings are judged against its results; claims about earlier work
@@ -350,7 +439,7 @@ def main() -> int:
     cas = kg.get("checklist_assessments", [])
     L += ["## 6. Reporting checklists", ""]
     if todo:
-        L.append(f"Guidelines applied: {', '.join(todo.get('guidelines', []))} ({todo.get('n_items', 0)} items). "
+        L.append(f"Guidelines applied: {guideline_counts(todo)}. "
                  + "; ".join(f"{g}: {r}" for g, r in (todo.get("selection_reasons") or {}).items() if r.startswith("excluded")))
     if cas:
         tab = defaultdict(Counter)
@@ -375,11 +464,16 @@ def main() -> int:
     L.append("")
 
     # 7 reproducibility
-    L += ["## 7. Reproducibility", "", "| dimension | score | basis |", "|---|---|---|"]
+    rule = {t.get("dimension"): t for t in rub.get("table") or [] if isinstance(t, dict)}
+    L += ["## 7. Reproducibility", "", "| dimension | score | rule score | basis |", "|---|---|---|---|"]
     for r in kg.get("rubric_scores", []):
         sc_ = "n/a" if r.get("not_applicable") else f"{r.get('score')}/3"
-        L.append(f"| {r['dimension']} | {sc_} | {esc(r.get('rationale'), 220)} (based on: {', '.join(lab(b) for b in (r.get('based_on') or [])[:6])}) |")
-    L += ["", f"Weighted total: {rs.get('weighted_total', 'n/a')} / {rs.get('max_total', 'n/a')}; weights {rs.get('weights_json', '')}.", ""]
+        t = rule.get(r["dimension"]) or {}
+        rs_ = "—" if t.get("rule_score") is None else f"{t['rule_score']}/3"
+        L.append(f"| {r['dimension']} | {sc_} | {rs_} | {esc(r.get('rationale'), 220)} (based on: {', '.join(lab(b) for b in (r.get('based_on') or [])[:6])}) |")
+    L += ["", "The rule score is the one `score_rubric.py` suggests from fixed rules on the graph; the score is the final "
+          "one, after the model's or reviewer's reading where it differs.",
+          "", f"Weighted total: {rs.get('weighted_total', 'n/a')} / {rs.get('max_total', 'n/a')}; weights {rs.get('weights_json', '')}.", ""]
     if rs.get("robustness_flags"):
         L += ["Robustness flags: " + ", ".join(rs["robustness_flags"]), ""]
     if rs.get("minimum_information_needed"):

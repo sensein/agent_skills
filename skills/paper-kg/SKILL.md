@@ -68,7 +68,7 @@ done and what comes next.
 
 | step | who | do | output |
 |---|---|---|---|
-| 1 ingest | script | `python scripts/run.py ingest --pdf PAPER.pdf --out ROOT --privacy private\|public` (or `--doi/--pmid/--pmcid/--arxiv`; add `--proxy` for the institutional route, see [`references/access.md`](references/access.md)) | `WORK/`: metadata, JATS/PDF, parsed blocks, figure and table crops, references, links, `extractions/0*.json`, draft profile |
+| 1 ingest | script | `python scripts/run.py ingest --pdf PAPER.pdf --out ROOT --privacy private\|public` (or `--doi/--pmid/--pmcid/--arxiv`; `--title "..."` when no lookup gives the title, as for a manuscript; add `--proxy` for the institutional route, see [`references/access.md`](references/access.md)) | `WORK/`: metadata, JATS/PDF, parsed blocks, figure and table crops, references, links, `extractions/0*.json`, draft profile |
 | 2 classify | model | [`prompts/classify_study.md`](prompts/classify_study.md): confirm profiles and design types in `extractions/profile.json` | confirmed profile |
 | 3 flow | model (5 parallel subagents, or one agent in sequence) | Read [`prompts/extraction_contract.md`](prompts/extraction_contract.md), then [`prompts/extract_flow.md`](prompts/extract_flow.md) (step 0: id plan, then passes A–E), with [`prompts/read_figure.md`](prompts/read_figure.md) and [`prompts/transcribe_table.md`](prompts/transcribe_table.md) | `extractions/10…50_*.json`, `checks/table_transcriptions.json` |
 | 4 verify | script | `python scripts/run.py verify WORK`: merges fragments, drops any record whose quote or number is not in the source, and measures sentence coverage | `extractions/verified.json` + report, `checks/coverage_report.json`, `checks/_uncited_methods.json` |
@@ -143,9 +143,9 @@ measures what the PDF route recovers (counts only), against the JATS route when 
 When the user asks for a full run (a PMID, DOI or PDF, on ORCD or through a hosted API), call the
 runner instead of stepping through the stages yourself:
 
-`python scripts/paperkg.py run INPUT --privacy private|public --models CHAT [--backend orcd|remote] [--out ROOT] [--repeat N]`
+`python scripts/paperkg.py run INPUT --privacy private|public --models CHAT [--backend orcd|remote] [--out ROOT] [--repeat N] [--title "..."]`
 
-INPUT is a PMID, PMCID, DOI, arXiv id, PDF path or an existing work directory. It runs ingest,
+INPUT is a PMID, PMCID, DOI, arXiv id, PDF path or an existing work directory (`--title` records a title no lookup gave, also on an existing one). It runs ingest,
 classify, the flow passes, verify, the gap pass on uncited Methods sentences, requote, s1check
 (orcd with a decider model), assess, audit, the entity-layer hook (skipped until that layer is
 installed), the independent review and a final audit, then prints a summary of counts. Each step is

@@ -255,6 +255,7 @@ def build(kg: dict, out_stem: Path, allow_dangling: bool = False) -> dict:
     graph_iri = describe_graph(g, kg, paper_key, b.ids)
     report["graph_iri"] = graph_iri
     report["conforms_to"] = [m["version_iri"] for m in shape_modules()]
+    report["triples"] = len(g)  # counted again: the graph description is added after the first count
     write_json(out_path(out_stem, ".build.json"), report)
     g.serialize(out_path(out_stem, ".ttl"), format="turtle")
     g.serialize(out_path(out_stem, ".jsonld"), format="json-ld", indent=1)
