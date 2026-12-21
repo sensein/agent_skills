@@ -198,6 +198,32 @@ class EvidenceVerification(unittest.TestCase):
         self.assertIn("30 28 57", doc.text)  # a table value at a line start is not a line number
         self.assertFalse(ev.Normalized("12 donors were profiled.\n13 more were not.").line_numbered)
 
+    def test_line_numbers_after_a_lone_year_or_volume(self):
+        body = "".join(f"{n}    line {n} of the manuscript text continues here\n" for n in range(1, 80))
+        for lead in ("2026\n", "373\n", "Volume\n373\n"):
+            text = lead + body
+            spans = ev.line_number_spans(text)
+            self.assertEqual(len(spans), 79, lead)
+            doc = ev.Normalized(text)
+            self.assertIn("continues here line 5 of", doc.text)  # line numbers dropped
+            self.assertTrue(doc.text.startswith(lead.replace("\n", " ").strip()))  # the lone number is kept
+
+    def test_line_numbers_that_restart_on_each_page(self):
+        page = "".join(f"{n}    line {n} of this page of the manuscript\n" for n in range(1, 51))
+        text = page + "\f" + page + "\f" + page
+        self.assertEqual(len(ev.line_number_spans(text)), 150)
+        self.assertNotIn("manuscript 2 ", ev.Normalized(text).text)
+
+    def test_isolated_numbers_are_not_line_numbers(self):
+        body = "".join(f"{n}    line {n} of the manuscript text continues here\n" for n in range(300, 360))
+        text = body + "57\n" + "360    the numbering carries on past a stray value\n361    and ends here.\n"
+        doc = ev.Normalized(text)
+        self.assertIn(" 57 ", doc.text)
+        self.assertNotIn("360", doc.text)
+        self.assertNotIn("361", doc.text)
+        # a column of lone values with no running sequence is not numbering at all
+        self.assertEqual(ev.line_number_spans("\n".join(str((i * 7919) % 1000) for i in range(200))), [])
+
     def test_typography_differences_still_exact(self):
         r = ev.verify_sentence('We identified a population of "Sst Chodl" interneurons', self.doc, None, None,
                                has_offsets=False)

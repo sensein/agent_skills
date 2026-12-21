@@ -81,9 +81,40 @@ def normalize_chars(raw: str) -> str:
 
 # A manuscript line number at the start of a line: digits followed by two or more
 # spaces, or alone on the line ("1947    Figure 1 ...", "306\n"). Prose that starts a
-# line with a number ("12 donors were ...") has one space, so it does not match.
-_LINE_NUMBER = re.compile(r"(?m)^[ \t]*(\d{1,5})(?:[ \t]{2,}|[ \t]*$)")
+# line with a number ("12 donors were ...") has one space, so it does not match. A
+# page's first line starts after the form feed.
+_LINE_NUMBER = re.compile(r"(?m)(?:^|(?<=\f))[ \t]*(\d{1,5})(?:[ \t]{2,}|[ \t]*$)")
 MIN_LINE_NUMBERS = 50
+
+
+def _line_number_runs(raw: str, cands: List[Tuple[int, int, int]]) -> List[List[Tuple[int, int, int]]]:
+    """Group candidates, in text order, into rising runs of manuscript line numbers.
+
+    A candidate continues a run when its value is above the run's last value by at
+    most the number of lines between them: a line number cannot rise faster than the
+    lines do (unnumbered blank or wrapped lines only make it rise slower), so no other
+    bound is needed. Only two runs are open: the newest one and the last run of two or
+    more. A number that continues neither starts a new run, so numbering that restarts
+    (per page: 1..50, 1..50) is a new run, and a stray number at a line start (a year,
+    a volume, a table value) stays a run of one while the numbering carries on past it.
+    Each candidate joins the open run it continues most closely."""
+    import bisect
+    newlines = [m.start() for m in re.finditer("\n", raw)]
+    runs: List[List[Tuple[int, int, int, int]]] = []  # (start, end, value, line)
+    main: Optional[int] = None  # index of the last run of two or more
+    for start, end, n in cands:
+        line = bisect.bisect_right(newlines, start)
+        best, best_step = None, None
+        for i in {len(runs) - 1, main} - {None, -1}:
+            step = n - runs[i][-1][2]
+            if 0 < step <= line - runs[i][-1][3] and (best_step is None or step < best_step):
+                best, best_step = i, step
+        if best is None:
+            runs.append([(start, end, n, line)])
+            continue
+        runs[best].append((start, end, n, line))
+        main = best
+    return [[c[:3] for c in run] for run in runs]
 
 
 def line_number_spans(raw: str, *, numbered: Optional[bool] = None) -> List[Tuple[int, int]]:
@@ -91,24 +122,21 @@ def line_number_spans(raw: str, *, numbered: Optional[bool] = None) -> List[Tupl
     line). They are dropped before matching, so a correctly copied quote that
     crosses a line break still verifies, while offsets keep indexing the raw text.
 
-    `numbered=None` decides from the text: at least MIN_LINE_NUMBERS candidates whose
-    values mostly increase. Only numbers that continue the running sequence are
-    taken, so a table value at the start of a line ("30    28    57") is kept."""
+    `numbered=None` decides from the text: candidates are grouped into rising runs
+    (`_line_number_runs`); a run of one is an isolated number (a year, a volume, a
+    table value at a line start) and is kept as text. The text is line-numbered when
+    the runs hold at least MIN_LINE_NUMBERS numbers. `numbered=True` (a quote or a
+    slice of a numbered document, too short to tell an isolated number from a line
+    number) takes every candidate."""
     cands = [(m.start(), m.end(), int(m.group(1))) for m in _LINE_NUMBER.finditer(raw or "")]
-    if numbered is None:
-        if len(cands) < MIN_LINE_NUMBERS:
-            return []
-        rising = sum(1 for a, b in zip(cands, cands[1:]) if b[2] > a[2])
-        if rising < 0.8 * (len(cands) - 1):
-            return []
-    elif not numbered:
+    if numbered is False:
         return []
-    spans, last = [], None
-    for start, end, n in cands:
-        if last is None or last < n <= last + 200:
-            spans.append((start, end))
-            last = n
-    return spans
+    if numbered:
+        return [(a, b) for a, b, _ in cands]
+    taken = sorted(c for run in _line_number_runs(raw, cands) if len(run) > 1 for c in run)
+    if len(taken) < MIN_LINE_NUMBERS:
+        return []
+    return [(a, b) for a, b, _ in taken]
 
 
 class Normalized:
