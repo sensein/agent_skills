@@ -309,10 +309,13 @@ class Pipeline:
                 return "skipped"
             second = ["--second", m["review"]] if m.get("review") and m["review"] != m["chat"] else []
             rc = self.call(step, self.local("glyphs", w, *second, chat=m["chat"]), ok=(0, 1))
+            if rc:  # a glyph whose reading failed stays undecoded; never partial, which would reopen every later step
+                print("  glyphs: some readings failed; those glyphs stay undecoded "
+                      f"(retry: python scripts/local_llm.py glyphs {w}, then python scripts/run.py reparse {w})")
             if not (read_json(w / "parsed" / "glyph_map.json", {}) or {}).get("glyphs"):
-                return "skipped" if rc == 0 else "partial"
+                return "skipped"
             self.call(step, self.script("run.py", "reparse", str(w)))
-            return "done" if rc == 0 else "partial"
+            return "done"
         if step == "classify":
             prof = read_json(w / "extractions" / "profile.json", {}) or {}
             if prof.get("status") == "confirmed":

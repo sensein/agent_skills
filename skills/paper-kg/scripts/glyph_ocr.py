@@ -20,8 +20,10 @@ stays undecoded and is listed under "unresolved".
 from __future__ import annotations
 
 import argparse
+import hashlib
 import logging
 import sys
+import unicodedata
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -47,12 +49,17 @@ class GlyphMap:
         self.from_sentinel = {s: c for c, s in self.to_sentinel.items()}
 
     @classmethod
-    def load(cls, work: Path | None) -> "GlyphMap | None":
+    def load(cls, work: Path | None, pdf: Path | None = None) -> "GlyphMap | None":
+        """The map in WORK/parsed/glyph_map.json; None when there is none, or when it was read from another PDF
+        (font subset names repeat across files, so a map applies only to the PDF it was read from)."""
         if work is None:
             return None
         data = read_json(Path(work) / "parsed" / "glyph_map.json", {}) or {}
+        if pdf is not None and data.get("pdf_sha256") and Path(pdf).is_file() and data["pdf_sha256"] != sha256(pdf):
+            print("glyph map: read from another PDF; not applied (run local_llm.py glyphs again)", file=sys.stderr)
+            return None
         glyphs = {k: v["char"] for k, v in (data.get("glyphs") or {}).items()
-                  if isinstance(v, dict) and isinstance(v.get("char"), str) and len(v["char"]) == 1}
+                  if isinstance(v, dict) and plausible(v.get("char"))}
         return cls(glyphs) if glyphs else None
 
     def sentinel(self, font: str, code: int) -> str | None:
@@ -66,6 +73,17 @@ class GlyphMap:
             return text, [], []
         found = sorted({self.from_sentinel[text[i]] for i in offsets})
         return "".join(self.from_sentinel.get(ch, ch) for ch in text), found, offsets
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def plausible(ch) -> bool:
+    """One visible character: no space, control, format, private-use, surrogate or combining mark (agreeing readers
+    do not make an invisible answer a glyph, and a read space would change the words)."""
+    return (isinstance(ch, str) and len(ch) == 1 and not ch.isspace()
+            and unicodedata.category(ch) not in {"Cc", "Cf", "Co", "Cs", "Cn", "Mn", "Mc", "Me", "Zs", "Zl", "Zp"})
 
 
 def undecoded(doc) -> dict[str, list[tuple[int, dict]]]:
@@ -101,13 +119,16 @@ def zoom(page, ch: dict, out: Path, resolution: int = 1200) -> Path:
 
 
 def crop(page, ch: dict, out: Path, resolution: int = 400) -> Path:
-    """The glyph in its line: a few character heights of context on each side, the glyph boxed in red."""
+    """The glyph in its line: a few character heights of context on each side, the glyph marked by a short red
+    tick above and below it. A box drawn around it would add horizontal strokes: an "=" in a box was read as
+    "≅" and "≃"."""
     h = max(ch["bottom"] - ch["top"], 4.0)
-    box = (max(0, ch["x0"] - 4 * h), max(0, ch["top"] - 0.6 * h),
-           min(page.width, ch["x1"] + 4 * h), min(page.height, ch["bottom"] + 0.6 * h))
+    box = (max(0, ch["x0"] - 4 * h), max(0, ch["top"] - 0.8 * h),
+           min(page.width, ch["x1"] + 4 * h), min(page.height, ch["bottom"] + 0.8 * h))
     im = page.crop(box).to_image(resolution=resolution)
-    im.draw_rect((ch["x0"] - 0.5, ch["top"] - 0.5, ch["x1"] + 0.5, ch["bottom"] + 0.5), fill=None,
-                 stroke=(220, 0, 0), stroke_width=2)
+    x = (ch["x0"] + ch["x1"]) / 2
+    for y0, y1 in ((ch["top"] - 0.75 * h, ch["top"] - 0.25 * h), (ch["bottom"] + 0.25 * h, ch["bottom"] + 0.75 * h)):
+        im.draw_line([(x, y0), (x, y1)], stroke=(220, 0, 0), stroke_width=3)
     out.parent.mkdir(parents=True, exist_ok=True)
     im.save(str(out), format="PNG")
     return out
@@ -131,8 +152,8 @@ def find_glyphs(w: Path, pdf: Path, samples: int = SAMPLES) -> dict:
             font, code = key.rsplit("|", 1)
             pending.append({"key": key, "font": font, "code": int(code), "occurrences": len(occ),
                             "pages": sorted({p for p, _ in occ}), "crops": crops, "zooms": zooms})
-    out = {"pdf": str(pdf.relative_to(w)) if pdf.is_relative_to(w) else str(pdf), "glyphs": pending,
-           "found_at": now_iso()}
+    out = {"pdf": str(pdf.relative_to(w)) if pdf.is_relative_to(w) else str(pdf), "pdf_sha256": sha256(pdf),
+           "glyphs": pending, "found_at": now_iso()}
     write_json(w / "parsed" / "glyphs_pending.json", out)
     return out
 

@@ -121,7 +121,7 @@ def cells_from_text_layer(res: dict, pdf: Path, work: Path | None = None) -> int
     from glyph_ocr import GlyphMap
     from parse_pdf import decode_char, standard_encoded_fonts
 
-    glyphs = GlyphMap.load(work)
+    glyphs = GlyphMap.load(work, pdf)
 
     empty = 0
     by_page: dict[int, list[dict]] = {}

@@ -57,6 +57,17 @@ class GlyphMapTest(unittest.TestCase):
         self.assertIsNone(g.sentinel("Pi", 7))
         self.assertEqual(g.resolve("plain"), ("plain", [], []))
 
+    def test_map_from_another_pdf_is_not_applied_and_invisible_reads_are_dropped(self):
+        w = Path(tempfile.mkdtemp())
+        (w / "parsed").mkdir()
+        pdf = w / "a.pdf"
+        pdf.write_bytes(b"%PDF one")
+        (w / "parsed" / "glyph_map.json").write_text(json.dumps({"pdf_sha256": glyph_ocr.sha256(pdf), "glyphs": {
+            "Pi|1": {"char": "±"}, "Pi|2": {"char": " "}, "Pi|3": {"char": "\u0301"}}}))
+        self.assertEqual(glyph_ocr.GlyphMap.load(w, pdf).glyphs, {"Pi|1": "±"})
+        pdf.write_bytes(b"%PDF two")
+        self.assertIsNone(glyph_ocr.GlyphMap.load(w, pdf))
+
     def test_load_ignores_malformed_entries(self):
         w = Path(tempfile.mkdtemp())
         (w / "parsed").mkdir()
@@ -83,6 +94,7 @@ class ParseTest(unittest.TestCase):
         self.assertEqual((after["cid_undecoded"], after["cid_ocr"], after["cid_decoded"]), (0, 1, 0))
         b = next(b for b in after["blocks"] if "mean" in b["text"])
         self.assertIn("4.2 ± 0.3", b["text"])
+        self.assertFalse(any(ord(ch) >= 0xF0000 for ch in json.dumps(after, ensure_ascii=False)))  # no sentinel left
         self.assertEqual(b["ocr_glyphs"], ["±"])
         self.assertEqual(b["text"][b["ocr_offsets"][0]], "±")
         self.assertEqual(b["text_norm"], normalize_text(b["text"]))
@@ -133,6 +145,14 @@ class VerifyTest(unittest.TestCase):
                                               "ocr_glyphs": ["−"]}]})
         if normalize_text("a - b") == normalize_text("a − b"):
             self.assertEqual(self.check("a - b", c), "verified_ocr")
+
+    def test_cross_block_match_checks_every_covered_block(self):
+        a = {"block_id": "b1", "version": "v", "kind": "paragraph", "page": 1, "text": "mean 4.2"}
+        b = {"block_id": "b2", "version": "v", "kind": "paragraph", "page": 1, "text": "± 0.3 s",
+             "ocr_glyphs": ["±"], "ocr_offsets": [0]}
+        for x in (a, b):
+            x["text_norm"] = normalize_text(x["text"])
+        self.assertEqual(self.check("mean 4.2 ± 0.3", verify_quotes.Corpus({"blocks": [a, b]})), "verified_ocr")
 
     def test_ocr_counts_as_verified(self):
         self.assertIn("verified_ocr", verify_quotes.VERIFIED)

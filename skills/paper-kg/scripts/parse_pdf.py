@@ -422,13 +422,14 @@ def parse(pdf: Path, version_id: str, glyphs=None) -> dict:
         for l in pl:
             k = _line_key(l["text"])
             if k in repeated:
-                removed[l["text"][:80]] += 1
+                removed[(glyphs.resolve(l["text"])[0] if glyphs is not None else l["text"])[:80]] += 1
                 continue
             kept.append(l)
         for j, b in enumerate(blocks_from_lines(kept, i, body, flow)):
             b["block_id"] = f"pdf:p{i}b{j + 1}"
             if glyphs is not None:  # glyphs read from the page image: OCR text, so quotes on them are verified_ocr
                 b["text"], read, offs = glyphs.resolve(b["text"])
+                b["lines"] = [glyphs.resolve(t)[0] for t in b.get("lines", [])]
                 if read:
                     b["ocr_glyphs"], b["ocr_offsets"] = read, offs
                     stats["cid_ocr"] = stats.get("cid_ocr", 0) + len(offs)
@@ -485,7 +486,7 @@ def main() -> int:
     pdf, a.version_id = src
     from glyph_ocr import GlyphMap
 
-    out = parse(pdf, a.version_id, GlyphMap.load(a.work))
+    out = parse(pdf, a.version_id, GlyphMap.load(a.work, pdf))
     write_json(a.work / "parsed" / "pdf_blocks.json", out)
     kinds = Counter(b["kind"] for b in out["blocks"])
     mark_stage(a.work, "parse_pdf", "done", blocks=len(out["blocks"]))

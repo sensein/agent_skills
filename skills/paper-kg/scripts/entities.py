@@ -164,7 +164,7 @@ class Corpus:
         j = _word_find(norm, qn, 0)
         if j >= 0:
             ocr = any(normalize_text(g) and normalize_text(g) in qn for g in b.get("ocr_glyphs") or [])
-            return {"block": b, "start": j, "end": j + len(qn), "quote": text,
+            return {"block": b, "start": j, "end": j + len(qn), "quote": text, "normalized": True,
                     "verification": "verified_ocr" if ocr else "verified_normalized"}
         return None
 
@@ -485,7 +485,7 @@ def attached_texts(m: dict) -> list[str]:
     right after it ("DatasetA (doi:10.x/y)", "mice (RRID:IMSR_JAX:000664)", "antibody, RRID:AB_1")."""
     out = [m["text"]]
     h = m["hit"]
-    if h["verification"] == "verified_exact":
+    if h["verification"] in ("verified_exact", "verified_ocr") and not h.get("normalized"):
         after = (h["block"].get("text") or "")[h["end"]: h["end"] + 240]
         g = re.match(r"\s*[(\[]([^()\[\]]{1,220})[)\]]", after) or re.match(r"\s*[,:]?\s*(RRID:\s?\S+)", after)
         if g and identifier_only(g.group(1)):
@@ -502,7 +502,7 @@ def carried_texts(m: dict) -> list[str]:
 def context_of(m: dict, width: int = 160) -> str:
     b, s, e = m["hit"]["block"], m["hit"]["start"], m["hit"]["end"]
     t = b.get("text") or ""
-    if m["hit"]["verification"] != "verified_exact":
+    if m["hit"]["verification"] not in ("verified_exact", "verified_ocr") or m["hit"].get("normalized"):
         return t[: 2 * width]
     return ("…" if s > width else "") + t[max(0, s - width): e + width] + ("…" if e + width < len(t) else "")
 
@@ -759,7 +759,7 @@ def build_fragment(w: Path, inv: dict, ents: list[dict], mrun: dict, extracted_b
             for k in ("page", "section_path"):
                 if b.get(k):
                     ev[k] = b[k]
-            if h["verification"] == "verified_normalized":
+            if h["verification"] == "verified_normalized" or h.get("normalized"):
                 ev["normalization"] = NORMALIZATION
             meth = method_of(b)
             if meth == "table_cell":

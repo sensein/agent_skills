@@ -88,7 +88,8 @@ class Corpus:
             self.concat[v] = (" ".join(parts), offs)
 
     def find(self, quote: str, prefer: str | None = None) -> tuple[str, dict | None, int, int, int]:
-        """Return (status, block, start, end, n_occurrences)."""
+        """Return (status, block, start, end, n_occurrences); a match across blocks leaves them in span_blocks."""
+        self.span_blocks: list[dict] = []
         order = sorted(self.blocks, key=lambda b: (b["version"] != prefer, b["kind"] == "table_cell"))
         exact = [(b, b["text"].find(quote)) for b in order if quote and quote in b["text"]]
         if exact:
@@ -106,6 +107,8 @@ class Corpus:
             i = text.find(qn)
             if i >= 0:
                 blk = max((o for o in offs if o[0] <= i), key=lambda o: o[0])[1]
+                # every block the match covers (a read glyph may sit in a later one)
+                self.span_blocks = [b for start, b in offs if start < i + len(qn) and start + len(b["text_norm"]) >= i]
                 return "verified_normalized", blk, -1, -1, text.count(qn)
         return "unverified", None, -1, -1, 0
 
@@ -175,7 +178,8 @@ def verify_evidence(ev: dict, corpus: Corpus, stats: Counter, notes: list) -> No
         stats["visual_transcription"] += 1
         return
     status, b, s, e, n = corpus.find(q, ev.get("source_version"))
-    if b is not None and ocr_dependent(q, b, status == "verified_normalized", s):
+    if b is not None and any(ocr_dependent(q, x, status == "verified_normalized", s if x is b else None)
+                             for x in (corpus.span_blocks or [b])):
         if status == "verified_normalized":
             ev["normalization"] = NORMALIZATION
         status = "verified_ocr"

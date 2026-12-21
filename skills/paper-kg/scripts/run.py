@@ -207,6 +207,8 @@ def main() -> int:
             rc = run_stage(s, w, [])
             if rc:
                 return rc
+        print("reparse: block text changed; if the flow passes or the audit already ran, run "
+              f"`python scripts/run.py verify {w}` and `python scripts/run.py audit {w}` again")
         return 0
     from pkglib import load_state, mark_stage, now_iso  # noqa: E402
     advisory_failed = []

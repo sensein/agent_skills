@@ -946,8 +946,9 @@ def cmd_glyphs(a) -> int:
     ask_glyph = ("Each attached image shows one printed symbol from a scientific paper, enlarged. Every image is the "
                  "same symbol. Which single character is it? Give exactly that character in `char`, as it would be "
                  "typed (a Unicode character, not a description). If you cannot tell, set readable false.")
-    ask_line = ("Each attached image is a crop of one line of a scientific paper; the same symbol is boxed in red in "
-                "every crop. Which single character is the boxed symbol? Give exactly that character in `char`, as "
+    ask_line = ("Each attached image is a crop of one line of a scientific paper; in every crop one symbol is marked "
+                "by a short red tick above it and another below it (the ticks are not part of it), and it is the "
+                "same symbol in every crop. Which single character is the marked symbol? Give exactly that character in `char`, as "
                 "it would be typed (a Unicode character, not a description). If you cannot tell, set readable false.")
     readers = [("glyph", a.chat, ask_glyph, "zooms"), ("line", a.chat, ask_line, "crops")]
     if getattr(a, "second", None) and a.second != a.chat:
@@ -955,7 +956,11 @@ def cmd_glyphs(a) -> int:
     out = read_json(w / "parsed" / "glyph_map.json", {}) or {}
     glyphs, unresolved = out.setdefault("glyphs", {}), out.setdefault("unresolved", {})
     read = disagreed = failed = kept = 0
-    for g in pend["glyphs"]:
+    if out.get("pdf_sha256") and out["pdf_sha256"] != pend["pdf_sha256"]:
+        glyphs.clear()  # read from another PDF
+        unresolved.clear()
+    out["pdf_sha256"] = pend["pdf_sha256"]
+    for n, g in enumerate(pend["glyphs"], 1):
         if not a.reread and (g["key"] in glyphs or g["key"] in unresolved):
             kept += 1  # read (or found ambiguous) on an earlier call; asking again until readings agree would bias it
             read += g["key"] in glyphs
@@ -963,15 +968,15 @@ def cmd_glyphs(a) -> int:
             continue
         readings, by, err = {}, [], False
         for view, model, prompt, kind in readers:
-            safe = re.sub(r"[^A-Za-z0-9_.-]", "_", g["key"])
+            safe = f"g{n}_" + re.sub(r"[^A-Za-z0-9_.-]", "_", g["key"])  # the index keeps names distinct
             try:
                 data, prov = runner.ask(model, prompt, [w / c for c in g[kind]], schema, f"glyph_{g['code']}_{view}",
                                         w / "llm" / "glyphs" / f"{safe}.{view}.json", 16384)  # room to think on a look-alike
             except LLMError as e:
                 err = True
-                print(f"  glyph {g['key']} ({view}): {redact(e)}", file=sys.stderr)
+                print(f"  glyph {n} ({view}): {redact(e)}", file=sys.stderr)  # an index: font names stay off the console
                 continue
-            readings[view] = data["char"] if data.get("readable") else None
+            readings[view] = data["char"] if data.get("readable") and glyph_ocr.plausible(data.get("char")) else None
             by.append(agent_record(runner.backend, model, prov)["id"])
         chars = set(readings.values())
         if err:

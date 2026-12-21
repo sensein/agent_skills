@@ -275,7 +275,7 @@ def build_ledger(w: Path) -> dict:
                 hit(us[0]["id"], via, rid)
                 continue
             cs, ce = e.get("char_start"), e.get("char_end")
-            if cs is not None and ce is not None and e.get("verification") != "verified_normalized":
+            if cs is not None and ce is not None and e.get("verification") != "verified_normalized" and not e.get("normalization"):
                 for u in sentence_units(bid):
                     lo, hi = max(int(cs), u["char_start"]), min(int(ce), u["char_end"])
                     if hi > lo and text[bid][lo:hi].strip():
