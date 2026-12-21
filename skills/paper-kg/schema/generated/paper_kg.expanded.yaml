@@ -2508,7 +2508,8 @@ enums:
           from stated assumptions; deterministic, no data collected or analysed, no
           sampled units. The one value for theory: it also covers what an earlier
           general value `theoretical` named, so the classifier never chooses between
-          two names for the same work.'
+          two names for the same work; profiles and graphs that still carry `theoretical`
+          are renamed on load (pkglib.LEGACY_DESIGN_TYPES).'
         meaning: pkgv:DesignType_theoretical_derivation
       numerical_verification:
         description: Deterministic numerical computation that checks an analytic result

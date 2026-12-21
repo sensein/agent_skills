@@ -36,7 +36,8 @@ why n/a was refused.
   (c) no `nf:no-data-statement` (D1) / `nf:no-code-statement` (D2) negative fact, no empirical
   record (`pkglib.empirical_evidence`, the same test as the analytic consistency guard:
   populations, sample sets, groups, ethics or consent statements, analyses other than a
-  numerical verification naming no test, and sample-size, p-value, effect-size or CI values), nor
+  numerical verification naming no test, and statistic values other than a numerical check's error norm, convergence order or asymptotic value (a review that reports pooled
+  numbers is scored, never n/a), nor
   the dimension's own records (D1: dataset, data statement, dataset probe; D2: software, code
   repository probe, code statement, and any analysis, since an analysis runs code; so a numerical
   verification keeps D2 and D3 scored).
@@ -75,7 +76,7 @@ dimensions, by rule and stated in each rationale. One decision, `pkglib.analytic
 the rubric, `claim_evidence.py`, checklist selection and the extraction passes: the design types of
 the confirmed `extractions/profile.json` (the graph's `study_designs` only when there is no
 confirmed profile), overruled when the graph holds empirical records (populations, sample sets,
-ethics or consent statements, analyses naming a test, p-value, effect-size or CI values):
+groups, ethics or consent statements, analyses other than a test-free numerical verification, statistic values other than a numerical check's error norm, convergence order or asymptotic value):
 - D6: preregistration, randomization and blinding do not apply. 3 = derivation steps name their
   equations, assumptions are stated and every analysis is tied to software (or there is none);
   2 = derivation steps with equations plus assumptions or software-tied analyses; 1 = derivation

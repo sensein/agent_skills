@@ -407,6 +407,41 @@ class RulePrecedence(unittest.TestCase):
             self.assertIn("ca:core:preregistration", err.getvalue())
             self.assertNotIn("duplicate id", err.getvalue())
 
+    def test_stale_rule_file_is_withheld(self):
+        import contextlib
+        import io
+        import merge
+        with tempfile.TemporaryDirectory() as d:
+            w = make_theory_work(Path(d))
+            add_empirical(w)
+            self.assertEqual(run("select_checklists.py", "select", str(w)).returncode, 0)  # before the flow: rule written
+            self.assertTrue((w / "checks" / "checklist_design_na.json").exists())
+            self.assertEqual(run("merge.py", str(w)).returncode, 0)
+            self._stale(w)  # select not re-run: the rule file is stale against the graph
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                kg = merge.load_kg_inputs(w)
+            ca = {c["id"]: c for c in kg["checklist_assessments"]}
+            self.assertEqual(ca["ca:core:preregistration"]["verdict"], "not_reported")  # the model's answer stays
+            self.assertNotIn("ca:core:randomization", ca)  # no rule record enters the graph
+            self.assertIn("design rule (checklist_design_na.json) is withheld", err.getvalue())
+            self.assertIn("an:ttest", err.getvalue())
+            self.assertEqual(set(merge.LAST_PRECEDENCE["withheld"]), {"an:ttest", "sv:p", "st:ethics"})
+            r = run("render_report.py", str(w))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("was not applied", (w / "report" / "report.md").read_text())
+
+    def test_drops_are_in_the_report(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = make_theory_work(Path(d))
+            self.assertEqual(run("select_checklists.py", "select", str(w)).returncode, 0)
+            self.assertEqual(run("merge.py", str(w)).returncode, 0)
+            self._stale(w)
+            r = run("render_report.py", str(w))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("superseded 1 earlier model assessment(s) of the same items: `ca:core:preregistration`",
+                          (w / "report" / "report.md").read_text())
+
     def test_model_assessment_kept_when_rule_does_not_apply(self):
         import merge
         with tempfile.TemporaryDirectory() as d:
@@ -536,8 +571,8 @@ class TheoryAvailabilityNotApplicable(unittest.TestCase):
         for key in ("analyses", "software"):
             kg.pop(key, None)
         for r in kg["results"]:
-            r.pop("produced_by", None)
-            r.pop("values", None)
+            r.pop("produced_by", None)  # the numerical-check values (error norm, order, limit) stay
+        self.assertTrue(any(r.get("values") for r in kg["results"]))
         s = score_rubric.suggest(kg, topics={}, ctx=self._ctx(kg))
         for d in ("D1_data_availability", "D2_code_availability", "D3_computational_environment",
                   "D4_method_parameter_completeness"):
@@ -555,6 +590,73 @@ class TheoryAvailabilityNotApplicable(unittest.TestCase):
         for d in ("D1_data_availability", "D2_code_availability", "D4_method_parameter_completeness"):
             self.assertIn("score", s[d], d)
         self.assertIn("ss:1", s["D1_data_availability"]["rationale"])
+
+    def test_reported_values_block_na_for_a_commentary(self):
+        import score_rubric
+        ctx = {"flow_complete": True, "flow_detail": "flow passes A-E done", "design_types": ["commentary"]}
+        s = score_rubric.suggest({}, topics={}, ctx=ctx)
+        self.assertTrue(s["D1_data_availability"].get("not_applicable"))
+        for kinds in (["auc", "accuracy"], ["mean", "sd"], ["correlation"], ["regression_coefficient"], ["rmse"],
+                      ["test_statistic"], ["other"]):
+            kg = {"results": [{"id": "R1", "values": [{"statistic_kind": k, "value": 0.8} for k in kinds]}]}
+            s = score_rubric.suggest(kg, topics={}, ctx=ctx)
+            for d in ("D1_data_availability", "D2_code_availability", "D4_method_parameter_completeness"):
+                self.assertIn("score", s[d], (kinds, d))
+            self.assertIn("R1", s["D1_data_availability"]["rationale"], kinds)
+        # numerical-check values alone do not block it
+        kg = {"results": [{"id": "R1", "values": [{"statistic_kind": k, "value": 0.1} for k in
+                                                  ("error_norm", "convergence_order", "asymptotic_value")]}]}
+        s = score_rubric.suggest(kg, topics={}, ctx=ctx)
+        self.assertTrue(s["D1_data_availability"].get("not_applicable"))
+        # ... unless one carries a confidence interval
+        kg["results"][0]["values"][0]["ci_low"] = 0.0
+        s = score_rubric.suggest(kg, topics={}, ctx=ctx)
+        self.assertIn("score", s["D1_data_availability"])
+
+    def test_ml_metrics_fire_the_guard_in_an_analytic_paper(self):
+        from pkglib import analytic_study, empirical_evidence, extracted_kg
+        with tempfile.TemporaryDirectory() as d:
+            w = make_theory_work(Path(d))
+            res = json.loads((w / "extractions" / "40_results.json").read_text())
+            r2 = next(r for r in res["results"] if r["id"] == "R2")  # produced by the numerical_verification analysis
+            r2["values"] += [{"id": "sv:auc", "statistic_kind": "auc", "value": 0.91, "comparator": "eq",
+                              "raw_text": "L2 error norm was 0.0032", "extraction_method": "text_stated",
+                              "evidence": ev("the L2 error norm was 0.0032 at the finest grid", "jats:b2")},
+                             {"id": "sv:acc", "statistic_kind": "accuracy", "value": 0.88, "comparator": "eq",
+                              "raw_text": "L2 error norm was 0.0032", "extraction_method": "text_stated",
+                              "evidence": ev("the L2 error norm was 0.0032 at the finest grid", "jats:b2")}]
+            write(w / "extractions" / "40_results.json", res)
+            self.assertEqual(run("merge.py", str(w)).returncode, 0)
+            kg = extracted_kg(w)
+            self.assertEqual({e["id"] for e in empirical_evidence(kg)}, {"sv:auc", "sv:acc"})
+            self.assertFalse(analytic_study(w, kg))
+            r = run("run_checks.py", str(w), "--auto-only")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            f = next(f for f in json.loads((w / "checks" / "deterministic.json").read_text())["findings"]
+                     if f["check_id"] == "design_classification_consistent")
+            self.assertEqual((f["finding_type"], f["severity"]), ("internal_inconsistency", "major"))
+            self.assertTrue({"sv:auc", "sv:acc"} <= set(f["concerns"]))
+
+    def test_legacy_theoretical_value_loads_and_validates(self):
+        import contextlib
+        import io
+        import merge
+        from pkglib import analytic_study, load_profile, study_design_types
+        with tempfile.TemporaryDirectory() as d:
+            w = make_theory_work(Path(d), design_types=("theoretical",))
+            self.assertEqual(run("merge.py", str(w)).returncode, 0)
+            m = json.loads((w / "extractions" / "merged.json").read_text())
+            m["study_designs"][0]["design_types"] = ["theoretical"]  # a graph written before the rename
+            write(w / "extractions" / "merged.json", m)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                kg = merge.load_kg_inputs(w)
+                self.assertEqual(load_profile(w)["design_types"], ["theoretical_derivation"])
+                self.assertEqual(study_design_types(w)[0], ["theoretical_derivation"])
+                self.assertTrue(analytic_study(w))
+            self.assertEqual(kg["study_designs"][0]["design_types"], ["theoretical_derivation"])
+            self.assertEqual(merge.schema_errors(kg), [])
+            self.assertIn("theoretical -> theoretical_derivation", err.getvalue())
 
     def test_one_design_set(self):
         import score_rubric

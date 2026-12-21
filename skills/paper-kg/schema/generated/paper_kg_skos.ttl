@@ -676,7 +676,7 @@
     skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
     skos:prefLabel "theoretical derivation"@en ;
     skos:notation "theoretical_derivation" ;
-    skos:definition "Theoretical work: an analytic or mathematical derivation of a result (closed form, bound, proof, asymptotics) or a formal argument, from stated assumptions; deterministic, no data collected or analysed, no sampled units. The one value for theory: it also covers what an earlier general value `theoretical` named, so the classifier never chooses between two names for the same work."@en .
+    skos:definition "Theoretical work: an analytic or mathematical derivation of a result (closed form, bound, proof, asymptotics) or a formal argument, from stated assumptions; deterministic, no data collected or analysed, no sampled units. The one value for theory: it also covers what an earlier general value `theoretical` named, so the classifier never chooses between two names for the same work; profiles and graphs that still carry `theoretical` are renamed on load (pkglib.LEGACY_DESIGN_TYPES)."@en .
 <https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_theoretical_derivation> .
 <https://brainkb.org/paper-kg/vocab/DesignType_numerical_verification> a skos:Concept ;
     skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;

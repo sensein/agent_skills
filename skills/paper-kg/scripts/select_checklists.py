@@ -23,8 +23,9 @@
           its rationale, to checks/checklist_design_na.json. Consistency guard: when every
           confirmed design type is analytic but the extracted graph (verified.json or
           merged.json, once the flow has run) holds empirical records (pkglib.empirical_evidence:
-          populations, sample sets, ethics/consent statements, analyses naming a test, p-value,
-          effect-size or CI values), the rule is withheld: those items stay on the worklist,
+          populations, sample sets, groups, ethics/consent statements, analyses other than a
+          test-free numerical verification, statistic values other than a numerical check's),
+          the rule is withheld: those items stay on the worklist,
           the contradicting records are listed under `design_na_withheld`, and run_checks raises
           design_classification_consistent. A re-run of select (the audit runs it first, and
           local_llm assess before reading the worklist) applies this as soon as the graph exists.
@@ -42,7 +43,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pkglib import (SKILL_DIR, analytic_designs, empirical_evidence, extracted_kg, mark_stage, now_iso,  # noqa: E402
+from pkglib import (SKILL_DIR, analytic_designs, empirical_evidence, extracted_kg, load_profile, mark_stage, now_iso,  # noqa: E402
                     read_json, write_json)
 
 PROFILES = SKILL_DIR / "references" / "profiles"
@@ -123,7 +124,7 @@ def ml_evidence(w: Path, prof: dict) -> list[str]:
 
 
 def select(w: Path) -> dict:
-    prof = read_json(w / "extractions" / "profile.json")
+    prof = load_profile(w) or None
     if not prof or prof.get("status") != "confirmed":
         sys.exit("extractions/profile.json is not confirmed; follow prompts/classify_study.md")
     profiles = load_yaml_dir(PROFILES)

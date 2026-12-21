@@ -184,8 +184,9 @@ detail instead of preregistration, D7 counts a result derived by a step that nam
 supported, and D8 takes the validity range stated by assumptions (`references/rubric.md`);
 `claim_evidence.py` does not list sample, control, allocation or uncertainty inputs as missing. A
 mixed study (an analytic model fitted to sampled data) is audited as an empirical one. A classification
-the graph contradicts (populations, sample sets, ethics or consent statements, tests, p-values, effect sizes or
-confidence intervals in an "analytic" paper) is a major `internal_inconsistency` finding
+the graph contradicts (populations, sample sets, groups, ethics or consent statements, analyses other than a
+test-free numerical verification, or statistic values other than a numerical check's error norm, convergence order
+or asymptotic value, in an "analytic" paper; `pkglib.empirical_evidence`) is a major `internal_inconsistency` finding
 (`design_classification_consistent`), the not-applicable items go back on the worklist, and the empirical
 rules apply.
 

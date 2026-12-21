@@ -20,7 +20,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from merge import load_kg_inputs  # noqa: E402
+from merge import LAST_PRECEDENCE, load_kg_inputs  # noqa: E402
 from pkglib import SKILL_VERSION, load_state, mark_stage, now_iso, read_json, shacl_rule_of  # noqa: E402
 from pkglib import derivation_steps as derivation_split  # noqa: E402
 
@@ -229,6 +229,7 @@ def main() -> int:
     a = ap.parse_args()
     w = a.work
     kg = load_kg_inputs(w)
+    precedence = dict(LAST_PRECEDENCE)  # what the design rule did to the model's checklist answers
     meta = read_json(w / "source" / "metadata.json", {}) or {}
     pid = kg.get("paper_id") or w.name
     by_id = {r["id"]: r for k, v in kg.items() if isinstance(v, list) for r in v if isinstance(r, dict) and r.get("id")}
@@ -594,6 +595,13 @@ def main() -> int:
                      + ", ".join(f"`{x.get('checklist')}:{str(x.get('id')).split(':')[-1]}`" for x in held.get("items") or [])
                      + ".")
             L += [""] + design_rationale_lines(profile, todo.get("design_types") or [])
+    if precedence.get("dropped"):
+        L.append(f"The design rule superseded {len(precedence['dropped'])} earlier model assessment(s) of the same items: "
+                 + ", ".join(f"`{x}`" for x in precedence["dropped"]) + ".")
+    if precedence.get("withheld"):
+        L.append("The design rule file (`checks/checklist_design_na.json`) was not applied: the graph holds "
+                 f"{len(precedence['withheld'])} empirical record(s) ("
+                 + ", ".join(f"`{x}`" for x in precedence["withheld"]) + "); re-run `select_checklists.py select`.")
     if cas:
         tab = defaultdict(Counter)
         for c in cas:

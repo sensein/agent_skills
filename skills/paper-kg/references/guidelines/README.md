@@ -32,7 +32,7 @@ on the worklist, when the extracted graph holds empirical records that contradic
 classification (`pkglib.empirical_evidence`; listed under `design_na_withheld` in
 `checks/_checklist_todo.json`, and raised by run_checks as `design_classification_consistent`).
 While the rule applies, it decides its items: a model assessment of the same item id in another
-checks file (a stale `checks/checklists.json`) is dropped at merge, with a note.
+checks file (a stale `checks/checklists.json`) is dropped at merge, with a note on stderr and in the report. The rule file is applied only while the inputs hold no empirical record; when they do (select ran before the flow extracted them), it is withheld at merge, the model records stay, and a note asks for select to be re-run.
 
 `default_severity_if_missing` is a starting point. The judge may raise or lower it with a stated reason, for example when the missing item bears directly on a headline claim.
 

@@ -15,8 +15,9 @@ Two sources of checks, both executed by code in scripts/checks/stats_core.py:
      floats that are never referenced, and gaps in float numbering
    - StatisticValue records linked by same_quantity_as whose printed values disagree
    - design_classification_consistent: every confirmed design type is analytic (pkglib.study_design_types),
-     but the graph holds empirical records (pkglib.empirical_evidence: populations, sample sets, ethics or
-     consent statements, analyses naming a test, p-value, effect-size or CI values). A failure is a major
+     but the graph holds empirical records (pkglib.empirical_evidence: populations, sample sets, groups, ethics
+     or consent statements, analyses other than a test-free numerical verification, and every reported
+     statistic value except a numerical check's error norm, convergence order or asymptotic value). A failure is a major
      internal_inconsistency concerning every contradicting record and the study designs; select_checklists
      withholds the analytic not-applicable rule on the same evidence. Not run for a study that is not analytic
    - statements printed in two places that must agree: one test statistic with two p-values, a caption's
@@ -61,7 +62,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from checks import stats_core as sc  # noqa: E402
 from merge import container_classes  # noqa: E402
 from pkglib import (analytic_designs, empirical_evidence, mark_stage, now_iso, number_tokens, numbers_in,  # noqa: E402
-                    read_json, say, study_design_types, write_json)
+                    normalize_design_types, read_json, say, study_design_types, write_json)
 
 RUN = "run:checks"
 SCRIPT = "scripts/checks/stats_core.py"
@@ -743,8 +744,10 @@ def auto_design_check(w: Path, kg_doc: dict, kg: KGIndex, em: Emitter) -> None:
     designs = [d["id"] for d in kg_doc.get("study_designs") or [] if isinstance(d, dict) and d.get("id")]
     res = {"passed": not found, "expected": "no empirical records in an analytic study",
            "observed": f"{len(found)} empirical record(s)" + (f" ({dict(kinds)})" if found else ""),
-           "formula": "design types all in ANALYTIC_DESIGN_TYPES => no populations, sample_sets, ethics/consent "
-                      "statements, analyses with test_name, or p_value/effect-size/CI StatisticValues",
+           "formula": "design types all in ANALYTIC_DESIGN_TYPES => pkglib.empirical_evidence is empty (no "
+                      "populations, sample_sets, groups, ethics/consent statements, analyses other than a test-free "
+                      "numerical verification, or StatisticValues other than error_norm/convergence_order/"
+                      "asymptotic_value without a CI)",
            "tolerance": "none (any one record contradicts)",
            "inputs": {"design_types": dts, "design_source": source,
                       "contradicting": [{"id": e["id"], "why": e["why"]} for e in found]}}
@@ -1052,6 +1055,7 @@ def main() -> int:
     w = a.work
     base = w / "extractions" / ("verified.json" if (w / "extractions" / "verified.json").exists() else "merged.json")
     kg_doc = read_json(base, {})
+    normalize_design_types(kg_doc, str(base.relative_to(w)))
     comps = read_json(w / "extractions" / "02_components.json", {})
     doc = read_json(w / "parsed" / "document.json", {})
     sec_ids = read_json(w / "parsed" / "section_ids.json", {})

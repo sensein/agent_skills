@@ -54,8 +54,9 @@ Rules (the level descriptions are in references/rubric.md):
                 the setting described; alone it scores 1
   "Analytic study" is one decision, pkglib.analytic_study: every design type of the confirmed
   extractions/profile.json (or, without a confirmed profile, of the graph's study_designs) is analytic, and the
-  graph holds no empirical records (populations, sample sets, ethics/consent statements, tests, p-values, effect
-  sizes, confidence intervals) that contradict it.
+  graph holds no empirical records (pkglib.empirical_evidence: populations, sample sets, groups, ethics/consent
+  statements, analyses other than a test-free numerical verification, statistic values other than a numerical
+  check's) that contradict it.
 
 Not applicable (D1-D3): an n/a must never hide a reproducibility gap; when it is not allowed the dimension scores
 normally (0 when nothing is shared) and the rationale says why n/a was refused.
@@ -63,8 +64,8 @@ normally (0 when nothing is shared) and the rationale says why n/a was refused.
     records every pass A-E done; a missing record is not completed), (b) every declared design type is in
     pkglib.NON_EMPIRICAL_DESIGN_TYPES (profile.json design_types and StudyDesign records; none declared is not
     enough), (c) no nf:no-data-statement / nf:no-code-statement and no pkglib.empirical_evidence record (populations,
-    sample sets, groups, ethics/consent statements, analyses other than a test-free numerical verification, n /
-    p-value / effect-size / CI values) - plus none of the dimension's own records (D1: dataset, data statement,
+    sample sets, groups, ethics/consent statements, analyses other than a test-free numerical verification, any
+    statistic value except error_norm / convergence_order / asymptotic_value without a CI) - plus none of the dimension's own records (D1: dataset, data statement,
     dataset probe; D2: software, repository probe, code statement, any analysis).
   D4 n/a: D1 and D2 are both n/a by these rules, no parameter is extracted and no parameter/method finding exists
     (a derivation rests on assumptions and equations, which D6 and D8 score).
@@ -81,7 +82,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from merge import load_kg_inputs  # noqa: E402
 from pkglib import (NON_EMPIRICAL_DESIGN_TYPES, analytic_study, derivation_steps, derivation_supported,  # noqa: E402
-                    empirical_evidence, mark_stage, now_iso, read_json, write_json)
+                    empirical_evidence, load_profile, mark_stage, now_iso, read_json, write_json)
 
 RUN = "run:rubric"
 REVIEW_RUN = "run:review"
@@ -481,7 +482,7 @@ def main() -> int:
     weights = {d: float((todo.get("rubric_weights") or {}).get(d, 1)) for d in DIMS}
     review = read_json(w / "checks" / "_rubric.json", {}) or {}
     done, detail = flow_status(w)
-    prof = read_json(w / "extractions" / "profile.json", {}) or {}
+    prof = load_profile(w)
     # one decision for every analytic rule (pkglib.analytic_study): the confirmed profile's design types, else the
     # graph's study_designs; empirical records in the graph overrule an analytic classification
     sugg = suggest(kg, analytic=analytic_study(w, kg), ctx={"flow_complete": done, "flow_detail": detail,

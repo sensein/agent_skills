@@ -2323,7 +2323,7 @@ pkgv:DesignType_systematic_review a owl:Class ;
 pkgv:DesignType_theoretical_derivation a owl:Class ;
 	rdfs:label "theoretical_derivation" ;
 	rdfs:subClassOf pkg:DesignType ;
-	skos:definition "Theoretical work: an analytic or mathematical derivation of a result (closed form, bound, proof, asymptotics) or a formal argument, from stated assumptions; deterministic, no data collected or analysed, no sampled units. The one value for theory: it also covers what an earlier general value `theoretical` named, so the classifier never chooses between two names for the same work." .
+	skos:definition "Theoretical work: an analytic or mathematical derivation of a result (closed form, bound, proof, asymptotics) or a formal argument, from stated assumptions; deterministic, no data collected or analysed, no sampled units. The one value for theory: it also covers what an earlier general value `theoretical` named, so the classifier never chooses between two names for the same work; profiles and graphs that still carry `theoretical` are renamed on load (pkglib.LEGACY_DESIGN_TYPES)." .
 pkgv:ExtractionMethod_caption_stated a owl:Class ;
 	rdfs:label "caption_stated" ;
 	rdfs:subClassOf pkg:ExtractionMethod ;

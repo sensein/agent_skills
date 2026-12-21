@@ -48,10 +48,11 @@ def analytic_designs(design_types) -> bool:
 
 
 # Records a study with no data of its own does not have: their presence contradicts an analytic or non-empirical
-# design classification. StatisticValue kinds of statistical inference (a p-value, an effect size, including the ratio
-# effect sizes) or of a sample size (n), and any value with a confidence interval; statements of ethics approval or
-# consent (human or animal subjects).
-EMPIRICAL_STAT_KINDS = frozenset({"p_value", "effect_size", "odds_ratio", "risk_ratio", "hazard_ratio", "n"})
+# design classification. Every StatisticValue counts except the kinds of a deterministic numerical check (an error
+# norm, a convergence order, an asymptotic value) without a confidence interval: a reported mean, AUC, accuracy,
+# correlation or test statistic comes from data, so an n/a never hides it. Statements of ethics approval or consent
+# (human or animal subjects) count too.
+NUMERICAL_CHECK_STAT_KINDS = frozenset({"error_norm", "convergence_order", "asymptotic_value"})
 EMPIRICAL_STATEMENT_TYPES = frozenset({"ethics_approval", "consent"})
 
 
@@ -59,10 +60,57 @@ def _refs(v) -> list[str]:
     return [v] if isinstance(v, str) else [x for x in (v or []) if isinstance(x, str)]
 
 
+# DesignType values renamed: graphs and profiles written before the rename are read with the current value
+LEGACY_DESIGN_TYPES = {"theoretical": "theoretical_derivation"}
+
+
+def normalize_design_types(doc, where: str = "") -> int:
+    """Rename LEGACY_DESIGN_TYPES in place in a profile (`design_types`) or a graph/fragment (`study_designs[*].
+    design_types`); prints one note (file name and values only) and returns how many values were renamed."""
+    if not isinstance(doc, dict):
+        return 0
+    n = 0
+
+    def fix(lst):
+        nonlocal n
+        if not isinstance(lst, list):
+            return lst
+        out = []
+        for t in lst:
+            if t in LEGACY_DESIGN_TYPES:
+                n += 1
+                t = LEGACY_DESIGN_TYPES[t]
+            if t not in out:
+                out.append(t)
+        return out
+    if "design_types" in doc:
+        doc["design_types"] = fix(doc["design_types"])
+    for d in doc.get("study_designs") or []:
+        if isinstance(d, dict) and "design_types" in d:
+            d["design_types"] = fix(d["design_types"])
+    if n:
+        print(f"note: {where or 'input'}: {n} design type value(s) renamed ("
+              + ", ".join(f"{k} -> {v}" for k, v in LEGACY_DESIGN_TYPES.items()) + ")", file=sys.stderr)
+    return n
+
+
+def load_profile(w: Path) -> dict:
+    """extractions/profile.json ({} when absent), legacy design types renamed (normalize_design_types)."""
+    prof = read_json(Path(w) / "extractions" / "profile.json", {}) or {}
+    normalize_design_types(prof, "extractions/profile.json")
+    return prof
+
+
 def extracted_kg(w: Path) -> dict:
-    """The work directory's extracted graph: extractions/verified.json, else merged.json, else {}."""
+    """The work directory's extracted graph: extractions/verified.json, else merged.json, else {} (legacy design types
+    renamed)."""
     ex = Path(w) / "extractions"
-    return read_json(ex / "verified.json") or read_json(ex / "merged.json") or {}
+    for name in ("verified.json", "merged.json"):
+        kg = read_json(ex / name)
+        if kg:
+            normalize_design_types(kg, f"extractions/{name}")
+            return kg
+    return {}
 
 
 def study_design_types(w: Path | None = None, kg: dict | None = None) -> tuple[list[str], str]:
@@ -70,7 +118,7 @@ def study_design_types(w: Path | None = None, kg: dict | None = None) -> tuple[l
     step's decision, which selects the checklists), else, only when there is no confirmed profile, the union of the
     graph's study_designs (`kg`, or the work directory's extracted graph). Returns ([], "none") when neither has any."""
     if w is not None:
-        prof = read_json(Path(w) / "extractions" / "profile.json", {}) or {}
+        prof = load_profile(w)
         if prof.get("status") == "confirmed":
             return [t for t in (prof.get("design_types") or []) if isinstance(t, str)], "profile"
     if kg is None and w is not None:
@@ -83,8 +131,8 @@ def study_design_types(w: Path | None = None, kg: dict | None = None) -> tuple[l
 def empirical_evidence(kg: dict) -> list[dict]:
     """Records in the graph that a study with no data of its own does not have, each {"id", "kind", "why"}:
     populations, sample sets, groups, ethics or consent statements, analyses (any, except a numerical_verification
-    analysis that names no statistical test), and StatisticValues of EMPIRICAL_STAT_KINDS or with a confidence
-    interval. Every such record is listed. The one test of "something empirical was extracted": the analytic
+    analysis that names no statistical test), and every StatisticValue except one of NUMERICAL_CHECK_STAT_KINDS
+    without a confidence interval. Every such record is listed. The one test of "something empirical was extracted": the analytic
     consistency guard (select_checklists, run_checks, analytic_study) and score_rubric's not-applicable rules use it."""
     out: list[dict] = []
     for key, why in (("populations", "a population"), ("sample_sets", "a sample set"), ("groups", "a group")):
@@ -105,7 +153,7 @@ def empirical_evidence(kg: dict) -> list[dict]:
             if "statistic_kind" in x:
                 ci = x.get("ci_low") is not None or x.get("ci_high") is not None
                 kind = x.get("statistic_kind")
-                if (kind in EMPIRICAL_STAT_KINDS or ci) and own and own not in seen:
+                if (kind not in NUMERICAL_CHECK_STAT_KINDS or ci) and own and own not in seen:
                     seen.add(own)
                     out.append({"id": own, "kind": "statistic_values",
                                 "why": f"a {kind} value" + (" with a confidence interval" if ci else "")})
