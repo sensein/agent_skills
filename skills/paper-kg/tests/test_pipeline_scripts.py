@@ -370,6 +370,27 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(kg["sample_sets"][0]["group_counts"], [{"group": "g1", "n": 4}])
         self.assertNotIn("evidence_links", kg)
 
+    def test_evidence_and_multivalued_refs_survive(self):
+        from merge import scrub
+        kg = {"figures": [{"id": "fig3"}],
+              "extraction_runs": [{"id": "run:x"}],
+              "results": [{"id": "r1", "values": [
+                  {"id": "r1/values/0", "statistic_kind": "mean", "value": 1.2,
+                   "evidence": [{"id": "r1/values/0/evidence/0", "figure": "fig3", "page": 6}]},
+                  {"id": "r1/values/1", "statistic_kind": "sd", "value": 0.3, "reported_in": "fig3"},
+                  {"id": "r1/values/2", "statistic_kind": "n", "value": 9, "generated_by": "run:x"}]}],
+              "findings": [{"id": "f1", "concerns": ["ss1/group_counts/0", "r1"]}],
+              "sample_sets": [{"id": "ss1", "group_counts": [{"id": "ss1/group_counts/0", "group": "g2", "n": 3}]}],
+              "publication": {"id": "pub", "funded_by": ["gr1", "gr2"]},
+              "grants": [{"id": "gr1"}, {"id": "gr2"}]}
+        scrub(kg, {"fig3", "run:x", "g2", "gr2"})
+        vals = kg["results"][0]["values"]
+        self.assertEqual([v["id"] for v in vals], ["r1/values/0", "r1/values/1", "r1/values/2"])
+        self.assertEqual(vals[0]["evidence"], [{"id": "r1/values/0/evidence/0", "page": 6}])
+        self.assertNotIn("group_counts", kg["sample_sets"][0])
+        self.assertEqual(kg["findings"][0]["concerns"], ["r1"])  # the removed group count's id is scrubbed too
+        self.assertEqual(kg["publication"]["funded_by"], ["gr1"])
+
 
 if __name__ == "__main__":
     unittest.main()
