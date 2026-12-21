@@ -19,7 +19,8 @@ _DASHES = dict.fromkeys(map(ord, "‐‑‒–—―−"), "-")
 #    "conditions 1,5" look the same, and a false match is worse than a false miss (a requote fixes a miss);
 #  - a middle dot between digits is a decimal point ("2·5" = 2.5, the Lancet style);
 #  - scientific forms: "1.2e-5", "1.2 e-5", "1.2 × 10−5", "1.2 × 10 − 5" (a superscript flattened by a PDF text
-#    layer), "1.2x10^-5", "1.2 × 10⁻⁵" are 1.2e-5; a bare "10 − 5" with no "×" is a subtraction, not a power;
+#    layer: a true minus sign only), "1.2x10^-5", "1.2*10^-5", "1.2⋅10^-5", "1.2 × 10⁻⁵" are 1.2e-5; "5 x 10 - 3"
+#    (ASCII minus) and a bare "10 − 5" are arithmetic; a spaced "e" needs a decimal mantissa ("Fig 3 e-4" is not);
 #  - a sign set apart from its number after "=", "(", "[", "<", ">", ":" or a comma ("n = − 1", "r = − .32") is
 #    the number's sign;
 #  - number words ("seventeen", "twenty-five", "two hundred") are numbers too, flagged as words, but only as a
@@ -32,8 +33,8 @@ NUM_RE = re.compile(
     r"(?:(?P<thou>\d{1,3}(?:[" + _THOU_SEP + r"]\d{3})+)(?![\d])(?:\.(?P<tfrac>\d+))?"
     r"|(?P<int>\d+)(?:[.·](?P<frac>\d+))?"
     r"|\.(?P<lead>\d+))"
-    r"(?:[eE](?P<e>[-+]?\d+)|\s?[eE]\s?(?P<e5>[-+]\s?\d+)"
-    r"|\s*[x×]\s*10\s*(?:\^\s*(?P<e2>[-+]?\d+)|(?P<e3>[-+]\s?\d+)|(?P<e4>[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)))?"
+    r"(?:[eE](?P<e>[-+]?\d+)|\s?e\s?(?P<e5>[-+]\s?\d+)"
+    r"|\s*[x×*⋅∙]\s*10\s*(?:\^\s*(?P<e2>[-+]?\d+)|(?P<e3>[-+]\s?\d+)|(?P<e4>[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)))?"
     r"(?![\d])")
 _UNITS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen "
                                      "fourteen fifteen sixteen seventeen eighteen nineteen".split())}
@@ -63,7 +64,7 @@ def _pct_after(t: str, end: int) -> bool:
     return tail.startswith("%") or tail.startswith("percent")
 
 
-_DETACHED_SIGN = re.compile(r"(?:^|[=(\[<>≤≥:,;])\s*([-+])\s+$")
+_DETACHED_SIGN = re.compile(r"[=(\[<>≤≥:,;]\s*([-+])\s+$")
 _SCALE_AFTER = re.compile(r"[\s-]*(?:hundred|thousand|million|billion|trillion|dozen)\b", re.I)
 _HYPHEN_WORD = re.compile(r"-[a-z]", re.I)
 _PRONOUN_BEFORE = re.compile(r"\b(?:no|each|any|every|this|that|which|the|someone|anyone|everyone)\s+$", re.I)
@@ -82,11 +83,33 @@ def whole_number_phrase(t: str, m) -> bool:
     return True
 
 
-def number_tokens(text: str, words: bool = True) -> list[NumTok]:
+def _spaced_exponent_ok(m, raw: str) -> bool:
+    """The spaced forms are powers only where a text layer flattened one: "1.2 × 10 − 5" with a true minus sign
+    (U+2212; "5 x 10 - 3" is arithmetic) and "3.88 e-3" after a mantissa with a decimal point ("Fig 3 e-4" is not
+    a number)."""
+    if m["e3"] and " " in m["e3"] and raw[m.start("e3")] != "\u2212":
+        return False
+    if m["e5"] and not (m["frac"] or m["tfrac"] or m["lead"]):
+        return False
+    s = m.group(0)
+    return not (m["e3"] and re.search(r"10\s+[-+]", s) and raw[m.start("e3")] not in "\u2212")
+
+
+def number_tokens(text: str, words: bool = True, _offset: int = 0, _raw: str | None = None) -> list[NumTok]:
     """Every printed number of `text` (dashes folded to '-'), in order. See the rules above NUM_RE."""
-    t = (text or "").translate(_DASHES)
+    raw = text or ""
+    t = raw.translate(_DASHES)
     out: list[NumTok] = []
     for m in NUM_RE.finditer(t):
+        if (m["e3"] or m["e5"]) and not _spaced_exponent_ok(m, raw):
+            # not a power: read the mantissa, then the rest of the match ("5 x 10 - 3" is 5, 10 and 3)
+            cut = m.end("tfrac") if m["tfrac"] else m.end("thou") if m["thou"] else m.end("frac") if m["frac"] \
+                else m.end("int") if m["int"] else m.end("lead")
+            out += number_tokens(raw[:cut], words=False)[-1:]
+            out += [NumTok(n.value, n.text, n.start + cut, n.end + cut, n.pct, n.unit, n.alts, n.word)
+                    for n in number_tokens(raw[cut:m.end()] + raw[m.end():m.end() + 1], words=False)
+                    if n.start + cut < m.end()]
+            continue
         if m["thou"] and "," in m["thou"] and re.search(r"[(\[]\s*$", t[:m.start()]):
             # "(1,234" / "[80,900": a df pair or an interval, not a thousands group: emit each part on its own
             pos = m.start() + (1 if m["sign"] else 0)

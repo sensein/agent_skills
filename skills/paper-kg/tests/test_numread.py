@@ -33,6 +33,14 @@ CASES = [  # printed, numbers read (plain strings, as numbers_in gives them)
     ("F(2,57)", ["2", "57"]),
     ("2·5", ["2.5"]),
     ("see 3 each", ["3"]),
+    # review of #184
+    ("3*10^-3", ["0.003"]),
+    ("3.4\u22c510^-3", ["0.0034"]),
+    ("5 x 10 - 3 = 47", ["5", "10", "3", "47"]),   # arithmetic with an ASCII minus is not a power
+    ("p = 3 \u00d7 10 \u2212 7", ["3e-07"]),       # a true minus sign is a flattened superscript
+    ("Fig 3 e-4", ["3", "4"]),                     # spaced e only after a decimal mantissa
+    ("3 E-2 grade", ["3", "2"]),
+    ("- 12 mice", ["12"]),                         # a list bullet, not a sign
 ]
 
 

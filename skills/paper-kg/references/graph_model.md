@@ -146,7 +146,7 @@ reader, `scripts/numread.py`, used by verification and by `checks/stats_core.py`
 | `F(2,57)`, `F(1,234)`, `[80.1,90.3]`, `groups 1,2,3` | 2 and 57; 1 and 234; 80.1 and 90.3; 1, 2 and 3 | never 257, 1234 or 123: after `(` or `[` a comma never groups thousands |
 | `1,5` (decimal comma) | 1 and 5 | never 1.5: it cannot be told from a df pair or a list, and a false match is worse than a miss (a requote fixes a miss) |
 | `2·5` (middle dot) | 2.5 | decimal point in Lancet style |
-| `1.2e-5`, `1.2 e-5`, `1.2 × 10−5`, `1.2 × 10 − 5`, `1.2x10^-5`, `1.2 × 10⁻⁵`, `10⁻⁵` | 1.2e-5 (1e-5) | `× 10 − 5` is a superscript a PDF text layer flattened; a bare `10 − 5` with no `×` is a subtraction (10 and 5) |
+| `1.2e-5`, `1.2 e-5`, `1.2 × 10−5`, `1.2 × 10 − 5`, `1.2x10^-5`, `1.2 × 10⁻⁵`, `10⁻⁵` | 1.2e-5 (1e-5) | `× 10 − 5` with a true minus sign (U+2212) is a superscript a PDF text layer flattened; with an ASCII `-` (`5 x 10 - 3`) or with no `×` it is arithmetic; a spaced `e` counts only after a decimal mantissa (`3.88 e-3`, not `Fig 3 e-4`); `*` and `⋅` work like `×` |
 | `n = − 1`, `r = − .32`, `(− 0.4, 0.2)` | −1, −0.32, −0.4 and 0.2 | a sign set apart after `=`, `(`, `[`, `<`, `>`, `:` or a comma is the number's sign |
 | `45%`, `45 percent` | 45, and 0.45 for a proportion | a proportion matches only a printed percentage |
 | `seventeen`, `twenty-five`, `two hundred and five` | 17, 25, 205 | number words, whole phrases only: not `two thousand`, `twenty-five hundred`, `one-sided`, `two-way`, or the pronoun `one` (`one of`, `no one`) |

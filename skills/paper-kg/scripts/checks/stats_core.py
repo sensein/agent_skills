@@ -22,8 +22,23 @@ from typing import Any, Sequence
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from numread import number_tokens  # noqa: E402  (one number reader for quotes and checks)
+
+
+def _load_numread():
+    """The skill's number reader, loaded by path: putting scripts/ on sys.path would let its other modules
+    (coverage, status, merge, ...) shadow a host program's."""
+    import importlib.util
+
+    mod = sys.modules.get("numread")
+    if mod is not None and Path(getattr(mod, "__file__", "")).resolve() == Path(__file__).resolve().parents[1] / "numread.py":
+        return mod
+    spec = importlib.util.spec_from_file_location("paperkg_numread", Path(__file__).resolve().parents[1] / "numread.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+number_tokens = _load_numread().number_tokens  # one number reader for quotes and checks
 
 __all__ = [
     "CheckResult",
