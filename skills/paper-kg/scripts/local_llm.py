@@ -1573,8 +1573,9 @@ def figure_pass(a, runner: Runner, w: Path, plan: dict) -> dict:
             "value ids 'sv:<figure id>_<n>'; refer to analyses, groups and variables only by the planned or existing ids. "
             "Every result names the analysis that produced it (produced_by, a planned or existing id) or says in "
             "`rationale` why the paper describes none. "
-            "If the figure is a micrograph, photo or diagram with nothing to digitize, describe it (reading_tier "
-            "descriptive) and write no values.\n"
+            "If the figure is a micrograph, photo or diagram with nothing to digitize, give its panels the panel "
+            "reading tier `descriptive` (in the panel's reading_tiers), describe it in a Result's statement_text, and "
+            "write no values.\n"
             "\n## Id plan (extractions/_idplan.json)\n```json\n" + json.dumps(plan, ensure_ascii=False) + "\n```\n"
             "\n## Existing ids\n" + existing_ids(w))
     (w / "llm").mkdir(parents=True, exist_ok=True)

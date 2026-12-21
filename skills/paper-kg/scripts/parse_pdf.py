@@ -22,16 +22,22 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pkglib import NORMALIZATION, mark_stage, normalize_text, now_iso, read_json, say, write_json  # noqa: E402
 
-FLOAT_LABEL = r"^(?i:fig\.?|figs\.?|figure|tab\.?|table|supplementary (fig\.?|figure|table))\s*([A-Z]?\d+[a-z]?|[IVX]+)\b"
+FLOAT_LABEL = (r"^(?i:(?:fig\.?|figs\.?|figure|tab\.?|table|supplementary (?:fig\.?|figure|table))"
+               r"\s*(?:[A-Z]?\d+[a-z]?|[IVX]+))\b")
 # How a line is typed `caption` (layout and label evidence, no tuned cut-offs):
-# - a caption starts with its label and a delimiter ("FIG. 2.", "Figure 1:", "Table 1 |", "TABLE II."), at any font
-#   size: a body sentence that starts with a figure reference ("Figure 4 shows ...") has no delimiter;
+# - a caption starts with its label and a delimiter ("FIG. 2.", "Figure 1:", "Table 1 |", "TABLE II.", "Figure 2A.",
+#   "Table S2A.", "Table iv."), at any font size: a body sentence that starts with a figure reference ("Figure 4
+#   shows ...") has no delimiter;
 # - a caption set without a delimiter ("Figure 1 Response rates ...") is recognized only when its line is set smaller
-#   than body text AND the label is followed by a capitalized title word (or "(A"/"(Color"): a smaller-set body
-#   sentence ("Table 1 lists ...", "Figure 4 (left) shows ...") continues in lower case and stays text.
-# The label is matched case-insensitively ("FIG."/"Fig."), the word after it case-sensitively.
+#   than body text AND the label is followed by a title word: a capital (ASCII or not), a Greek or other non-ASCII
+#   letter ("α-Synuclein"), a word with an internal capital ("mRNA", "fMRI"), or a parenthesized lower-case panel
+#   label ("(a) Rates ..."). A smaller-set body sentence ("Table 1 lists ...", "Figure 4 (left) shows ...") continues
+#   in lower case and stays text.
+# The label and its number are matched case-insensitively ("FIG. 3B", "Table iv"); the delimiter and the word after
+# the label are matched case-sensitively.
 CAPTION_RE = re.compile(FLOAT_LABEL + r"\s*[.:|\u2014\u2013]")
-CAPTION_LOOSE_RE = re.compile(FLOAT_LABEL + r"\s+\(?[A-Z]")
+# [^\W\d_a-z]: a letter that is not an ASCII lower-case letter (A-Z, accented capitals, Greek, ...)
+CAPTION_LOOSE_RE = re.compile(FLOAT_LABEL + r"\s+(?:\(?(?:[^\W\d_a-z]|[a-z]+[A-Z])|\([a-z]\))")
 HEADING_RE = re.compile(r"^((\d+(\.\d+)*\.?)|([IVX]+\.)|([A-H]\.))\s+[A-Z][A-Za-z]")
 REFERENCE_RE = re.compile(r"^\[\d+\]\s+")
 # inside a reference list (after its heading), "12. Author ..." also starts an entry
@@ -282,7 +288,7 @@ def page_lines(page, dropped: list[dict] | None = None, std_fonts: set[str] | No
                     "x1": max(w["x1"] for w in seg), "top": min(w["top"] for w in seg),
                     "bottom": max(w["bottom"] for w in seg),
                     "size": statistics.median(w["size"] for w in seg if w["size"] >= 0.9 * max(x["size"] for x in seg)),
-                    "bold": sum("bold" in (w.get("fontname") or "").lower() for w in seg) > len(seg) / 2,
+                    "bold": sum(is_bold_font(w.get("fontname")) for w in seg) > len(seg) / 2,
                     "col": col, "line_top": min(w["top"] for w in seg if w["size"] >= 0.9 * max(x["size"] for x in seg)),
                     # gaps wider than two word spaces: the columns of a table row, not running text
                     "wide_gaps": sum(1 for a, b in zip(seg, seg[1:]) if b["x0"] - a["x1"] > 1.5 * max(a["size"], b["size"]))})
@@ -308,8 +314,28 @@ def caption_continues(cap: dict, ln: dict) -> bool:
 
 
 def smaller_than_body(size: float, body_size: float) -> bool:
-    """Set in a smaller font than body text, at the precision body_font_size is measured in (0.1 pt)."""
-    return round(size, 1) < round(body_size, 1)
+    """Set in a smaller font than body text: body_font_size is measured to 0.1 pt, so a size within half of that
+    (0.05 pt) is body size."""
+    return size < body_size - 0.05
+
+
+# a footnote starts with a footnote mark, with a number glued to its text ("1The data"), or with a single number
+# whose text goes on in lower case ("1 The slight dependence ...", "1. The data are ..."); a multi-level number
+# ("2.1 Stimuli") or a number followed by a name ("2. Methods") is a heading
+FOOTNOTE_START = re.compile(r"^(?:[*\u2020\u2021\u00a7\u00b6\u2016#\u00b9\u00b2\u00b3\u2070-\u2079]|\d+[A-Za-z]|\d+\.?\s+\S+\s+[a-z])")
+
+
+def looks_like_footnote(t: str) -> bool:
+    return bool(FOOTNOTE_START.match(t))
+
+
+# a bold weight in the font name: Bold, SemiBold/DemiBold, Medium, Heavy, Black, and TeX's bold extended (CMBX10,
+# CMSSBX10)
+BOLD_FONT = re.compile(r"bold|demi|medium|heavy|black|^(?:[a-z]{6}\+)?cm\w*bx", re.I)
+
+
+def is_bold_font(fontname: str | None) -> bool:
+    return bool(BOLD_FONT.search(fontname or ""))
 
 
 def blocks_from_lines(lines: list[dict], page_no: int, body_size: float, state: dict | None = None) -> list[dict]:
@@ -343,10 +369,11 @@ def blocks_from_lines(lines: list[dict], page_no: int, body_size: float, state: 
             kind = "reference"
         elif (HEADING_RE.match(t) or NUMBERED_HEADINGS.match(t)) and len(t) < 90 and ln["size"] >= body_size - 0.6 and (
                 ln["bold"] or ln["size"] > body_size + 0.5 or t.isupper()
-                or ((DOTTED_NUMBER.match(t) or NAMED_SECTION.match(t)) and not smaller_than_body(ln["size"], body_size))):
-            # a numbered footnote ("1 The slight dependence ...", "1. The data are ...") is set smaller than body text
-            # and is neither bold nor upper case: a dotted number or a section name alone makes a heading only at body
-            # size or larger
+                or ((DOTTED_NUMBER.match(t) or NAMED_SECTION.match(t))
+                    and not (smaller_than_body(ln["size"], body_size) and looks_like_footnote(t)))):
+            # a numbered footnote ("1 The slight dependence ...", "1. The data are ...") is set smaller than body text,
+            # is neither bold nor upper case, and reads like a footnote (looks_like_footnote); a heading set just below
+            # body size ("2.1 Stimuli" at 9.5 pt in a 10 pt body) stays a heading
             kind = "heading"
             state["in_refs"] = bool(REF_HEADING_RE.match(t))
         elif ln["size"] < body_size - 1.2:

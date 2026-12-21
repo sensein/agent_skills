@@ -129,9 +129,10 @@ publisher graphic have no image (the components stage warns with their ids).
 math fonts stays whole; sub- and superscripts kept on their line; glyph ids decoded where the font's own program
 says StandardEncoding; glyphs of symbol fonts with private names, which stay "(cid:N)", are read from the page
 image, see below), captions (label plus delimiter, continued past the first line; a label without a delimiter
-only in a font smaller than body text and followed by a capitalized title, so "Figure 4 shows ..." stays text; the
-rule is documented in `scripts/parse_pdf.py`), headings (a numbered line set smaller than body text is a footnote
-unless bold or upper case), section paths from the headings, the reference list, and a render of every page. **Undecoded glyphs** (`cid_undecoded` in
+only in a font smaller than body text and followed by a title word (a capital, Greek or other non-ASCII letter,
+"mRNA", or a panel label "(a)"), so "Figure 4 shows ..." stays text; the rule is documented in
+`scripts/parse_pdf.py`), headings (a numbered line set smaller than body text, neither bold nor upper case, is a
+footnote when it reads like one: a footnote mark, or a single number whose text goes on in lower case), section paths from the headings, the reference list, and a render of every page. **Undecoded glyphs** (`cid_undecoded` in
 `parsed/pdf_blocks.json`): `python scripts/glyph_ocr.py WORK` crops each distinct glyph (font and code) from a few of
 its occurrences, alone and in its line; a reader writes `parsed/glyph_map.json` (`local_llm.py glyphs WORK` with a
 local vision model, the glyph alone and in its line, plus `--second MODEL`; agentic: look at `parsed/glyphs/*.png`

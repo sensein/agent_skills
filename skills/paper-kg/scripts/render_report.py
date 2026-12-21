@@ -32,17 +32,29 @@ ORIGIN_NAMES = {"this_study": "this study", "prior_literature": "earlier work", 
                 "speculative": "speculative"}
 
 
+def plural(n: int, noun: str) -> str:
+    """'1 arithmetic error', '2 reporting omissions', '3 internal inconsistencies'."""
+    if n == 1:
+        return f"{n} {noun}"
+    if re.search(r"[^aeiou]y$", noun):
+        return f"{n} {noun[:-1]}ies"
+    return f"{n} {noun}{'es' if re.search(r'(s|x|ch|sh)$', noun) else 's'}"
+
+
 def failed_by_type(ccounts: dict) -> str:
     """The failed checks grouped by the finding type a failure of that check is ("arithmetic_error" for a GRIM test,
     "reporting_omission" for an uncited figure, ...), so a citation or cross-reference check is not reported as
-    arithmetic. Checks outside run_checks.ALLOWED are counted as "other"."""
-    from run_checks import ALLOWED
-
+    arithmetic. Checks outside run_checks.ALLOWED, or all checks when run_checks cannot be imported, are counted as
+    "other"."""
+    try:
+        from run_checks import ALLOWED
+    except Exception:  # noqa: BLE001 - the report is still written; failures then fall under "other"
+        ALLOWED = {}
     by = Counter()
     for name, v in ccounts.items():
         if v.get("fail"):
             by[ALLOWED.get(name, ("other",))[0]] += v["fail"]
-    parts = [f"{n} {kind.replace('_', ' ')}" for kind, n in sorted(by.items())]
+    parts = [f"{n} other" if kind == "other" else plural(n, kind.replace("_", " ")) for kind, n in sorted(by.items())]
     return f" ({', '.join(parts)})" if parts else ""
 
 

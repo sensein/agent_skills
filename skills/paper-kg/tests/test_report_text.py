@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SKILL = Path(__file__).resolve().parents[1]
 SCRIPTS = SKILL / "scripts"
@@ -68,8 +69,15 @@ class CountsTest(unittest.TestCase):
         # an uncited float is a reporting omission and a GRIM failure an arithmetic error (refs #192)
         text = render_report.failed_by_type({"float_referenced": {"fail": 2, "pass": 4}, "grim": {"fail": 1},
                                              "crossref_target_exists": {"pass": 6}})
-        self.assertEqual(text, " (1 arithmetic error, 2 reporting omission)")
+        self.assertEqual(text, " (1 arithmetic error, 2 reporting omissions)")
         self.assertEqual(render_report.failed_by_type({"grim": {"pass": 3}}), "")
+        self.assertEqual(render_report.plural(3, "internal inconsistency"), "3 internal inconsistencies")
+        self.assertEqual(render_report.plural(1, "statistical concern"), "1 statistical concern")
+        self.assertEqual(render_report.plural(2, "methodological gap"), "2 methodological gaps")
+        # a check run_checks does not list, or no run_checks at all, is counted as "other"; the report is still written
+        self.assertEqual(render_report.failed_by_type({"not_a_check": {"fail": 2}}), " (2 other)")
+        with mock.patch.dict(sys.modules, {"run_checks": None}):
+            self.assertEqual(render_report.failed_by_type({"grim": {"fail": 1}}), " (1 other)")
         src = (Path(render_report.__file__)).read_text()
         self.assertNotIn("failed arithmetically", src)
 

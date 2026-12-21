@@ -155,13 +155,21 @@ class TestNegativeShapes(unittest.TestCase):
         self.assertViolation(kg, "I5:")
 
     def test_I5_qualitative_trend_value_without_band_or_quote(self):
-        # a trend recorded as a figure_read StatisticValue (no number, no band, no quote) is what I5 rejects
+        # a trend recorded as a figure_read StatisticValue has no number at all: with neither band nor quote, I5
+        # rejects it even though value_low/value_high were never there to drop (refs #192)
         kg = self.mutate()
         v = find(kg, "results", "R1")["values"][2]
         for k in ("value", "value_low", "value_high"):
-            del v[k]
+            v.pop(k, None)
         v["reading_tier"] = "qualitative_trend"
+        self.assertTrue(all("quote" not in e for e in v.get("evidence", [])))
         self.assertViolation(kg, "I5:")
+        # the same trend with a printed quote is no I5 violation: the rule is quote-or-band, not the tier
+        v["evidence"][0]["quote"] = "increases with dose"
+        problems, rep = build_and_validate(kg)
+        self.assertEqual(problems, [])
+        msgs = list(rep["violation_summary"]) + rep["graph_errors"]
+        self.assertFalse(any("I5:" in m for m in msgs), msgs)
 
     def test_I6_value_outside_interval(self):
         kg = self.mutate()

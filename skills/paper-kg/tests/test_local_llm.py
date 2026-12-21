@@ -5,6 +5,7 @@ Run: python -m unittest tests.test_local_llm   (from the skill directory)
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import sys
 import tempfile
@@ -526,8 +527,12 @@ class FigurePassTest(unittest.TestCase):
         defs = L.figure_schema("fig1")["$defs"]
         self.assertEqual(defs["StatisticValue"]["properties"]["reading_tier"]["enum"],
                          ["printed_annotation", "digitized_value"])
-        panel_tiers = defs["FigurePanel"]["properties"]["reading_tiers"]
-        self.assertIn("qualitative_trend", json.dumps(panel_tiers) + json.dumps(defs["ReadingTier"]))
+        # the panel tiers on their own: follow the items' $ref, if any, to the enum a panel may use
+        items = defs["FigurePanel"]["properties"]["reading_tiers"]["items"]
+        if "$ref" in items:
+            items = defs[items["$ref"].rsplit("/", 1)[-1]]
+        self.assertTrue({"qualitative_trend", "descriptive"} <= set(items["enum"]), items)
+        self.assertIn("reading tier `descriptive` (in the panel's reading_tiers)", inspect.getsource(L.figure_pass))
         prompt = (SKILL / "prompts" / "read_figure.md").read_text()
         self.assertIn("never a StatisticValue", prompt)
         self.assertNotIn("| omit | omit |", prompt)
