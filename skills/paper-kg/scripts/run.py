@@ -4,12 +4,12 @@
     python scripts/run.py ingest --pdf paper.pdf --out WORK_ROOT --privacy private|public  # S0-S3 + detect
     python scripts/run.py ingest --doi 10.xxxx/yyy --out WORK_ROOT --privacy private|public [--proxy]
     python scripts/run.py verify WORK          # merge + verify quotes after the model's flow passes
-    python scripts/run.py audit WORK           # select, checks, artifacts, rubric, review, graph, CQs, report
+    python scripts/run.py audit WORK           # select, checks, artifacts, rubric, review, claim evidence, graph, CQs, report
     python scripts/run.py stage NAME WORK      # one stage (see STAGES)
     python scripts/status.py WORK              # what is done and what to do next
 
 A failing blocking stage stops the run with its exit code; earlier outputs stay in place. Advisory stages
-(coverage, quotes, validate, cqs) never stop it: the report is always rendered, with a "graph does not conform"
+(coverage, quotes, validate, cqs, entities, claim_evidence) never stop it: the report is always rendered, with a "graph does not conform"
 section when SHACL validation fails, and `audit` then exits 3 so a caller still sees the non-conformance
 (status.py shows it too). Any other advisory failure, or a crash of an advisory stage (validate included), exits 4;
 a crash is recorded as failed for this run (an earlier run's result, and a stale graph/*.validation.json, are
@@ -54,6 +54,7 @@ STAGES = {
     "artifacts": ["artifacts/probe.py", "{w}"],
     "rubric": ["score_rubric.py", "{w}"],
     "review": ["apply_review.py", "{w}"],
+    "claim_evidence": ["claim_evidence.py", "{w}"],
     "entities": ["entities.py", "ground", "{w}"],
     "quotes": ["verify_check_quotes.py", "{w}"],
     "build": ["build_graph.py", "{w}"],
@@ -65,10 +66,11 @@ STAGES = {
 }
 INGEST = ["acquire", "inbox", "parse_pdf", "structure", "parse_jats", "segment", "components", "supplements", "merge", "verify", "detect"]
 VERIFY = ["merge", "verify", "coverage"]
-AUDIT = ["select", "tables", "checks", "artifacts", "rubric", "review", "entities", "quotes", "coverage", "ledger", "build", "validate",
+AUDIT = ["select", "tables", "checks", "artifacts", "rubric", "review", "claim_evidence", "entities", "quotes", "coverage", "ledger", "build", "validate",
          "cqs", "report"]
 # stages whose failure is information for the report, not a reason to withhold it
-ADVISORY = {"coverage", "ledger", "quotes", "validate", "cqs", "entities"}  # entities: the optional entity step
+# entities: the optional entity step; claim_evidence: derived inputs per claim that nothing downstream depends on
+ADVISORY = {"coverage", "ledger", "quotes", "validate", "cqs", "entities", "claim_evidence"}
 NONCONFORMING = 3  # audit exit code: report written, but the graph does not conform (SHACL)
 ADVISORY_FAILED = 4  # audit exit code: report written, the graph conforms, another advisory stage failed or crashed
 OFFLINE_STAGES = {"entities", "artifacts"}  # stages that take --offline (offline work, or a private document)
@@ -213,6 +215,8 @@ def main() -> int:
                 if s == "validate":
                     for f in (w / "graph").glob("*.validation.json"):
                         f.unlink()
+                if s == "claim_evidence":  # an earlier run's profiles would describe another graph
+                    (w / "checks" / "claim_evidence.json").unlink(missing_ok=True)
             print(f"[{s}] exit {rc}: advisory, the run goes on (see status.py)")
             continue
         if rc:

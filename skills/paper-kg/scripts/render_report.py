@@ -127,6 +127,47 @@ def page_one_title(pdf: dict) -> str | None:
     text = " ".join(b["text"].strip() for b in blocks if b["size"] >= top - 0.01)
     return text if len(text) > 3 else None
 
+ORIGIN_ORDER = {"this_study": 0, "mixed": 1, "speculative": 2, "prior_literature": 3}
+
+
+def evidence_inputs_lines(kg: dict, lab) -> list[str]:
+    """Per-claim table of the ClaimEvidence inputs (checks/claim_evidence.json): inputs, not a grade."""
+    prof = {p.get("for_claim"): p for p in kg.get("claim_evidence") or [] if isinstance(p, dict)}
+    claims = [c for c in kg.get("claims") or [] if isinstance(c, dict) and c.get("id") in prof]
+    if not claims:
+        return []
+    claims.sort(key=lambda c: ORIGIN_ORDER.get(c.get("claim_origin"), 4))
+    L = ["**Evidence inputs per claim**", "",
+         "These are the inputs a level-of-evidence judgment needs, traced from the records behind each claim "
+         "(`checks/claim_evidence.json`, each profile lists the records it is based on). They are inputs, not a "
+         "grade: no grading scheme is applied.", "",
+         "| claim | origin | design | n / unit | controls | randomized / blinded / prereg. | uncertainty | "
+         "supporting / independent sets | findings for / against | not traced |",
+         "|---|---|---|---|---|---|---|---|---|---|"]
+    j = lambda xs: "/".join(str(x) for x in xs or []) or "—"  # noqa: E731
+    for c in claims:
+        p = prof[c["id"]]
+        head = f"{esc(c.get('statement_text') or c.get('label'), 100)} ({c['id']})"
+        origin = ORIGIN_NAMES.get(c.get("claim_origin"), c.get("claim_origin") or "—")
+        if "no result linked" in (p.get("missing_inputs") or []):
+            L.append(f"| {head} | {origin} | no result in this paper | | | | | | | |")
+            continue
+        n_unit = f"{j(p.get('sample_sizes'))} / {esc(j(p.get('units_of_analysis')), 80)}"
+        tri = " · ".join(esc(j(p.get(k))) for k in ("randomized", "blinded", "preregistration"))
+        f_for, f_ag = len(p.get("findings_for") or []), len(p.get("findings_against") or [])
+        contra = len(p.get("contradicting_results") or [])
+        f_con = len(p.get("findings_on_contradicting") or [])
+        extra = ([f"{contra} contradicting"] if contra else []) + (
+            [f"{f_con} finding(s) on contradicting results"] if f_con else [])
+        sup = f"{p.get('n_supporting_results', 0)} / {p.get('n_independent_sample_sets', 0)}" + (
+            f" ({', '.join(extra)})" if extra else "")
+        L.append(f"| {head} | {origin} | {esc(', '.join(p.get('design_types') or []) or '—')} | {n_unit} | "
+                 f"{esc(', '.join(lab(g) for g in p.get('control_groups') or []) or '—')} | {tri} | "
+                 f"{', '.join(p.get('uncertainty_kinds') or []) or '—'} | {sup} | {f_for} / {f_ag} | "
+                 f"{esc('; '.join(p.get('missing_inputs') or []) or '—', 120)} |")
+    return L + [""]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("work", type=Path)
@@ -380,6 +421,8 @@ def main() -> int:
                     cell = "; ".join(x for x in (support, ("cites " + cites) if cites else "") if x) or "—"
                 L.append(f"| {esc(c.get('statement_text'), 160)} | {c.get('claim_location', '')} | {c.get('claim_strength', '')}{' (hedged)' if c.get('hedged') else ''} | {cell} |")
             L.append("")
+
+    L += evidence_inputs_lines(kg, lab)
 
     # numbered citation markers can be ambiguous ("sessions [2, 3]"): list each link with the marker that made it
     clinks = vrep.get("citation_links") or {}

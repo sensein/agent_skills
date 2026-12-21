@@ -14,7 +14,7 @@ generates, into `schema/generated/`:
   external term (e.g. CiTO citation intents, Micropublication `mp:supports`)
 - `rdf_map.json`: slot → predicate and range map used by `build_graph.py`
 
-`schema/shapes/` holds the invariant shapes I1–I14 as modules, listed in load order in
+`schema/shapes/` holds the invariant shapes (I1–I24) as modules, listed in load order in
 `schema/shapes/manifest.json`:
 
 | module IRI (`https://brainkb.org/paper-kg/shapes/…`) | file | reusable | rules |
@@ -22,7 +22,7 @@ generates, into `schema/generated/`:
 | `core/evidence` | `core/evidence.ttl` | yes | I14 evidence locates something and has a verification status; I2 text/table/caption-stated records have verified evidence; I3 figure reads point at a figure |
 | `core/provenance` | `core/provenance.ttl` | yes | I1 generating run and evidence; I4 rationale for inferred and computed records; I12 ontology terms are IRIs |
 | `paper_kg/flow` | `paper_kg/flow.ttl` | no | I4 implied hypotheses; I5 figure-read bands; I6 intervals contain their value; I7 results linked to an analysis |
-| `paper_kg/audit` | `paper_kg/audit.ttl` | no | I8 findings; I9 rubric; I10 searched negatives; I13 deferred items |
+| `paper_kg/audit` | `paper_kg/audit.ttl` | no | I8 findings; I9 rubric; I10 searched negatives; I13 deferred items; I24 claim evidence inputs are pointers or declared gaps |
 | `paper_kg/naming` | `paper_kg/naming.ttl` | no | I11 labels at most 60 characters, one per node (kept out of core: it would reject imported or multilingual labels) |
 | `paper_kg/bindings` | `paper_kg/bindings.ttl` | no | binds the core shapes to `pkg:EvidencedNode` and `pkg:Evidence` |
 | `paper_kg/schema` | `../generated/paper_kg_shapes.ttl` | no | closed shapes generated from the LinkML schema |
@@ -189,6 +189,35 @@ The two main kinds are judged differently, so the report lists them in separate 
   re-extracted). Extractors never choose `unknown`.
 
 `compare_runs.py` reports agreement per origin.
+
+## Evidence inputs per claim
+
+A level-of-evidence judgment about a claim needs inputs the graph already holds in pieces. The
+audit's `claim_evidence` stage (`scripts/claim_evidence.py`, after the review overlay) gathers
+them into one `ClaimEvidence` record per claim (`pkg:ClaimEvidence`, id `ce:<claim id>`, in
+`checks/claim_evidence.json`). It is computed, like `ReproducibilityAssessment`: it quotes
+nothing, calls no model, applies no threshold and carries no grade. Every record it used is in
+`based_on` (`pkg:basedOn`): the evidence links, results, analyses, sample sets, groups, designs
+and findings, each with its own verified evidence. No grading scheme (GRADE, OCEBM, ...) is
+chosen here.
+
+| slot | derived from |
+|---|---|
+| `for_claim` | the claim |
+| `n_supporting_results`, `contradicting_results` | `EvidenceLink` result → claim: `supports`/`partially_supports` support, `contradicts` contradicts |
+| `sample_sizes`, `units_of_analysis` | the supporting results' `sample_set` and their analyses' `applied_to`: `total_n` (else the sum of `group_counts`) and `SampleSet.unit_of_analysis` |
+| `n_independent_sample_sets` | those sample sets, counting sets that share a group as one (they overlap in units); conservatively, a set without group counts is counted together with the others (it cannot be shown disjoint; said in `notes`). Different groups over the same units cannot be detected |
+| `control_groups` | groups with role `control` or `comparator` in those sample sets, the supporting results' `groups` or their values' `groups` |
+| `uncertainty_kinds` | `UncertaintyKind` values among the supporting results' `values`: `sd`, `se`, `iqr`, `range` (kind range, or a min and a max), `ci` (a value with `ci_low` and `ci_high`), `p_value`; a point estimate, count, percent or test statistic alone is not uncertainty |
+| `design_types`, `randomized`, `blinded`, `preregistration` | only for a claim with a supporting result or analysis (a claim about earlier work, a conjecture, or a claim only contradicted here is not judged by this paper's design, even when it addresses a hypothesis; nor do design findings reach it): the study designs that test a hypothesis the claim `addresses`; else every design of the paper (said in `notes`). `design_types` is the union; the three TriState slots are multivalued here and list every distinct value the designs state, so two values mean the designs disagree |
+| `findings_for`, `findings_against` | findings whose `concerns` name the claim, a supporting result or its values; or (except a deterministic check naming a result, which is about that result only) an analysis behind the supporting results or a design tied to the claim (chosen through a hypothesis, or the paper's only design; under the all-designs fallback with several designs, design findings are not attributed and `notes` says so); or (when the finding names no result) a traced sample set or group. `check_passed` → for; any other type that is `confirmed` or `candidate` with severity other than `info` → against; `refuted`, `not_checkable` and `info` findings are left out |
+| `findings_on_contradicting` | findings matched the same way on the contradicting results, their values and analyses (passed checks and concerns alike). Matching the contradicting side alone never puts a finding in for/against; a finding bearing on both sides (a shared analysis, results on both sides) is listed in both |
+| `missing_inputs` | what could not be traced, from a fixed list: `no result linked`, `no supporting result`, `no study design`, `randomized/blinded/preregistration not stated`, `no sample set traced`, `no sample size`, `no unit of analysis`, `no control group`, `no statistic values`, `no uncertainty reported` |
+
+A claim about earlier work usually has no result in the paper: its profile says `no result linked`
+and nothing else, and the report shows "no result in this paper". Shape I24 requires each profile
+to name one claim and either list what it is based on or name what is missing. The report's
+section 3 shows the profiles as a table, claims about this study first.
 
 ## Outputs per paper
 

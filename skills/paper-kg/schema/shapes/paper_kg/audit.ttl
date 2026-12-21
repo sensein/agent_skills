@@ -1,4 +1,4 @@
-# paper-kg audit shapes: findings, rubric, negative facts, checklists, deferred items.
+# paper-kg audit shapes: findings, rubric, claim evidence inputs, negative facts, checklists, deferred items.
 @prefix sh:     <http://www.w3.org/ns/shacl#> .
 @prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
 @prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
@@ -37,6 +37,16 @@ pkgs:RubricBacked a sh:NodeShape ;
     sh:or ( [ sh:path pkg:notApplicable ; sh:hasValue true ]
             [ sh:and ( [ sh:path pkg:score ; sh:minCount 1 ] [ sh:path pkg:basedOn ; sh:minCount 1 ] ) ] ) ;
     sh:message "I9: a rubric score needs a score and basedOn evidence (a statement, probe, finding or negative fact), or notApplicable true." .
+
+# I24. Evidence inputs per claim are pointers or declared gaps: a profile names its claim, and either lists
+# the records it was derived from (basedOn) or names the inputs it could not trace (missingInput).
+pkgs:ClaimEvidenceTraced a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/audit> ;
+    sh:targetClass pkg:ClaimEvidence ;
+    sh:property [ sh:path pkg:forClaim ; sh:minCount 1 ; sh:maxCount 1 ;
+                  sh:message "I24: a claim evidence profile names exactly one claim." ] ;
+    sh:or ( [ sh:path pkg:basedOn ; sh:minCount 1 ] [ sh:path pkg:missingInput ; sh:minCount 1 ] ) ;
+    sh:message "I24: a claim evidence profile lists the records it is based on (basedOn) or the inputs it could not trace (missingInput)." .
 
 # I10. "Not reported" is a search, not an assumption.
 pkgs:NegativeFactSearched a sh:NodeShape ;

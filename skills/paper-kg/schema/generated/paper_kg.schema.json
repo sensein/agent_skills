@@ -697,6 +697,201 @@
             "title": "Claim",
             "type": "object"
         },
+        "ClaimEvidence": {
+            "additionalProperties": false,
+            "description": "The inputs a level-of-evidence judgment about one claim needs, derived by scripts/claim_evidence.py from records that already carry verbatim evidence (the claim's evidence links, results, analyses, sample sets, groups, study designs and findings), each listed in based_on. Computed, not read: it quotes nothing and carries no grade, score or threshold; choosing a grading scheme is left to whoever reads these inputs. randomized, blinded and preregistration hold every distinct value stated by the study designs selected for the claim (more than one value means the designs disagree). Inputs that could not be traced are named in missing_inputs.",
+            "properties": {
+                "based_on": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "blinded": {
+                    "items": {
+                        "$ref": "#/$defs/TriState"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "contradicting_results": {
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "control_groups": {
+                    "description": "Groups with role control or comparator in those sample sets or named by the supporting results.",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "description": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "design_types": {
+                    "items": {
+                        "$ref": "#/$defs/DesignType"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "findings_against": {
+                    "description": "Confirmed or candidate findings with severity other than info (not passed checks) that concern the claim or the records behind it.",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "findings_for": {
+                    "description": "Checks that ran and passed on the claim or the records behind it (supporting results and their values, analyses, selected designs, traced sample sets and groups).",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "findings_on_contradicting": {
+                    "description": "Passed checks and (non-info, confirmed or candidate) concerns about the contradicting results, their values or analyses. Matching the contradicting side alone never puts a finding in findings_for or findings_against; a finding that also bears on the supporting side (a shared analysis, results on both sides) is listed there too.",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "for_claim": {
+                    "type": "string"
+                },
+                "generated_by": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "id": {
+                    "description": "Local id in extraction JSON; kb:<uuid5> after assembly.",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "Short name (<= 60 chars), never prose.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "missing_inputs": {
+                    "description": "Inputs that could not be traced, from a fixed list (e.g. no result linked, no sample size).",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "n_independent_sample_sets": {
+                    "description": "Sample sets traced from the supporting results, counting sets that share a group as one (they overlap in units).",
+                    "minimum": 0,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "n_supporting_results": {
+                    "description": "Results linked to the claim by supports or partially_supports.",
+                    "minimum": 0,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "notes": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "preregistration": {
+                    "items": {
+                        "$ref": "#/$defs/TriState"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "randomized": {
+                    "items": {
+                        "$ref": "#/$defs/TriState"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "sample_sizes": {
+                    "description": "Distinct sizes (total_n, else the sum of its group counts) of the sample sets traced from the claim's supporting results.",
+                    "items": {
+                        "minimum": 0,
+                        "type": "integer"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "uncertainty_kinds": {
+                    "description": "How the supporting results express uncertainty (see the UncertaintyKind enum).",
+                    "items": {
+                        "$ref": "#/$defs/UncertaintyKind"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "units_of_analysis": {
+                    "description": "The distinct units of analysis of those sample sets.",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "for_claim",
+                "id"
+            ],
+            "title": "ClaimEvidence",
+            "type": "object"
+        },
         "ClaimOrigin": {
             "description": "",
             "enum": [
@@ -3689,6 +3884,15 @@
                         "null"
                     ]
                 },
+                "claim_evidence": {
+                    "items": {
+                        "$ref": "#/$defs/ClaimEvidence"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
                 "claims": {
                     "items": {
                         "$ref": "#/$defs/Claim"
@@ -5536,6 +5740,13 @@
                         "null"
                     ]
                 },
+                "unit_of_analysis": {
+                    "description": "What one counted unit is, in the paper's words (participant, animal, session, trial, cell, image, site); the unit total_n counts.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
                 "used_by": {
                     "items": {
                         "type": "string"
@@ -6682,6 +6893,19 @@
             "title": "TypeOrigin",
             "type": "string"
         },
+        "UncertaintyKind": {
+            "description": "How a result expresses uncertainty, read from its StatisticValues: dispersion of the data (sd, iqr, range) or precision of an estimate (se, ci), plus p_value for a test. A point estimate, count, percent or test statistic alone is not uncertainty.",
+            "enum": [
+                "sd",
+                "se",
+                "iqr",
+                "range",
+                "ci",
+                "p_value"
+            ],
+            "title": "UncertaintyKind",
+            "type": "string"
+        },
         "Variable": {
             "additionalProperties": false,
             "description": "",
@@ -6868,6 +7092,15 @@
         "checklist_assessments": {
             "items": {
                 "$ref": "#/$defs/ChecklistAssessment"
+            },
+            "type": [
+                "array",
+                "null"
+            ]
+        },
+        "claim_evidence": {
+            "items": {
+                "$ref": "#/$defs/ClaimEvidence"
             },
             "type": [
                 "array",
