@@ -20,22 +20,27 @@ Traversal (all through records already in the graph):
                groups over the same units cannot be detected (the schema records no other overlap).
   uncertainty  kinds among the supporting results' values: sd, se, iqr, range (kind range, or a min
                and a max in one result), ci (a value with ci_low and ci_high), p_value
-  designs      only for a claim with a linked result or analysis (a claim about earlier work, or a
-               conjecture, is not judged by this paper's design even when it addresses a hypothesis):
-               study designs whose tests_hypotheses meet the hypotheses the claim addresses
-               (claim -> hypothesis `addresses` links); else every design of the paper (said in notes).
-               design_types is the union; randomized, blinded and preregistration list every distinct
-               value the selected designs state (two values = the designs disagree).
+  designs      only for a claim with a supporting result or analysis (a claim about earlier work, a
+               conjecture, or a claim only contradicted here is not judged by this paper's design, even
+               when it addresses a hypothesis): study designs whose tests_hypotheses meet the hypotheses
+               the claim addresses (claim -> hypothesis `addresses` links); else every design of the
+               paper (said in notes). design_types is the union; randomized, blinded and preregistration
+               list every distinct value the selected designs state (two values = the designs disagree).
   findings     a finding bears on the claim when its `concerns` name the claim, a supporting result or
                one of its values; or, unless it is a deterministic check naming a result (it recomputes
-               that result only), an analysis behind the supporting results or a selected study design;
-               or, when it names no result, a traced sample set or group. Then:
+               that result only), an analysis behind the supporting results or a design tied to the claim
+               (chosen through a hypothesis, or the paper's only design: under the all-designs fallback
+               with several designs, design findings are not attributed and notes says so); or, when it
+               names no result, a traced sample set or group. Everything here is on the supporting side:
+               a claim with no supporting result or analysis gets no design and no design findings. Then:
                finding_type check_passed -> findings_for; any other type with status confirmed or
                candidate and severity other than info -> findings_against; refuted, not_checkable and
                info findings are left out. Findings matched the same way on the contradicting side
-               (contradicting results, their values and analyses) are listed in
-               findings_on_contradicting and never sorted for or against the claim: a concern about
-               a contradicting result does not weaken the claim, nor does a passed check on it support it.
+               (contradicting results, their values and analyses) are listed in findings_on_contradicting:
+               a concern about a contradicting result does not weaken the claim, nor does a passed check on
+               it support it, so matching the contradicting side alone never puts a finding in for/against.
+               A finding that bears on both sides (an analysis behind a supporting and a contradicting
+               result, or one naming results on both sides) is listed in both.
 
     python scripts/claim_evidence.py WORK
 """
@@ -192,21 +197,28 @@ def profile(claim: dict, kg: dict, by_id: dict, links: list[dict]) -> dict:
                         for g in ids(v.get("groups"))])
     controls = [g for g in group_ids if isinstance(by_id.get(g), dict) and by_id[g].get("group_role") in CONTROL_ROLES]
 
-    # designs: only for a claim with a linked result or analysis; through the hypotheses it addresses, else all
+    # designs: only for a claim with a supporting result or analysis; through the hypotheses it addresses, else all
     linked = bool(supporting or contradicting or sup_analyses or con_linked_analyses)
+    supported = bool(supporting or sup_analyses)
     hyps = {h for l in links if cid in ids(l.get("link_subject")) and l.get("link_relation") == "addresses"
             for h in ids(l.get("link_object"))}
     designs_all = [d for d in as_list(kg.get("study_designs")) if isinstance(d, dict) and ids(d)]
     via_h = [d for d in designs_all if hyps & set(ids(d.get("tests_hypotheses")))]
     notes = []
     designs = []
-    if linked and via_h:
+    if supported and via_h:
         designs = via_h
         notes.append("designs: those testing a hypothesis the claim addresses")
-    elif linked and designs_all:
+    elif supported and designs_all:
         designs = designs_all
         notes.append("designs: every study design of the paper (none tests a hypothesis this claim addresses)")
     design_ids = [ids(d)[0] for d in designs]
+    # findings on a design reach the claim only when the design is tied to it: chosen through a hypothesis, or
+    # the paper's only design (under the fallback with several designs, which one the claim rests on is unknown)
+    tied_designs = design_ids if (via_h and supported) or len(design_ids) == 1 else []
+    if design_ids and not tied_designs:
+        notes.append(f"findings on {len(design_ids)} designs not attributed: no design is tied to this claim's "
+                     "hypotheses")
 
     # findings, matched at the level they concern (see the module docstring)
     own = {cid, *supporting} | value_ids(sup_recs)
@@ -216,7 +228,7 @@ def profile(claim: dict, kg: dict, by_id: dict, links: list[dict]) -> dict:
         if not isinstance(f, dict) or not ids(f) or not active(f):
             continue
         fid = ids(f)[0]
-        if matches(f, own, {*analyses, *design_ids}, {*ss_ids, *group_ids}, result_scope):
+        if matches(f, own, {*analyses, *tied_designs}, {*ss_ids, *group_ids}, result_scope):
             if f.get("finding_type") == "check_passed":
                 f_for.append(fid)
             elif against(f):
@@ -262,7 +274,7 @@ def profile(claim: dict, kg: dict, by_id: dict, links: list[dict]) -> dict:
         missing.append("no result linked")
     elif not supporting and not sup_analyses:
         missing.append("no supporting result")
-    if linked:
+    if supported:
         if not designs:
             missing.append("no study design")
         else:
@@ -323,15 +335,15 @@ def main() -> int:
     kg = load_kg_inputs(w)
     recs = compute(kg)
     write_json(out, fragment(kg, recs))
-    with_result = sum(1 for r in recs if r["n_supporting_results"] or r.get("contradicting_results"))
+    # linked = a result or analysis is linked (supporting or contradicting), the complement of "no result linked"
+    with_result = sum(1 for r in recs if "no result linked" not in (r.get("missing_inputs") or []))
     n_missing = sum(1 for r in recs if r.get("missing_inputs"))
-    n_for = sum(len(r.get("findings_for", [])) for r in recs)
-    n_against = sum(len(r.get("findings_against", [])) for r in recs)
-    n_con = sum(len(r.get("findings_on_contradicting", [])) for r in recs)
+    distinct = lambda slot: len({f for r in recs for f in r.get(slot, [])})  # noqa: E731
+    n_for, n_against, n_con = distinct("findings_for"), distinct("findings_against"), distinct("findings_on_contradicting")
     mark_stage(w, "claim_evidence", "done", claims=len(recs), with_result=with_result, with_missing=n_missing)
     # ids and counts only: never paper text (confidential papers included)
-    print(f"checks/{OUT}: {len(recs)} claim(s); {with_result} with a linked result; {n_missing} with missing inputs; "
-          f"{n_for} finding link(s) for, {n_against} against, {n_con} on contradicting results")
+    print(f"checks/{OUT}: {len(recs)} claim(s); {with_result} with a linked result or analysis; {n_missing} with missing "
+          f"inputs; distinct findings: {n_for} for, {n_against} against, {n_con} on contradicting results")
     return 0
 
 

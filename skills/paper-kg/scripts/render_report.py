@@ -157,8 +157,10 @@ def evidence_inputs_lines(kg: dict, lab) -> list[str]:
         f_for, f_ag = len(p.get("findings_for") or []), len(p.get("findings_against") or [])
         contra = len(p.get("contradicting_results") or [])
         f_con = len(p.get("findings_on_contradicting") or [])
+        extra = ([f"{contra} contradicting"] if contra else []) + (
+            [f"{f_con} finding(s) on contradicting results"] if f_con else [])
         sup = f"{p.get('n_supporting_results', 0)} / {p.get('n_independent_sample_sets', 0)}" + (
-            f" ({contra} contradicting" + (f", {f_con} finding(s) on them" if f_con else "") + ")" if contra else "")
+            f" ({', '.join(extra)})" if extra else "")
         L.append(f"| {head} | {origin} | {esc(', '.join(p.get('design_types') or []) or '—')} | {n_unit} | "
                  f"{esc(', '.join(lab(g) for g in p.get('control_groups') or []) or '—')} | {tri} | "
                  f"{', '.join(p.get('uncertainty_kinds') or []) or '—'} | {sup} | {f_for} / {f_ag} | "

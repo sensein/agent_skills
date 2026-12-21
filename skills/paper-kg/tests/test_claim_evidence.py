@@ -143,21 +143,50 @@ class TraversalTest(unittest.TestCase):
     def test_findings_for_and_against(self):
         c1, c3 = self.p["C1"], self.p["C3"]
         self.assertEqual(c1["findings_for"], ["F:pass-R1"])
-        # F:det-R4 names R4: it is about R4 only, not C1 (which shares an:t and ss:all); F:design reaches claims
-        # through their selected design, F:group through a traced group; info findings are not against
+        # F:det-R4 names R4: it is about R4 only, not C1 (which shares an:t and ss:all); F:design reaches C1
+        # through the design tied to its hypothesis, F:group through a traced group; info findings are not against
         self.assertEqual(sorted(c1["findings_against"]), ["F:design", "F:group", "F:method", "F:on-claim", "F:ss-only"])
-        self.assertEqual(sorted(c3["findings_against"]), ["F:design", "F:det-R4", "F:group", "F:method"])
+        # C3 falls back to both designs: which one it rests on is unknown, so design findings are not attributed
+        self.assertEqual(sorted(c3["findings_against"]), ["F:det-R4", "F:group", "F:method"])
+        self.assertIn("findings on 2 designs not attributed", c3["notes"])
+        self.assertNotIn("not attributed", c1["notes"])
         self.assertNotIn("F:design", self.p["C2"].get("findings_against", []))
         for p in self.p.values():
             for f in ("F:refuted", "F:nc", "F:unrelated", "F:info"):
                 self.assertNotIn(f, p.get("findings_against", []) + p.get("findings_for", []))
+
+    def test_single_design_fallback_attributes_design_findings(self):
+        kg = synthetic()
+        kg["study_designs"] = [d for d in kg["study_designs"] if d["id"] == "sd:rct"]
+        kg["study_designs"][0]["tests_hypotheses"] = ["H2"]  # not a hypothesis C3 addresses: still the only design
+        c3 = by(ce.compute(kg))["C3"]
+        self.assertIn("every study design", c3["notes"])
+        self.assertIn("F:design", c3["findings_against"])
+        self.assertNotIn("not attributed", c3["notes"])
+
+    def test_contradicted_only_claim_gets_no_design(self):
+        kg = synthetic()
+        kg["claims"].append(rec("C5", claim_origin="this_study"))
+        kg["evidence_links"] += [link("l9", "R2", "contradicts", "C5"), link("l10", "C5", "addresses", "H1")]
+        kg["findings"].append(finding("F:design-pass", ["sd:rct"], ftype="check_passed"))
+        c5 = by(ce.compute(kg))["C5"]
+        self.assertEqual(c5["contradicting_results"], ["R2"])
+        self.assertEqual(c5["missing_inputs"], ["no supporting result"])
+        for k in ("design_types", "randomized", "blinded", "findings_for", "findings_against", "sample_sizes"):
+            self.assertNotIn(k, c5)
+        self.assertNotIn("sd:rct", c5["based_on"])
+        # design findings are left out entirely (not moved to the contradicting side either)
+        self.assertNotIn("F:design", c5.get("findings_on_contradicting", []))
+        self.assertNotIn("F:design-pass", c5.get("findings_on_contradicting", []))
 
     def test_findings_on_contradicting_kept_apart(self):
         c1 = self.p["C1"]
         # a concern on R3 (which contradicts C1) does not weaken C1, nor does a passed check on R3 support it
         self.assertNotIn("F:on-R3", c1["findings_against"])
         self.assertNotIn("F:pass-R3", c1["findings_for"])
+        # F:method names an:t, behind both R1 (supporting) and R3 (contradicting): it bears on both, so both list it
         self.assertEqual(sorted(c1["findings_on_contradicting"]), ["F:method", "F:on-R3", "F:pass-R3"])
+        self.assertIn("F:method", c1["findings_against"])
         self.assertIn("F:on-R3", c1["based_on"])
         for cid in ("C2", "C3", "C4"):
             self.assertNotIn("findings_on_contradicting", self.p[cid])
@@ -257,6 +286,9 @@ class StageTest(unittest.TestCase):
                                cwd=SKILL, env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertNotIn(MARKER, r.stdout + r.stderr)  # confidential: ids and counts only
+            # 3 claims linked (C4 through an analysis only), consistent with missing_inputs; distinct findings
+            self.assertIn("3 with a linked result or analysis", r.stdout)
+            self.assertIn("distinct findings: 1 for, 6 against, 3 on contradicting", r.stdout)  # per claim: 9 against
             frag = json.loads((w / "checks" / "claim_evidence.json").read_text())
             self.assertEqual(frag["extraction_runs"][0]["id"], ce.RUN)
             self.assertEqual(frag["agents"][0]["id"], "agent:paper-kg")

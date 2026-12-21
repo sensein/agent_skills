@@ -774,7 +774,7 @@
                     ]
                 },
                 "findings_on_contradicting": {
-                    "description": "Passed checks and (non-info, confirmed or candidate) concerns about the contradicting results, their values or analyses. Kept apart: they are neither for nor against the claim.",
+                    "description": "Passed checks and (non-info, confirmed or candidate) concerns about the contradicting results, their values or analyses. Matching the contradicting side alone never puts a finding in findings_for or findings_against; a finding that also bears on the supporting side (a shared analysis, results on both sides) is listed there too.",
                     "items": {
                         "type": "string"
                     },
