@@ -754,7 +754,7 @@
                     ]
                 },
                 "findings_against": {
-                    "description": "Confirmed or candidate findings (not passed checks) that concern the claim or the records behind it.",
+                    "description": "Confirmed or candidate findings with severity other than info (not passed checks) that concern the claim or the records behind it.",
                     "items": {
                         "type": "string"
                     },
@@ -764,7 +764,17 @@
                     ]
                 },
                 "findings_for": {
-                    "description": "Checks that ran and passed on the claim or the records behind it.",
+                    "description": "Checks that ran and passed on the claim or the records behind it (supporting results and their values, analyses, selected designs, traced sample sets and groups).",
+                    "items": {
+                        "type": "string"
+                    },
+                    "type": [
+                        "array",
+                        "null"
+                    ]
+                },
+                "findings_on_contradicting": {
+                    "description": "Passed checks and (non-info, confirmed or candidate) concerns about the contradicting results, their values or analyses. Kept apart: they are neither for nor against the claim.",
                     "items": {
                         "type": "string"
                     },

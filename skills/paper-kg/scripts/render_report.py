@@ -152,12 +152,13 @@ def evidence_inputs_lines(kg: dict, lab) -> list[str]:
         if "no result linked" in (p.get("missing_inputs") or []):
             L.append(f"| {head} | {origin} | no result in this paper | | | | | | | |")
             continue
-        n_unit = f"{j(p.get('sample_sizes'))} / {j(p.get('units_of_analysis'))}"
-        tri = " · ".join(j(p.get(k)) for k in ("randomized", "blinded", "preregistration"))
+        n_unit = f"{j(p.get('sample_sizes'))} / {esc(j(p.get('units_of_analysis')), 80)}"
+        tri = " · ".join(esc(j(p.get(k))) for k in ("randomized", "blinded", "preregistration"))
         f_for, f_ag = len(p.get("findings_for") or []), len(p.get("findings_against") or [])
         contra = len(p.get("contradicting_results") or [])
+        f_con = len(p.get("findings_on_contradicting") or [])
         sup = f"{p.get('n_supporting_results', 0)} / {p.get('n_independent_sample_sets', 0)}" + (
-            f" ({contra} contradicting)" if contra else "")
+            f" ({contra} contradicting" + (f", {f_con} finding(s) on them" if f_con else "") + ")" if contra else "")
         L.append(f"| {head} | {origin} | {esc(', '.join(p.get('design_types') or []) or '—')} | {n_unit} | "
                  f"{esc(', '.join(lab(g) for g in p.get('control_groups') or []) or '—')} | {tri} | "
                  f"{', '.join(p.get('uncertainty_kinds') or []) or '—'} | {sup} | {f_for} / {f_ag} | "

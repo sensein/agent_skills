@@ -1679,6 +1679,14 @@
     "uri": "https://brainkb.org/paper-kg/findingFor",
     "xsd": null
    },
+   "findings_on_contradicting": {
+    "identifier": false,
+    "kind": "ref",
+    "multivalued": true,
+    "range": "Finding",
+    "uri": "https://brainkb.org/paper-kg/findingOnContradicting",
+    "xsd": null
+   },
    "for_claim": {
     "identifier": false,
     "kind": "ref",

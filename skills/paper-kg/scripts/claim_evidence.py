@@ -8,27 +8,34 @@ in `based_on`. Choosing a grading scheme (GRADE, OCEBM, ...) is left to whoever 
 
 Traversal (all through records already in the graph):
   results      EvidenceLink result -> claim: supports / partially_supports = supporting,
-               contradicts = contradicting. An analysis linked the same way counts as a supporting
-               analysis (its sample sets are traced; it is not counted as a result).
+               contradicts = contradicting. An analysis linked the same way counts as a supporting (or
+               contradicting) analysis (its sample sets are traced; it is not counted as a result).
   sample sets  each supporting result's `sample_set`, plus `applied_to` of the analyses that
                produced it (`produced_by`) -> total_n (else the sum of group_counts), unit_of_analysis
-  controls     groups with role control or comparator in those sample sets' group_counts or named by
-               the supporting results (`groups`)
+  controls     groups with role control or comparator in those sample sets' group_counts, named by
+               the supporting results (`groups`) or by their statistic values (`groups`)
   independent  traced sample sets, counting sets that share a group as one (a subset and its parent
-               set share units; the schema records no other overlap)
+               set share units). Conservative: a set without group counts cannot be shown disjoint from
+               the others, so it is counted together with them (said in notes); sets with different
+               groups over the same units cannot be detected (the schema records no other overlap).
   uncertainty  kinds among the supporting results' values: sd, se, iqr, range (kind range, or a min
                and a max in one result), ci (a value with ci_low and ci_high), p_value
-  designs      study designs whose tests_hypotheses meet the hypotheses the claim addresses
+  designs      only for a claim with a linked result or analysis (a claim about earlier work, or a
+               conjecture, is not judged by this paper's design even when it addresses a hypothesis):
+               study designs whose tests_hypotheses meet the hypotheses the claim addresses
                (claim -> hypothesis `addresses` links); else every design of the paper (said in notes).
-               Only for a claim with a linked result or analysis, or one that addresses a tested
-               hypothesis: a claim about earlier work is not judged by this paper's design.
                design_types is the union; randomized, blinded and preregistration list every distinct
                value the selected designs state (two values = the designs disagree).
-  findings     findings whose `concerns` meet the claim, its results or their values; also, unless the
-               finding is a deterministic check naming a result (it recomputes that result only), findings
-               naming an analysis behind the claim, and findings naming no result but one of its sample sets:
+  findings     a finding bears on the claim when its `concerns` name the claim, a supporting result or
+               one of its values; or, unless it is a deterministic check naming a result (it recomputes
+               that result only), an analysis behind the supporting results or a selected study design;
+               or, when it names no result, a traced sample set or group. Then:
                finding_type check_passed -> findings_for; any other type with status confirmed or
-               candidate -> findings_against; refuted and not_checkable findings are left out.
+               candidate and severity other than info -> findings_against; refuted, not_checkable and
+               info findings are left out. Findings matched the same way on the contradicting side
+               (contradicting results, their values and analyses) are listed in
+               findings_on_contradicting and never sorted for or against the claim: a concern about
+               a contradicting result does not weaken the claim, nor does a passed check on it support it.
 
     python scripts/claim_evidence.py WORK
 """
@@ -58,8 +65,20 @@ def as_list(v) -> list:
     return v if isinstance(v, list) else [v]
 
 
+def ids(v) -> list[str]:
+    """Reference values as hashable ids: a string, a list of strings, or inlined dicts with an id (malformed
+    input such as a list where one id is expected, or a nested record, never raises)."""
+    out = []
+    for x in as_list(v):
+        if isinstance(x, dict):
+            x = x.get("id")
+        if isinstance(x, str) and x:
+            out.append(x)
+    return out
+
+
 def uniq(xs) -> list:
-    return list(dict.fromkeys(x for x in xs if x is not None and x != ""))
+    return list(dict.fromkeys(x for x in xs if isinstance(x, (str, int)) and x != ""))
 
 
 def sample_size(ss: dict) -> int | None:
@@ -71,8 +90,14 @@ def sample_size(ss: dict) -> int | None:
     return None
 
 
-def independent_sets(ss_ids: list[str], by_id: dict) -> int:
-    """Sample sets that share a group overlap in units: union them, count the components."""
+def set_groups(ss: dict) -> list[str]:
+    return [g for gc in as_list(ss.get("group_counts")) if isinstance(gc, dict) for g in ids(gc.get("group"))]
+
+
+def independent_sets(ss_ids: list[str], by_id: dict) -> tuple[int, int]:
+    """Sample sets that share a group overlap in units: union them, count the components. A set without
+    group counts cannot be shown disjoint from the others: it joins every other set of the claim.
+    Returns (count, sets without group counts)."""
     parent = {s: s for s in ss_ids}
 
     def find(x):
@@ -82,23 +107,27 @@ def independent_sets(ss_ids: list[str], by_id: dict) -> int:
         return x
 
     owner: dict[str, str] = {}
+    ungrouped = []
     for s in ss_ids:
-        for gc in as_list(by_id.get(s, {}).get("group_counts")):
-            g = gc.get("group") if isinstance(gc, dict) else None
-            if not g:
-                continue
+        gs = set_groups(by_id.get(s, {}))
+        if not gs:
+            ungrouped.append(s)
+        for g in gs:
             if g in owner:
                 parent[find(s)] = find(owner[g])
             else:
                 owner[g] = s
-    return len({find(s) for s in ss_ids})
+    for s in ungrouped:
+        for o in ss_ids:
+            parent[find(s)] = find(o)
+    return len({find(s) for s in ss_ids}), len(ungrouped)
 
 
 def uncertainty_of(results: list[dict]) -> list[str]:
     kinds = set()
     for r in results:
         vals = [v for v in as_list(r.get("values")) if isinstance(v, dict)]
-        seen = {v.get("statistic_kind") for v in vals}
+        seen = {v.get("statistic_kind") for v in vals if isinstance(v.get("statistic_kind"), str)}
         kinds |= {k for k in seen if k in UNCERTAINTY_KINDS}
         if "min" in seen and "max" in seen:
             kinds.add("range")
@@ -108,81 +137,100 @@ def uncertainty_of(results: list[dict]) -> list[str]:
     return [k for k in order if k in kinds]
 
 
+def value_ids(recs: list[dict]) -> set[str]:
+    return {i for r in recs for v in as_list(r.get("values")) if isinstance(v, dict) for i in ids(v)}
+
+
+def matches(f: dict, own: set, method: set, context: set, result_scope: set) -> bool:
+    """Does the finding bear on these records? own: the claim, its results and their values; method: analyses
+    and designs; context: sample sets and groups (reached only by a finding that names no result)."""
+    conc = set(ids(f.get("concerns")))
+    if conc & own:
+        return True
+    names_result = bool(conc & result_scope)
+    if names_result and f.get("generated_by_kind") == "deterministic_check":
+        return False  # a recomputation of another result; the analysis and sample set it names are context
+    return bool(conc & method or (not names_result and conc & context))
+
+
+def active(f: dict) -> bool:
+    return f.get("finding_status") not in ("refuted", "not_checkable")
+
+
+def against(f: dict) -> bool:
+    return (f.get("finding_type") != "check_passed" and f.get("finding_status") in ("confirmed", "candidate")
+            and f.get("severity") != "info")
+
+
 def profile(claim: dict, kg: dict, by_id: dict, links: list[dict]) -> dict:
     cid = claim["id"]
-    kinds = {k: {r.get("id") for r in as_list(kg.get(k)) if isinstance(r, dict)} for k in ("results", "analyses")}
-    result_scope = set(kinds["results"]) | {v.get("id") for r in as_list(kg.get("results")) if isinstance(r, dict)
-                                            for v in as_list(r.get("values")) if isinstance(v, dict) and v.get("id")}
-    sup_links = [l for l in links if l.get("link_object") == cid and l.get("link_relation") in SUPPORT]
-    con_links = [l for l in links if l.get("link_object") == cid and l.get("link_relation") in CONTRA]
-    supporting = uniq(l.get("link_subject") for l in sup_links if l.get("link_subject") in kinds["results"])
-    sup_analyses = uniq(l.get("link_subject") for l in sup_links if l.get("link_subject") in kinds["analyses"])
-    contradicting = uniq(l.get("link_subject") for l in con_links if l.get("link_subject") in kinds["results"])
-    con_analyses = uniq(l.get("link_subject") for l in con_links if l.get("link_subject") in kinds["analyses"])
-    sup_recs = [by_id[r] for r in supporting]
+    kinds = {k: {i for r in as_list(kg.get(k)) if isinstance(r, dict) for i in ids(r)} for k in ("results", "analyses")}
+    result_scope = kinds["results"] | value_ids([r for r in as_list(kg.get("results")) if isinstance(r, dict)])
 
-    analyses = uniq(sup_analyses + [a for r in sup_recs for a in as_list(r.get("produced_by")) if a in by_id])
-    ss_ids = uniq([s for r in sup_recs for s in as_list(r.get("sample_set"))]
-                  + [s for a in analyses for s in as_list(by_id[a].get("applied_to"))])
-    ss_ids = [s for s in ss_ids if s in by_id]
+    def subjects(rels, kind):
+        return uniq(s for l in links if cid in ids(l.get("link_object")) and l.get("link_relation") in rels
+                    for s in ids(l.get("link_subject")) if s in kinds[kind])
+
+    sup_links = [l for l in links if cid in ids(l.get("link_object")) and l.get("link_relation") in SUPPORT]
+    con_links = [l for l in links if cid in ids(l.get("link_object")) and l.get("link_relation") in CONTRA]
+    supporting, sup_analyses = subjects(SUPPORT, "results"), subjects(SUPPORT, "analyses")
+    contradicting, con_linked_analyses = subjects(CONTRA, "results"), subjects(CONTRA, "analyses")
+    sup_recs = [by_id[r] for r in supporting]
+    con_recs = [by_id[r] for r in contradicting]
+
+    analyses = uniq(sup_analyses + [a for r in sup_recs for a in ids(r.get("produced_by")) if a in by_id])
+    con_analyses = uniq(con_linked_analyses + [a for r in con_recs for a in ids(r.get("produced_by")) if a in by_id])
+    ss_ids = uniq([s for r in sup_recs for s in ids(r.get("sample_set"))]
+                  + [s for a in analyses for s in ids(by_id[a].get("applied_to"))])
+    ss_ids = [s for s in ss_ids if isinstance(by_id.get(s), dict)]
     ss_recs = [by_id[s] for s in ss_ids]
     sizes = sorted(set(n for n in (sample_size(s) for s in ss_recs) if n is not None))
-    units = uniq(s.get("unit_of_analysis") for s in ss_recs)
-    group_ids = uniq([gc.get("group") for s in ss_recs for gc in as_list(s.get("group_counts")) if isinstance(gc, dict)]
-                     + [g for r in sup_recs for g in as_list(r.get("groups"))])
-    controls = [g for g in group_ids if by_id.get(g, {}).get("group_role") in CONTROL_ROLES]
+    units = uniq(s.get("unit_of_analysis") for s in ss_recs if isinstance(s.get("unit_of_analysis"), str))
+    group_ids = uniq([g for s in ss_recs for g in set_groups(s)]
+                     + [g for r in sup_recs for g in ids(r.get("groups"))]
+                     + [g for r in sup_recs for v in as_list(r.get("values")) if isinstance(v, dict)
+                        for g in ids(v.get("groups"))])
+    controls = [g for g in group_ids if isinstance(by_id.get(g), dict) and by_id[g].get("group_role") in CONTROL_ROLES]
 
-    # designs: through the hypotheses the claim addresses, else every design of the paper
-    hyps = {l.get("link_object") for l in links if l.get("link_subject") == cid and l.get("link_relation") == "addresses"}
-    designs_all = [d for d in as_list(kg.get("study_designs")) if isinstance(d, dict) and d.get("id")]
-    via_h = [d for d in designs_all if hyps & set(as_list(d.get("tests_hypotheses")))]
-    linked = bool(supporting or contradicting or sup_analyses or con_analyses)
+    # designs: only for a claim with a linked result or analysis; through the hypotheses it addresses, else all
+    linked = bool(supporting or contradicting or sup_analyses or con_linked_analyses)
+    hyps = {h for l in links if cid in ids(l.get("link_subject")) and l.get("link_relation") == "addresses"
+            for h in ids(l.get("link_object"))}
+    designs_all = [d for d in as_list(kg.get("study_designs")) if isinstance(d, dict) and ids(d)]
+    via_h = [d for d in designs_all if hyps & set(ids(d.get("tests_hypotheses")))]
     notes = []
-    if via_h:
+    designs = []
+    if linked and via_h:
         designs = via_h
         notes.append("designs: those testing a hypothesis the claim addresses")
     elif linked and designs_all:
         designs = designs_all
         notes.append("designs: every study design of the paper (none tests a hypothesis this claim addresses)")
-    else:
-        designs = []
+    design_ids = [ids(d)[0] for d in designs]
 
-    # findings concerning the claim or the records behind it, matched at the level the finding is about:
-    #  - a deterministic check that names a result recomputes that result's numbers (the analysis and sample set
-    #    it also names are context): it reaches only claims resting on that result or its values;
-    #  - any other finding naming an analysis is about the method: it reaches every claim whose results it produced;
-    #  - a sample set reaches the claim only through a finding that names no result (a check on one result is
-    #    not attributed to every claim whose results share its sample set).
-    own = {cid, *supporting, *contradicting}
-    for r in supporting + contradicting:
-        own |= {v.get("id") for v in as_list(by_id[r].get("values")) if isinstance(v, dict) and v.get("id")}
-    an_scope = {*analyses, *con_analyses}
-    f_for, f_against = [], []
+    # findings, matched at the level they concern (see the module docstring)
+    own = {cid, *supporting} | value_ids(sup_recs)
+    con_own = set(contradicting) | value_ids(con_recs)
+    f_for, f_against, f_con = [], [], []
     for f in as_list(kg.get("findings")):
-        if not isinstance(f, dict) or not f.get("id"):
+        if not isinstance(f, dict) or not ids(f) or not active(f):
             continue
-        conc = set(as_list(f.get("concerns")))
-        names_result = bool(conc & result_scope)
-        if conc & own:
-            pass
-        elif names_result and f.get("generated_by_kind") == "deterministic_check":
-            continue
-        elif not (conc & an_scope or (not names_result and conc & set(ss_ids))):
-            continue
-        st = f.get("finding_status")
-        if st in ("refuted", "not_checkable"):
-            continue
-        if f.get("finding_type") == "check_passed":
-            f_for.append(f["id"])
-        elif st in ("confirmed", "candidate"):
-            f_against.append(f["id"])
+        fid = ids(f)[0]
+        if matches(f, own, {*analyses, *design_ids}, {*ss_ids, *group_ids}, result_scope):
+            if f.get("finding_type") == "check_passed":
+                f_for.append(fid)
+            elif against(f):
+                f_against.append(fid)
+        if matches(f, con_own, set(con_analyses), set(), result_scope) and (
+                f.get("finding_type") == "check_passed" or against(f)):
+            f_con.append(fid)
 
     rec: dict = {"id": f"ce:{cid}", "label": f"evidence inputs for {cid}"[:60], "for_claim": cid, "generated_by": RUN}
-    dtypes = uniq(t for d in designs for t in as_list(d.get("design_types")))
+    dtypes = uniq(t for d in designs for t in ids(d.get("design_types")))
     if dtypes:
         rec["design_types"] = dtypes
     for slot in TRISTATE_SLOTS:
-        vals = sorted(set(d.get(slot) for d in designs if d.get(slot)))
+        vals = sorted(set(v for d in designs for v in ids(d.get(slot))))
         if vals:
             rec[slot] = vals
     if sizes:
@@ -195,20 +243,26 @@ def profile(claim: dict, kg: dict, by_id: dict, links: list[dict]) -> dict:
     if unc:
         rec["uncertainty_kinds"] = unc
     rec["n_supporting_results"] = len(supporting)
-    rec["n_independent_sample_sets"] = independent_sets(ss_ids, by_id) if ss_ids else 0
+    n_ind, n_ungrouped = independent_sets(ss_ids, by_id) if ss_ids else (0, 0)
+    rec["n_independent_sample_sets"] = n_ind
+    if n_ungrouped and len(ss_ids) > 1:
+        notes.append(f"independence: {n_ungrouped} sample set(s) without group counts counted together with the "
+                     "others (cannot be shown disjoint)")
     if contradicting:
         rec["contradicting_results"] = contradicting
     if f_for:
         rec["findings_for"] = f_for
     if f_against:
         rec["findings_against"] = f_against
+    if f_con:
+        rec["findings_on_contradicting"] = f_con
 
     missing = []
     if not linked:
         missing.append("no result linked")
     elif not supporting and not sup_analyses:
         missing.append("no supporting result")
-    if linked or designs:
+    if linked:
         if not designs:
             missing.append("no study design")
         else:
@@ -231,8 +285,8 @@ def profile(claim: dict, kg: dict, by_id: dict, links: list[dict]) -> dict:
         rec["missing_inputs"] = missing
     if notes:
         rec["notes"] = "; ".join(notes)
-    based = ([l.get("id") for l in sup_links + con_links] + supporting + contradicting + analyses + con_analyses
-             + ss_ids + group_ids + [d["id"] for d in designs] + f_for + f_against)
+    based = ([i for l in sup_links + con_links for i in ids(l)] + supporting + contradicting + analyses + con_analyses
+             + ss_ids + group_ids + design_ids + f_for + f_against + f_con)
     rec["based_on"] = [b for b in uniq(based) if b in by_id]
     if not rec["based_on"]:
         del rec["based_on"]
@@ -240,13 +294,13 @@ def profile(claim: dict, kg: dict, by_id: dict, links: list[dict]) -> dict:
 
 
 def compute(kg: dict) -> list[dict]:
-    by_id = {r["id"]: r for k, v in kg.items() if isinstance(v, list) for r in v if isinstance(r, dict) and r.get("id")}
+    by_id = {i: r for k, v in kg.items() if isinstance(v, list) for r in v if isinstance(r, dict) for i in ids(r)[:1]}
     for r in as_list(kg.get("results")):  # inlined statistic values have path ids after merge
         for v in as_list(r.get("values") if isinstance(r, dict) else None):
-            if isinstance(v, dict) and v.get("id"):
-                by_id.setdefault(v["id"], v)
+            for i in ids(v)[:1]:
+                by_id.setdefault(i, v)
     links = [l for l in as_list(kg.get("evidence_links")) if isinstance(l, dict)]
-    return [profile(c, kg, by_id, links) for c in as_list(kg.get("claims")) if isinstance(c, dict) and c.get("id")]
+    return [profile(c, kg, by_id, links) for c in as_list(kg.get("claims")) if isinstance(c, dict) and isinstance(c.get("id"), str)]
 
 
 def fragment(kg: dict, recs: list[dict]) -> dict:
@@ -273,10 +327,11 @@ def main() -> int:
     n_missing = sum(1 for r in recs if r.get("missing_inputs"))
     n_for = sum(len(r.get("findings_for", [])) for r in recs)
     n_against = sum(len(r.get("findings_against", [])) for r in recs)
+    n_con = sum(len(r.get("findings_on_contradicting", [])) for r in recs)
     mark_stage(w, "claim_evidence", "done", claims=len(recs), with_result=with_result, with_missing=n_missing)
     # ids and counts only: never paper text (confidential papers included)
     print(f"checks/{OUT}: {len(recs)} claim(s); {with_result} with a linked result; {n_missing} with missing inputs; "
-          f"{n_for} finding link(s) for, {n_against} against")
+          f"{n_for} finding link(s) for, {n_against} against, {n_con} on contradicting results")
     return 0
 
 

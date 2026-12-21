@@ -6,6 +6,7 @@ Run: python -m unittest tests.test_claim_evidence   (from the skill directory; n
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -27,7 +28,8 @@ except ImportError:  # pragma: no cover
     HAVE = False
 
 EXAMPLE = json.loads((SKILL / "schema" / "examples" / "minimal.paperkg.json").read_text())
-EV = [{"quote": "q", "page": 1, "verification": "verified_exact"}]
+MARKER = "ZQXJ-paper-text-marker"  # stands for paper text: it must never reach the console
+EV = [{"quote": f"{MARKER} quoted", "page": 1, "verification": "verified_exact"}]
 
 
 def rec(rid: str, **kw) -> dict:
@@ -39,8 +41,9 @@ def link(lid: str, s: str, rel: str, o: str) -> dict:
             "extraction_method": "inferred", "rationale": "r", "generated_by": "run:extract", "evidence": EV}
 
 
-def finding(fid: str, concerns: list[str], ftype="statistical_concern", status="confirmed", kind="judgment") -> dict:
-    return {"id": fid, "label": fid, "finding_type": ftype, "check_id": "x", "severity": "minor",
+def finding(fid: str, concerns: list[str], ftype="statistical_concern", status="confirmed", kind="judgment",
+            severity="minor") -> dict:
+    return {"id": fid, "label": fid, "finding_type": ftype, "check_id": "x", "severity": severity,
             "finding_status": status, "concerns": concerns, "generated_by_kind": kind,
             "extraction_method": "computed", "rationale": "r", "generated_by": "run:checks"}
 
@@ -74,11 +77,13 @@ def synthetic() -> dict:
             rec("R3", produced_by=["an:t"], values=[rec("R3/values/0", statistic_kind="mean", value=2.0)]),
             rec("R4", sample_set=["ss:all"]),
         ],
-        "claims": [rec("C1", claim_origin="this_study"), rec("C2", claim_origin="prior_literature"),
+        "claims": [rec("C1", claim_origin="this_study", statement_text=f"{MARKER} claim"),
+                   rec("C2", claim_origin="prior_literature"),
                    rec("C3", claim_origin="this_study"), rec("C4", claim_origin="this_study")],
         "evidence_links": [link("l1", "R1", "supports", "C1"), link("l2", "R2", "partially_supports", "C1"),
                            link("l3", "R3", "contradicts", "C1"), link("l4", "C1", "addresses", "H1"),
-                           link("l5", "R4", "supports", "C3"), link("l6", "an:u", "supports", "C4")],
+                           link("l5", "R4", "supports", "C3"), link("l6", "an:u", "supports", "C4"),
+                           link("l7", "C2", "addresses", "H1")],  # a claim about earlier work addressing H1
         "findings": [
             finding("F:on-claim", ["C1"]),
             finding("F:pass-R1", ["R1/values/1"], ftype="check_passed", kind="deterministic_check"),
@@ -88,6 +93,11 @@ def synthetic() -> dict:
             finding("F:refuted", ["R1"], status="refuted"),
             finding("F:nc", ["R1"], status="not_checkable"),
             finding("F:unrelated", ["H2"]),
+            finding("F:design", ["sd:rct"]),
+            finding("F:group", ["grp:b"], status="candidate"),
+            finding("F:info", ["C1"], severity="info"),
+            finding("F:on-R3", ["R3"]),
+            finding("F:pass-R3", ["R3/values/0"], ftype="check_passed", kind="deterministic_check"),
         ],
     }
 
@@ -133,19 +143,72 @@ class TraversalTest(unittest.TestCase):
     def test_findings_for_and_against(self):
         c1, c3 = self.p["C1"], self.p["C3"]
         self.assertEqual(c1["findings_for"], ["F:pass-R1"])
-        # F:det-R4 names R4: it is about R4 only, not C1 (which shares an:t and ss:all)
-        self.assertEqual(sorted(c1["findings_against"]), ["F:method", "F:on-claim", "F:ss-only"])
-        self.assertEqual(sorted(c3["findings_against"]), ["F:det-R4", "F:method"])
+        # F:det-R4 names R4: it is about R4 only, not C1 (which shares an:t and ss:all); F:design reaches claims
+        # through their selected design, F:group through a traced group; info findings are not against
+        self.assertEqual(sorted(c1["findings_against"]), ["F:design", "F:group", "F:method", "F:on-claim", "F:ss-only"])
+        self.assertEqual(sorted(c3["findings_against"]), ["F:design", "F:det-R4", "F:group", "F:method"])
+        self.assertNotIn("F:design", self.p["C2"].get("findings_against", []))
         for p in self.p.values():
-            for f in ("F:refuted", "F:nc", "F:unrelated"):
+            for f in ("F:refuted", "F:nc", "F:unrelated", "F:info"):
                 self.assertNotIn(f, p.get("findings_against", []) + p.get("findings_for", []))
+
+    def test_findings_on_contradicting_kept_apart(self):
+        c1 = self.p["C1"]
+        # a concern on R3 (which contradicts C1) does not weaken C1, nor does a passed check on R3 support it
+        self.assertNotIn("F:on-R3", c1["findings_against"])
+        self.assertNotIn("F:pass-R3", c1["findings_for"])
+        self.assertEqual(sorted(c1["findings_on_contradicting"]), ["F:method", "F:on-R3", "F:pass-R3"])
+        self.assertIn("F:on-R3", c1["based_on"])
+        for cid in ("C2", "C3", "C4"):
+            self.assertNotIn("findings_on_contradicting", self.p[cid])
+
+    def test_independence_is_conservative(self):
+        kg = synthetic()
+        kg["sample_sets"][2].pop("group_counts")  # ss:other: no group counts, cannot be shown disjoint
+        c1 = by(ce.compute(kg))["C1"]
+        self.assertEqual(c1["n_independent_sample_sets"], 1)
+        self.assertIn("without group counts", c1["notes"])
+        c4 = by(ce.compute(kg))["C4"]  # a single set: nothing to be independent of
+        self.assertEqual(c4["n_independent_sample_sets"], 1)
+        self.assertNotIn("independence", c4.get("notes", ""))
+
+    def test_statistic_value_groups_and_contradicting_analyses(self):
+        kg = synthetic()
+        kg["results"][0]["values"][0]["groups"] = ["grp:d", "grp:x-missing"]
+        kg["groups"][3]["group_role"] = "control"
+        kg["results"].append(rec("R5", produced_by=["an:v"]))
+        kg["analyses"].append(rec("an:v"))
+        kg["evidence_links"].append(link("l8", "R5", "contradicts", "C1"))
+        kg["findings"].append(finding("F:an-v", ["an:v"]))
+        c1 = by(ce.compute(kg))["C1"]
+        self.assertIn("grp:d", c1["control_groups"])
+        self.assertIn("an:v", c1["based_on"])
+        self.assertIn("F:an-v", c1["findings_on_contradicting"])
+        self.assertNotIn("F:an-v", c1["findings_against"])
+
+    def test_malformed_input_does_not_raise(self):
+        kg = synthetic()
+        kg["evidence_links"][0]["link_subject"] = ["R1"]
+        kg["sample_sets"][0]["group_counts"][1]["group"] = {"id": "grp:b", "label": "nested"}
+        kg["study_designs"][0]["randomized"] = ["yes"]
+        kg["findings"][0]["concerns"] = [["C1"], "C1"]
+        kg["results"][0]["values"].append("not a record")
+        c1 = by(ce.compute(kg))["C1"]
+        self.assertEqual(c1["n_supporting_results"], 2)
+        self.assertIn("grp:b", c1["control_groups"])
+        self.assertEqual(c1["randomized"], ["yes"])
+        self.assertIn("F:on-claim", c1["findings_against"])
 
     def test_literature_claim_without_result(self):
         c2 = self.p["C2"]
         self.assertEqual(c2["missing_inputs"], ["no result linked"])
         self.assertEqual(c2["n_supporting_results"], 0)
-        for k in ("design_types", "randomized", "sample_sizes", "based_on"):
+        # it addresses H1, which sd:rct tests, but has no result here: no design is attached
+        for k in ("design_types", "randomized", "sample_sizes", "based_on", "notes"):
             self.assertNotIn(k, c2)
+        kg = synthetic()
+        kg["claims"][1]["claim_origin"] = "speculative"
+        self.assertNotIn("design_types", by(ce.compute(kg))["C2"])
 
     def test_missing_inputs(self):
         c3, c4 = self.p["C3"], self.p["C4"]
@@ -189,15 +252,16 @@ class StageTest(unittest.TestCase):
             write(w / "extractions" / "verified.json", kg)
             write(w / "checks" / "judgment.json", {"findings": findings})
             write(w / "checks" / "claim_evidence.json", {"claim_evidence": [{"id": "ce:stale", "for_claim": "C9"}]})
+            env = {**os.environ, "PAPERKG_CONFIDENTIAL": "1"}
             r = subprocess.run([sys.executable, str(SCRIPTS / "claim_evidence.py"), str(w)], capture_output=True, text=True,
-                               cwd=SKILL)
+                               cwd=SKILL, env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn(MARKER, r.stdout + r.stderr)  # confidential: ids and counts only
             frag = json.loads((w / "checks" / "claim_evidence.json").read_text())
             self.assertEqual(frag["extraction_runs"][0]["id"], ce.RUN)
             self.assertEqual(frag["agents"][0]["id"], "agent:paper-kg")
             self.assertEqual(sorted(p["for_claim"] for p in frag["claim_evidence"]), ["C1", "C2", "C3", "C4"])
             self.assertEqual(by(frag["claim_evidence"])["C1"]["findings_for"], ["F:pass-R1"])
-            self.assertNotIn("q", r.stdout)  # counts only on the console
             import merge
             merged = merge.load_kg_inputs(w)
             self.assertEqual(merge.schema_errors(merged), [])
@@ -224,6 +288,8 @@ class StageTest(unittest.TestCase):
         import run as runmod
         self.assertEqual(runmod.AUDIT[runmod.AUDIT.index("review") + 1], "claim_evidence")
         self.assertIn("claim_evidence", runmod.ADVISORY)
+        import verify_check_quotes
+        self.assertIn("claim_evidence.json", verify_check_quotes.SCRIPT_OUTPUTS)  # script output, no quotes to verify
 
 
 def _with_profiles(kg: dict) -> dict:
@@ -264,6 +330,22 @@ class ShapesTest(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertFalse(rep["conforms"])
         self.assertTrue(any("I24" in m for m in rep["violation_summary"]), rep["violation_summary"])
+
+    def test_fully_populated_profile_conforms(self):
+        from test_schema_shapes import build_and_validate
+        import merge
+        kg = _with_profiles(EXAMPLE)
+        p = kg["claim_evidence"][0]
+        p.update({"design_types": ["randomized_controlled_trial", "laboratory_experiment"], "randomized": ["no", "yes"],
+                  "blinded": ["not_reported"], "preregistration": ["no"], "units_of_analysis": ["pot"],
+                  "contradicting_results": ["R1"], "findings_against": ["F1"], "findings_on_contradicting": ["F1"],
+                  "notes": "designs: every study design of the paper", "description": "synthetic"})
+        slots = set(json.loads((SKILL / "schema" / "generated" / "rdf_map.json").read_text())["slots"]["ClaimEvidence"])
+        self.assertEqual(slots - set(p), set())  # every slot of the class is exercised
+        self.assertEqual(merge.schema_errors(kg), [])
+        problems, rep_ = build_and_validate(kg)
+        self.assertEqual(problems, [])
+        self.assertTrue(rep_["conforms"], json.dumps(rep_["violation_summary"], indent=1))
 
     def test_multivalued_tristate_only_on_profiles(self):
         import merge

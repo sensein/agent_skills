@@ -416,7 +416,7 @@ classes:
     slots: [for_claim, design_types, randomized, blinded, preregistration,
             sample_sizes, units_of_analysis, control_groups, uncertainty_kinds,
             n_supporting_results, n_independent_sample_sets, contradicting_results,
-            findings_for, findings_against, missing_inputs, based_on, generated_by]
+            findings_for, findings_against, findings_on_contradicting, missing_inputs, based_on, generated_by]
     slot_usage:
       randomized: {multivalued: true}
       blinded: {multivalued: true}
@@ -812,8 +812,9 @@ slots:
   n_supporting_results: {slot_uri: pkg:nSupportingResults, range: integer, minimum_value: 0, description: Results linked to the claim by supports or partially_supports.}
   n_independent_sample_sets: {slot_uri: pkg:nIndependentSampleSets, range: integer, minimum_value: 0, description: "Sample sets traced from the supporting results, counting sets that share a group as one (they overlap in units)."}
   contradicting_results: {slot_uri: pkg:contradictingResult, range: Result, multivalued: true}
-  findings_for: {slot_uri: pkg:findingFor, range: Finding, multivalued: true, description: Checks that ran and passed on the claim or the records behind it.}
-  findings_against: {slot_uri: pkg:findingAgainst, range: Finding, multivalued: true, description: Confirmed or candidate findings (not passed checks) that concern the claim or the records behind it.}
+  findings_for: {slot_uri: pkg:findingFor, range: Finding, multivalued: true, description: "Checks that ran and passed on the claim or the records behind it (supporting results and their values, analyses, selected designs, traced sample sets and groups)."}
+  findings_against: {slot_uri: pkg:findingAgainst, range: Finding, multivalued: true, description: "Confirmed or candidate findings with severity other than info (not passed checks) that concern the claim or the records behind it."}
+  findings_on_contradicting: {slot_uri: pkg:findingOnContradicting, range: Finding, multivalued: true, description: "Passed checks and (non-info, confirmed or candidate) concerns about the contradicting results, their values or analyses. Kept apart: they are neither for nor against the claim."}
   missing_inputs: {slot_uri: pkg:missingInput, multivalued: true, description: "Inputs that could not be traced, from a fixed list (e.g. no result linked, no sample size)."}
 
   # entities
