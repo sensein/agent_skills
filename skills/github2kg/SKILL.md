@@ -1,11 +1,11 @@
 ---
-name: git2kg
+name: github2kg
 description: Scan GitHub for research code (neuroscience by default), read each repository with an LLM (Ollama, any OpenAI-compatible server, Claude, or the calling agent itself), classify its research domain and the entities it names, link the datasets its code uses and the packages it depends on, and keep a provenance-rich BrainKB Resource Ontology (BKR) knowledge graph in Turtle. Re-checks tracked repositories on a schedule (maintained or not, what changed) and records a dated time series for temporal analysis. Use when asked to find, catalogue, classify or monitor GitHub repositories, build a KG of research software, check whether research code is still maintained, or find which datasets and tools repositories use.
 ---
 
-# git2kg
+# github2kg
 
-Drives [sensein/git2kg](https://github.com/sensein/git2kg): GitHub repositories become a
+Drives [sensein/github2kg](https://github.com/sensein/github2kg): GitHub repositories become a
 BrainKB Resource Ontology (BKR) knowledge graph (`kg.ttl`, `kg.trig`). It uses structsense's resource schema,
 so repository records and paper records (from the `structsense` and `paper-kg` skills)
 join on the same resource, dataset and agent nodes, and the graph can be loaded into
@@ -13,25 +13,28 @@ BrainKB with the `brainkb` skill.
 
 This skill does not vendor the package. It installs it from GitHub.
 
+The repository was renamed from `git2kg` to `github2kg`, but the Python package, the
+command and the config file it provides are still called `git2kg`. Use them as written below.
+
 ## Setup (once per environment)
 
 First check whether it is already installed: `git2kg --help`. If it is not:
 
 ```bash
 python -m venv .venv
-.venv/bin/pip install 'git2kg[all] @ git+https://github.com/sensein/git2kg'
+.venv/bin/pip install 'git2kg[all] @ git+https://github.com/sensein/github2kg'
 # [all] adds anthropic, pyshacl, jsonschema; drop it for rdflib only.
 ```
 
 Python 3.11 or newer. Then make sure a GitHub token is in the environment. Without one,
-GitHub allows 60 requests an hour, which is not enough for a scan. git2kg reads
+GitHub allows 60 requests an hour, which is not enough for a scan. github2kg reads
 `GITHUB_TOKEN` or `GH_TOKEN`. If neither is set, `gh auth token` gives one when the user
 is logged in to the GitHub CLI: `export GITHUB_TOKEN=$(gh auth token)`. Never print the
 token or write it to a file.
 
 Work in a directory the user chooses. The store (`kg_store/` by default, or `--store DIR`)
 is plain files that can be committed. An optional `git2kg.toml` holds settings: copy
-[`git2kg.example.toml`](https://github.com/sensein/git2kg/blob/main/git2kg.example.toml)
+[`git2kg.example.toml`](https://github.com/sensein/github2kg/blob/main/git2kg.example.toml)
 and change what is needed. Every key has a default.
 
 ## Pick the reader
@@ -72,7 +75,7 @@ git2kg prepare | check-reading | ingest | pending   # host mode, below
 Run `git2kg <command> --help` for every flag. Every command accepts `--store DIR`.
 
 Example queries live in the repository's
-[`queries/`](https://github.com/sensein/git2kg/tree/main/queries) folder: repos by
+[`queries/`](https://github.com/sensein/github2kg/tree/main/queries) folder: repos by
 sub-domain, datasets used in code, repos sharing a dataset, current activity status,
 status transitions, star history, weekly commits, release timeline, snapshot history
 (`--history`), entities by label. Fetch the one you need, or write your own against the
