@@ -141,6 +141,17 @@ class CaptionTest(unittest.TestCase):
                          [("caption", "TABLE 1 Demographics of the Study Participants"),
                           ("caption", "Fig. 3. Schematic of measuring multiscale entropy with missing values.")])
 
+    def test_a_label_ending_a_wrapped_sentence_is_text(self):
+        """"... are summarized in" / "Table 2." / next paragraph: the label ends the sentence, it is not a caption,
+        and the next paragraph is not swallowed (review of #202)."""
+        blocks = parse_pdf.blocks_from_lines([
+            line({"text": "The characteristics of the cohort are summarized in", "top": 100, "bottom": 110}),
+            line({"text": "Table 2.", "x1": 120, "top": 112, "bottom": 122}),
+            line({"text": "Participants were recruited from two clinics and", "top": 130, "bottom": 140}),
+            line({"text": "followed for two years.", "top": 142, "bottom": 152})], 1, 10.0)
+        self.assertNotIn("caption", [b["kind"] for b in blocks])
+        self.assertIn("summarized in Table 2.", blocks[0]["text"])
+
     def test_a_caption_set_just_under_body_size_without_delimiter(self):
         # IEEE: "TABLE 1 Demographics ..." at 9 pt in a 9.5 pt body
         self.assertEqual(self.kinds([line({"text": "TABLE 1 Demographics of the Study Participants", "size": 9})],
@@ -259,6 +270,10 @@ class SectionsAndReferencesTest(unittest.TestCase):
                line({"text": "2020;10:020404.", "top": 121, "bottom": 129, "size": 7.5}),
                line({"text": "2 Iung B, Baron G. A survey of valvular disease. Eur Heart J 2003;24:1231.", "top": 130, "bottom": 138, "size": 7.5})]
         self.assertEqual([b["kind"] for b in parse_pdf.blocks_from_lines(bmj, 1, 10.0, {})], ["heading", "reference", "reference"])
+        # a lower-case "references" alone on a line (a wrapped body line) does not start a list
+        bl = parse_pdf.blocks_from_lines([line({"text": "references", "top": 100, "bottom": 110}),
+                                          line({"text": "1. Smith J. A study. 2020.", "top": 130, "bottom": 140})], 1, 10.0, {})
+        self.assertNotIn("reference", [b["kind"] for b in bl])
         # outside a reference list, a bare number opening a line stays text
         self.assertEqual(parse_pdf.blocks_from_lines([line({"text": "12 patients were enrolled."})], 1, 10.0, {})[0]["kind"],
                          "paragraph")

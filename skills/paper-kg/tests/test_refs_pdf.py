@@ -42,6 +42,21 @@ class GrobidLayerTest(unittest.TestCase):
         self.assertTrue(e[1]["raw_text"].startswith("Goodsell DS"))
         self.assertNotIn("doi", e[1])
 
+    def test_grobid_calls_bypass_proxies(self):
+        """An http_proxy in the environment must not carry a local GROBID request, and the paper, elsewhere."""
+        import importlib
+        import urllib.request
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"http_proxy": "http://proxy.example.org:3128",
+                                          "HTTP_PROXY": "http://proxy.example.org:3128"}):
+            mod = importlib.reload(refs_pdf)
+            used = [h.proxies for h in mod.OPENER.handlers if isinstance(h, urllib.request.ProxyHandler)]
+            self.assertFalse(any(used))  # no handler carries the environment's proxy
+            default = [h.proxies for h in urllib.request.build_opener().handlers
+                       if isinstance(h, urllib.request.ProxyHandler)]
+            self.assertTrue(any(default))  # while a default opener would use it
+        importlib.reload(refs_pdf)
+
     def work(self, d: str, numbered: bool, privacy: str = "public") -> Path:
         w = Path(d) / "W"
         (w / "source").mkdir(parents=True)
@@ -97,6 +112,12 @@ class GrobidLayerTest(unittest.TestCase):
             refs, route = self.components(w, other)
             self.assertEqual((route["route"], route["same_list"]), ("grobid", False))
             self.assertEqual(len(refs), 3)
+            # a printed list cut short (1..2) while GROBID has the whole list: GROBID's entries are mostly not in
+            # the printed list, so it is not the same list and GROBID's is used (review of #202)
+            full = two + [{"raw_text": f"Author{k} X. Paper number {k}. Journal. 2010."} for k in range(3, 9)]
+            refs, route = self.components(w, full)
+            self.assertEqual((route["route"], route["same_list"]), ("grobid", False))
+            self.assertEqual(len(refs), 8)
         with tempfile.TemporaryDirectory() as d:
             w = self.work(d, False)  # an author-year list: no printed numbering, the text layer finds no entries
             self.assertEqual(self.run_s("parse_pdf.py", w).returncode, 0)

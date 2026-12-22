@@ -49,7 +49,8 @@ REF_ENTRY_RE = re.compile(r"^(\[\d+\]\.?|\d{1,3}\.)\s+\S")
 REF_HEADING_RE = re.compile(r"^((\d+|[IVX]+)\.?\s*)?(references|bibliography|literature cited|references and notes)\b", re.I)
 # a line that is only the reference-list heading starts the list at any size or weight (Elsevier and Nature set
 # "References" at body size, not bold)
-REF_HEADING_LINE = re.compile(r"^((\d+|[IVX]+)\.?\s*)?(references|bibliography|literature cited|references and notes)\s*$", re.I)
+REF_HEADING_LINE = re.compile(r"^((\d+|[IVX]+)\.?\s*)?(?:References|REFERENCES|Bibliography|BIBLIOGRAPHY|Literature [Cc]ited|"
+                              r"LITERATURE CITED|References and [Nn]otes|REFERENCES AND NOTES)\s*$")  # capitalized, alone
 # "1 Chen J, ..." (BMJ): a bare number and a capital, inside a reference list after a line that ended an entry
 REF_BARE_NUMBER = re.compile(r"^\d{1,3}\s+[^\W\d_]")
 # the line before ends an entry: a period, a closing parenthesis, a digit (page or year), or a DOI/URL
@@ -110,8 +111,14 @@ def drop_rotated(words: list[dict]) -> tuple[list[dict], list[dict]]:
     if not rotated:
         return words, []
     upright = [w for w in words if w.get("upright", True)]
-    in_margin = bool(upright) and all("x0" in w and "x1" in w for w in words) and (max(w["x1"] for w in rotated) <= min(w["x0"] for w in upright)
-                                   or min(w["x0"] for w in rotated) >= max(w["x1"] for w in upright))
+    in_margin = False
+    if upright and all("x0" in w and "x1" in w for w in words):
+        # one vertical line of text: the rotated words' x-span is no wider than two of their own line heights (a
+        # rotated word's x-extent is its line height); a landscape table has many rotated lines across the page
+        span = max(w["x1"] for w in rotated) - min(w["x0"] for w in rotated)
+        one_line = span <= 2 * max(w["x1"] - w["x0"] for w in rotated)
+        in_margin = one_line and (max(w["x1"] for w in rotated) <= min(w["x0"] for w in upright)
+                                  or min(w["x0"] for w in rotated) >= max(w["x1"] for w in upright))
     if not in_margin and len(rotated) > ROTATED_SHARE * len(words):
         return words, []
     return [w for w in words if w.get("upright", True)], rotated
@@ -405,7 +412,13 @@ def blocks_from_lines(lines: list[dict], page_no: int, body_size: float, state: 
         if not t:
             continue
         kind = "paragraph"
-        if CAPTION_RE.match(t) or CAPTION_LABEL_ONLY.match(t) or (
+        prev0 = blocks[-1] if blocks else None
+        # a label alone on its line is a caption unless it is the wrapped end of a sentence above ("... are
+        # summarized in" / "Table 2.")
+        mid_sentence = (prev0 is not None and prev0["kind"] == "paragraph" and prev0["col"] == ln["col"]
+                        and _next_line(prev0, ln) and not re.search(r"[.!?:]\W*$", prev0["text"]))
+        if CAPTION_RE.match(t) and not (CAPTION_LABEL_ONLY.match(t) and mid_sentence) or (
+                CAPTION_LABEL_ONLY.match(t) and not mid_sentence) or (
                 CAPTION_LOOSE_RE.match(t) and smaller_than_body(ln["size"], body_size)):
             kind = "caption"
         elif REFERENCE_RE.match(t) or (state.get("in_refs") and REF_ENTRY_RE.match(t)):

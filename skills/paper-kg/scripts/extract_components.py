@@ -594,14 +594,19 @@ def main() -> int:
         grobid = read_json(w / "parsed" / "pdf_references.json", {}) or {}
         g_entries = grobid.get("entries") if (grobid.get("source") == pdfp.get("source")
                                               and grobid.get("version") == pdfp.get("version")) else None
-        # the printed list and GROBID's describe the same list when most printed entries open with text that GROBID
-        # also has (a numbered item in a figure legend after the reference list is not the list)
+        # the printed list and GROBID's describe the same list when each covers the other: most printed entries open
+        # with text GROBID also has (a numbered legend item after the references is not the list), and most GROBID
+        # entries open with text the printed list has (a printed list cut short by a stray heading is not the list)
         def _key(t: str) -> str:
             return re.sub(r"[^a-z0-9]", "", re.sub(r"^\s*\[?\d{1,3}(?:\]\.?|\.)?\s*", "", t.lower()))
-        g_text = " ".join(_key(e.get("raw_text", "")) for e in g_entries or [])
+
+        def _covered(items: list[str], other: list[str]) -> bool:
+            text = " ".join(_key(o) for o in other)
+            return sum(1 for t in items if _key(t)[:25] and _key(t)[:25] in text) * 2 > len(items)
         same_list = None
         if g_entries and printed_n is not None:
-            same_list = sum(1 for b in rb if _key(b["text"])[:25] and _key(b["text"])[:25] in g_text) * 2 > len(rb)
+            p_texts, g_texts = [b["text"] for b in rb], [e.get("raw_text", "") for e in g_entries]
+            same_list = _covered(p_texts, g_texts) and _covered(g_texts, p_texts)
         use_grobid = bool(g_entries) and (printed_n is None or len(g_entries) == printed_n or not same_list)
         route = {"route": "grobid" if use_grobid else "text_layer", "grobid_entries": len(g_entries) if g_entries is not None else None,
                  "text_layer_entries": len(rb), "printed_numbering": printed_n, "same_list": same_list,

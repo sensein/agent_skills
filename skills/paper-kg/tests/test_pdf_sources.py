@@ -75,6 +75,11 @@ class RotatedTextTest(unittest.TestCase):
         self.assertEqual((kept, gone), (up, mark))
         table = [{"upright": False, "x0": 120 + 30 * i, "x1": 140 + 30 * i} for i in range(6)]
         self.assertEqual(parse_pdf.drop_rotated(up + table)[1], [])
+        # a landscape table whose only upright word is a folio at the right edge: its rotated lines spread across
+        # the page, so they are content, not a watermark (review of #202)
+        land = [{"upright": False, "x0": 60 + 20 * i, "x1": 70 + 20 * i} for i in range(25)]
+        folio = [{"upright": True, "x0": 560, "x1": 575}]
+        self.assertEqual(parse_pdf.drop_rotated(land + folio)[1], [])
 
 
 class InboxPdfTest(unittest.TestCase):
