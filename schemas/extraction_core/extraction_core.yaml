@@ -1712,6 +1712,12 @@ enums:
         title: "code:ontology_lookup"
       code_supplement_table:
         title: "code:supplement_table"
+      code_layout_lookup:
+        title: "code:layout_lookup"
+        description: Located (section, page, figure, table) from the PDF layout file.
+      code_text_quality:
+        title: "code:text_quality"
+        description: Set by the parse-artifact check on the extracted text.
       llm_extract:
         title: "llm:extract"
       llm_review:
