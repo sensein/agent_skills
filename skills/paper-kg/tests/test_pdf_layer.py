@@ -61,7 +61,8 @@ def line(d: dict) -> dict:
 class FloatKeyTest(unittest.TestCase):
     def test_labels(self):
         cases = {"FIG. 2": "fig2", "Fig 3": "fig3", "Figure S1": "figS1", "Fig. 10": "fig10", "TABLE II": "tableII",
-                 "Table 1": "table1", "Supplementary Table S2": "tableS2", "Figure 4A": "fig4"}
+                 "Table 1": "table1", "Supplementary Table S2": "tableS2", "Figure 4A": "fig4",
+                 "Figure 2.1": "fig2.1", "Fig. 2.": "fig2", "Table 3.2": "table3.2"}
         self.assertEqual({k: float_key(k) for k in cases}, cases)
         self.assertEqual(float_key("3", "table"), "table3")
 
@@ -124,6 +125,30 @@ class CaptionTest(unittest.TestCase):
                   "Figure 2 a shows the rates.", "Table iv lists the doses.", "Figure 3 and Table 2 agree."]:
             self.assertEqual(self.kinds([line({"text": t, "size": 9})])[0][0], "paragraph", t)
             self.assertEqual(self.kinds([line({"text": t})])[0][0], "paragraph", t)
+
+    def test_a_label_alone_on_its_line_takes_the_title_below(self):
+        """IEEE and NIH-manuscript layouts: "TABLE 1" or "Fig. 3." alone, its title on the next line, wider than the
+        label and possibly in another size; the caption then continues in the title's size."""
+        blocks = parse_pdf.blocks_from_lines([
+            line({"text": "TABLE 1", "x0": 280, "x1": 320, "size": 9, "top": 100, "bottom": 109}),
+            line({"text": "Demographics of the Study Participants", "x0": 200, "x1": 400, "size": 9, "top": 111,
+                  "bottom": 120}),
+            line({"text": "Fig. 3.", "x0": 72, "x1": 95, "size": 9, "top": 300, "bottom": 309}),
+            line({"text": "Schematic of measuring multiscale entropy with", "x0": 72, "x1": 500, "size": 10,
+                  "top": 311, "bottom": 321}),
+            line({"text": "missing values.", "x0": 72, "x1": 150, "size": 10, "top": 323, "bottom": 333})], 1, 10.0)
+        self.assertEqual([(b["kind"], b["text"]) for b in blocks],
+                         [("caption", "TABLE 1 Demographics of the Study Participants"),
+                          ("caption", "Fig. 3. Schematic of measuring multiscale entropy with missing values.")])
+
+    def test_a_caption_set_just_under_body_size_without_delimiter(self):
+        # IEEE: "TABLE 1 Demographics ..." at 9 pt in a 9.5 pt body
+        self.assertEqual(self.kinds([line({"text": "TABLE 1 Demographics of the Study Participants", "size": 9})],
+                                    body=9.5)[0][0], "caption")
+
+    def test_chapter_style_labels(self):
+        for t in ["Figure 2.1: Learnable activation functions.", "Table 3.2. Results."]:
+            self.assertEqual(self.kinds([line({"text": t})])[0][0], "caption", t)
 
     def test_a_heading_just_below_body_size_stays_a_heading(self):
         # body 10 pt: a regular-weight heading at 9.5 pt is a heading unless it reads like a footnote
@@ -207,6 +232,36 @@ class SectionsAndReferencesTest(unittest.TestCase):
                  line({"text": "2. Lee K. Another study. Nature. 2019.", "top": 131, "bottom": 140, "size": 9})]
         ks = [b["kind"] for b in parse_pdf.blocks_from_lines(lines, 1, 10.0, {})]
         self.assertEqual(ks, ["heading", "reference", "reference"])
+
+    def test_bracketed_entries_with_a_period(self):
+        """NIH manuscripts number entries "[1]. Ekman P, ..."; a wrapped line joins its entry."""
+        lines = [line({"text": "References", "top": 100, "bottom": 112, "size": 12}),
+                 line({"text": "[1]. Ekman P, Emotional signals, 1992.", "top": 120, "bottom": 129, "size": 9}),
+                 line({"text": "Oxford University Press.", "top": 131, "bottom": 140, "size": 9}),
+                 line({"text": "[2]. Lee K, Another study, 2019.", "top": 142, "bottom": 151, "size": 9})]
+        bl = parse_pdf.blocks_from_lines(lines, 1, 10.0, {})
+        self.assertEqual([b["kind"] for b in bl], ["heading", "reference", "reference"])
+        self.assertTrue(bl[1]["text"].endswith("Oxford University Press."))
+
+    def test_body_size_heading_starts_numbered_list(self):
+        """Nature Communications: "References" at body size, not bold; entries "1. Goodsell, D. S. ..." set small."""
+        lines = [line({"text": "References", "top": 100, "bottom": 110}),
+                 line({"text": "1. Goodsell, D. S. The Machinery of Life (Springer, 2009).", "top": 112, "bottom": 120, "size": 7.5}),
+                 line({"text": "2. Mitchell, A. L. et al. InterPro in 2019: improving", "top": 121, "bottom": 129, "size": 7.5}),
+                 line({"text": "coverage and access. Nucleic Acids Res. 47, D351 (2019).", "top": 130, "bottom": 138, "size": 7.5})]
+        bl = parse_pdf.blocks_from_lines(lines, 1, 9.5, {})
+        self.assertEqual([b["kind"] for b in bl], ["heading", "reference", "reference"])
+
+    def test_bare_numbered_entries(self):
+        """BMJ numbers entries "1 Chen J, ..."; an author-year list is left to the GROBID layer."""
+        bmj = [line({"text": "REFERENCES", "top": 100, "bottom": 110, "bold": True}),
+               line({"text": "1 Chen J, Li W. Burden of valvular heart disease. J Glob Health", "top": 112, "bottom": 120, "size": 7.5}),
+               line({"text": "2020;10:020404.", "top": 121, "bottom": 129, "size": 7.5}),
+               line({"text": "2 Iung B, Baron G. A survey of valvular disease. Eur Heart J 2003;24:1231.", "top": 130, "bottom": 138, "size": 7.5})]
+        self.assertEqual([b["kind"] for b in parse_pdf.blocks_from_lines(bmj, 1, 10.0, {})], ["heading", "reference", "reference"])
+        # outside a reference list, a bare number opening a line stays text
+        self.assertEqual(parse_pdf.blocks_from_lines([line({"text": "12 patients were enrolled."})], 1, 10.0, {})[0]["kind"],
+                         "paragraph")
 
 
 class LayoutLayerTest(unittest.TestCase):

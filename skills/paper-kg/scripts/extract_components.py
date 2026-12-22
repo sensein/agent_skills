@@ -584,10 +584,49 @@ def main() -> int:
 
     if not jats.get("references"):  # no JATS: the PDF's reference list, numbered as printed
         rb = [b for b in blocks if b["kind"] == "reference"]
-        nums = []
+        nums, printed = [], []
         for i, b in enumerate(rb, 1):
-            m = re.match(r"^\[?(\d{1,3})[\].]?\s+", b["text"])
+            m = re.match(r"^\[?(\d{1,3})(?:\]\.?|\.)?\s+", b["text"])
             nums.append(int(m.group(1)) if m else i)
+            printed.append(bool(m))
+        # a complete printed list: every entry numbered and the numbers run 1..N
+        printed_n = max(nums) if rb and all(printed) and sorted(set(nums)) == list(range(1, max(nums) + 1)) else None
+        grobid = read_json(w / "parsed" / "pdf_references.json", {}) or {}
+        g_entries = grobid.get("entries") if (grobid.get("source") == pdfp.get("source")
+                                              and grobid.get("version") == pdfp.get("version")) else None
+        # the printed list and GROBID's describe the same list when most printed entries open with text that GROBID
+        # also has (a numbered item in a figure legend after the reference list is not the list)
+        def _key(t: str) -> str:
+            return re.sub(r"[^a-z0-9]", "", re.sub(r"^\s*\[?\d{1,3}(?:\]\.?|\.)?\s*", "", t.lower()))
+        g_text = " ".join(_key(e.get("raw_text", "")) for e in g_entries or [])
+        same_list = None
+        if g_entries and printed_n is not None:
+            same_list = sum(1 for b in rb if _key(b["text"])[:25] and _key(b["text"])[:25] in g_text) * 2 > len(rb)
+        use_grobid = bool(g_entries) and (printed_n is None or len(g_entries) == printed_n or not same_list)
+        route = {"route": "grobid" if use_grobid else "text_layer", "grobid_entries": len(g_entries) if g_entries is not None else None,
+                 "text_layer_entries": len(rb), "printed_numbering": printed_n, "same_list": same_list,
+                 "agree": None if g_entries is None or printed_n is None else len(g_entries) == printed_n,
+                 "rule": "GROBID's entries are used unless the text layer holds a complete numbered list 1..N of another "
+                         "length whose entries GROBID also found (the same list, split or merged differently)"}
+        write_json(w / "parsed" / "references_route.json", route)
+        if g_entries and not use_grobid:
+            print(f"references: GROBID found {len(g_entries)} entries but the paper numbers {printed_n}; "
+                  "the printed list is kept (parsed/references_route.json)")
+        if use_grobid:
+            rb = []  # the text-layer list is replaced by GROBID's entries below
+            for i, e in enumerate(g_entries, 1):
+                lab = re.sub(r"\D", "", e.get("label") or "")
+                num = int(lab) if lab else i  # the printed number when GROBID found one, else the list order
+                rid = f"ref{num}"
+                if any(r["id"] == rid for r in frag["references"]):  # a number printed twice keeps both entries
+                    rid = f"ref{num}_{i}"
+                rec = {"id": rid, "label": f"[{num}]", "ref_number": str(num), "raw_text": e["raw_text"], "generated_by": run}
+                for k in ("title", "year", "doi"):
+                    if e.get(k):
+                        rec[k] = e[k]
+                rec["resolution_status"] = "resolved" if e.get("doi") else "unresolved"
+                rec["resolution_source"] = "grobid_pdf" if e.get("doi") else "none"
+                frag["references"].append(rec)
         # an entry is in sequence when its number follows the one before it or precedes the one after it; when a
         # number is printed twice, an out-of-sequence copy is a wrapped line of the entry above ("...2013;" /
         # "8. https://doi...") or, before the list starts, a body sentence opening with "[20]"; a list that

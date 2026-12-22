@@ -66,6 +66,16 @@ class RotatedTextTest(unittest.TestCase):
         self.assertEqual(parse_pdf.drop_rotated([up] * 9 + [side]), ([up] * 9, [side]))
         self.assertEqual(parse_pdf.drop_rotated([up] * 2 + [side] * 8)[1], [])
 
+    def test_margin_watermark_dropped_at_any_share(self):
+        """A figure page of an NIH manuscript: few upright words, the rotated "Author Manuscript" letters in the left
+        margin are a large share, and still a watermark. Rotated words inside the text area (a landscape table) stay."""
+        up = [{"upright": True, "x0": 100 + 40 * i, "x1": 130 + 40 * i} for i in range(4)]
+        mark = [{"upright": False, "x0": 19, "x1": 27} for _ in range(6)]
+        kept, gone = parse_pdf.drop_rotated(up + mark)
+        self.assertEqual((kept, gone), (up, mark))
+        table = [{"upright": False, "x0": 120 + 30 * i, "x1": 140 + 30 * i} for i in range(6)]
+        self.assertEqual(parse_pdf.drop_rotated(up + table)[1], [])
+
 
 class InboxPdfTest(unittest.TestCase):
     def test_a_pdf_dropped_in_inbox_resolves_the_deferral_and_is_parsed(self):
