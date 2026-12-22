@@ -144,7 +144,14 @@ the optional layout layer: `structure_pdf.py` runs Docling (OCR off) when it is 
 install --python D/bin/python docling`; `PAPERKG_DOCLING_TIMEOUT` seconds, default 1800). Quotes still come only from the
 PDF's own positioned text: Docling's cell text is discarded and each cell is rebuilt from the PDF's words inside
 its box; those cells join the corpus as `table_cell` blocks. A structure file from an earlier PDF is never used. Without Docling the stage is skipped and
-a PDF-only paper has no tables or equations. Symbol fonts with private glyph names (some ±, ×, − in older
+a PDF-only paper has no tables or equations. A PDF-only paper's reference list comes from the optional reference
+layer: `refs_pdf.py` sends the PDF to GROBID, a running local service (`PAPERKG_GROBID_URL`; a private paper only to
+localhost) or an Apptainer image it starts on a free port (`PAPERKG_GROBID_IMAGE`; the lab's image is in group
+containers, see the orcd-remote skill; `PAPERKG_GROBID_TIMEOUT` seconds, default 600), always without GROBID's
+Crossref consolidation, and writes `parsed/pdf_references.json` (raw text, title, year, DOI per entry). The count is
+checked against the numbering printed in the paper: when the text layer holds a complete numbered list 1..N and GROBID
+finds a different number of entries, the printed list is kept and the disagreement is reported. Without GROBID,
+references come from the text layer's numbered list only (an author-year list then yields none). Symbol fonts with private glyph names (some ±, ×, − in older
 journals) stay undecoded: read those values from the page render. `python scripts/pdf_eval.py --dir DIR`
 measures what the PDF route recovers (counts only), against the JATS route when a paper has both.
 

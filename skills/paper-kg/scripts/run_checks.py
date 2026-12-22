@@ -153,9 +153,10 @@ CI_RE = re.compile(rf"(?P<est>{NUM})\s*[\(\[,;]\s*(?P<lvl>\d{{2}}(?:\.\d+)?)\s*%
                    rf"[\[(]?\s*(?P<lo>{NUM})\s*(?:–|—|-|to|,)\s*(?P<hi>{NUM})", re.I)
 HEADER_N = re.compile(r"\b[nN]\s*=\s*(\d+)")
 XREF = {
-    "figure": re.compile(r"\b(?:Fig(?:ure)?s?\.?)\s*(?P<n>\d+)(?:\s*(?:–|-|and|&)\s*(?P<m>\d+))?", re.I),
-    "table": re.compile(r"\bTables?\s+(?P<n>\d+|[IVX]+)\b(?:\s*(?:–|-|and|&)\s*(?P<m>\d+|[IVX]+)\b)?"),
-    "equation": re.compile(r"\b(?:Eqs?\.?|Equations?)\s*\(?(?P<n>\d+)\)?"),
+    # chapter-style numbers ("Figure 2.1", "Table 3.2") are kept whole
+    "figure": re.compile(r"\b(?:Fig(?:ure)?s?\.?)\s*(?P<n>\d+(?:\.\d+)*)(?:\s*(?:–|-|and|&)\s*(?P<m>\d+(?:\.\d+)*))?", re.I),
+    "table": re.compile(r"\bTables?\s+(?P<n>\d+(?:\.\d+)*|[IVX]+)\b(?:\s*(?:–|-|and|&)\s*(?P<m>\d+(?:\.\d+)*|[IVX]+)\b)?"),
+    "equation": re.compile(r"\b(?:Eqs?\.?|Equations?)\s*\(?(?P<n>\d+(?:\.\d+)*)\)?"),
     "appendix": re.compile(r"\bAppendix\s+(?P<n>[A-Z])\b"),
     "supplement": re.compile(r"\bSupplementa(?:ry|l)\s+(?:Fig(?:ure)?s?\.?|Tables?|Material|Methods|Note|Video|Movie|File|Data)s?\s*S?(?P<n>\d+)?", re.I),
 }
@@ -167,12 +168,19 @@ def clean(s: str) -> str:
     return (s or "").replace("−", "-").replace("–", "-").replace("¼", "=").replace(" ", " ")
 
 
-def label_num(label: str) -> int | None:
-    m = re.search(r"(\d+|[IVX]+)\s*$", (label or "").strip().strip("().:[] "))
+def label_num(label: str) -> int | str | None:
+    """The number of a float label: an int ("Figure 3", "TABLE IV"), or the dotted string of a chapter-style
+    number ("Figure 2.1" -> "2.1")."""
+    m = re.search(r"(\d+(?:\.\d+)+|\d+|[IVX]+)\s*$", (label or "").strip().strip("().:[] "))
     if not m:
         return None
     tok = m.group(1)
-    return int(tok) if tok.isdigit() else ROMAN.get(tok)
+    return tok if "." in tok else (int(tok) if tok.isdigit() else ROMAN.get(tok))
+
+
+def _num_order(x: int | str) -> tuple:
+    """Sort ints and dotted chapter numbers together: 1, 2, 10, then "2.1", "2.10" by their parts."""
+    return (0, x, ()) if isinstance(x, int) else (1, 0, tuple(int(p) for p in x.split(".")))
 
 
 def fnum(s: str) -> float:
@@ -624,7 +632,10 @@ def auto_crossref_checks(blocks: list[dict], kg: KGIndex, sec_ids: dict, em: Emi
         n = label_num(str(lab or ""))
         if n is not None:
             floats[kind][n] = rid
-    mentioned: dict[str, set[int]] = defaultdict(set)
+    # papers with chapter-numbered floats ("Figure 2.1"): mentions are matched as printed
+    dotted = {k: any(isinstance(n, str) for n in v) for k, v in floats.items()}
+    dotted.update(appendix=False, supplement=False)
+    mentioned: dict[str, set] = defaultdict(set)
     first_hit: dict[tuple[str, int], tuple[dict, int, int]] = {}
     for b in blocks:
         if (b.get("section_role") == "caption") or b.get("kind") == "caption":
@@ -637,8 +648,12 @@ def auto_crossref_checks(blocks: list[dict], kg: KGIndex, sec_ids: dict, em: Emi
                 for tok in toks:
                     if not tok:
                         continue
+                    if "." in tok:  # a chapter-style number; in a paper whose labels are plain numbers, its head
+                        nums.append(tok if dotted[kind] else int(tok.split(".")[0]))
+                        continue
                     nums.append(int(tok) if tok.isdigit() else (ROMAN.get(tok) if kind != "appendix" else ord(tok) - 64))
-                if len(nums) == 2 and nums[0] is not None and nums[1] is not None and kind in ("figure", "table") and nums[1] - nums[0] < 10:
+                if (len(nums) == 2 and all(isinstance(x, int) for x in nums) and kind in ("figure", "table")
+                        and nums[1] - nums[0] < 10):
                     nums = list(range(nums[0], nums[1] + 1))
                 for n in nums:
                     if n is None:
@@ -647,28 +662,29 @@ def auto_crossref_checks(blocks: list[dict], kg: KGIndex, sec_ids: dict, em: Emi
                     first_hit.setdefault((kind, n), (b, m.start(), m.end()))
     for kind in ("figure", "table", "equation"):
         have = floats[kind]
-        for n in sorted(mentioned[kind]):
+        for n in sorted(mentioned[kind], key=_num_order):
             b, s, e = first_hit[(kind, n)]
             sec = sec_ids.get(b.get("section_path") or "")
             ok = n in have
             res = {"passed": ok, "expected": f"{kind} {n} exists", "observed": "present" if ok else "absent",
                    "formula": f"referenced {kind} number in set of {kind} labels", "tolerance": "exact",
-                   "inputs": {"kind": kind, "number": n, "labels": sorted(have)},
+                   "inputs": {"kind": kind, "number": n, "labels": sorted(have, key=_num_order)},
                    "note": "" if ok else f"text refers to {kind} {n}, which is not in the document"}
             em.add("crossref_target_exists", res, [have.get(n) or sec], f"{kind} {n} referenced", [text_ev(b, s, e, 20)])
         if kind in ("figure", "table"):
-            for n, rid in sorted(have.items()):
+            for n, rid in sorted(have.items(), key=lambda kv: _num_order(kv[0])):
                 ok = n in mentioned[kind]
                 res = {"passed": ok, "expected": f"{kind} {n} cited in text", "observed": "cited" if ok else "never cited",
                        "formula": "label number in set of in-text references", "tolerance": "exact",
-                       "inputs": {"kind": kind, "number": n, "mentions": sorted(mentioned[kind])}, "note": ""}
+                       "inputs": {"kind": kind, "number": n, "mentions": sorted(mentioned[kind], key=_num_order)}, "note": ""}
                 em.add("float_referenced", res, [rid], f"{kind} {n} cited in text")
-            if have:
-                exp = set(range(1, max(have) + 1))
-                missing = sorted(exp - set(have))
-                res = {"passed": not missing, "expected": f"{kind}s 1..{max(have)}", "observed": f"missing {missing}" if missing else "contiguous",
-                       "formula": "labels form 1..max", "tolerance": "exact", "inputs": {"labels": sorted(have)}, "note": ""}
-                em.add("float_numbering", res, list(have.values()), f"{kind} numbering")
+            plain = {n: rid for n, rid in have.items() if isinstance(n, int)}
+            if plain:  # chapter-style labels have no 1..max sequence to check
+                exp = set(range(1, max(plain) + 1))
+                missing = sorted(exp - set(plain))
+                res = {"passed": not missing, "expected": f"{kind}s 1..{max(plain)}", "observed": f"missing {missing}" if missing else "contiguous",
+                       "formula": "labels form 1..max", "tolerance": "exact", "inputs": {"labels": sorted(plain)}, "note": ""}
+                em.add("float_numbering", res, list(plain.values()), f"{kind} numbering")
     for kind in ("appendix", "supplement"):
         for n in sorted(x for x in mentioned[kind] if x is not None):
             em.counts[f"mention_{kind}"]["seen"] += 1

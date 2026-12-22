@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pkglib import NORMALIZATION, mark_stage, normalize_text, now_iso, read_json, say, write_json  # noqa: E402
 
 FLOAT_LABEL = (r"^(?i:(?:fig\.?|figs\.?|figure|tab\.?|table|supplementary (?:fig\.?|figure|table))"
-               r"\s*(?:[A-Z]?\d+[a-z]?|[IVX]+))\b")
+               r"\s*(?:[A-Z]?\d+(?:\.\d+)*[a-z]?|[IVX]+))\b")
 # How a line is typed `caption` (layout and label evidence, no tuned cut-offs):
 # - a caption starts with its label and a delimiter ("FIG. 2.", "Figure 1:", "Table 1 |", "TABLE II.", "Figure 2A.",
 #   "Table S2A.", "Table iv."), at any font size: a body sentence that starts with a figure reference ("Figure 4
@@ -33,16 +33,28 @@ FLOAT_LABEL = (r"^(?i:(?:fig\.?|figs\.?|figure|tab\.?|table|supplementary (?:fig
 #   letter ("α-Synuclein"), a word with an internal capital ("mRNA", "fMRI"), or a parenthesized lower-case panel
 #   label ("(a) Rates ..."). A smaller-set body sentence ("Table 1 lists ...", "Figure 4 (left) shows ...") continues
 #   in lower case and stays text.
+# - a label alone on its line ("TABLE 1", "Fig. 3.") is a caption whose title follows on the next line(s), which may
+#   be set in another size or be wider than the label (a centered label over its title);
+# - chapter-style numbers ("Figure 2.1", "Table 3.2") are part of the label.
 # The label and its number are matched case-insensitively ("FIG. 3B", "Table iv"); the delimiter and the word after
 # the label are matched case-sensitively.
 CAPTION_RE = re.compile(FLOAT_LABEL + r"\s*[.:|\u2014\u2013]")
 # [^\W\d_a-z]: a letter that is not an ASCII lower-case letter (A-Z, accented capitals, Greek, ...)
 CAPTION_LOOSE_RE = re.compile(FLOAT_LABEL + r"\s+(?:\(?(?:[^\W\d_a-z]|[a-z]+[A-Z])|\([a-z]\))")
+CAPTION_LABEL_ONLY = re.compile(FLOAT_LABEL + r"\s*[.:|\u2014\u2013]?\s*$")
 HEADING_RE = re.compile(r"^((\d+(\.\d+)*\.?)|([IVX]+\.)|([A-H]\.))\s+[A-Z][A-Za-z]")
-REFERENCE_RE = re.compile(r"^\[\d+\]\s+")
+REFERENCE_RE = re.compile(r"^\[\d+\]\.?\s+")  # "[12] ..." and "[12]. ..." (NIH manuscripts)
 # inside a reference list (after its heading), "12. Author ..." also starts an entry
-REF_ENTRY_RE = re.compile(r"^(\[\d+\]|\d{1,3}\.)\s+\S")
+REF_ENTRY_RE = re.compile(r"^(\[\d+\]\.?|\d{1,3}\.)\s+\S")
 REF_HEADING_RE = re.compile(r"^((\d+|[IVX]+)\.?\s*)?(references|bibliography|literature cited|references and notes)\b", re.I)
+# a line that is only the reference-list heading starts the list at any size or weight (Elsevier and Nature set
+# "References" at body size, not bold)
+REF_HEADING_LINE = re.compile(r"^((\d+|[IVX]+)\.?\s*)?(?:References|REFERENCES|Bibliography|BIBLIOGRAPHY|Literature [Cc]ited|"
+                              r"LITERATURE CITED|References and [Nn]otes|REFERENCES AND NOTES)\s*$")  # capitalized, alone
+# "1 Chen J, ..." (BMJ): a bare number and a capital, inside a reference list after a line that ended an entry
+REF_BARE_NUMBER = re.compile(r"^\d{1,3}\s+[^\W\d_]")
+# the line before ends an entry: a period, a closing parenthesis, a digit (page or year), or a DOI/URL
+REF_ENTRY_END = re.compile(r"(?:[.)\]]|\d|https?://\S+|doi:\s*\S+)\s*$", re.I)
 DOTTED_NUMBER = re.compile(r"^((\d+\.)+\d*|[IVX]+\.|[A-H]\.)\s")
 # "2 Methods": a numbered line that is only a section name is a heading at body size, bold or not
 NAMED_SECTION = re.compile(r"^(\d+\.?|[IVX]+\.?)\s+(abstract|introduction|background|methods?|materials and methods|"
@@ -90,11 +102,24 @@ ROTATED_SHARE = 0.2  # rotated words above this share of a page's words are its 
 
 
 def drop_rotated(words: list[dict]) -> tuple[list[dict], list[dict]]:
-    """Drop rotated words when they are a small share of the page: a vertical watermark ("Author Manuscript" on NIH
-    manuscripts) or a margin stamp, whose letters otherwise merge into the text lines they cross. A page that is
-    mostly rotated (a landscape table) is kept whole. Returns (words kept, words dropped)."""
+    """Drop rotated words that are a vertical watermark ("Author Manuscript" on NIH manuscripts) or a margin stamp,
+    whose letters otherwise merge into the text lines they cross: rotated words that all sit in a margin, left or
+    right of every upright word, at any share (a figure page has few words, so its watermark can be a large share);
+    else rotated words that are a small share of the page. A page that is mostly rotated text inside the text area
+    (a landscape table) is kept whole. Returns (words kept, words dropped)."""
     rotated = [w for w in words if not w.get("upright", True)]
-    if not rotated or len(rotated) > ROTATED_SHARE * len(words):
+    if not rotated:
+        return words, []
+    upright = [w for w in words if w.get("upright", True)]
+    in_margin = False
+    if upright and all("x0" in w and "x1" in w for w in words):
+        # one vertical line of text: the rotated words' x-span is no wider than two of their own line heights (a
+        # rotated word's x-extent is its line height); a landscape table has many rotated lines across the page
+        span = max(w["x1"] for w in rotated) - min(w["x0"] for w in rotated)
+        one_line = span <= 2 * max(w["x1"] - w["x0"] for w in rotated)
+        in_margin = one_line and (max(w["x1"] for w in rotated) <= min(w["x0"] for w in upright)
+                                  or min(w["x0"] for w in rotated) >= max(w["x1"] for w in upright))
+    if not in_margin and len(rotated) > ROTATED_SHARE * len(words):
         return words, []
     return [w for w in words if w.get("upright", True)], rotated
 
@@ -351,6 +376,17 @@ def is_bold_font(fontname: str | None) -> bool:
     return bool(BOLD_FONT.search(fontname or ""))
 
 
+def _opens_entry(blocks: list[dict], ln: dict) -> bool:
+    """In a reference list, a line opening with a bare number ("1 Chen J, ...") opens a new entry when nothing of the
+    list is above it on the page (the heading, or a page or column top), or when the line above ended an entry; a
+    wrapped line that happens to start with a number ("12 patients ...") follows a line that did not end an entry.
+    Unnumbered (author-year) lists are split by the GROBID reference layer (refs_pdf.py), not here."""
+    prev = blocks[-1] if blocks else None
+    if prev is None or prev["kind"] == "heading" or prev["col"] != ln["col"] or not _next_line(prev, ln):
+        return True
+    return bool(REF_ENTRY_END.search(prev["lines"][-1]))
+
+
 def blocks_from_lines(lines: list[dict], page_no: int, body_size: float, state: dict | None = None) -> list[dict]:
     state = state if state is not None else {}
     order = {"full": 0, "left": 1, "right": 2}
@@ -376,10 +412,22 @@ def blocks_from_lines(lines: list[dict], page_no: int, body_size: float, state: 
         if not t:
             continue
         kind = "paragraph"
-        if CAPTION_RE.match(t) or (CAPTION_LOOSE_RE.match(t) and ln["size"] < body_size - 0.5):
+        prev0 = blocks[-1] if blocks else None
+        # a label alone on its line is a caption unless it is the wrapped end of a sentence above ("... are
+        # summarized in" / "Table 2.")
+        mid_sentence = (prev0 is not None and prev0["kind"] == "paragraph" and prev0["col"] == ln["col"]
+                        and _next_line(prev0, ln) and not re.search(r"[.!?:]\W*$", prev0["text"]))
+        if CAPTION_RE.match(t) and not (CAPTION_LABEL_ONLY.match(t) and mid_sentence) or (
+                CAPTION_LABEL_ONLY.match(t) and not mid_sentence) or (
+                CAPTION_LOOSE_RE.match(t) and smaller_than_body(ln["size"], body_size)):
             kind = "caption"
         elif REFERENCE_RE.match(t) or (state.get("in_refs") and REF_ENTRY_RE.match(t)):
             kind = "reference"
+        elif state.get("in_refs") and REF_BARE_NUMBER.match(t) and _opens_entry(blocks, ln):
+            kind = "reference"
+        elif REF_HEADING_LINE.match(t):
+            kind = "heading"
+            state["in_refs"] = True
         elif (HEADING_RE.match(t) or NUMBERED_HEADINGS.match(t)) and len(t) < 90 and ln["size"] >= body_size - 0.6 and (
                 ln["bold"] or ln["size"] > body_size + 0.5 or t.isupper()
                 or ((DOTTED_NUMBER.match(t) or NAMED_SECTION.match(t))
@@ -395,8 +443,12 @@ def blocks_from_lines(lines: list[dict], page_no: int, body_size: float, state: 
         same_flow = (prev is not None and prev["col"] == ln["col"] and prev["kind"] in ("paragraph", "caption", "small", "reference")
                      and kind in ("paragraph", "small") and abs(prev["size"] - ln["size"]) < 0.8
                      and _next_line(prev, ln) and not (prev["kind"] == "caption" and ln.get("wide_gaps")))
+        title_of_label = False
         if not same_flow and prev is not None and prev["kind"] == "caption" and kind in ("paragraph", "small"):
-            same_flow = caption_continues(prev, ln)
+            # the title under a label set alone on its line: directly below, any size or width
+            title_of_label = (len(prev["lines"]) == 1 and bool(CAPTION_LABEL_ONLY.match(prev["text"]))
+                              and not ln.get("wide_gaps") and _next_line(prev, ln))
+            same_flow = title_of_label or caption_continues(prev, ln)
         if same_flow and not (prev["kind"] == "reference" and REFERENCE_RE.match(t)):
             sep = "" if prev["text"].endswith("-") else " "
             prev["text"] = (prev["text"][:-1] if prev["text"].endswith("-") and re.match(r"[a-z]", t) else prev["text"]) + \
@@ -405,6 +457,8 @@ def blocks_from_lines(lines: list[dict], page_no: int, body_size: float, state: 
             prev["bbox"] = [min(prev["bbox"][0], ln["x0"]), prev["bbox"][1], max(prev["bbox"][2], ln["x1"]), ln["bottom"]]
             prev["bottom"] = ln["bottom"]
             prev["last_top"] = ln.get("line_top", ln["top"])
+            if title_of_label:  # the caption continues in its title's size
+                prev["size"] = round(ln["size"], 2)
         else:
             blocks.append({"page": page_no, "col": ln["col"], "kind": kind, "size": round(ln["size"], 2),
                            "text": t, "lines": [t], "bbox": [ln["x0"], ln["top"], ln["x1"], ln["bottom"]], "bottom": ln["bottom"],

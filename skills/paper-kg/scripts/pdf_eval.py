@@ -44,7 +44,7 @@ def ingest(pdf: Path, w: Path) -> None:
     shutil.copy(pdf, w / "source" / "user_supplied.pdf")
     (w / "source" / "metadata.json").write_text("{}")
     (w / "privacy.json").write_text(json.dumps({"privacy": "public", "source": "pdf_eval"}))
-    for s in ("parse_pdf.py", "structure_pdf.py", "segment.py", "extract_components.py"):
+    for s in ("parse_pdf.py", "structure_pdf.py", "refs_pdf.py", "segment.py", "extract_components.py"):
         run_stage(s, w)
 
 

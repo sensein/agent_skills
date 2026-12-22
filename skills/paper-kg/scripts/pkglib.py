@@ -424,7 +424,7 @@ def normalize_text(s: str) -> str:
     return s.strip().lower()
 
 
-FLOAT_NUMBER = re.compile(r"^\s*(?:supplementary\s+)?(?:fig(?:ure)?(?:s(?=[\s.]))?|tab(?:le)?(?:s(?=[\s.]))?)\.?\s*([A-Z]?\d+|[IVX]+\b)", re.I)
+FLOAT_NUMBER = re.compile(r"^\s*(?:supplementary\s+)?(?:fig(?:ure)?(?:s(?=[\s.]))?|tab(?:le)?(?:s(?=[\s.]))?)\.?\s*([A-Z]?\d+(?:\.\d+)*|[IVX]+\b)", re.I)
 
 
 def float_key(label: str, kind: str | None = None) -> str:
