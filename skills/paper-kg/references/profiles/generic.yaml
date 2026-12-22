@@ -1,0 +1,45 @@
+id: generic
+title: Generic fallback (core checklist only)
+mixable: true
+detect:
+  # Fallback: selected when no other profile reaches its cue threshold or when
+  # study-type confidence is low. It never needs cues to fire.
+  design_types: [other]
+  cues: []
+  min_cue_hits: 0
+guidelines: [core]
+checklist_items: []
+deterministic_checks:
+  - percent_from_counts
+  - parts_sum_to_whole
+  - percent_sum_100
+  - n_flow
+  - cross_mention_equality
+  - mean_sd_plausibility
+  - grim
+  - statcheck
+  - t_from_summary
+  - effect_size_p_coherence
+  - ci_contains_estimate
+  - ci_p_coherence
+  - dangling_crossrefs
+  - decimal_precision
+  - multiplicity_count
+ontologies: [OBI, STATO, IAO, EDAM, UO]
+repository_patterns: [Zenodo, Figshare, OSF, Dryad, GitHub, Software Heritage, Dataverse]
+rubric_weights:
+  D1_data_availability: 1
+  D2_code_availability: 1
+  D3_computational_environment: 1
+  D4_method_parameter_completeness: 1
+  D5_materials_availability: 1
+  D6_analysis_transparency: 1
+  D7_result_verifiability: 1
+  D8_generalizability: 1
+robustness_flags:
+  - "small sample"
+  - "single site"
+  - "no replication"
+  - "no external validation"
+  - "post hoc analysis"
+  - "no preregistration"

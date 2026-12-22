@@ -1,0 +1,133 @@
+id: neuroimaging
+title: Neuroimaging and electrophysiology of the brain (MRI, fMRI, DWI, PET, EEG, MEG)
+mixable: true
+detect:
+  design_types: [cross_sectional, case_control, cohort, laboratory_experiment, observational_measurement, randomized_controlled_trial, method_development]
+  cues:
+    - "mri"
+    - "fmri"
+    - "bold"
+    - "diffusion tensor"
+    - "dwi"
+    - "pet"
+    - "eeg"
+    - "meg"
+    - "voxel"
+    - "cortical"
+    - "region of interest"
+    - "roi"
+    - "functional connectivity"
+    - "resting state"
+    - "scanner"
+    - "tesla"
+    - "fsl"
+    - "spm"
+    - "freesurfer"
+    - "afni"
+    - "fmriprep"
+    - "mni"
+    - "head motion"
+    - "electrode"
+    - "event-related potential"
+  min_cue_hits: 3
+guidelines: [COBIDAS-MRI-2017, STROBE-2007, CONSORT-2010]
+checklist_items:
+  - id: neuroimaging:acquisition-parameters
+    text: "Check that scanner or amplifier make and model, field strength or channel count, sequence or montage, and key acquisition parameters (TR, TE, voxel size, slices, sampling rate, reference) are reported."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+    why: "Acquisition parameters determine signal properties and are required to reproduce or pool data."
+  - id: neuroimaging:pipeline-versions
+    text: "Check that every preprocessing step, its order, and the software with version are reported, or that a standardized pipeline with version and configuration is cited."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Different pipelines and versions yield materially different results from the same data."
+  - id: neuroimaging:motion-exclusion
+    text: "Check that the motion or artifact metric, exclusion threshold, and number of excluded runs or subjects per group are reported, and whether residual motion differs between groups."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Motion differences between groups produce spurious connectivity and activation differences."
+  - id: neuroimaging:multiple-comparisons
+    text: "Check that the multiple-comparison correction method, inference level (voxel, cluster, vertex, sensor), cluster-forming threshold, and search space are stated and appropriate."
+    look_in: [methods]
+    default_severity_if_missing: critical
+    why: "Uncorrected or lenient cluster thresholds yield high false-positive rates."
+  - id: neuroimaging:roi-circularity
+    text: "Check that regions of interest, channels, or time windows were defined independently of the effect tested in them (a priori, from an atlas, or from independent data)."
+    look_in: [methods]
+    default_severity_if_missing: critical
+    why: "Selecting regions or windows using the same contrast and then testing them inflates effects (circular analysis)."
+  - id: neuroimaging:template-space
+    text: "Check that the template or atlas, its version, and the coordinate space of reported coordinates are stated."
+    look_in: [methods, results, caption]
+    default_severity_if_missing: minor
+    why: "Coordinates are meaningless without their reference space and cannot be meta-analyzed."
+  - id: neuroimaging:nuisance-regression
+    text: "Check which confounds were regressed or denoised (motion parameters, physiological signals, global signal, white matter or CSF) and the filtering band."
+    look_in: [methods]
+    default_severity_if_missing: minor
+    why: "Denoising choices change connectivity estimates and their group differences."
+  - id: neuroimaging:site-scanner-harmonization
+    text: "For multi-site or multi-scanner data, check whether scanner or site is balanced across groups and modeled or harmonized."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Scanner effects can exceed biological effects and confound group comparisons."
+  - id: neuroimaging:effect-size-maps
+    text: "Check whether effect sizes or parameter estimates (not only thresholded statistic maps) are reported and unthresholded maps shared."
+    look_in: [results, declarations]
+    default_severity_if_missing: minor
+    why: "Thresholded maps hide effect magnitudes and prevent meta-analysis."
+  - id: neuroimaging:task-design-timing
+    text: "Check that task timing, trial counts per condition, and the hemodynamic or event model are reported, and that trial counts after rejection are comparable across groups."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Unequal trial counts and timing changes alter signal-to-noise and estimates."
+  - id: neuroimaging:brain-behavior-correlation
+    text: "For brain-behavior correlations, check sample size, outlier influence, whether the brain measure was selected using the same behavioral variable, and whether out-of-sample prediction is reported."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Small-sample, selected brain-behavior correlations are inflated and often fail to replicate."
+  - id: neuroimaging:data-format-sharing
+    text: "Check whether data are shared in a standard format (such as BIDS) in a neuroimaging repository, and how de-identification such as defacing was done."
+    look_in: [declarations]
+    default_severity_if_missing: minor
+    why: "Standardized sharing enables reuse and reproduction."
+  - id: neuroimaging:incidental-findings
+    text: "Check whether a policy for incidental findings and how they affected inclusion is described."
+    look_in: [methods]
+    default_severity_if_missing: info
+    why: "Exclusions for incidental findings affect the sample and are an ethics requirement."
+deterministic_checks:
+  - n_flow
+  - percent_from_counts
+  - cross_mention_equality
+  - statcheck
+  - t_from_summary
+  - effect_size_p_coherence
+  - ci_contains_estimate
+  - multiplicity_count
+  - group_balance
+  - differential_exclusion
+  - sampling_nyquist
+  - duration_frames_rate
+  - dangling_crossrefs
+  - decimal_precision
+ontologies: [UBERON, NBO, CogAtlas, NIFSTD, HP, MONDO, OBI, NCBITaxon]
+repository_patterns: [OpenNeuro, NeuroVault, NITRC, NDA, DANDI, ABCD, UK Biobank, HCP, INDI, BrainLife, EBRAINS]
+rubric_weights:
+  D1_data_availability: 1
+  D2_code_availability: 1
+  D3_computational_environment: 1.5
+  D4_method_parameter_completeness: 1.5
+  D5_materials_availability: 1
+  D6_analysis_transparency: 1
+  D7_result_verifiability: 1
+  D8_generalizability: 1
+robustness_flags:
+  - "single scanner"
+  - "small sample"
+  - "uncorrected threshold"
+  - "circular roi"
+  - "motion differs between groups"
+  - "no harmonization"
+  - "thresholded maps only"

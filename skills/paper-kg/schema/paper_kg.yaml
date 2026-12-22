@@ -1,0 +1,1410 @@
+id: https://brainkb.org/paper-kg/schema
+name: paper_kg
+title: Paper Knowledge Graph (paper-kg)
+version: 0.1.0
+license: Apache-2.0
+description: >-
+  Source of truth for the paper-kg skill. A publication becomes one PaperKG
+  container: the document and its components (sections, figures, tables,
+  equations, references, supplements), the experimental flow (questions,
+  hypotheses, design, populations, groups, materials, variables, process steps,
+  parameters, analyses), results with typed statistic values, claims and the
+  argument links between them, and an audit layer (checklist assessments,
+  findings, artifact probes, a reproducibility rubric, negative facts, deferred
+  items). Every evidenced record carries evidence (a verbatim quote or a
+  figure/table region), an extraction method and the extraction run that
+  produced it (PROV-O). Controlled values are enums; each permissible value is
+  published as a SKOS concept (generated/paper_kg_skos.ttl), and the RDF uses
+  the concept IRIs. JSON Schema, SHACL and OWL are generated from this file by
+  scripts/gen_artifacts.py; never edit generated/ by hand.
+  Nothing in this schema is specific to a domain, a study or a paper.
+
+prefixes:
+  linkml: https://w3id.org/linkml/
+  pkg: https://brainkb.org/paper-kg/
+  pkgv: https://brainkb.org/paper-kg/vocab/
+  kb: https://brainkb.org/kb/
+  prov: http://www.w3.org/ns/prov#
+  dcterms: http://purl.org/dc/terms/
+  rdfs: http://www.w3.org/2000/01/rdf-schema#
+  rdf: http://www.w3.org/1999/02/22-rdf-syntax-ns#
+  skos: http://www.w3.org/2004/02/skos/core#
+  schema: http://schema.org/
+  xsd: http://www.w3.org/2001/XMLSchema#
+  fabio: http://purl.org/spar/fabio/
+  doco: http://purl.org/spar/doco/
+  deo: http://purl.org/spar/deo/
+  biro: http://purl.org/spar/biro/
+  frbr: http://purl.org/vocab/frbr/core#
+  cito: http://purl.org/spar/cito/
+  mp: http://purl.org/mp/
+  oa: http://www.w3.org/ns/oa#
+  bibo: http://purl.org/ontology/bibo/
+  dcat: http://www.w3.org/ns/dcat#
+  OBI: http://purl.obolibrary.org/obo/OBI_
+  IAO: http://purl.obolibrary.org/obo/IAO_
+  STATO: http://purl.obolibrary.org/obo/STATO_
+
+default_prefix: pkg
+default_range: string
+imports:
+  - linkml:types
+
+# ---------------------------------------------------------------- classes
+classes:
+
+  PaperKG:
+    tree_root: true
+    description: >-
+      Container for one paper's graph. It is a JSON envelope only; build_graph.py
+      does not emit a node for it.
+    attributes:
+      schema_version: {range: string}
+      paper_id:
+        range: string
+        required: true
+        description: PMID<digits>, PMC<digits>, DOI_<sanitized doi>, arXiv_<id> or a slug.
+      publication: {range: Publication, inlined: true}
+      document_versions: {range: DocumentVersion, multivalued: true, inlined_as_list: true}
+      sections: {range: Section, multivalued: true, inlined_as_list: true}
+      figures: {range: Figure, multivalued: true, inlined_as_list: true}
+      tables: {range: Table, multivalued: true, inlined_as_list: true}
+      equations: {range: Equation, multivalued: true, inlined_as_list: true}
+      references: {range: Reference, multivalued: true, inlined_as_list: true}
+      supplements: {range: SupplementItem, multivalued: true, inlined_as_list: true}
+      statements: {range: Statement, multivalued: true, inlined_as_list: true}
+      people: {range: Person, multivalued: true, inlined_as_list: true}
+      organizations: {range: Organization, multivalued: true, inlined_as_list: true}
+      grants: {range: Grant, multivalued: true, inlined_as_list: true}
+      keywords: {range: Keyword, multivalued: true, inlined_as_list: true}
+      research_questions: {range: ResearchQuestion, multivalued: true, inlined_as_list: true}
+      hypotheses: {range: Hypothesis, multivalued: true, inlined_as_list: true}
+      study_designs: {range: StudyDesign, multivalued: true, inlined_as_list: true}
+      populations: {range: Population, multivalued: true, inlined_as_list: true}
+      eligibility_criteria: {range: EligibilityCriterion, multivalued: true, inlined_as_list: true}
+      groups: {range: Group, multivalued: true, inlined_as_list: true}
+      sample_sets: {range: SampleSet, multivalued: true, inlined_as_list: true}
+      materials: {range: Material, multivalued: true, inlined_as_list: true}
+      variables: {range: Variable, multivalued: true, inlined_as_list: true}
+      process_steps: {range: ProcessStep, multivalued: true, inlined_as_list: true}
+      parameters: {range: Parameter, multivalued: true, inlined_as_list: true}
+      analyses: {range: Analysis, multivalued: true, inlined_as_list: true}
+      software: {range: Software, multivalued: true, inlined_as_list: true}
+      datasets: {range: Dataset, multivalued: true, inlined_as_list: true}
+      results: {range: Result, multivalued: true, inlined_as_list: true}
+      claims: {range: Claim, multivalued: true, inlined_as_list: true}
+      limitations: {range: Limitation, multivalued: true, inlined_as_list: true}
+      assumptions: {range: Assumption, multivalued: true, inlined_as_list: true}
+      evidence_links: {range: EvidenceLink, multivalued: true, inlined_as_list: true}
+      checklist_assessments: {range: ChecklistAssessment, multivalued: true, inlined_as_list: true}
+      findings: {range: Finding, multivalued: true, inlined_as_list: true}
+      artifact_probes: {range: ArtifactProbe, multivalued: true, inlined_as_list: true}
+      rubric_scores: {range: RubricScore, multivalued: true, inlined_as_list: true}
+      reproducibility: {range: ReproducibilityAssessment, inlined: true}
+      claim_evidence: {range: ClaimEvidence, multivalued: true, inlined_as_list: true}
+      negative_facts: {range: NegativeFact, multivalued: true, inlined_as_list: true}
+      deferred_items: {range: DeferredItem, multivalued: true, inlined_as_list: true}
+      entity_types: {range: EntityType, multivalued: true, inlined_as_list: true}
+      entities: {range: Entity, multivalued: true, inlined_as_list: true}
+      entity_mentions: {range: EntityMention, multivalued: true, inlined_as_list: true}
+      extraction_runs: {range: ExtractionRun, multivalued: true, inlined_as_list: true}
+      agents: {range: Agent, multivalued: true, inlined_as_list: true}
+
+  # ------------------------------------------------------------ base classes
+  Node:
+    abstract: true
+    description: Anything with a stable identifier and a short label.
+    slots: [id, label, description, notes, revised_by]
+
+  EvidencedNode:
+    abstract: true
+    is_a: Node
+    class_uri: pkg:EvidencedNode
+    description: >-
+      A record read from the paper (or computed from what it states). Must carry
+      evidence, the method by which it was obtained, a confidence and the run
+      that generated it.
+    slots: [evidence, extraction_method, confidence, generated_by, rationale]
+
+  Evidence:
+    is_a: Node
+    class_uri: pkg:Evidence
+    close_mappings: [oa:SpecificResource]
+    description: >-
+      Where in the source a record is stated. Either a verbatim quote (a literal
+      substring of the source text after the declared normalization) or a
+      region of a figure or table, or both.
+    slots: [quote, source_version, page, section_path, block_id, char_start,
+            char_end, figure, table, cell, bbox, verification, normalization]
+
+  # --------------------------------------------------------------- document
+  Publication:
+    is_a: Node
+    class_uri: fabio:ResearchPaper
+    slots: [title, doi, pmid, pmcid, arxiv_id, journal, year, volume, issue,
+            pages, authors, license, oa_status, publisher, crossref_relations,
+            update_notices, author_records, editors, keywords_of, received_date,
+            accepted_date, published_date, copyright_statement, copyright_holder,
+            article_type, subjects, related_articles, funded_by, reference_list, generated_by]
+
+  DocumentVersion:
+    is_a: Node
+    class_uri: pkg:DocumentVersion
+    broad_mappings: [prov:Entity, fabio:Manifestation]
+    slots: [version_of, version_type, media_type, source_url, retrieval_route,
+            sha256, retrieved_at, local_path, derived_from, generated_by]
+
+  Section:
+    is_a: Node
+    class_uri: doco:Section
+    slots: [heading, section_role, order, page_start, parent_section, source_version, generated_by]
+
+  Figure:
+    is_a: EvidencedNode
+    class_uri: doco:Figure
+    slots: [figure_label, caption, page, image_path, panels, in_supplement]
+
+  FigurePanel:
+    is_a: EvidencedNode
+    class_uri: pkg:FigurePanel
+    slots: [panel_label, plot_type, x_axis, y_axis, series, reading_tiers, bbox]
+
+  Table:
+    is_a: EvidencedNode
+    class_uri: doco:Table
+    slots: [table_label, caption, page, csv_path, image_path, n_rows, n_cols, table_notes,
+            cells, extraction_routes, in_supplement]
+
+  TableCell:
+    is_a: Node
+    class_uri: pkg:TableCell
+    slots: [row, col, header_path, raw_text, parsed_values, is_header, bbox]
+
+  Equation:
+    is_a: EvidencedNode
+    class_uri: doco:Formula
+    slots: [equation_label, latex, symbols, defines, page]
+
+  Reference:
+    is_a: Node
+    class_uri: biro:BibliographicReference
+    slots: [ref_number, raw_text, doi, pmid, title, year, resolution_status,
+            resolution_source, match_score, citation_intents, load_bearing,
+            retraction_status, citing_evidence, generated_by]
+
+  SupplementItem:
+    is_a: Node
+    class_uri: fabio:SupplementaryInformationFile
+    slots: [supplement_label, doi, source_url, media_type, access_class,
+            retrieved, local_path, retrieval_route, sha256, derived_path, child_paper_id, referenced_in, evidence,
+            generated_by]
+
+  Statement:
+    is_a: EvidencedNode
+    class_uri: pkg:Statement
+    description: >-
+      A declaration section of the paper: funding, ethics approval, consent,
+      competing interests, data/code availability, preregistration, author
+      contributions.
+    slots: [statement_type, text, identifiers, mentions_grants, mentions_organizations]
+
+  # ------------------------------------------------- people, organizations, grants
+  Person:
+    is_a: EvidencedNode
+    class_uri: pkg:Person
+    exact_mappings: [schema:Person]
+    description: >-
+      A person named by the publication: an author or editor. Identifiers (ORCID) are
+      written only as printed in the source or returned by a lookup tool.
+    slots: [name, given_name, family_name, orcid, affiliations, person_roles,
+            credit_roles, author_position, corresponding, equal_contribution]
+
+  Organization:
+    is_a: EvidencedNode
+    class_uri: pkg:Organization
+    exact_mappings: [schema:Organization]
+    description: >-
+      An organization named by the publication: an affiliation, funder, ethics body,
+      repository, site or publisher. Spellings of one organization are merged under
+      its Funder Registry or ROR id when one is printed or resolved, else by
+      normalized name; other spellings go to alternate_names.
+    slots: [name, alternate_names, ror, funder_id, organization_roles, country,
+            identifiers]
+
+  Grant:
+    is_a: EvidencedNode
+    class_uri: pkg:Grant
+    exact_mappings: [schema:Grant]
+    description: An award named by the publication, with its funder(s) and recipients.
+    slots: [award_id, funders, award_recipients, identifiers]
+
+  Keyword:
+    is_a: Node
+    class_uri: pkg:Keyword
+    close_mappings: [schema:DefinedTerm]
+    description: A keyword or subject term attached to the publication.
+    slots: [name, keyword_source, identifiers, generated_by]
+
+  # ------------------------------------------------------- experimental flow
+  ResearchQuestion:
+    is_a: EvidencedNode
+    class_uri: pkg:ResearchQuestion
+    slots: [statement_text, local_label]
+
+  Hypothesis:
+    is_a: EvidencedNode
+    class_uri: pkg:Hypothesis
+    slots: [statement_text, local_label, hypothesis_status, hypothesis_kind,
+            predicted_direction, about_variables, about_groups, addresses_question]
+
+  StudyDesign:
+    is_a: EvidencedNode
+    class_uri: pkg:StudyDesign
+    slots: [design_types, setting, n_sites, randomized, blinded,
+            preregistration, prospective, tests_hypotheses]
+
+  Population:
+    is_a: EvidencedNode
+    class_uri: pkg:Population
+    slots: [organism, population_description, recruitment, age_range,
+            n_screened, n_enrolled, n_analyzed, criteria]
+
+  EligibilityCriterion:
+    is_a: EvidencedNode
+    class_uri: pkg:EligibilityCriterion
+    slots: [criterion_kind, text]
+
+  Group:
+    is_a: EvidencedNode
+    class_uri: pkg:Group
+    slots: [group_role, defined_by, n, from_population]
+
+  SampleSet:
+    is_a: EvidencedNode
+    class_uri: pkg:SampleSet
+    description: The units entering one analysis (after exclusions), with counts per group.
+    slots: [group_counts, total_n, unit_of_analysis, exclusion_rule, used_by]
+
+  GroupCount:
+    is_a: Node
+    class_uri: pkg:GroupCount
+    slots: [group, n]
+
+  Material:
+    is_a: EvidencedNode
+    class_uri: pkg:Material
+    slots: [material_type, name, version, identifiers, access_class, source_url, part_of]
+
+  Variable:
+    is_a: EvidencedNode
+    class_uri: pkg:Variable
+    slots: [name, variable_role, unit, operationalization, measured_with]
+
+  ProcessStep:
+    is_a: EvidencedNode
+    class_uri: pkg:ProcessStep
+    close_mappings: [prov:Activity]
+    description: >-
+      One step of the method as the paper describes it. A derivation step (step_type
+      derivation) names the equations it starts from in inputs, the equation it arrives at
+      in outputs and the equations it applies in implements_equations, and the assumptions
+      it invokes in assumes; this is how links between equations are stated.
+    slots: [step_type, order, inputs, outputs, uses_software, uses_materials,
+            has_parameters, precedes, implements_equations, assumes]
+
+  Parameter:
+    is_a: EvidencedNode
+    class_uri: pkg:Parameter
+    slots: [name, value_text, numeric_value, unit, justification, parameter_status]
+
+  Analysis:
+    is_a: EvidencedNode
+    class_uri: pkg:Analysis
+    slots: [analysis_type, test_name, ontology_term, software_function,
+            uses_software, applied_to, variables, covariates,
+            multiplicity_correction, sidedness, validation_scheme,
+            has_parameters, order, assumes]
+
+  Software:
+    is_a: EvidencedNode
+    class_uri: schema:SoftwareSourceCode
+    slots: [name, version, source_url, license, identifiers]
+
+  Dataset:
+    is_a: EvidencedNode
+    class_uri: schema:Dataset
+    slots: [name, identifiers, source_url, access_class, license, dataset_role]
+
+  # ------------------------------------------------------------- results
+  Result:
+    is_a: EvidencedNode
+    class_uri: pkg:Result
+    close_mappings: [mp:Data]
+    slots: [statement_text, produced_by, sample_set, groups, variables,
+            direction, reported_in, values, derived_by, assumes]
+
+  StatisticValue:
+    is_a: EvidencedNode
+    class_uri: pkg:StatisticValue
+    slots: [statistic_kind, reading_tier, value, comparator, value_low, value_high, ci_low,
+            ci_high, ci_level, df, unit, measured_quantity, groups, raw_text,
+            reported_in, same_quantity_as]
+
+  # ------------------------------------------------------------- argument
+  Claim:
+    is_a: EvidencedNode
+    class_uri: mp:Claim
+    slots: [statement_text, claim_origin, claim_strength, claim_location, hedged, scope, cites_references, assumes]
+
+  Limitation:
+    is_a: EvidencedNode
+    class_uri: pkg:Limitation
+    slots: [statement_text, author_stated, qualifies]
+
+  Assumption:
+    is_a: EvidencedNode
+    class_uri: pkg:Assumption
+    description: >-
+      Something a model, derivation or analysis takes as given (a modeling assumption, an
+      ansatz, a boundary or initial condition, an approximation, a parameter regime), as
+      the paper states it. Records that rest on it name it in assumes. An assumption is
+      not a Limitation (a stated weakness) nor a Hypothesis (a prediction put to a test).
+    slots: [statement_text, local_label, assumption_kind, scope, author_stated]
+
+  EvidenceLink:
+    is_a: EvidencedNode
+    class_uri: pkg:EvidenceLink
+    description: >-
+      A reified argument edge (result supports claim, claim addresses
+      hypothesis, limitation qualifies claim) with its own rationale and
+      confidence.
+    slots: [link_subject, link_relation, link_object]
+
+  # ------------------------------------------------------------- audit
+  ChecklistAssessment:
+    is_a: EvidencedNode
+    class_uri: pkg:ChecklistAssessment
+    slots: [checklist, item_id, item_text, verdict, searched_sections, concerns]
+
+  Finding:
+    is_a: EvidencedNode
+    class_uri: pkg:Finding
+    slots: [finding_type, check_id, title, severity, finding_status, concerns,
+            computation, guideline_items, suggested_verification,
+            constructive_suggestion, generated_by_kind]
+
+  Computation:
+    is_a: Node
+    class_uri: pkg:Computation
+    slots: [formula, inputs_json, expected, observed, tolerance, script]
+
+  ArtifactProbe:
+    is_a: EvidencedNode
+    class_uri: pkg:ArtifactProbe
+    close_mappings: [prov:Activity]
+    slots: [target_url, artifact_kind, http_status, access_class, license,
+            version, last_activity, checked_at, about, failure_reason,
+            repo_features]
+
+  RubricScore:
+    is_a: EvidencedNode
+    class_uri: pkg:RubricScore
+    slots: [dimension, score, not_applicable, based_on]
+
+  ReproducibilityAssessment:
+    is_a: Node
+    class_uri: pkg:ReproducibilityAssessment
+    slots: [weighted_total, max_total, weights_json, robustness_flags,
+            minimum_information_needed, checked_at, generated_by]
+
+  ClaimEvidence:
+    is_a: Node
+    class_uri: pkg:ClaimEvidence
+    description: >-
+      The inputs a level-of-evidence judgment about one claim needs, derived by
+      scripts/claim_evidence.py from records that already carry verbatim evidence
+      (the claim's evidence links, results, analyses, sample sets, groups, study
+      designs and findings), each listed in based_on. Computed, not read: it quotes
+      nothing and carries no grade, score or threshold; choosing a grading scheme
+      is left to whoever reads these inputs. randomized, blinded and preregistration
+      hold every distinct value stated by the study designs selected for the claim
+      (more than one value means the designs disagree). Inputs that could not be
+      traced are named in missing_inputs.
+    slots: [for_claim, design_types, randomized, blinded, preregistration,
+            sample_sizes, units_of_analysis, control_groups, uncertainty_kinds,
+            n_supporting_results, n_independent_sample_sets, contradicting_results,
+            findings_for, findings_against, findings_on_contradicting, missing_inputs, based_on, generated_by]
+    slot_usage:
+      randomized: {multivalued: true}
+      blinded: {multivalued: true}
+      preregistration: {multivalued: true}
+
+  NegativeFact:
+    is_a: EvidencedNode
+    class_uri: pkg:NegativeFact
+    description: Something the paper does not state, with where it was looked for.
+    slots: [statement_text, searched_sections, searched_sources]
+
+  DeferredItem:
+    is_a: Node
+    class_uri: pkg:DeferredItem
+    slots: [target_url, deferral_category, reason, reprocess_path, about, generated_by]
+
+  # ------------------------------------------------------------- entities
+  EntityType:
+    is_a: Node
+    class_uri: pkg:EntityType
+    close_mappings: [skos:Concept]
+    description: >-
+      One entry of the paper's entity-type inventory: a seed type from the profile's list
+      (references/entity_types.yaml) confirmed for this paper, or an open type a model or
+      agent proposed with a justification quoted from the paper. Names which grounders may
+      resolve its entities.
+    slots: [name, type_origin, profiles, justification, grounders, generated_by]
+
+  Entity:
+    is_a: Node
+    class_uri: pkg:Entity
+    description: >-
+      A named thing the paper refers to (a gene, a model, a benchmark, a scale, a lemma...),
+      resolved from one or more verified mentions. Groundings are tool-resolved (an ontology
+      class, a registry id pinned to a version) and accepted by a stated method; the skos
+      match slots repeat each accepted grounding as a direct triple.
+    slots: [name, entity_type, alternate_names, identifiers, mentions, groundings,
+            grounding_status, record_links, exact_match, close_match, broad_match,
+            narrow_match, related_match, generated_by]
+
+  EntityMention:
+    is_a: EvidencedNode
+    class_uri: pkg:EntityMention
+    close_mappings: [oa:Annotation]
+    description: >-
+      One occurrence of an entity in a text block: the evidence quote is the mention's
+      surface text, located in the cited block with character offsets by the verifier.
+    slots: [mention_of, entity_type]
+
+  EntityGrounding:
+    is_a: Node
+    class_uri: pkg:EntityGrounding
+    description: >-
+      A grounding of an entity: the term or registry record a tool returned, the SKOS
+      relation, how the match was accepted, and the version of the resource it came from.
+    slots: [mapped_term, mapped_curie, mapped_label, mapping_relation, grounding_source,
+            match_type, mapping_query, resource_version, resource_sha256, decided_by,
+            decision_probability, generated_by]
+
+  EntityRecordLink:
+    is_a: Node
+    class_uri: pkg:EntityRecordLink
+    description: >-
+      An entity linked to a flow record (material, variable, step, analysis, population...)
+      because the record names it or its verified evidence contains a mention of it.
+    slots: [linked_record, link_basis, linked_slot]
+
+  # ------------------------------------------------------------- provenance
+  ExtractionRun:
+    is_a: Node
+    class_uri: prov:Activity
+    slots: [stage, started_at, ended_at, associated_agent, used, informed_by, run_parameters]
+
+  Agent:
+    is_a: Node
+    class_uri: prov:Agent
+    slots: [agent_kind, name, version]
+
+# ---------------------------------------------------------------- slots
+slots:
+  # identity / generic
+  id: {identifier: true, range: uriorcurie, description: Local id in extraction JSON; kb:<uuid5> after assembly.}
+  label: {slot_uri: rdfs:label, description: "Short name (<= 60 chars), never prose."}
+  description: {slot_uri: rdfs:comment}
+  notes: {slot_uri: skos:note}
+  rationale: {slot_uri: pkg:rationale, description: Required when extraction_method is inferred or computed.}
+  evidence:
+    slot_uri: pkg:hasEvidence
+    range: Evidence
+    multivalued: true
+    inlined_as_list: true
+  extraction_method: {slot_uri: pkg:extractionMethod, range: ExtractionMethod, required: true}
+  confidence: {slot_uri: pkg:confidence, range: float, minimum_value: 0, maximum_value: 1}
+  generated_by: {slot_uri: prov:wasGeneratedBy, range: ExtractionRun}
+  revised_by:
+    slot_uri: prov:wasInfluencedBy
+    range: ExtractionRun
+    multivalued: true
+    description: >-
+      Runs that changed this record after it was generated (an independent review's overlay).
+      generated_by stays the run that first generated it; set by scripts/apply_review.py, and by
+      scripts/score_rubric.py on a rubric score the review corrected.
+
+  # evidence
+  quote: {slot_uri: oa:exact}
+  source_version: {slot_uri: pkg:sourceVersion, range: DocumentVersion}
+  page: {slot_uri: pkg:page, range: integer, minimum_value: 1}
+  section_path: {slot_uri: pkg:sectionPath}
+  block_id: {slot_uri: pkg:blockId}
+  char_start: {slot_uri: oa:start, range: integer, minimum_value: 0}
+  char_end: {slot_uri: oa:end, range: integer, minimum_value: 0}
+  figure: {slot_uri: pkg:inFigure, range: Figure}
+  table: {slot_uri: pkg:inTable, range: Table}
+  cell: {slot_uri: pkg:inCell, description: "row,col of a table cell, e.g. 3,2"}
+  bbox: {slot_uri: pkg:bbox, description: "x0,y0,x1,y1 in PDF points, page-relative"}
+  verification: {slot_uri: pkg:verification, range: VerificationStatus}
+  normalization: {slot_uri: pkg:normalization, description: Name and version of the text normalization used for matching.}
+
+  # bibliographic
+  title: {slot_uri: dcterms:title}
+  doi: {slot_uri: bibo:doi}
+  pmid: {slot_uri: bibo:pmid}
+  pmcid: {slot_uri: pkg:pmcid}
+  arxiv_id: {slot_uri: pkg:arxivId}
+  journal: {slot_uri: dcterms:bibliographicCitation}
+  year: {slot_uri: pkg:year, range: integer}
+  volume: {slot_uri: bibo:volume}
+  issue: {slot_uri: bibo:issue}
+  pages: {slot_uri: bibo:pages}
+  authors: {slot_uri: dcterms:creator, multivalued: true, description: Names in printed order.}
+  license: {slot_uri: dcterms:license}
+  oa_status: {slot_uri: pkg:oaStatus}
+  publisher: {slot_uri: dcterms:publisher}
+  crossref_relations: {slot_uri: pkg:crossrefRelation, multivalued: true, description: "type|identifier, e.g. has-part|10.x/y.mm1"}
+  update_notices: {slot_uri: pkg:updateNotice, multivalued: true, description: "Errata, corrections, retractions, expressions of concern."}
+  author_records: {slot_uri: pkg:hasAuthor, range: Person, multivalued: true, description: "Authors as Person records, in printed order (see author_position)."}
+  editors: {slot_uri: pkg:hasEditor, range: Person, multivalued: true}
+  keywords_of: {slot_uri: pkg:hasKeyword, range: Keyword, multivalued: true}
+  received_date: {slot_uri: pkg:receivedDate, range: date}
+  accepted_date: {slot_uri: pkg:acceptedDate, range: date}
+  published_date: {slot_uri: pkg:publishedDate, range: date}
+  copyright_statement: {slot_uri: dcterms:rights}
+  copyright_holder: {slot_uri: pkg:copyrightHolder}
+  article_type: {slot_uri: pkg:articleType, description: "As declared by the publisher, e.g. research-article."}
+  subjects: {slot_uri: dcterms:subject, multivalued: true, description: Subject headings declared by the publisher.}
+  related_articles: {slot_uri: pkg:relatedArticle, multivalued: true, description: "type|identifier, e.g. correction-forward|10.x/y"}
+  funded_by: {slot_uri: pkg:fundedBy, range: Grant, multivalued: true}
+  mentions_grants: {slot_uri: pkg:mentionsGrant, range: Grant, multivalued: true}
+  mentions_organizations: {slot_uri: pkg:mentionsOrganization, range: Organization, multivalued: true}
+  given_name: {slot_uri: schema:givenName}
+  family_name: {slot_uri: schema:familyName}
+  orcid: {slot_uri: pkg:orcid, range: uri, pattern: "^https://orcid.org/\\d{4}-\\d{4}-\\d{4}-\\d{3}[0-9X]$"}
+  affiliations: {slot_uri: pkg:affiliation, range: Organization, multivalued: true}
+  person_roles: {slot_uri: pkg:personRole, range: PersonRole, multivalued: true}
+  credit_roles: {slot_uri: pkg:creditRole, range: CreditRole, multivalued: true}
+  author_position: {slot_uri: pkg:authorPosition, range: integer, minimum_value: 1}
+  corresponding: {slot_uri: pkg:corresponding, range: boolean}
+  equal_contribution: {slot_uri: pkg:equalContribution, range: boolean}
+  alternate_names: {slot_uri: schema:alternateName, multivalued: true}
+  ror: {slot_uri: pkg:ror, range: uri, pattern: "^https://ror.org/0[a-z0-9]{8}$"}
+  funder_id: {slot_uri: pkg:funderId, range: uri, description: "Crossref Funder Registry DOI as an https://doi.org/10.13039/<digits> IRI.", pattern: "^https://doi.org/10.13039/\\d+$"}
+  organization_roles: {slot_uri: pkg:organizationRole, range: OrganizationRole, multivalued: true}
+  country: {slot_uri: schema:addressCountry}
+  award_id: {slot_uri: pkg:awardId}
+  funders: {slot_uri: pkg:funder, range: Organization, multivalued: true}
+  award_recipients: {slot_uri: pkg:awardRecipient, range: Person, multivalued: true}
+  keyword_source: {slot_uri: pkg:keywordSource, range: KeywordSource}
+  version_type: {slot_uri: pkg:versionType, range: VersionType}
+  media_type: {slot_uri: dcterms:format}
+  source_url: {slot_uri: schema:url, range: uri}
+  retrieval_route: {slot_uri: pkg:retrievalRoute, range: RetrievalRoute}
+  sha256: {slot_uri: pkg:sha256}
+  retrieved_at: {slot_uri: pkg:retrievedAt, range: datetime}
+  local_path: {slot_uri: pkg:localPath, description: Path relative to the paper work directory.}
+  derived_from: {slot_uri: prov:wasDerivedFrom, range: DocumentVersion}
+  version_of: {slot_uri: pkg:versionOf, range: Publication, description: The publication this file is a version of.}
+  heading: {slot_uri: pkg:heading}
+  section_role: {slot_uri: pkg:sectionRole, range: SectionRole}
+  order: {slot_uri: pkg:order, range: integer}
+  page_start: {slot_uri: pkg:pageStart, range: integer}
+  parent_section: {slot_uri: pkg:parentSection, range: Section}
+  figure_label: {slot_uri: pkg:figureLabel}
+  caption: {slot_uri: pkg:caption}
+  image_path: {slot_uri: pkg:imagePath, description: "the image a person or model reads: the publisher's graphic when the package has it, else a PDF render"}
+  derived_path: {slot_uri: pkg:derivedPath, description: "a converted copy for reading (e.g. a TIFF supplement as PNG); local_path stays the file as published"}
+  panels: {slot_uri: pkg:hasPanel, range: FigurePanel, multivalued: true, inlined_as_list: true}
+  in_supplement: {slot_uri: pkg:inSupplement, range: SupplementItem}
+  panel_label: {slot_uri: pkg:panelLabel}
+  plot_type: {slot_uri: pkg:plotType, range: PlotType}
+  x_axis: {slot_uri: pkg:xAxis, description: "label [unit] (range)"}
+  y_axis: {slot_uri: pkg:yAxis}
+  series: {slot_uri: pkg:series, multivalued: true}
+  reading_tier: {slot_uri: pkg:readingTier, range: ReadingTier, description: 'How this value was read from its figure: printed_annotation or digitized_value. A qualitative trend or a description has no number, so it is a Result statement with figure evidence, not a StatisticValue.'}
+  reading_tiers: {slot_uri: pkg:readingTier, range: ReadingTier, multivalued: true, description: Reading tiers used for a figure panel.}
+  table_label: {slot_uri: pkg:tableLabel}
+  csv_path: {slot_uri: pkg:csvPath}
+  n_rows: {slot_uri: pkg:nRows, range: integer}
+  n_cols: {slot_uri: pkg:nCols, range: integer}
+  table_notes: {slot_uri: pkg:tableNotes}
+  cells: {slot_uri: pkg:hasCell, range: TableCell, multivalued: true, inlined_as_list: true}
+  extraction_routes: {slot_uri: pkg:extractionRoute, multivalued: true, description: "jats | pdf_text | vision; disagreements are findings"}
+  row: {slot_uri: pkg:row, range: integer, minimum_value: 0}
+  col: {slot_uri: pkg:col, range: integer, minimum_value: 0}
+  header_path: {slot_uri: pkg:headerPath, multivalued: true}
+  raw_text: {slot_uri: pkg:rawText}
+  parsed_values: {slot_uri: pkg:parsedValue, multivalued: true, description: "kind=value pairs parsed from the cell, e.g. mean=3.0, sd=0.0"}
+  is_header: {slot_uri: pkg:isHeader, range: boolean}
+  equation_label: {slot_uri: pkg:equationLabel}
+  latex: {slot_uri: pkg:latex}
+  symbols: {slot_uri: pkg:symbol, multivalued: true, description: "symbol: meaning"}
+  defines: {slot_uri: pkg:defines, range: Node, multivalued: true}
+  ref_number: {slot_uri: pkg:refNumber}
+  resolution_status: {slot_uri: pkg:resolutionStatus, range: ResolutionStatus}
+  resolution_source: {slot_uri: pkg:resolutionSource}
+  match_score: {slot_uri: pkg:matchScore, range: float}
+  citation_intents: {slot_uri: pkg:citationIntent, range: CitationIntent, multivalued: true}
+  load_bearing: {slot_uri: pkg:loadBearing, range: boolean, description: "The paper relies on this reference for a method, instrument, parameter or validation."}
+  retraction_status: {slot_uri: pkg:retractionStatus}
+  reference_list:
+    slot_uri: pkg:referenceListEntry
+    range: Reference
+    multivalued: true
+    broad_mappings: [frbr:part]
+    description: >-
+      The entries of the publication's reference list. Set by scripts/build_graph.py from the
+      references container, so every Reference is linked to the paper whether or not a citing
+      sentence was located. Not biro:references, which runs the other way: in BiRO it goes from a
+      bibliographic reference or record to the work it cites (domain biro:BibliographicReference or
+      biro:BibliographicRecord, range frbr:Endeavour). BiRO links a paper to its entries through an
+      intermediate list (paper frbr:part biro:ReferenceList, whose co:List items are the
+      biro:BibliographicReference entries); this graph has no list node, so the paper-to-entry link
+      is its own property, a narrower case of frbr:part (each entry is a part of the paper's text).
+      Not dcterms:references either: the objects are the entries, not the cited works.
+  citing_evidence: {slot_uri: pkg:citingEvidence, range: Evidence, multivalued: true, inlined_as_list: true}
+  supplement_label: {slot_uri: pkg:supplementLabel}
+  retrieved: {slot_uri: pkg:retrieved, range: boolean}
+  child_paper_id: {slot_uri: pkg:childPaperId, description: Work directory id of the parsed supplement.}
+  referenced_in: {slot_uri: pkg:referencedIn, range: Evidence, multivalued: true, inlined_as_list: true}
+  statement_type: {slot_uri: pkg:statementType, range: StatementType}
+  text: {slot_uri: pkg:text}
+  identifiers: {slot_uri: dcterms:identifier, multivalued: true, description: "Typed ids: RRID:..., IRB:..., NCT..., grant:..."}
+
+  # flow
+  statement_text: {slot_uri: pkg:statementText}
+  local_label: {slot_uri: pkg:localLabel, description: "The paper's own label (H1, RQ2, (a))"}
+  hypothesis_status: {slot_uri: pkg:hypothesisStatus, range: HypothesisStatus}
+  hypothesis_kind: {slot_uri: pkg:hypothesisKind, range: HypothesisKind}
+  predicted_direction: {slot_uri: pkg:predictedDirection}
+  about_variables: {slot_uri: pkg:aboutVariable, range: Variable, multivalued: true}
+  about_groups: {slot_uri: pkg:aboutGroup, range: Group, multivalued: true}
+  addresses_question: {slot_uri: pkg:addressesQuestion, range: ResearchQuestion, multivalued: true}
+  design_types: {slot_uri: pkg:designType, range: DesignType, multivalued: true}
+  setting: {slot_uri: pkg:setting}
+  n_sites: {slot_uri: pkg:nSites, range: integer}
+  randomized: {slot_uri: pkg:randomized, range: TriState}
+  blinded: {slot_uri: pkg:blinded, range: TriState}
+  preregistration: {slot_uri: pkg:preregistration, range: TriState}
+  prospective: {slot_uri: pkg:prospective, range: TriState}
+  tests_hypotheses: {slot_uri: pkg:testsHypothesis, range: Hypothesis, multivalued: true}
+  organism: {slot_uri: pkg:organism, description: "Name and, when resolved by a tool, a CURIE (NCBITaxon:9606)"}
+  population_description: {slot_uri: pkg:populationDescription}
+  recruitment: {slot_uri: pkg:recruitment}
+  age_range: {slot_uri: pkg:ageRange}
+  n_screened: {slot_uri: pkg:nScreened, range: integer, minimum_value: 0}
+  n_enrolled: {slot_uri: pkg:nEnrolled, range: integer, minimum_value: 0}
+  n_analyzed: {slot_uri: pkg:nAnalyzed, range: integer, minimum_value: 0}
+  criteria: {slot_uri: pkg:hasCriterion, range: EligibilityCriterion, multivalued: true}
+  criterion_kind: {slot_uri: pkg:criterionKind, range: CriterionKind}
+  group_role: {slot_uri: pkg:groupRole, range: GroupRole}
+  defined_by: {slot_uri: pkg:definedBy}
+  n: {slot_uri: pkg:n, range: integer, minimum_value: 0}
+  from_population: {slot_uri: pkg:fromPopulation, range: Population}
+  group_counts: {slot_uri: pkg:groupCount, range: GroupCount, multivalued: true, inlined_as_list: true}
+  group: {slot_uri: pkg:group, range: Group}
+  total_n: {slot_uri: pkg:totalN, range: integer, minimum_value: 0}
+  unit_of_analysis: {slot_uri: pkg:unitOfAnalysis, description: "What one counted unit is, in the paper's words (participant, animal, session, trial, cell, image, site); the unit total_n counts."}
+  exclusion_rule: {slot_uri: pkg:exclusionRule}
+  used_by: {slot_uri: pkg:usedBy, range: Analysis, multivalued: true}
+  material_type: {slot_uri: pkg:materialType, range: MaterialType}
+  name: {slot_uri: schema:name}
+  version: {slot_uri: schema:version}
+  access_class: {slot_uri: pkg:accessClass, range: AccessClass}
+  variable_role: {slot_uri: pkg:variableRole, range: VariableRole}
+  unit: {slot_uri: pkg:unit, description: Unit symbol or 'dimensionless'.}
+  operationalization: {slot_uri: pkg:operationalization}
+  measured_with: {slot_uri: pkg:measuredWith, range: Material, multivalued: true}
+  step_type: {slot_uri: pkg:stepType, range: StepType}
+  inputs: {slot_uri: pkg:hasInput, range: Node, multivalued: true}
+  outputs: {slot_uri: pkg:hasOutput, range: Node, multivalued: true}
+  uses_software: {slot_uri: pkg:usesSoftware, range: Software, multivalued: true}
+  uses_materials: {slot_uri: pkg:usesMaterial, range: Material, multivalued: true}
+  part_of:
+    slot_uri: pkg:partOf
+    range: Material
+    multivalued: true
+    description: >-
+      The material (apparatus, enclosure, device) this one is mounted on, housed in or a component of, as the
+      paper states it (a sensor mounted on a housing; a housing inside a shielded enclosure). The arrangement
+      itself (opposite walls, height) goes in description with the stating sentence as evidence. Acyclic (I20).
+  has_parameters: {slot_uri: pkg:hasParameter, range: Parameter, multivalued: true}
+  precedes: {slot_uri: pkg:precedes, range: Node, multivalued: true}
+  implements_equations: {slot_uri: pkg:implementsEquation, range: Equation, multivalued: true}
+  assumes: {slot_uri: pkg:assumes, range: Assumption, multivalued: true, description: "Assumptions this record rests on (an Assumption of this paper)."}
+  assumption_kind: {slot_uri: pkg:assumptionKind, range: AssumptionKind}
+  value_text: {slot_uri: pkg:valueText, description: The value as printed.}
+  numeric_value: {slot_uri: pkg:numericValue, range: float}
+  justification: {slot_uri: pkg:justification}
+  parameter_status: {slot_uri: pkg:parameterStatus, range: ParameterStatus}
+  analysis_type: {slot_uri: pkg:analysisType, range: AnalysisType}
+  test_name: {slot_uri: pkg:testName}
+  ontology_term: {slot_uri: pkg:ontologyTerm, range: uriorcurie, description: Only a tool-resolved CURIE; never guessed.}
+  software_function: {slot_uri: pkg:softwareFunction}
+  applied_to: {slot_uri: pkg:appliedTo, range: SampleSet, multivalued: true}
+  variables: {slot_uri: pkg:variable, range: Variable, multivalued: true}
+  covariates: {slot_uri: pkg:covariate, range: Variable, multivalued: true}
+  multiplicity_correction: {slot_uri: pkg:multiplicityCorrection}
+  sidedness: {slot_uri: pkg:sidedness}
+  validation_scheme: {slot_uri: pkg:validationScheme}
+  dataset_role: {slot_uri: pkg:datasetRole}
+
+  # results
+  produced_by: {slot_uri: pkg:producedBy, range: Analysis, multivalued: true}
+  derived_by:
+    slot_uri: pkg:derivedBy
+    range: ProcessStep
+    multivalued: true
+    description: >-
+      The derivation step(s) a result was derived by (an analytic result: a closed form, a bound,
+      an asymptotic value), when no statistical Analysis produced it. Use produced_by for the
+      analysis behind a computed or measured result; a result can have both (an analytic value
+      checked by a numerical analysis).
+  sample_set: {slot_uri: pkg:sampleSet, range: SampleSet, multivalued: true, description: 'One or more sample sets the result was computed on (e.g. one per task or condition).'}
+  groups: {slot_uri: pkg:concernsGroup, range: Group, multivalued: true}
+  direction: {slot_uri: pkg:direction}
+  reported_in: {slot_uri: pkg:reportedIn, range: Node, multivalued: true, description: "Figure, Table or Section ids."}
+  values: {slot_uri: pkg:hasValue, range: StatisticValue, multivalued: true, inlined_as_list: true}
+  statistic_kind: {slot_uri: pkg:statisticKind, range: StatisticKind, required: true}
+  value: {slot_uri: schema:value, range: float}
+  comparator: {slot_uri: pkg:comparator, range: Comparator}
+  value_low: {slot_uri: schema:minValue, range: float}
+  value_high: {slot_uri: schema:maxValue, range: float}
+  ci_low: {slot_uri: pkg:ciLow, range: float}
+  ci_high: {slot_uri: pkg:ciHigh, range: float}
+  ci_level: {slot_uri: pkg:ciLevel, range: float}
+  df: {slot_uri: pkg:df}
+  measured_quantity: {slot_uri: pkg:measuredQuantity, description: "What the number is about, in words."}
+  same_quantity_as: {slot_uri: pkg:sameQuantityAs, range: StatisticValue, multivalued: true}
+
+  # argument
+  claim_strength: {slot_uri: pkg:claimStrength, range: ClaimStrength}
+  claim_location: {slot_uri: pkg:claimLocation, range: SectionRole}
+  claim_origin:
+    slot_uri: pkg:claimOrigin
+    range: ClaimOrigin
+    required: true
+    description: >-
+      Whose finding the claim states: this paper's own data or analysis, earlier work the paper
+      cites, both, or a conjecture or proposal. Decided from the sentence (its verbs, "we found"
+      versus "has been shown", its citation markers), not from the section it is in. this_study
+      claims link to the Result or Analysis behind them (I21); prior_literature claims cite a
+      Reference or say why not in a rationale (I22).
+  cites_references:
+    slot_uri: pkg:citesReference
+    range: Reference
+    multivalued: true
+    description: >-
+      References cited inside the claim's own verified evidence span (its citation markers). Set by
+      verify_quotes.py from the markers in the citation syntax the paper uses; a reference no marker
+      confirms is removed; never inferred from topic.
+  hedged: {slot_uri: pkg:hedged, range: boolean}
+  scope: {slot_uri: pkg:scope}
+  author_stated: {slot_uri: pkg:authorStated, range: boolean}
+  qualifies: {slot_uri: pkg:qualifies, range: Claim, multivalued: true, description: "Shortcut kept for compatibility; state qualification once, as an EvidenceLink with relation qualifies and a rationale."}
+  link_subject: {slot_uri: rdf:subject, range: Node, required: true}
+  link_relation: {slot_uri: rdf:predicate, range: LinkRelation, required: true}
+  link_object: {slot_uri: rdf:object, range: Node, required: true}
+
+  # audit
+  checklist: {slot_uri: pkg:checklist, description: "Guideline or checklist id, e.g. STROBE-2007, core"}
+  item_id: {slot_uri: pkg:itemId}
+  item_text: {slot_uri: pkg:itemText, description: Paraphrase of the item.}
+  verdict: {slot_uri: pkg:verdict, range: ChecklistVerdict, required: true}
+  searched_sections: {slot_uri: pkg:searchedSection, multivalued: true}
+  searched_sources: {slot_uri: pkg:searchedSource, multivalued: true}
+  concerns: {slot_uri: pkg:concerns, range: Node, multivalued: true}
+  finding_type: {slot_uri: pkg:findingType, range: FindingType, required: true}
+  check_id: {slot_uri: pkg:checkId, required: true}
+  severity: {slot_uri: pkg:severity, range: Severity, required: true}
+  finding_status: {slot_uri: pkg:findingStatus, range: FindingStatus, required: true}
+  computation: {slot_uri: pkg:computation, range: Computation, inlined: true}
+  guideline_items: {slot_uri: pkg:guidelineItem, multivalued: true}
+  suggested_verification: {slot_uri: pkg:suggestedVerification}
+  constructive_suggestion: {slot_uri: pkg:constructiveSuggestion, description: "Author-facing, constructive wording of what would resolve the finding."}
+  generated_by_kind: {slot_uri: pkg:generatedByKind, range: FindingSource}
+  formula: {slot_uri: pkg:formula}
+  inputs_json: {slot_uri: pkg:inputsJson}
+  expected: {slot_uri: pkg:expected}
+  observed: {slot_uri: pkg:observed}
+  tolerance: {slot_uri: pkg:tolerance}
+  script: {slot_uri: pkg:script}
+  target_url: {slot_uri: pkg:targetUrl}
+  artifact_kind: {slot_uri: pkg:artifactKind, range: ArtifactKind}
+  http_status: {slot_uri: pkg:httpStatus, range: integer}
+  last_activity: {slot_uri: pkg:lastActivity}
+  checked_at: {slot_uri: pkg:checkedAt, range: datetime}
+  about: {slot_uri: pkg:about, range: Node}
+  failure_reason: {slot_uri: pkg:failureReason, range: DeferralCategory}
+  repo_features: {slot_uri: pkg:repoFeature, multivalued: true, description: "feature=value, e.g. license=MIT, has_tests=true"}
+  dimension: {slot_uri: pkg:dimension, range: RubricDimension, required: true}
+  score: {slot_uri: pkg:score, range: integer, minimum_value: 0, maximum_value: 3}
+  not_applicable: {slot_uri: pkg:notApplicable, range: boolean}
+  based_on: {slot_uri: pkg:basedOn, range: Node, multivalued: true}
+  weighted_total: {slot_uri: pkg:weightedTotal, range: float}
+  max_total: {slot_uri: pkg:maxTotal, range: float}
+  weights_json: {slot_uri: pkg:weightsJson}
+  robustness_flags: {slot_uri: pkg:robustnessFlag, multivalued: true}
+  minimum_information_needed: {slot_uri: pkg:minimumInformationNeeded, multivalued: true}
+  deferral_category: {slot_uri: pkg:deferralCategory, range: DeferralCategory, required: true}
+  reason: {slot_uri: pkg:reason}
+  reprocess_path: {slot_uri: pkg:reprocessPath}
+
+  for_claim: {slot_uri: pkg:forClaim, range: Claim, required: true}
+  sample_sizes: {slot_uri: pkg:sampleSize, range: integer, minimum_value: 0, multivalued: true, description: "Distinct sizes (total_n, else the sum of its group counts) of the sample sets traced from the claim's supporting results."}
+  units_of_analysis: {slot_uri: pkg:unitsOfAnalysis, multivalued: true, description: The distinct units of analysis of those sample sets.}
+  control_groups: {slot_uri: pkg:controlGroup, range: Group, multivalued: true, description: "Groups with role control or comparator in those sample sets or named by the supporting results."}
+  uncertainty_kinds: {slot_uri: pkg:uncertaintyKind, range: UncertaintyKind, multivalued: true, description: How the supporting results express uncertainty (see the UncertaintyKind enum).}
+  n_supporting_results: {slot_uri: pkg:nSupportingResults, range: integer, minimum_value: 0, description: Results linked to the claim by supports or partially_supports.}
+  n_independent_sample_sets: {slot_uri: pkg:nIndependentSampleSets, range: integer, minimum_value: 0, description: "Sample sets traced from the supporting results, counting sets that share a group as one (they overlap in units)."}
+  contradicting_results: {slot_uri: pkg:contradictingResult, range: Result, multivalued: true}
+  findings_for: {slot_uri: pkg:findingFor, range: Finding, multivalued: true, description: "Checks that ran and passed on the claim or the records behind it (supporting results and their values, analyses, selected designs, traced sample sets and groups)."}
+  findings_against: {slot_uri: pkg:findingAgainst, range: Finding, multivalued: true, description: "Confirmed or candidate findings with severity other than info (not passed checks) that concern the claim or the records behind it."}
+  findings_on_contradicting: {slot_uri: pkg:findingOnContradicting, range: Finding, multivalued: true, description: "Passed checks and (non-info, confirmed or candidate) concerns about the contradicting results, their values or analyses. Matching the contradicting side alone never puts a finding in findings_for or findings_against; a finding that also bears on the supporting side (a shared analysis, results on both sides) is listed there too."}
+  missing_inputs: {slot_uri: pkg:missingInput, multivalued: true, description: "Inputs that could not be traced, from a fixed list (e.g. no result linked, no sample size)."}
+
+  # entities
+  type_origin: {slot_uri: pkg:typeOrigin, range: TypeOrigin}
+  profiles: {slot_uri: pkg:profile, multivalued: true, description: Profile ids whose seed list holds this type.}
+  grounders: {slot_uri: pkg:grounder, multivalued: true, description: "Grounder names from references/entity_types.yaml (structsense:<Label>, huggingface_model, wikidata, ...)."}
+  entity_type: {slot_uri: pkg:entityType, range: EntityType}
+  mentions: {slot_uri: pkg:hasMention, range: EntityMention, multivalued: true}
+  mention_of: {slot_uri: pkg:mentionOf, range: Entity}
+  groundings: {slot_uri: pkg:hasGrounding, range: EntityGrounding, multivalued: true, inlined_as_list: true}
+  grounding_status: {slot_uri: pkg:groundingStatus, range: GroundingStatus}
+  record_links: {slot_uri: pkg:hasRecordLink, range: EntityRecordLink, multivalued: true, inlined_as_list: true}
+  exact_match: {slot_uri: skos:exactMatch, range: uri, multivalued: true}
+  close_match: {slot_uri: skos:closeMatch, range: uri, multivalued: true}
+  broad_match: {slot_uri: skos:broadMatch, range: uri, multivalued: true}
+  narrow_match: {slot_uri: skos:narrowMatch, range: uri, multivalued: true}
+  related_match: {slot_uri: skos:relatedMatch, range: uri, multivalued: true}
+  mapped_term: {slot_uri: pkg:mappedTerm, range: uri, required: true, description: The IRI a tool returned; never guessed.}
+  mapped_curie: {slot_uri: pkg:mappedCurie, description: "Compact form when a prefix registry knows the namespace (NCBITaxon:10116)."}
+  mapped_label: {slot_uri: pkg:mappedLabel}
+  mapping_relation: {slot_uri: pkg:mappingRelation, range: SkosRelation, required: true}
+  grounding_source: {slot_uri: pkg:groundingSource, required: true, description: "structsense:trusted:<ontology>, huggingface_model, doi, arxiv, wikidata, ..."}
+  match_type: {slot_uri: pkg:matchType, description: "How the tool matched: label, exact_synonym, registry_id, printed_identifier, search_candidate, ..."}
+  mapping_query: {slot_uri: pkg:mappingQuery, description: What was looked up (the paper's expansion of an abbreviation when it defines one).}
+  resource_version: {slot_uri: pkg:resourceVersion, description: "Ontology version IRI, registry revision (commit sha) or retrieval date of the resource the term came from."}
+  resource_sha256: {slot_uri: pkg:resourceSha256, description: sha256 of the ontology file the lexicon was built from (structsense cache lockfile).}
+  decided_by: {slot_uri: pkg:decidedBy, range: DecisionMethod, required: true}
+  decision_probability: {slot_uri: pkg:decisionProbability, range: float, minimum_value: 0, maximum_value: 1}
+  linked_record: {slot_uri: pkg:linkedRecord, range: Node, required: true}
+  link_basis: {slot_uri: pkg:linkBasis, range: LinkBasis, required: true}
+  linked_slot: {slot_uri: pkg:linkedSlot, description: The record slot that names the entity (for link_basis names_entity).}
+
+  # provenance
+  stage: {slot_uri: pkg:stage}
+  started_at: {slot_uri: prov:startedAtTime, range: datetime}
+  ended_at: {slot_uri: prov:endedAtTime, range: datetime}
+  associated_agent: {slot_uri: prov:wasAssociatedWith, range: Agent, multivalued: true}
+  used: {slot_uri: prov:used, range: DocumentVersion, multivalued: true}
+  informed_by:
+    slot_uri: prov:wasInformedBy
+    range: ExtractionRun
+    multivalued: true
+    description: >-
+      Earlier runs whose output this run read and acted on (the review: the runs that generated
+      the records it confirmed, changed, dropped or added a finding about).
+  run_parameters: {slot_uri: pkg:runParameter, multivalued: true}
+  agent_kind: {slot_uri: pkg:agentKind, range: AgentKind}
+
+# ---------------------------------------------------------------- enums
+# Each permissible value becomes a SKOS concept pkgv:<Enum>_<value> unless it
+# declares `meaning`. External mappings are recorded only when verified.
+enums:
+  TypeOrigin:
+    permissible_values:
+      seed: {description: From the profile's curated seed list.}
+      proposed: {description: Proposed for this paper with a justification quoted from it.}
+  GroundingStatus:
+    permissible_values:
+      grounded: {description: At least one grounding accepted.}
+      candidates_rejected: {description: Tools returned candidates; none was accepted.}
+      undecided: {description: Candidates await a decision (no decider was available).}
+      no_candidates: {description: The grounders ran and returned nothing.}
+      grounder_unavailable: {description: "The type's grounders could not run (no index, offline or a missing tool)."}
+      no_grounder: {description: No resolvable registry or ontology is configured for this type.}
+  SkosRelation:
+    permissible_values:
+      exactMatch: {meaning: skos:exactMatch}
+      closeMatch: {meaning: skos:closeMatch}
+      broadMatch: {meaning: skos:broadMatch}
+      narrowMatch: {meaning: skos:narrowMatch}
+      relatedMatch: {meaning: skos:relatedMatch}
+  DecisionMethod:
+    permissible_values:
+      tool_rule: {description: "Accepted by the tool's own deterministic rule (structsense exact label or synonym, unambiguous; an identifier printed in the paper)."}
+      decider: {description: Accepted by a decision model choosing among tool candidates.}
+      chat_escalation: {description: Accepted by a chat model after the decider was unsure.}
+      agent_decision: {description: Accepted by the host agent answering a decision request.}
+  LinkBasis:
+    permissible_values:
+      names_entity: {description: A name slot of the record equals the entity's name or one of its mentions.}
+      evidence_overlap: {description: "Co-mention, a weak link: the record's verified evidence quote in the same block contains a mention; the record mentions the entity, it is not necessarily about it."}
+  ExtractionMethod:
+    description: How a record was obtained from the source.
+    permissible_values:
+      text_stated: {description: Stated in body text.}
+      table_cell: {description: Read from a table cell.}
+      caption_stated: {description: Stated in a figure or table caption or note.}
+      figure_read: {description: "Read from a figure image: printed annotation, trend or digitized value."}
+      equation: {description: Read from an equation.}
+      computed: {description: Computed by a script from stated values.}
+      inferred: {description: Inferred by the extractor; requires rationale and supporting quotes.}
+      external_metadata: {description: "From Crossref, OpenAlex, PubMed, PMC, a repository API or another external source."}
+      document_metadata: {description: "From the source document's structured metadata (e.g. JATS front-matter tags), quoted from the document's text."}
+  VerificationStatus:
+    permissible_values:
+      verified_exact: {description: Quote is a literal substring of the source text.}
+      verified_normalized: {description: Quote matches after the declared normalization.}
+      verified_ocr: {description: "Quote matches source text in which a glyph the PDF text layer could not decode was read from the page image (parsed/glyph_map.json); located, but never counted as exact."}
+      visual_region: {description: "Read from a figure/table image region; checked by the independent reviewer, not by substring."}
+      judge_confirmed: {description: Re-read and confirmed by the independent reviewer.}
+      unverified: {description: Not located; records relying only on this are dropped.}
+  VersionType:
+    permissible_values:
+      version_of_record: {}
+      accepted_manuscript: {}
+      preprint: {}
+      supplement: {}
+      user_supplied: {}
+      extracted_text: {}
+  RetrievalRoute:
+    permissible_values:
+      user_supplied: {}
+      pmc_jats: {}
+      europepmc_jats: {}
+      pmc_cloud: {description: "PMC Article Datasets open-access package (pmc-oa-opendata S3), md5-checked"}
+      pmc_bin: {description: "PMC or Europe PMC article bin/ file URL"}
+      publisher_file: {description: "publisher's stated file URL for a supplement (e.g. PLOS article/file)"}
+      doi_target: {description: "the file a supplement DOI resolves to"}
+      publisher_oa: {}
+      unpaywall: {}
+      openalex: {}
+      arxiv: {}
+      biorxiv: {}
+      institutional_proxy: {}
+      repository: {}
+      not_retrieved: {}
+  SectionRole:
+    permissible_values:
+      title: {}
+      abstract: {}
+      introduction: {}
+      background: {}
+      methods: {}
+      results: {}
+      discussion: {}
+      conclusion: {}
+      limitations: {}
+      acknowledgements: {}
+      declarations: {}
+      references: {}
+      appendix: {}
+      supplement: {}
+      caption: {}
+      footnote: {description: "Table or page footnote, including author notes."}
+      front_matter: {description: "Authors, affiliations, history, permissions and other article metadata."}
+      peer_review: {description: Published peer-review history (JATS sub-article).}
+      other: {}
+  PlotType:
+    permissible_values:
+      line: {}
+      scatter: {}
+      bar: {}
+      box: {}
+      violin: {}
+      histogram: {}
+      heatmap: {}
+      roc: {}
+      schematic: {}
+      photograph: {}
+      micrograph: {}
+      gel_blot: {}
+      map: {}
+      network: {}
+      table_image: {}
+      other: {}
+  ReadingTier:
+    permissible_values:
+      printed_annotation: {description: Text or numbers printed inside the figure.}
+      qualitative_trend: {description: "Direction, ordering, crossing, saturation. Written as a Result statement_text with figure evidence (the figure region suffices) and listed in the panel reading_tiers; never a StatisticValue, which has a number."}
+      digitized_value: {description: Value estimated from axis calibration; always with an uncertainty band.}
+      descriptive: {description: "Description only (images without axes). Like qualitative_trend, a Result statement, never a StatisticValue."}
+  ResolutionStatus:
+    permissible_values:
+      resolved: {}
+      unresolved: {}
+      ambiguous: {}
+      not_attempted: {}
+  CitationIntent:
+    description: Subset of CiTO.
+    permissible_values:
+      uses_method_in: {meaning: cito:usesMethodIn}
+      obtains_background_from: {meaning: cito:obtainsBackgroundFrom}
+      confirms: {meaning: cito:confirms}
+      extends: {meaning: cito:extends}
+      disagrees_with: {meaning: cito:disagreesWith}
+      uses_data_from: {meaning: cito:usesDataFrom}
+      cites_as_authority: {meaning: cito:citesAsAuthority}
+      cites_as_data_source: {meaning: cito:citesAsDataSource}
+      cites_for_information: {meaning: cito:citesForInformation}
+      cites_as_recommended_reading: {meaning: cito:citesAsRecommendedReading}
+      uses_conclusions_from: {meaning: cito:usesConclusionsFrom}
+      cites: {meaning: cito:cites}
+  StatementType:
+    permissible_values:
+      funding: {}
+      ethics_approval: {}
+      consent: {}
+      competing_interests: {}
+      data_availability: {}
+      code_availability: {}
+      materials_availability: {}
+      preregistration: {}
+      author_contributions: {}
+      acknowledgements: {}
+      other: {}
+  ClaimOrigin:
+    permissible_values:
+      this_study: {description: "A finding of this paper's own data or analysis (\"we found\", \"our results show\")."}
+      prior_literature: {description: "A finding attributed to earlier work, usually with a citation (\"has been shown [12]\")."}
+      mixed: {description: "One sentence that compares or combines this study's finding with cited work (\"consistent with [12], we found\")."}
+      speculative: {description: "A conjecture, interpretation, implication or proposal for future work that no data here or cited tests."}
+      unknown: {description: "Not classified yet: set by merge.py for a claim from a fragment written before claim_origin existed. Never chosen by an extractor; shape I23 reports it until `local_llm.py origin` (or a rerun of pass E) classifies the claim."}
+  HypothesisStatus:
+    permissible_values:
+      stated: {description: Explicitly stated as a hypothesis or aim.}
+      implied: {description: Implied by the analyses; requires rationale.}
+  HypothesisKind:
+    permissible_values:
+      confirmatory: {}
+      exploratory: {}
+      unclear: {}
+  DesignType:
+    permissible_values:
+      randomized_controlled_trial: {}
+      non_randomized_trial: {}
+      cohort: {}
+      case_control: {}
+      cross_sectional: {}
+      diagnostic_accuracy: {}
+      prediction_model: {}
+      laboratory_experiment: {}
+      animal_study: {}
+      computational_benchmark: {}
+      simulation: {}
+      theoretical_derivation: {description: "Theoretical work: an analytic or mathematical derivation of a result (closed form, bound, proof, asymptotics) or a formal argument, from stated assumptions; deterministic, no data collected or analysed, no sampled units. The one value for theory: it also covers what an earlier general value `theoretical` named, so the classifier never chooses between two names for the same work; profiles and graphs that still carry `theoretical` are renamed on load (pkglib.LEGACY_DESIGN_TYPES)."}
+      numerical_verification: {description: "Deterministic numerical computation that checks an analytic result or a solver against it (error norms, convergence order); no sampled units."}
+      observational_measurement: {}
+      qualitative: {}
+      systematic_review: {}
+      meta_analysis: {}
+      case_report: {}
+      method_development: {}
+      narrative_review: {description: "A non-systematic review or perspective of prior work; no data are extracted or analysed."}
+      commentary: {description: "An editorial, commentary or opinion piece; no data are collected or analysed."}
+      other: {}
+  AssumptionKind:
+    permissible_values:
+      modeling: {description: "A modeling assumption about the system (linearity, homogeneity, isotropy, independence)."}
+      ansatz: {description: "An assumed form of the solution (a trial function, a separable form, a scaling form)."}
+      boundary_condition: {}
+      initial_condition: {}
+      approximation: {description: "An approximation or truncation (small parameter, leading order, neglected term)."}
+      parameter_regime: {description: "A range of parameters the result is restricted to."}
+      other: {}
+  TriState:
+    permissible_values:
+      "yes": {}
+      "no": {}
+      not_reported: {}
+      not_applicable: {}
+  CriterionKind:
+    permissible_values:
+      inclusion: {}
+      exclusion: {}
+  GroupRole:
+    permissible_values:
+      case: {}
+      control: {}
+      intervention: {}
+      comparator: {}
+      whole_sample: {}
+      subgroup: {}
+      training_set: {}
+      test_set: {}
+      other: {}
+  MaterialType:
+    permissible_values:
+      stimulus: {}
+      instrument_device: {}
+      questionnaire_scale: {}
+      reagent: {}
+      antibody: {}
+      cell_line: {}
+      organism_strain: {}
+      sample_specimen: {}
+      dataset_input: {}
+      protocol: {}
+      model_pretrained: {}
+      other: {}
+  AccessClass:
+    permissible_values:
+      open: {}
+      registration_required: {}
+      controlled_access: {}
+      on_request: {}
+      commercial_license: {}
+      paywalled: {}
+      dead: {}
+      not_stated: {}
+      unknown: {}
+  VariableRole:
+    permissible_values:
+      outcome: {}
+      predictor: {}
+      exposure: {}
+      covariate: {}
+      confounder: {}
+      grouping: {}
+      mediator: {}
+      moderator: {}
+      feature: {}
+      label_target: {}
+      other: {}
+  StepType:
+    permissible_values:
+      recruitment: {}
+      screening: {}
+      assignment: {}
+      intervention_exposure: {}
+      data_acquisition: {}
+      quality_control: {}
+      data_exclusion: {}
+      preprocessing: {}
+      feature_extraction: {}
+      statistical_analysis: {}
+      model_training: {}
+      model_evaluation: {}
+      simulation: {}
+      derivation: {description: "An analytic derivation step: from the equations in inputs, applying implements_equations and the assumptions in assumes, to the equation in outputs."}
+      sample_preparation: {}
+      measurement: {}
+      other: {}
+  ParameterStatus:
+    permissible_values:
+      stated: {}
+      stated_without_value: {description: Named but value missing.}
+      default_implied: {description: Implied to be a software default.}
+      in_supplement: {}
+      in_code: {}
+      not_reported: {description: "Expected for this method but never named in the paper or its supplements (a reporting gap; give a rationale)."}
+  AnalysisType:
+    permissible_values:
+      descriptive: {}
+      hypothesis_test: {}
+      correlation: {}
+      regression: {}
+      classification: {}
+      clustering: {}
+      dimensionality_reduction: {}
+      survival: {}
+      meta_analysis: {}
+      simulation: {}
+      numerical_verification: {description: "Compares a numerical solution with an analytic one or a reference solution (error norms, convergence order)."}
+      qualitative_coding: {}
+      other: {}
+  StatisticKind:
+    permissible_values:
+      n: {}
+      count: {}
+      percent: {}
+      proportion: {}
+      mean: {}
+      median: {}
+      sd: {}
+      se: {}
+      iqr: {}
+      min: {}
+      max: {}
+      range: {}
+      p_value: {}
+      test_statistic: {}
+      effect_size: {}
+      correlation: {}
+      r_squared: {}
+      odds_ratio: {}
+      risk_ratio: {}
+      hazard_ratio: {}
+      regression_coefficient: {}
+      auc: {}
+      accuracy: {}
+      precision: {}
+      recall: {}
+      sensitivity: {}
+      specificity: {}
+      f1: {}
+      error_rate: {}
+      rmse: {}
+      error_norm: {description: "A norm of the difference between a numerical and an analytic or reference solution (L1, L2, L-infinity, energy norm); name the norm in measured_quantity."}
+      convergence_order: {description: "Observed or proven order of convergence (the exponent p in error ~ h^p), with the discretization quantity in measured_quantity."}
+      asymptotic_value: {description: "A limiting or asymptotic value of a quantity (a limit, a leading-order coefficient), with the limit taken in measured_quantity."}
+      other: {}
+  UncertaintyKind:
+    description: >-
+      How a result expresses uncertainty, read from its StatisticValues: dispersion
+      of the data (sd, iqr, range) or precision of an estimate (se, ci), plus p_value
+      for a test. A point estimate, count, percent or test statistic alone is not
+      uncertainty.
+    permissible_values:
+      sd: {description: A value of kind sd.}
+      se: {description: A value of kind se.}
+      iqr: {description: A value of kind iqr.}
+      range: {description: "A value of kind range, or both a min and a max in one result."}
+      ci: {description: "A confidence interval: a value carrying ci_low and ci_high."}
+      p_value: {description: A value of kind p_value.}
+  Comparator:
+    permissible_values:
+      eq: {}
+      lt: {}
+      le: {}
+      gt: {}
+      ge: {}
+      approx: {}
+  ClaimStrength:
+    permissible_values:
+      descriptive: {}
+      associational: {}
+      comparative: {}
+      causal: {}
+      predictive: {}
+      mechanistic: {}
+      generalizing: {}
+      methodological: {description: Claim about a method's validity or utility.}
+      interpretive: {description: "Explains what a result means (a proposed reading of the evidence, not a new empirical statement)."}
+  LinkRelation:
+    permissible_values:
+      supports: {meaning: mp:supports}
+      partially_supports: {}
+      contradicts: {meaning: mp:challenges}
+      does_not_address: {}
+      addresses: {description: Claim or result addresses a hypothesis or question.}
+      qualifies: {description: Limitation qualifies a claim.}
+      tests: {description: Analysis tests a hypothesis.}
+  ChecklistVerdict:
+    permissible_values:
+      reported: {}
+      partially_reported: {}
+      not_reported: {}
+      not_applicable: {}
+      unclear: {}
+  FindingType:
+    permissible_values:
+      methodological_gap: {}
+      internal_inconsistency: {}
+      reporting_omission: {}
+      overclaim: {}
+      arithmetic_error: {}
+      statistical_concern: {}
+      reproducibility_barrier: {}
+      transcription_discrepancy: {description: Two routes to the same content disagree (e.g. table text layer vs image).}
+      check_passed: {description: A deterministic check that ran and passed; kept for coverage reporting.}
+  Severity:
+    permissible_values:
+      critical: {description: Would invalidate a headline claim if confirmed.}
+      major: {description: Materially weakens a claim or blocks reproduction.}
+      minor: {description: Reporting defect.}
+      info: {description: Clarification or check that passed.}
+  FindingStatus:
+    permissible_values:
+      confirmed: {}
+      candidate: {}
+      not_checkable: {}
+      refuted: {}
+  FindingSource:
+    permissible_values:
+      deterministic_check: {}
+      judgment: {}
+      reviewer: {}
+  ArtifactKind:
+    permissible_values:
+      supplement: {}
+      code_repository: {}
+      dataset: {}
+      protocol: {}
+      materials: {}
+      preprint: {}
+      registration: {}
+      software_package: {}
+      model_weights: {}
+      webpage: {}
+  DeferralCategory:
+    permissible_values:
+      paywalled: {}
+      no_oa_location: {}
+      fetch_failed: {}
+      network_artifact: {description: "Blocked by this environment's network, not by the provider."}
+      not_machine_readable: {}
+      licence_restricted: {}
+      controlled_access: {}
+      not_found: {}
+      out_of_scope: {}
+  RubricDimension:
+    permissible_values:
+      D1_data_availability: {}
+      D2_code_availability: {}
+      D3_computational_environment: {}
+      D4_method_parameter_completeness: {}
+      D5_materials_availability: {}
+      D6_analysis_transparency: {}
+      D7_result_verifiability: {}
+      D8_generalizability: {}
+  PersonRole:
+    permissible_values:
+      author: {}
+      editor: {}
+      reviewer: {}
+      other: {}
+  CreditRole:
+    description: CRediT contributor roles (NISO Z39.104-2022).
+    permissible_values:
+      conceptualization: {}
+      data_curation: {}
+      formal_analysis: {}
+      funding_acquisition: {}
+      investigation: {}
+      methodology: {}
+      project_administration: {}
+      resources: {}
+      software: {}
+      supervision: {}
+      validation: {}
+      visualization: {}
+      writing_original_draft: {}
+      writing_review_editing: {}
+  OrganizationRole:
+    permissible_values:
+      affiliation: {}
+      funder: {}
+      ethics_body: {}
+      repository: {}
+      site: {}
+      publisher: {}
+      other: {}
+  KeywordSource:
+    permissible_values:
+      author_keyword: {}
+      mesh: {description: MeSH heading assigned by PubMed.}
+      publisher_subject: {}
+  AgentKind:
+    permissible_values:
+      software: {}
+      language_model: {}
+      person: {}

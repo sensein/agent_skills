@@ -1,0 +1,66 @@
+{
+ "schema_version": "0.1.0",
+ "paper_id": "DOI_10_0000_example_1",
+ "publication": {"id": "pub", "label": "Example soil nitrogen study", "title": "Nitrogen supplementation and seedling height: a synthetic example", "doi": "10.0000/example.1", "year": 2024, "authors": ["A. Author", "B. Author"]},
+ "document_versions": [
+  {"id": "dv:pdf", "label": "supplied PDF", "version_of": "pub", "version_type": "user_supplied", "media_type": "application/pdf", "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "local_path": "source/paper.pdf", "retrieval_route": "user_supplied", "generated_by": "run:acquire"}
+ ],
+ "agents": [
+  {"id": "agent:paper-kg", "label": "paper-kg scripts", "agent_kind": "software", "name": "paper-kg", "version": "0.1.0"},
+  {"id": "agent:host-model", "label": "host language model", "agent_kind": "language_model", "name": "host model"}
+ ],
+ "extraction_runs": [
+  {"id": "run:acquire", "label": "acquire", "stage": "acquire", "started_at": "2024-01-01T00:00:00+00:00", "associated_agent": ["agent:paper-kg"]},
+  {"id": "run:extract", "label": "extract methods+results", "stage": "extract", "started_at": "2024-01-01T00:10:00+00:00", "associated_agent": ["agent:host-model"], "used": ["dv:pdf"]},
+  {"id": "run:checks", "label": "deterministic checks", "stage": "checks", "started_at": "2024-01-01T00:20:00+00:00", "associated_agent": ["agent:paper-kg"], "used": ["dv:pdf"]}
+ ],
+ "figures": [
+  {"id": "fig1", "label": "Fig. 1", "figure_label": "Fig. 1", "caption": "Seedling height by treatment.", "page": 3, "extraction_method": "caption_stated", "generated_by": "run:extract",
+   "evidence": [{"quote": "Seedling height by treatment.", "page": 3, "verification": "verified_exact", "source_version": "dv:pdf"}]}
+ ],
+ "hypotheses": [
+  {"id": "H1", "label": "H1 nitrogen increases height", "local_label": "H1", "statement_text": "Nitrogen supplementation increases seedling height.", "hypothesis_status": "stated", "hypothesis_kind": "confirmatory", "extraction_method": "text_stated", "confidence": 0.95, "generated_by": "run:extract",
+   "evidence": [{"quote": "We hypothesized that nitrogen supplementation increases seedling height", "page": 1, "section_path": "Introduction", "verification": "verified_exact", "source_version": "dv:pdf"}]}
+ ],
+ "groups": [
+  {"id": "g:treated", "label": "treated", "group_role": "intervention", "n": 20, "extraction_method": "text_stated", "generated_by": "run:extract",
+   "evidence": [{"quote": "20 pots received nitrogen", "page": 2, "verification": "verified_exact"}]},
+  {"id": "g:control", "label": "control", "group_role": "control", "n": 20, "extraction_method": "text_stated", "generated_by": "run:extract",
+   "evidence": [{"quote": "20 control pots", "page": 2, "verification": "verified_exact"}]}
+ ],
+ "sample_sets": [
+  {"id": "ss:main", "label": "analyzed pots", "total_n": 40, "group_counts": [{"group": "g:treated", "n": 20}, {"group": "g:control", "n": 20}], "extraction_method": "text_stated", "generated_by": "run:extract",
+   "evidence": [{"quote": "all 40 pots were analyzed", "page": 2, "verification": "verified_normalized"}]}
+ ],
+ "analyses": [
+  {"id": "an:ttest", "label": "Welch t-test height", "analysis_type": "hypothesis_test", "test_name": "Welch t-test", "applied_to": ["ss:main"], "extraction_method": "text_stated", "generated_by": "run:extract",
+   "evidence": [{"quote": "compared using Welch's t-test", "page": 2, "verification": "verified_exact"}]}
+ ],
+ "results": [
+  {"id": "R1", "label": "treated taller", "statement_text": "Treated seedlings were taller than controls.", "produced_by": ["an:ttest"], "sample_set": ["ss:main"], "reported_in": ["fig1"], "extraction_method": "text_stated", "generated_by": "run:extract",
+   "evidence": [{"quote": "treated seedlings were taller (t(37.2) = 2.10, p = .043)", "page": 3, "verification": "verified_exact"}],
+   "values": [
+    {"statistic_kind": "test_statistic", "value": 2.10, "df": "37.2", "comparator": "eq", "raw_text": "t(37.2) = 2.10", "extraction_method": "text_stated", "evidence": [{"quote": "t(37.2) = 2.10", "page": 3, "verification": "verified_exact"}]},
+    {"statistic_kind": "p_value", "value": 0.043, "comparator": "eq", "raw_text": "p = .043", "extraction_method": "text_stated", "evidence": [{"quote": "p = .043", "page": 3, "verification": "verified_exact"}]},
+    {"statistic_kind": "mean", "value": 12.4, "value_low": 12.0, "value_high": 12.8, "unit": "cm", "measured_quantity": "treated mean height read from Fig. 1", "extraction_method": "figure_read", "evidence": [{"figure": "fig1", "page": 3, "bbox": "72,400,300,600", "verification": "visual_region"}]}
+   ]}
+ ],
+ "claims": [
+  {"id": "C1", "label": "nitrogen improves growth", "statement_text": "Nitrogen supplementation improves early growth.", "claim_origin": "this_study", "claim_strength": "causal", "claim_location": "abstract", "extraction_method": "text_stated", "generated_by": "run:extract",
+   "evidence": [{"quote": "nitrogen supplementation improves early growth", "page": 1, "verification": "verified_exact"}]}
+ ],
+ "evidence_links": [
+  {"id": "link:1", "label": "R1 supports C1", "link_subject": "R1", "link_relation": "supports", "link_object": "C1", "extraction_method": "inferred", "rationale": "R1 is the only group comparison and matches the claim's direction.", "generated_by": "run:extract",
+   "evidence": [{"quote": "treated seedlings were taller", "page": 3, "verification": "verified_exact"}]}
+ ],
+ "findings": [
+  {"id": "F1", "label": "statcheck R1 passes", "finding_type": "check_passed", "check_id": "statcheck.t", "severity": "info", "finding_status": "confirmed", "concerns": ["R1"], "generated_by_kind": "deterministic_check", "extraction_method": "computed", "rationale": "p recomputed from t and df.", "generated_by": "run:checks",
+   "computation": {"formula": "2*(1-T.cdf(|t|, df))", "inputs_json": "{\"t\": 2.10, \"df\": 37.2}", "expected": "0.0425", "observed": "0.043", "tolerance": "rounding of reported p", "script": "scripts/checks/statcheck.py"}}
+ ],
+ "negative_facts": [
+  {"id": "NF1", "label": "no data availability statement", "statement_text": "The paper contains no data availability statement.", "searched_sections": ["full text", "declarations"], "extraction_method": "computed", "rationale": "keyword and section search over the parsed document", "generated_by": "run:checks"}
+ ],
+ "rubric_scores": [
+  {"id": "RS1", "label": "D1 data availability", "dimension": "D1_data_availability", "score": 0, "based_on": ["NF1"], "extraction_method": "computed", "rationale": "No statement and no repository found.", "generated_by": "run:checks"}
+ ]
+}

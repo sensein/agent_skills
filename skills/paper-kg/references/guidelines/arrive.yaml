@@ -1,0 +1,199 @@
+id: ARRIVE-2.0
+title: Animal Research - Reporting of In Vivo Experiments (ARRIVE 2.0)
+url: https://arriveguidelines.org/
+citation: "Percie du Sert N, Hurst V, Ahluwalia A, et al. The ARRIVE guidelines 2.0: updated guidelines for reporting animal research. PLoS Biol. 2020;18(7):e3000410."
+applies_to_design_types: [animal_study, laboratory_experiment]
+license_note: Items are paraphrased for audit use; consult the official checklist and its explanation and elaboration. Items 1-10 are the Essential 10; items 11-21 are the Recommended Set.
+items:
+  # Essential 10
+  - id: ARRIVE-2.0:1a
+    topic: design
+    text: "For each experiment, describe the groups compared, including control groups; if there was no control group, give the rationale."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:1b
+    topic: unit_of_analysis
+    text: "Define the experimental unit (for example a single animal, litter, or cage)."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:2a
+    topic: sample_size
+    text: "Specify the exact number of experimental units allocated to each group and in total."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:2b
+    topic: sample_size
+    text: "Explain how the sample size was decided, including any a priori calculation."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:3a
+    topic: exclusions
+    text: "Describe inclusion and exclusion criteria for units and data points, and whether they were set a priori."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:3b
+    topic: exclusions
+    text: "For each group, report any animals, units, or data points excluded, with reasons, or state that none were."
+    look_in: [results]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:3c
+    topic: exclusions
+    text: "For each analysis, report the exact n in each experimental group."
+    look_in: [results, caption]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:4a
+    topic: randomization
+    text: "State whether randomization was used to allocate units to groups and, if so, the method used to generate the sequence."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:4b
+    topic: confounding
+    text: "Describe the strategy used to minimize potential confounders such as treatment and measurement order or animal location, or state that they were not controlled."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: ARRIVE-2.0:5
+    topic: blinding
+    text: "Describe who knew group allocation at each stage (allocation, conduct, outcome assessment, analysis)."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:6a
+    topic: outcomes
+    text: "Clearly define all outcome measures assessed, such as cell death, molecular markers, or behavioral changes."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:6b
+    topic: outcomes
+    text: "For hypothesis-testing studies, specify the primary outcome measure."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:7a
+    topic: statistics
+    text: "Give details of the statistical methods for each analysis, including the software used."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:7b
+    topic: statistics
+    text: "Describe any methods used to check that the data met the assumptions of the statistical approach, and what was done if they did not."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: ARRIVE-2.0:8a
+    topic: animals
+    text: "Report species, strain and substrain, sex, age or developmental stage, and, if relevant, weight."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:8b
+    topic: animals
+    text: "Report further animal details such as source, health or immune status, genetic modification status, genotype, and previous procedures."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: ARRIVE-2.0:9a
+    topic: procedures
+    text: "For each group, describe the procedures in enough detail to replicate them: what was done, how, and with what."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:9b
+    topic: procedures
+    text: "Describe when and how often procedures were performed."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: ARRIVE-2.0:9c
+    topic: procedures
+    text: "Describe where procedures were performed, including any acclimatization periods."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: ARRIVE-2.0:9d
+    topic: procedures
+    text: "Explain the rationale for the procedures."
+    look_in: [methods]
+    default_severity_if_missing: info
+  - id: ARRIVE-2.0:10a
+    topic: results
+    text: "For each experiment and outcome, report summary statistics per group with a measure of variability."
+    look_in: [results, caption]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:10b
+    topic: results
+    text: "Where applicable, report the effect size with a confidence interval."
+    look_in: [results]
+    default_severity_if_missing: major
+  # Recommended Set
+  - id: ARRIVE-2.0:11
+    topic: abstract
+    text: "Provide an accurate abstract covering objectives, species or strain, key methods, principal findings, and conclusions."
+    look_in: [abstract]
+    default_severity_if_missing: minor
+  - id: ARRIVE-2.0:12a
+    topic: background
+    text: "Explain the scientific background and the gap in knowledge the study addresses."
+    look_in: [introduction, background]
+    default_severity_if_missing: info
+  - id: ARRIVE-2.0:12b
+    topic: background
+    text: "Explain the choice of species and model, and its relevance to the scientific objectives."
+    look_in: [introduction, methods]
+    default_severity_if_missing: minor
+  - id: ARRIVE-2.0:13
+    topic: objectives
+    text: "State the objectives or hypotheses of each experiment."
+    look_in: [introduction]
+    default_severity_if_missing: minor
+  - id: ARRIVE-2.0:14
+    topic: ethics
+    text: "Name the ethical review body that approved the work, with relevant license or protocol numbers, or explain why approval was not sought."
+    look_in: [methods, declarations]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:15
+    topic: housing
+    text: "Describe housing and husbandry conditions, including enrichment."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: ARRIVE-2.0:16a
+    topic: welfare
+    text: "Describe animal care and welfare monitoring, including interventions to reduce pain or distress."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: ARRIVE-2.0:16b
+    topic: welfare
+    text: "Report any expected or unexpected adverse events."
+    look_in: [results]
+    default_severity_if_missing: minor
+  - id: ARRIVE-2.0:16c
+    topic: welfare
+    text: "Describe the humane endpoints, the signs monitored, and their frequency."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: ARRIVE-2.0:17a
+    topic: interpretation
+    text: "Interpret the results in light of the objectives, existing literature, and study limitations, including sources of bias and imprecision."
+    look_in: [discussion]
+    default_severity_if_missing: minor
+  - id: ARRIVE-2.0:17b
+    topic: interpretation
+    text: "Comment on implications for replacement, reduction, or refinement of animal use (the 3Rs)."
+    look_in: [discussion]
+    default_severity_if_missing: info
+  - id: ARRIVE-2.0:18
+    topic: generalizability
+    text: "Discuss whether and how findings may generalize to other species or conditions, including relevance to human biology."
+    look_in: [discussion]
+    default_severity_if_missing: minor
+  - id: ARRIVE-2.0:19
+    topic: registration
+    text: "State whether a protocol was prepared before the study and whether and where it was registered."
+    look_in: [methods, declarations]
+    default_severity_if_missing: minor
+  - id: ARRIVE-2.0:20
+    topic: data_availability
+    text: "Provide a statement on whether and where the study data are available."
+    look_in: [declarations]
+    default_severity_if_missing: major
+  - id: ARRIVE-2.0:21a
+    topic: conflicts_of_interest
+    text: "Declare potential conflicts of interest, or state that there are none."
+    look_in: [declarations]
+    default_severity_if_missing: minor
+  - id: ARRIVE-2.0:21b
+    topic: funding
+    text: "List funding sources and describe the funders' role."
+    look_in: [declarations, acknowledgements]
+    default_severity_if_missing: minor

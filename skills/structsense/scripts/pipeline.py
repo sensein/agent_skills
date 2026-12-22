@@ -141,6 +141,15 @@ def extract(text: str, *, model: str, task: str, ner_domain: str = "general",
         out["key_terms"] = dedupe(valid, key_fields=("term", "start", "end"))
     if resources:
         out["extracted_resources"] = resources  # BKR records (resource_kg merges chunk duplicates)
+    # the paper's own bibliographic block, as printed: the earliest chunk (the front
+    # matter) wins per field; resource_kg checks every value against the text
+    paper: dict[str, Any] = {}
+    for _start, r in sorted(results, key=lambda x: x[0]):
+        for k, v in (r.get("paper") or {}).items() if isinstance(r.get("paper"), dict) else ():
+            if v and k not in paper:
+                paper[k] = v
+    if paper:
+        out["paper"] = paper
     out["task_type"] = task
     return out
 
@@ -419,6 +428,22 @@ def judge(aligned: dict, source_text: str, *, model: str,
 # Driver
 # ---------------------------------------------------------------------------
 
+def concept_mapper(mapper_backend: str, local_mapping_url: str = "http://localhost:8000",
+                   ask_user: Optional[Callable[[str], Optional[str]]] = None):
+    """The stage-2 ConceptMapper for a --mapper / --mapper-url choice.
+
+    Shared with the human-feedback step so a reviewer's remap queries the same
+    sources the extraction was mapped with.
+    """
+    from concept_mapping import ConceptMapper
+    named = {"local": "local_hybrid", "local_hybrid": "local_hybrid", "ols": "ols",
+             "bioportal": "bioportal"}
+    if mapper_backend != "config" and mapper_backend not in named:
+        raise ValueError(f"unknown mapper backend: {mapper_backend!r}")
+    sources = None if mapper_backend == "config" else ["trusted", named[mapper_backend]]
+    return ConceptMapper(sources=sources, local_url=local_mapping_url, ask_user=ask_user)
+
+
 def run(text: str, *, task: str, extractor_model: str,
         mapper_backend: Optional[str], judge_model: Optional[str],
         chunk_size: int = 2000, max_workers: int = 8,
@@ -497,13 +522,8 @@ def run(text: str, *, task: str, extractor_model: str,
         # concept_mapping.json's sources_priority (trusted -> local hybrid -> OLS MCP ->
         # BioPortal); a named backend is trusted -> that backend.
         t0 = time.monotonic()
-        from concept_mapping import ConceptMapper, map_result
-        named = {"local": "local_hybrid", "local_hybrid": "local_hybrid", "ols": "ols",
-                 "bioportal": "bioportal"}
-        if mapper_backend != "config" and mapper_backend not in named:
-            raise ValueError(f"unknown mapper backend: {mapper_backend!r}")
-        sources = None if mapper_backend == "config" else ["trusted", named[mapper_backend]]
-        cm = ConceptMapper(sources=sources, local_url=local_mapping_url, ask_user=ask_user)
+        from concept_mapping import map_result
+        cm = concept_mapper(mapper_backend, local_mapping_url, ask_user)
         if not cm.usable_sources():
             raise RuntimeError("concept mapping is mandatory and tool-only (rule 15), and no source in "
                                f"{cm.sources} is usable: index the trusted ontologies (python -m "
@@ -624,6 +644,9 @@ def default_output_path(input_path: Optional[str], explicit_out: Optional[str]) 
 def _main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", choices=["ner", "resource", "structured"], default="ner")
+    ap.add_argument("--check-activity", action=argparse.BooleanOptionalAction, default=None,
+                    help="resource task: check whether each resource is still maintained (network). "
+                         "Default: activity.enabled in resource_kg_config.json")
     ap.add_argument("--input", required=True, action="append",
                     help="path to a .txt input, or a directory of them. Repeatable. "
                          "More than one input runs each in turn and then merges the "
@@ -794,7 +817,10 @@ def _main():
         if args.task == "ner" and (args.feedback or args.human_feedback == "interactive"):
             import human_feedback as hf
             import review_loop as rl
-            tools = rl.Tools()
+            # Remaps go through the mapper stage 2 used, not the default cascade.
+            tools = rl.Tools(mapper=concept_mapper(mapper, args.mapper_url,
+                                                   None if args.non_interactive else _stdin_ask)
+                             if mapper else None)
             if args.feedback:
                 spec = json.loads(Path(args.feedback).read_text())
                 for e in hf.apply_feedback("ner", result, (spec.get("ops") if isinstance(spec, dict) else spec) or [],
@@ -827,8 +853,10 @@ def _main():
                 (work_root / f"{in_path.stem}_kg_plan.json").write_text(json.dumps(kg_plan, indent=2))
             from json_to_ttl import result_to_ttl
             from validate_ttl import validate_file
-            ttl, conv = result_to_ttl(result, kg_plan=kg_plan, source_path=in_path)
             out_path = Path(args.out) if args.out else out_dir / f"{in_path.stem}.ttl"
+            ttl, conv = result_to_ttl(result, kg_plan=kg_plan, source_path=in_path,
+                                      check_activity=args.check_activity, resolve_doi=None,
+                                      text_out=out_path.with_suffix(".source.txt"))
             out_path.write_text(ttl)
             gate = validate_file(out_path)
             if not gate["ok"]:

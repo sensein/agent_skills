@@ -1,0 +1,63 @@
+# Core evidence shapes: reusable by any skill whose records point at evidence with pkg:hasEvidence.
+# Targets are class-free (subjects or objects of a property), so importing this module needs none
+# of paper-kg's classes. A consumer binds a shape to its own classes by adding triples such as
+#     pkgs:EvidenceLocates sh:targetClass ex:MyEvidence .
+# in its own bindings file (the shape IRI stays the same, so messages stay the same).
+# Fix the data, never loosen these.
+@prefix sh:     <http://www.w3.org/ns/shacl#> .
+@prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:    <http://www.w3.org/2002/07/owl#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix oa:     <http://www.w3.org/ns/oa#> .
+@prefix pkg:    <https://brainkb.org/paper-kg/> .
+@prefix pkgv:   <https://brainkb.org/paper-kg/vocab/> .
+@prefix pkgs:   <https://brainkb.org/paper-kg/shapes/> .
+
+<https://brainkb.org/paper-kg/shapes/core/evidence> a owl:Ontology ;
+    owl:versionIRI <https://brainkb.org/paper-kg/shapes/core/evidence/0.2.0> ;
+    owl:versionInfo "0.2.0" ;
+    dcterms:title "paper-kg core evidence shapes" ;
+    dcterms:description "Evidence locates something (a quote or a figure/table region), carries a verification status, and text-stated records have verified evidence. Class-free targets; reusable." ;
+    dcterms:license <https://www.apache.org/licenses/LICENSE-2.0> ;
+    sh:declare [ sh:prefix "pkg" ; sh:namespace "https://brainkb.org/paper-kg/"^^xsd:anyURI ] ,
+               [ sh:prefix "pkgv" ; sh:namespace "https://brainkb.org/paper-kg/vocab/"^^xsd:anyURI ] ,
+               [ sh:prefix "oa" ; sh:namespace "http://www.w3.org/ns/oa#"^^xsd:anyURI ] .
+
+# I14. Evidence locates something: a quote, or a figure/table region; and says how it was verified.
+pkgs:EvidenceLocates a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/core/evidence> ;
+    sh:targetObjectsOf pkg:hasEvidence ;
+    sh:or ( [ sh:path oa:exact ; sh:minCount 1 ]
+            [ sh:path pkg:inFigure ; sh:minCount 1 ]
+            [ sh:path pkg:inTable ; sh:minCount 1 ] ) ;
+    sh:property [ sh:path pkg:verification ; sh:minCount 1 ; sh:message "I14: evidence carries a verification status." ] ;
+    sh:message "I14: evidence needs a quote or a figure/table locator." .
+
+# I2. Text-, table- and caption-stated records need at least one VERIFIED evidence item.
+pkgs:VerifiedEvidence a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/core/evidence> ;
+    sh:targetSubjectsOf pkg:extractionMethod ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I2: a text/table/caption-stated record has no verified evidence (verified_exact, verified_normalized, verified_ocr or judge_confirmed)." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/core/evidence> ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:extractionMethod ?m .
+            FILTER (?m IN (pkgv:ExtractionMethod_text_stated, pkgv:ExtractionMethod_table_cell, pkgv:ExtractionMethod_caption_stated))
+            FILTER NOT EXISTS {
+                $this pkg:hasEvidence ?e . ?e pkg:verification ?v .
+                FILTER (?v IN (pkgv:VerificationStatus_verified_exact, pkgv:VerificationStatus_verified_normalized, pkgv:VerificationStatus_verified_ocr, pkgv:VerificationStatus_judge_confirmed))
+            }
+        }""" ] .
+
+# I3. Figure reads point at a figure.
+pkgs:FigureReadEvidence a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/core/evidence> ;
+    sh:targetSubjectsOf pkg:extractionMethod ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I3: a figure_read record needs evidence that points at a figure (pkg:inFigure)." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/core/evidence> ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:extractionMethod pkgv:ExtractionMethod_figure_read .
+            FILTER NOT EXISTS { $this pkg:hasEvidence ?e . ?e pkg:inFigure ?f }
+        }""" ] .

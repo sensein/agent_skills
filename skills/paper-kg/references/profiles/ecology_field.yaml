@@ -1,0 +1,128 @@
+id: ecology_field
+title: Ecology, evolution, and field studies
+mixable: true
+detect:
+  design_types: [observational_measurement, laboratory_experiment, animal_study, cohort, cross_sectional, meta_analysis, simulation]
+  cues:
+    - "species"
+    - "population"
+    - "habitat"
+    - "field site"
+    - "plot"
+    - "transect"
+    - "quadrat"
+    - "abundance"
+    - "biodiversity"
+    - "species richness"
+    - "occupancy"
+    - "detection probability"
+    - "mark-recapture"
+    - "camera trap"
+    - "phylogenetic"
+    - "climate"
+    - "season"
+    - "spatial autocorrelation"
+    - "mixed model"
+    - "random effect"
+    - "specimens"
+  min_cue_hits: 3
+guidelines: [ARRIVE-2.0, MDAR-2021, PRISMA-2020]
+checklist_items:
+  - id: ecology_field:spatial-temporal-pseudoreplication
+    text: "Check whether the replication unit (site, plot, population) matches the scale of the treatment or inference, and whether repeated samples from the same site or time are treated as independent."
+    look_in: [methods]
+    default_severity_if_missing: critical
+    why: "Pseudoreplication at the site or time level inflates degrees of freedom and false positives."
+  - id: ecology_field:spatial-autocorrelation
+    text: "Check whether spatial or temporal autocorrelation in residuals was assessed and accounted for."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Autocorrelated residuals violate independence and bias inference."
+  - id: ecology_field:imperfect-detection
+    text: "Check whether imperfect detection was accounted for (occupancy, distance sampling, or mark-recapture models) when estimating presence, abundance, or survival."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Ignoring detection probability confounds true absence or decline with non-detection."
+  - id: ecology_field:sampling-effort
+    text: "Check that sampling effort (time, area, traps, observers) is reported and standardized or modeled across sites and periods."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Unequal effort produces spurious differences in counts and richness."
+  - id: ecology_field:site-description
+    text: "Check that site locations (coordinates or a stated reason for withholding), habitat, climate, dates, and seasons of sampling are reported."
+    look_in: [methods, supplement]
+    default_severity_if_missing: minor
+    why: "Context is essential for interpretation, reuse, and generalization."
+  - id: ecology_field:taxonomic-identification
+    text: "Check how taxa were identified (keys, experts, genetic barcoding), the taxonomic authority used, and whether voucher specimens were deposited."
+    look_in: [methods]
+    default_severity_if_missing: minor
+    why: "Misidentification propagates into all downstream analyses."
+  - id: ecology_field:phylogenetic-nonindependence
+    text: "For cross-species comparisons, check whether phylogenetic non-independence was accounted for."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Related species share traits, so treating them as independent inflates significance."
+  - id: ecology_field:model-random-effects
+    text: "Check that mixed models report the full random-effects structure, how it was chosen, and convergence diagnostics."
+    look_in: [methods, supplement]
+    default_severity_if_missing: minor
+    why: "Misspecified random effects change fixed-effect inference."
+  - id: ecology_field:model-selection
+    text: "Check how candidate models were defined and selected (information criteria, averaging) and whether inference accounts for the selection."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+    why: "Data dredging across many candidate models produces overconfident inference."
+  - id: ecology_field:permits-welfare
+    text: "Check that collection and research permits, animal handling approvals, and access agreements with landowners or Indigenous communities are reported."
+    look_in: [methods, declarations]
+    default_severity_if_missing: major
+    why: "Field work requires permits and ethical approvals, and benefit-sharing norms apply."
+  - id: ecology_field:observer-bias
+    text: "Check whether observers were trained, whether observer identity was recorded and modeled, and whether observers were blind to treatment where feasible."
+    look_in: [methods]
+    default_severity_if_missing: minor
+    why: "Observer differences are a common, often unmodeled source of variation and bias."
+  - id: ecology_field:data-deposition
+    text: "Check whether occurrence, trait, or sequence data are deposited in community repositories with metadata standards such as Darwin Core."
+    look_in: [declarations]
+    default_severity_if_missing: major
+    why: "Ecological data are expected to be shared for synthesis and reuse."
+  - id: ecology_field:scale-of-inference
+    text: "Check that conclusions are limited to the spatial, temporal, and taxonomic scope sampled."
+    look_in: [discussion, conclusion]
+    default_severity_if_missing: minor
+    why: "Extrapolation beyond sampled conditions is a frequent overclaim."
+deterministic_checks:
+  - percent_from_counts
+  - parts_sum_to_whole
+  - percent_sum_100
+  - n_flow
+  - cross_mention_equality
+  - mean_sd_plausibility
+  - statcheck
+  - t_from_summary
+  - effect_size_p_coherence
+  - ci_contains_estimate
+  - multiplicity_count
+  - dangling_crossrefs
+  - decimal_precision
+ontologies: [NCBITaxon, ENVO, PATO, PO, UBERON, GO, BCO, UO]
+repository_patterns: [GBIF, Dryad, Knowledge Network for Biocomplexity, DataONE, Movebank, BOLD, GenBank, TreeBASE, EDI, Zenodo]
+rubric_weights:
+  D1_data_availability: 1
+  D2_code_availability: 1
+  D3_computational_environment: 1
+  D4_method_parameter_completeness: 1
+  D5_materials_availability: 1
+  D6_analysis_transparency: 1
+  D7_result_verifiability: 1
+  D8_generalizability: 1
+robustness_flags:
+  - "single site"
+  - "single season"
+  - "single year"
+  - "pseudoreplication"
+  - "unequal sampling effort"
+  - "detection not modeled"
+  - "spatial autocorrelation ignored"

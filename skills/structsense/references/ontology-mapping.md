@@ -18,11 +18,15 @@ Everything below is configuration: `concept_mapping.json` (sources, match
 properties, routing, tiers) and `trusted_ontologes/priority.md` (which ontology
 files, in what priority). Nothing about a particular ontology is in code.
 
-`sources_priority` (default `["trusted", "local_hybrid", "ols", "bioportal"]`) is walked in
+`sources_priority` (default `["trusted", "semantic", "local_hybrid", "ols", "bioportal"]`) is walked in
 order; an item goes to the next source only if every earlier one left it unmapped,
 and an unavailable source is skipped, not fatal:
 
-1. **Trusted ontologies** — the files in `trusted_ontologes/`, in
+1. **Trusted ontologies** — the files listed in `ontologies.json`, fetched on first use from their
+   publishers (OBO PURLs, GitHub releases, AberOWL; BioPortal with a key) into the
+   local cache, with what was fetched recorded in its `ontologies.lock.json` (`${STRUCTSENSE_ONTOLOGY_CACHE:-${XDG_CACHE_HOME:-~/.cache}/structsense/ontologies}`;
+   `python -m scripts.ontology_cache prefetch --all` / `import-local <dir>`; they are not bundled because
+   claude.ai caps a plugin at 200 MB), in
    [priority.md](../trusted_ontologes/priority.md) order (1 = first; `off` disables
    a row). `python -m scripts.concept_mapping index` streams each file once into a
    flat lexicon (`lexicon/<name>.tsv.gz`) and one indexed `lexicon.sqlite`; a
@@ -93,6 +97,52 @@ entities (`python -m scripts.review_loop map --mode abcd|ait`, label routes
 judge's or a reviewer's search term (`remap`, references/review-loop.md).
 
 When this skill is used inside an LLM agent (Claude Code, GPT custom action, etc.), the agent should **ask the user via natural language** if the cascade exhausts its defaults — the port/host varies enough across deployments that a default-only check is not enough. Example: "I couldn't reach a concept-mapping service at http://localhost:8000. What URL is your local service running on, or should I fall back to BioPortal?"
+
+## Semantic candidates and the relation judge (no per-term remote calls)
+
+Exact matching misses paraphrases, spelling variants and terms whose ontology label is worded
+differently. Before any remote API, the `semantic` source searches the SAME cached trusted files
+three ways and fuses the rankings (reciprocal-rank fusion, `semantic.rrf_k`):
+
+| signal | what it searches | built by |
+|---|---|---|
+| `exact` | normalized label/synonym keys (the trusted lookup above, weak synonyms included) | `concept_mapping index` |
+| `bm25` | SQLite FTS5 over label + every match key + definition | `concept_mapping index` |
+| `dense`, `dense_context` | one embedding per class ("label; synonyms; definition"); the query alone and with its sentence | `semantic_index build` |
+
+Label routes and each ontology's label scope filter before ranking. Embeddings are computed once
+per ontology file and model (`trusted_ontologes/lexicon/emb/`), from any OpenAI-compatible
+`/v1/embeddings` server or a command (`semantic.embedding`); without one, `exact` + `bm25` still
+run and the run history says so.
+
+A candidate is **never accepted by retrieval**. It is attached to the item as
+`semantic_candidates` (with label, definition, parent labels, synonyms and its rank per
+signal) and the item continues down the cascade as before. With `semantic.park_for_judge`
+(for runs that call the judge), an item on which two independent signals agree about a
+candidate stays local instead: `unmapped`, `alignment_method: awaiting_relation_judge`, never
+sent to remote APIs. A bare short token without a label route gets no candidates (the
+abbreviation guard), and `exclude_iri_patterns` applies to every signal. Then:
+
+```bash
+python -m scripts.semantic_index build                       # once per ontology release
+python -m scripts.relation_judge run work/result.json         # SKOS relation per candidate
+python -m scripts.relation_judge calibrate --sources cl uberon --n 200 -o calib.json
+```
+
+`relation_judge run` asks a decision model one choice question per (term, candidate):
+exact / close / broader / narrower / related / none, mapped to skos exactMatch / closeMatch /
+broadMatch / narrowMatch / relatedMatch. The default backend is `orcd-llm batch` on Clef with
+option-order averaging and neutral keys, so each answer has probabilities, a spread and a
+flip flag; a flipped answer is undecided. The strongest relation wins (`alignment_method:
+semantic_judged`, `match_tier` = the relation, probabilities kept on the candidate).
+
+`relation_judge calibrate` measures the judge on cases with known answers built from ontology
+structure: the term is a synonym of class C and the candidate is C (exact), a parent
+(broader), a child (narrower) or a sibling (planted wrong). It reports per-relation recall and
+precision, balanced accuracy, macro-F1, the catch rate of planted wrong candidates, the false
+rejection rate and the flip rate. This is synthetic truth; it does not cover meaning in
+context, which needs cases from papers. Set `semantic.judge.min_probability` only from such an
+out-of-sample measurement.
 
 ## Output format (every backend produces this)
 

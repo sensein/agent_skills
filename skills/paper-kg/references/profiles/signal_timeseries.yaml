@@ -1,0 +1,137 @@
+id: signal_timeseries
+title: Signal and time-series analysis (physiological, sensor, audio, video-derived, and other sampled signals)
+mixable: true
+detect:
+  design_types: [observational_measurement, laboratory_experiment, cross_sectional, case_control, method_development, computational_benchmark]
+  cues:
+    - "sampling rate"
+    - "sampling frequency"
+    - "hz"
+    - "khz"
+    - "frames per second"
+    - "fps"
+    - "filter"
+    - "low-pass"
+    - "high-pass"
+    - "band-pass"
+    - "butterworth"
+    - "cutoff"
+    - "time series"
+    - "signal"
+    - "spectral"
+    - "fourier"
+    - "wavelet"
+    - "window"
+    - "epoch"
+    - "entropy"
+    - "complexity"
+    - "autocorrelation"
+    - "downsampled"
+    - "resampled"
+    - "artifact"
+  min_cue_hits: 3
+guidelines: []
+checklist_items:
+  - id: signal_timeseries:sampling-vs-cutoff
+    text: "Check that the sampling rate is reported for every signal and that every filter cutoff and analyzed frequency is below the Nyquist frequency (half the sampling rate), including after any downsampling."
+    look_in: [methods]
+    default_severity_if_missing: critical
+    why: "Cutoffs or analysis bands above Nyquist are physically impossible and signal an error in the description or the processing."
+  - id: signal_timeseries:filter-design
+    text: "Check that each filter's type (for example Butterworth, FIR), order or length, cutoff frequencies, passband or stopband specification, and phase handling (zero-phase or causal) are reported."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Filter design changes signal amplitude, phase, and derived features and cannot be reproduced from a cutoff alone."
+  - id: signal_timeseries:anti-aliasing-resampling
+    text: "Check whether downsampling, upsampling, or interpolation was applied, with the method and any anti-aliasing filter."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Resampling without anti-aliasing introduces spurious components."
+  - id: signal_timeseries:window-vs-dynamics
+    text: "Check that window, epoch, or segment lengths and overlaps are reported and long enough relative to the timescales of interest (slowest frequency or dynamics) and to the requirements of the estimator."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Windows shorter than the dynamics of interest yield biased or unstable estimates."
+  - id: signal_timeseries:duration-consistency
+    text: "Check that recording durations, number of samples or frames, and sampling rates reported in different places are mutually consistent, and whether recording length differs between groups."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Inconsistent durations reveal errors, and unequal lengths bias length-sensitive measures."
+  - id: signal_timeseries:missing-samples
+    text: "Check how missing samples, dropped frames, gaps, tracking loss, and artifacts were detected and handled (interpolation, exclusion thresholds), and how much data each step removed per group."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Interpolation and artifact rejection change signal statistics and may differ between groups."
+  - id: signal_timeseries:normalization-scope
+    text: "Check the scope of normalization or standardization (per recording, per subject, per group, or across the whole dataset) and whether it was computed before or after splitting data for any evaluation."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Normalization scope changes what differences remain and can leak information across subjects or partitions."
+  - id: signal_timeseries:parameter-sensitivity
+    text: "For entropy, complexity, fractal, or similar parameter-dependent measures, check that all parameters (such as embedding dimension, tolerance, delay, scale range) are reported with their rationale and that results are shown to be robust across reasonable parameter values."
+    look_in: [methods, results, supplement]
+    default_severity_if_missing: major
+    why: "Such measures can change magnitude or even direction with parameter choices, so single-setting results may not be robust."
+  - id: signal_timeseries:tolerance-scaling
+    text: "Check whether tolerance or threshold parameters are absolute or relative to each signal's variability, and whether that choice interacts with group differences in signal amplitude or variance."
+    look_in: [methods]
+    default_severity_if_missing: minor
+    why: "Relative tolerances make measures sensitive to variance differences rather than structure."
+  - id: signal_timeseries:multiscale-multiplicity
+    text: "When results are reported across many scales, frequencies, channels, windows, or features, check that the total number of tests is stated and corrected for, or that a single prespecified summary is used."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    why: "Testing many scales or channels without correction makes some significant results expected by chance."
+  - id: signal_timeseries:stationarity-detrending
+    text: "Check whether stationarity was assessed and whether detrending, baseline correction, or differencing was applied before analysis."
+    look_in: [methods]
+    default_severity_if_missing: minor
+    why: "Trends and nonstationarity bias spectral, correlation, and complexity estimates."
+  - id: signal_timeseries:autocorrelation-inference
+    text: "Check that statistical inference accounts for temporal autocorrelation and treats windows from the same recording as non-independent."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Treating correlated windows as independent inflates the effective sample size and false positives."
+  - id: signal_timeseries:acquisition-device
+    text: "Check that the acquisition device or sensor, its settings, resolution, placement or setup, and any hardware filtering are reported, and whether devices differed between groups."
+    look_in: [methods]
+    default_severity_if_missing: minor
+    why: "Device and setup differences can produce systematic signal differences."
+  - id: signal_timeseries:feature-extraction-software
+    text: "Check that the software, toolbox, and version used for signal processing and feature extraction are named, along with any non-default options."
+    look_in: [methods]
+    default_severity_if_missing: minor
+    why: "Implementations of the same measure differ in defaults and edge handling."
+  - id: signal_timeseries:synchronization
+    text: "When multiple signals or modalities are combined, check how they were time-aligned and how clock drift or latency was handled."
+    look_in: [methods]
+    default_severity_if_missing: minor
+    why: "Misalignment corrupts cross-signal measures such as coupling, lag, and synchrony."
+deterministic_checks:
+  - sampling_nyquist
+  - duration_frames_rate
+  - cross_mention_equality
+  - n_flow
+  - multiplicity_count
+  - differential_exclusion
+  - decimal_precision
+ontologies: [OBI, STATO, EDAM, UO, OBA, NCIT]
+repository_patterns: [PhysioNet, OpenNeuro, Zenodo, Figshare, OSF, DANDI, Databrary, GitHub]
+rubric_weights:
+  D1_data_availability: 1
+  D2_code_availability: 1
+  D3_computational_environment: 1
+  D4_method_parameter_completeness: 1.5
+  D5_materials_availability: 1
+  D6_analysis_transparency: 1
+  D7_result_verifiability: 1
+  D8_generalizability: 1
+robustness_flags:
+  - "single device"
+  - "single parameter setting"
+  - "short recordings"
+  - "unequal recording lengths"
+  - "unreported filter design"
+  - "many scales without correction"
+  - "interpolated missing samples"
+  - "windows treated as independent"

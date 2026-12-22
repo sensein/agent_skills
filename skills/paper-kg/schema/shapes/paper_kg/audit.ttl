@@ -1,0 +1,74 @@
+# paper-kg audit shapes: findings, rubric, claim evidence inputs, negative facts, checklists, deferred items.
+@prefix sh:     <http://www.w3.org/ns/shacl#> .
+@prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:    <http://www.w3.org/2002/07/owl#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix pkg:    <https://brainkb.org/paper-kg/> .
+@prefix pkgv:   <https://brainkb.org/paper-kg/vocab/> .
+@prefix pkgs:   <https://brainkb.org/paper-kg/shapes/> .
+
+<https://brainkb.org/paper-kg/shapes/paper_kg/audit> a owl:Ontology ;
+    owl:versionIRI <https://brainkb.org/paper-kg/shapes/paper_kg/audit/0.2.0> ;
+    owl:versionInfo "0.2.0" ;
+    owl:imports <https://brainkb.org/paper-kg/shapes/core/provenance> ;
+    dcterms:title "paper-kg audit shapes" ;
+    dcterms:license <https://www.apache.org/licenses/LICENSE-2.0> ;
+    sh:declare [ sh:prefix "pkg" ; sh:namespace "https://brainkb.org/paper-kg/"^^xsd:anyURI ] ,
+               [ sh:prefix "pkgv" ; sh:namespace "https://brainkb.org/paper-kg/vocab/"^^xsd:anyURI ] .
+
+# I8. Findings name what they concern; deterministic checks show their computation.
+pkgs:FindingComputation a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/audit> ;
+    sh:targetClass pkg:Finding ;
+    sh:property [ sh:path pkg:concerns ; sh:minCount 1 ; sh:message "I8: a finding must name the node(s) it concerns." ] ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I8: a finding from a deterministic check must carry its computation." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/audit> ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:generatedByKind pkgv:FindingSource_deterministic_check .
+            FILTER NOT EXISTS { $this pkg:computation ?c }
+        }""" ] .
+
+# I9. Rubric scores are evidence-backed or explicitly not applicable.
+pkgs:RubricBacked a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/audit> ;
+    sh:targetClass pkg:RubricScore ;
+    sh:or ( [ sh:path pkg:notApplicable ; sh:hasValue true ]
+            [ sh:and ( [ sh:path pkg:score ; sh:minCount 1 ] [ sh:path pkg:basedOn ; sh:minCount 1 ] ) ] ) ;
+    sh:message "I9: a rubric score needs a score and basedOn evidence (a statement, probe, finding or negative fact), or notApplicable true." .
+
+# I24. Evidence inputs per claim are pointers or declared gaps: a profile names its claim, and either lists
+# the records it was derived from (basedOn) or names the inputs it could not trace (missingInput).
+pkgs:ClaimEvidenceTraced a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/audit> ;
+    sh:targetClass pkg:ClaimEvidence ;
+    sh:property [ sh:path pkg:forClaim ; sh:minCount 1 ; sh:maxCount 1 ;
+                  sh:message "I24: a claim evidence profile names exactly one claim." ] ;
+    sh:or ( [ sh:path pkg:basedOn ; sh:minCount 1 ] [ sh:path pkg:missingInput ; sh:minCount 1 ] ) ;
+    sh:message "I24: a claim evidence profile lists the records it is based on (basedOn) or the inputs it could not trace (missingInput)." .
+
+# I10. "Not reported" is a search, not an assumption.
+pkgs:NegativeFactSearched a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/audit> ;
+    sh:targetClass pkg:NegativeFact ;
+    sh:property [ sh:path pkg:searchedSection ; sh:minCount 1 ;
+                  sh:message "I10: a negative fact lists the sections or sources that were searched." ] .
+
+pkgs:NotReportedSearched a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/audit> ;
+    sh:targetClass pkg:ChecklistAssessment ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I10: a not_reported checklist verdict lists the sections that were searched." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/audit> ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:verdict pkgv:ChecklistVerdict_not_reported .
+            FILTER NOT EXISTS { $this pkg:searchedSection ?s }
+        }""" ] .
+
+# I13. Deferred items are categorized and state their reason.
+pkgs:DeferredCategorized a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/audit> ;
+    sh:targetClass pkg:DeferredItem ;
+    sh:property [ sh:path pkg:deferralCategory ; sh:minCount 1 ] ;
+    sh:property [ sh:path pkg:reason ; sh:minCount 1 ; sh:message "I13: a deferred item states its reason." ] .

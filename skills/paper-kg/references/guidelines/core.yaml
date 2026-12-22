@@ -1,0 +1,252 @@
+id: core
+title: Core domain-generic methodological checklist
+url: null   # internal paper-kg checklist; no external source
+license_note: Original paper-kg checklist written for audit use; items synthesize common requirements across reporting guidelines and are not copied from any of them.
+applies_to_design_types: [randomized_controlled_trial, non_randomized_trial, cohort, case_control, cross_sectional, diagnostic_accuracy, prediction_model, laboratory_experiment, animal_study, computational_benchmark, simulation, theoretical_derivation, numerical_verification, observational_measurement, qualitative, systematic_review, meta_analysis, case_report, method_development, narrative_review, commentary, other]
+# not_applicable_to_design_types: the item is set not_applicable by rule when every confirmed design type
+# is listed (select_checklists.py); a study that also has another design type is assessed on it as usual.
+items:
+  # Hypotheses and design
+  - id: core:hypotheses
+    topic: hypotheses
+    text: "State the primary research question or hypothesis, including the expected direction of effect where one is tested."
+    look_in: [introduction, methods]
+    default_severity_if_missing: major
+  - id: core:primary-outcome
+    topic: hypotheses
+    text: "Identify which outcome or comparison is primary and distinguish it from secondary and exploratory analyses."
+    look_in: [methods, abstract]
+    default_severity_if_missing: major
+  - id: core:preregistration
+    topic: preregistration
+    text: "Report whether the study, hypotheses, or analysis plan were preregistered, with registry name and identifier, and disclose deviations from the registered plan."
+    look_in: [methods, declarations, abstract]
+    default_severity_if_missing: minor
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:design
+    topic: design
+    text: "Name the study design (for example experimental, observational, simulation, benchmark) and describe its key features early in the methods."
+    look_in: [methods, abstract, title]
+    default_severity_if_missing: major
+  - id: core:unit-of-analysis
+    topic: unit_of_analysis
+    text: "Define the unit of analysis and the experimental unit, and account for non-independence when multiple observations come from the same unit (repeated measures, clustering, nesting)."
+    look_in: [methods]
+    default_severity_if_missing: major
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  # Sampling and flow
+  - id: core:setting
+    topic: sampling
+    text: "Describe the setting, locations, and dates or periods of recruitment, data collection, or experimentation."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: core:eligibility
+    topic: sampling
+    text: "State inclusion and exclusion criteria for units (participants, samples, items, datasets) and how they were applied."
+    look_in: [methods]
+    default_severity_if_missing: major
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:sampling-method
+    topic: sampling
+    text: "Describe how units were sampled or recruited (random, consecutive, convenience, purposive) so that selection bias can be judged."
+    look_in: [methods]
+    default_severity_if_missing: major
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:flow-attrition
+    topic: participant_flow
+    text: "Report the number of units at each stage from eligibility to analysis, with reasons for loss or exclusion at each stage, ideally in a flow diagram."
+    look_in: [results, methods, caption, supplement]
+    default_severity_if_missing: major
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:sample-size
+    topic: sample_size
+    text: "Justify the sample size, for example with an a priori power or precision calculation stating the assumed effect, alpha, and target power, or explain why none was done."
+    look_in: [methods]
+    default_severity_if_missing: major
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:descriptives
+    topic: sample_description
+    text: "Report descriptive characteristics of the analyzed sample overall and by group, including key covariates."
+    look_in: [results]
+    default_severity_if_missing: minor
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  # Comparability and bias control
+  - id: core:group-comparability
+    topic: confounding
+    text: "Assess whether compared groups are similar on relevant characteristics and report the comparison."
+    look_in: [results, methods]
+    default_severity_if_missing: major
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:confounding
+    topic: confounding
+    text: "Identify potential confounders and describe how they were addressed (design, matching, stratification, or adjustment), with the rationale for covariate choice."
+    look_in: [methods, discussion]
+    default_severity_if_missing: major
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:randomization
+    topic: randomization
+    text: "Where allocation was under investigator control, describe the randomization method, allocation concealment, and who generated and implemented the sequence; otherwise state that allocation was not randomized."
+    look_in: [methods]
+    default_severity_if_missing: major
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:blinding
+    topic: blinding
+    text: "Report who was blinded or masked (participants, experimenters, outcome assessors, analysts) and how, or state that blinding was not done."
+    look_in: [methods]
+    default_severity_if_missing: major
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  # Measurement
+  - id: core:measurement-definition
+    topic: measurement
+    text: "Define every outcome, exposure, predictor, and covariate operationally, including the instrument, units, and timing of measurement."
+    look_in: [methods]
+    default_severity_if_missing: major
+  - id: core:measurement-validity
+    topic: measurement
+    text: "Provide evidence or citations for the validity of the main measures for the population and purpose studied."
+    look_in: [methods]
+    default_severity_if_missing: minor
+  - id: core:measurement-reliability
+    topic: measurement
+    text: "Report the reliability or precision of measurements (inter-rater agreement, test-retest, internal consistency, instrument calibration or measurement error)."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+  # Data handling
+  - id: core:missing-data
+    topic: missing_data
+    text: "Report the amount of missing data per variable and group, the assumed missingness mechanism, and how missing data were handled (complete case, imputation method)."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:outliers-exclusions
+    topic: exclusions
+    text: "State the rules for outlier handling and post-collection exclusions, whether they were specified before seeing the outcome data, and how many units each rule removed."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:data-preprocessing
+    topic: data_processing
+    text: "Describe data cleaning, transformation, and derivation of analysis variables in enough detail to repeat them."
+    look_in: [methods, supplement]
+    default_severity_if_missing: minor
+  # Statistics
+  - id: core:statistical-methods
+    topic: statistics
+    text: "Name each statistical test or model used for each analysis and link it to the hypothesis it addresses."
+    look_in: [methods]
+    default_severity_if_missing: major
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:test-assumptions
+    topic: statistics
+    text: "Report how the assumptions of the chosen tests or models (normality, variance homogeneity, independence, linearity, proportional hazards, and so on) were checked and what was done when they were violated."
+    look_in: [methods, results, supplement]
+    default_severity_if_missing: minor
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:multiplicity
+    topic: multiplicity
+    text: "State the number of tests or comparisons performed and the method used to control the family-wise error or false discovery rate, or justify the absence of correction."
+    look_in: [methods, results]
+    default_severity_if_missing: major
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:effect-sizes-ci
+    topic: estimation
+    text: "Report effect sizes or estimates with a measure of precision such as confidence or credible intervals, not only significance statements."
+    look_in: [results, abstract]
+    default_severity_if_missing: major
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:exact-p-values
+    topic: estimation
+    text: "Report exact p-values (except for very small values) together with test statistics and degrees of freedom, rather than only thresholds."
+    look_in: [results]
+    default_severity_if_missing: minor
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:model-specification
+    topic: modeling
+    text: "Fully specify statistical or predictive models: outcome, all terms including interactions and random effects, link function, estimation method, and how the specification was chosen."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+  - id: core:validation-leakage
+    topic: validation
+    text: "When performance or generalization is claimed, describe how the model or method was validated on data not used to fit, tune, or select it, and how information leakage between development and evaluation data was prevented."
+    look_in: [methods, results]
+    default_severity_if_missing: critical
+  - id: core:analytic-flexibility
+    topic: analytic_flexibility
+    text: "Distinguish planned from post hoc analyses, disclose analysis choices made after seeing the data, and report all analyses conducted rather than a selected subset."
+    look_in: [methods, results, discussion]
+    default_severity_if_missing: major
+  - id: core:sensitivity-analyses
+    topic: robustness
+    text: "Report sensitivity or robustness analyses for key analytic choices (exclusions, parameters, model specification) and whether conclusions change."
+    look_in: [results, supplement]
+    default_severity_if_missing: minor
+  - id: core:subgroup-analyses
+    topic: analytic_flexibility
+    text: "For subgroup or interaction analyses, state whether they were prespecified and test the interaction directly rather than comparing within-subgroup significance."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:parameter-reporting
+    topic: parameters
+    text: "State the values of every parameter, threshold, and setting that affects the results, including defaults, and how each was chosen."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+  - id: core:software-versions
+    topic: software
+    text: "Name the software, packages, and versions used for data processing and analysis, and the specific functions or options where results depend on them."
+    look_in: [methods, supplement]
+    default_severity_if_missing: minor
+  # Interpretation
+  - id: core:claims-match-evidence
+    topic: interpretation
+    text: "Ensure that conclusions, including causal or generalizing language, are supported by the design and the results actually reported."
+    look_in: [abstract, discussion, conclusion]
+    default_severity_if_missing: major
+  - id: core:generalizability
+    topic: generalizability
+    text: "Discuss to which populations, settings, instruments, or conditions the findings can be expected to generalize, and which they cannot."
+    look_in: [discussion, limitations]
+    default_severity_if_missing: minor
+  - id: core:limitations
+    topic: limitations
+    text: "Discuss limitations, including sources of bias, imprecision, and threats to validity, and their likely direction and size of impact."
+    look_in: [discussion, limitations]
+    default_severity_if_missing: minor
+  # Declarations and availability
+  - id: core:ethics-approval
+    topic: ethics
+    text: "Report ethics committee or institutional approval (name and reference number) and the relevant regulatory or welfare framework, or explain why it was not needed."
+    look_in: [methods, declarations]
+    default_severity_if_missing: major
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:consent
+    topic: ethics
+    text: "For human participants, state how informed consent or assent was obtained, or why it was waived."
+    look_in: [methods, declarations]
+    default_severity_if_missing: major
+    not_applicable_to_design_types: [theoretical_derivation, numerical_verification]
+  - id: core:conflicts-of-interest
+    topic: conflicts_of_interest
+    text: "Disclose competing interests of all authors, or state that there are none."
+    look_in: [declarations]
+    default_severity_if_missing: minor
+  - id: core:funding
+    topic: funding
+    text: "List funding sources with grant numbers and describe the role of funders in design, analysis, interpretation, and publication."
+    look_in: [declarations, acknowledgements]
+    default_severity_if_missing: minor
+  - id: core:data-availability
+    topic: data_availability
+    text: "Provide a data availability statement naming the repository, persistent identifier, license, or the access process and its conditions if data are restricted."
+    look_in: [declarations, methods, supplement]
+    default_severity_if_missing: major
+  - id: core:code-availability
+    topic: code_availability
+    text: "Provide access to the analysis code (repository, archived version or identifier, license), or explain why it cannot be shared."
+    look_in: [declarations, methods, supplement]
+    default_severity_if_missing: major
+  - id: core:materials-availability
+    topic: materials_availability
+    text: "Describe how protocols, instruments, stimuli, reagents, or other materials needed to repeat the study can be obtained, with identifiers where they exist."
+    look_in: [methods, declarations, supplement]
+    default_severity_if_missing: minor

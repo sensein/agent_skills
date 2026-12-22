@@ -7,6 +7,8 @@ interface:
   capabilities:
     - "Draft and gate a complete review protocol from a one-line research question"
     - "Run the full PRISMA pipeline over user-supplied PDFs: screening, charting, appraisal, synthesis, per-group analysis"
+    - "Find the literature itself: a deterministic, MeSH-grounded PubMed search from a research question (no API key: the host model answers the prompts), every record fetched"
+    - "Screen PubMed results on title/abstract against the protocol, logging every decision and reason, and hand the kept records to the review"
     - "Retrieve missing full texts from a DOI — open access (Unpaywall/OpenAlex/Semantic Scholar), then institutional EZproxy"
     - "Read every paper in full and extract only that paper's own findings, not the claims it cites"
     - "Screen eligibility on full text, recording what each decision was actually judged on"
@@ -23,40 +25,60 @@ dependencies:
   # per-script table below and the README.
   python:
     - "rdflib>=6.0"          # SPARQL over an RDF export (query_sparql.py)
-    - "httpx>=0.25"          # open-access + institutional retrieval (fetch_ezproxy.py)
+    - "requests>=2.28"       # PubMed E-utilities and model calls (generate_search_strategy.py)
+    - "httpx>=0.25"          # open-access + institutional retrieval (fetch_ezproxy.py), registry lookups (verify_citations.py)
     - "pymupdf>=1.24"        # PDF text extraction (build_corpus.py)
     - "docling"              # first extraction backend in build_corpus.py (tables + OCR)
     - "psycopg[binary]>=3.1" # article-store queries (query_postgres.py, backfill)
     - "pydantic>=2.0"        # result validation (export_review.py)
+    - "playwright"           # library sign-in in a browser (fetch_ezproxy.py, paywalled papers only)
 
-  # The application this skill drives. The released package on PyPI (0.0.11)
-  # predates the whole-document reading, full-text-based eligibility screening,
-  # and retrieval/screening provenance that Mode 3 records, so the pipeline and
-  # export scripts require the development checkout and refuse to run without
-  # it rather than silently dropping those fields.
+  # Not pip packages: command-line tools generate_review_pdf.py shells out to.
+  # Check with `python scripts/generate_review_pdf.py --check-deps`.
+  system:
+    pandoc: "required for PDF — conda install -c conda-forge pandoc | brew install pandoc | apt-get install pandoc"
+    pdf_engine: "one of xelatex, lualatex, tectonic, pdflatex, typst, weasyprint, wkhtmltopdf, prince — lightest: conda install -c conda-forge typst (or tectonic)"
+    fc-list: "optional; picks a Unicode font for TeX engines — part of fontconfig (brew install fontconfig | apt-get install fontconfig)"
+
+  # The package this skill drives is vendored: vendor/synthscholar (see
+  # vendor/VENDORED.md). Nothing is installed from the application repository;
+  # PyPI's synthscholar 0.0.11 predates features the skill needs and is not used.
   synthscholar:
-    released: "pip install 'synthscholar[fulltext]'   # sufficient for Modes 1-2"
-    development: "pip install -e /path/to/prisma-review-agent   # required for Mode 3"
+    vendored: "vendor/synthscholar — part of the skill, imported first by the scripts"
+    libraries: "pip install -r requirements.txt"
 
   # Which scripts need which of the above.
   scripts:
     validate_protocol.py: "stdlib only (PyYAML optional, for .yaml protocols)"
+    generate_search_strategy.py: "requests; the MeSH index downloads (~120 MB) and builds itself on first use; no API key under an agent host (--emit-prompt / --facet-samples), OPENROUTER_API_KEY only when run standalone"
+    screen_records.py: "stdlib only; the host agent writes the decisions"
     build_corpus.py: "docling first (tables + OCR, the only backend that reads a scanned PDF), then pymupdf, pypdf, the pdftotext CLI; --no-docling skips it"
-    fetch_ezproxy.py: "httpx; open access needs no credentials, institutional access needs the EZPROXY_* vars"
+    fetch_ezproxy.py: "httpx; open access needs no credentials; institutional access signs in through a browser (playwright) — no EZPROXY_* setup"
+    ezproxy_login.py: "playwright + Chrome/Edge (or playwright's Chromium); saves the session under ~/.config/synthscholar"
     oa_client.py: "httpx; vendored Unpaywall/OpenAlex/Semantic Scholar DOI chain, imported by fetch_ezproxy.py"
     ezproxy_client.py: "httpx; vendored EZproxy client, used when synthscholar.ezproxy is absent"
-    run_local_review.py: "synthscholar development checkout + OPENROUTER_API_KEY"
-    export_review.py: "synthscholar development checkout"
+    run_local_review.py: "vendored synthscholar + requirements.txt + OPENROUTER_API_KEY"
+    export_review.py: "vendored synthscholar + requirements.txt"
     update_provenance.py: "synthscholar (models only)"
+    check_writing.py: "stdlib only"
+    review_figures.py: "stdlib only (SVG)"
+    assemble_manuscript.py: "stdlib only"
+    verify_citations.py: "httpx; Crossref, doi.org, NCBI E-utilities — no credentials"
+    prisma_flow.py: "stdlib for the SVG; rsvg-convert, cairosvg or typst for the PDF a TeX engine embeds"
+    generate_review_pdf.py: "pandoc + one engine (xelatex, lualatex, tectonic, pdflatex, typst, weasyprint, wkhtmltopdf, prince); stdlib otherwise"
     query_sparql.py: "rdflib"
     query_postgres.py: "psycopg[binary]"
     backfill_full_text.py: "psycopg[binary] + synthscholar, migration 006 applied"
 
   environment:
-    OPENROUTER_API_KEY: "required by run_local_review.py; unused by the other scripts"
+    OPENROUTER_API_KEY: "required by run_local_review.py; generate_search_strategy.py only when run outside an agent host (an agent answers its prompts itself)"
+    OPENROUTER_MODEL: "optional; default model for generate_search_strategy.py when it calls a model itself"
+    NCBI_EMAIL: "optional; contact address sent to NCBI (generate_search_strategy.py)"
+    SYNTHSCHOLAR_MESH_DB: "optional; use an existing MeSH index instead of building one (generate_search_strategy.py)"
     SYNTHSCHOLAR_EMAIL: "polite-pool contact; Unpaywall requires it (ToS) and is skipped without it"
+    NCBI_API_KEY: "optional; raises the PubMed E-utilities rate limit (generate_search_strategy.py, verify_citations.py)"
     SEMANTIC_SCHOLAR_API_KEY: "optional; lifts Semantic Scholar's 1 req/s public rate limit"
-    EZPROXY_HOST: "institutional proxy host, for retrieving paywalled papers"
+    EZPROXY_HOST: "optional manual override — the browser sign-in finds and saves the proxy itself"
     EZPROXY_COOKIE_FILE: "browser-exported cookies.txt for that proxy (or EZPROXY_COOKIE)"
     EZPROXY_MODE: "hostname-suffix (default) or login-url"
     EZPROXY_DELAY: "seconds between proxied requests (default 3)"

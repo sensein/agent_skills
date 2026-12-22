@@ -1,0 +1,48 @@
+{
+  "description": "SHACL shape modules that paper-kg graphs are validated against, in load order. Each module's IRI is written to the graph as dcterms:conformsTo. 'reusable' modules have class-free targets and need none of paper-kg's classes; other skills may load them and add their own bindings (see references/graph_model.md).",
+  "version": "0.2.0",
+  "modules": [
+    {
+      "iri": "https://brainkb.org/paper-kg/shapes/core/evidence",
+      "file": "core/evidence.ttl",
+      "reusable": true
+    },
+    {
+      "iri": "https://brainkb.org/paper-kg/shapes/core/provenance",
+      "file": "core/provenance.ttl",
+      "reusable": true
+    },
+    {
+      "iri": "https://brainkb.org/paper-kg/shapes/paper_kg/flow",
+      "file": "paper_kg/flow.ttl",
+      "reusable": false
+    },
+    {
+      "iri": "https://brainkb.org/paper-kg/shapes/paper_kg/audit",
+      "file": "paper_kg/audit.ttl",
+      "reusable": false
+    },
+    {
+      "iri": "https://brainkb.org/paper-kg/shapes/paper_kg/naming",
+      "file": "paper_kg/naming.ttl",
+      "reusable": false
+    },
+    {
+      "iri": "https://brainkb.org/paper-kg/shapes/paper_kg/entities",
+      "file": "paper_kg/entities.ttl",
+      "reusable": false
+    },
+    {
+      "iri": "https://brainkb.org/paper-kg/shapes/paper_kg/bindings",
+      "file": "paper_kg/bindings.ttl",
+      "reusable": false
+    },
+    {
+      "iri": "https://brainkb.org/paper-kg/shapes/paper_kg/schema",
+      "file": "../generated/paper_kg_shapes.ttl",
+      "reusable": false,
+      "generated": true,
+      "note": "closed shapes generated from schema/paper_kg.yaml by gen-shacl (scripts/gen_artifacts.py)"
+    }
+  ]
+}

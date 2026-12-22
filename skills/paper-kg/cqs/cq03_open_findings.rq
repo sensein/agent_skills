@@ -1,0 +1,17 @@
+# CQ3: Open findings (confirmed or candidate) by severity, with the records they concern.
+PREFIX pkg: <https://brainkb.org/paper-kg/>
+PREFIX pkgv: <https://brainkb.org/paper-kg/vocab/>
+PREFIX prov: <http://www.w3.org/ns/prov#>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX dcterms: <http://purl.org/dc/terms/>
+PREFIX mp: <http://purl.org/mp/>
+PREFIX oa: <http://www.w3.org/ns/oa#>
+SELECT ?finding ?title ?severity ?status ?concernLabel WHERE {
+  ?finding a pkg:Finding ; dcterms:title ?title ; pkg:severity ?sev ; pkg:findingStatus ?st ; pkg:concerns ?c .
+  FILTER(?st IN (pkgv:FindingStatus_confirmed, pkgv:FindingStatus_candidate))
+  FILTER NOT EXISTS { ?finding pkg:findingType pkgv:FindingType_check_passed }
+  OPTIONAL { ?c rdfs:label ?concernLabel }
+  BIND(STRAFTER(STR(?sev), "Severity_") AS ?severity)
+  BIND(STRAFTER(STR(?st), "FindingStatus_") AS ?status)
+} ORDER BY ?severity ?finding

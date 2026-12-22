@@ -1,0 +1,137 @@
+# paper-kg experimental-flow shapes (bound to paper-kg classes).
+@prefix sh:     <http://www.w3.org/ns/shacl#> .
+@prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:    <http://www.w3.org/2002/07/owl#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix oa:     <http://www.w3.org/ns/oa#> .
+@prefix schema: <http://schema.org/> .
+@prefix pkg:    <https://brainkb.org/paper-kg/> .
+@prefix pkgv:   <https://brainkb.org/paper-kg/vocab/> .
+@prefix pkgs:   <https://brainkb.org/paper-kg/shapes/> .
+@prefix mp:     <http://purl.org/mp/> .
+@prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+
+<https://brainkb.org/paper-kg/shapes/paper_kg/flow> a owl:Ontology ;
+    owl:versionIRI <https://brainkb.org/paper-kg/shapes/paper_kg/flow/0.2.0> ;
+    owl:versionInfo "0.2.0" ;
+    owl:imports <https://brainkb.org/paper-kg/shapes/core/evidence> , <https://brainkb.org/paper-kg/shapes/core/provenance> ;
+    dcterms:title "paper-kg experimental-flow shapes" ;
+    dcterms:license <https://www.apache.org/licenses/LICENSE-2.0> ;
+    sh:declare [ sh:prefix "pkg" ; sh:namespace "https://brainkb.org/paper-kg/"^^xsd:anyURI ] ,
+               [ sh:prefix "pkgv" ; sh:namespace "https://brainkb.org/paper-kg/vocab/"^^xsd:anyURI ] ,
+               [ sh:prefix "schema" ; sh:namespace "http://schema.org/"^^xsd:anyURI ] ,
+               [ sh:prefix "oa" ; sh:namespace "http://www.w3.org/ns/oa#"^^xsd:anyURI ] ,
+               [ sh:prefix "rdf" ; sh:namespace "http://www.w3.org/1999/02/22-rdf-syntax-ns#"^^xsd:anyURI ] .
+
+# I4. An implied hypothesis requires a rationale.
+pkgs:ImpliedHypothesis a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+    sh:targetClass pkg:Hypothesis ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I4: an implied hypothesis requires a rationale." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:hypothesisStatus pkgv:HypothesisStatus_implied .
+            FILTER NOT EXISTS { $this pkg:rationale ?r }
+        }""" ] .
+
+# I5. Digitized figure values carry an uncertainty band.
+pkgs:FigureValueBand a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+    sh:targetClass pkg:StatisticValue ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I5: a figure_read value without a printed quote must carry value_low and value_high (digitized values are bands, never exact; a qualitative trend is a Result statement, not a value)." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:extractionMethod pkgv:ExtractionMethod_figure_read .
+            FILTER NOT EXISTS { $this pkg:hasEvidence ?e . ?e oa:exact ?q }
+            FILTER NOT EXISTS { $this schema:minValue ?lo . $this schema:maxValue ?hi }
+        }""" ] .
+
+# I6. Intervals contain their estimate.
+pkgs:IntervalContainsValue a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+    sh:targetClass pkg:StatisticValue ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I6: a value lies outside its own interval (ci_low/ci_high or value_low/value_high)." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+        sh:select """SELECT $this WHERE {
+            $this schema:value ?v .
+            OPTIONAL { $this pkg:ciLow ?lo } OPTIONAL { $this pkg:ciHigh ?hi }
+            OPTIONAL { $this schema:minValue ?a } OPTIONAL { $this schema:maxValue ?b }
+            FILTER ((BOUND(?lo) && ?v < ?lo) || (BOUND(?hi) && ?v > ?hi) || (BOUND(?a) && ?v < ?a) || (BOUND(?b) && ?v > ?b))
+        }""" ] .
+
+# I7. Results are linked to the analysis that produced them (or, for an analytic result, the derivation step it
+# was derived by), or say why not.
+pkgs:ResultLinked a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+    sh:targetClass pkg:Result ;
+    sh:or ( [ sh:path pkg:producedBy ; sh:minCount 1 ] [ sh:path pkg:derivedBy ; sh:minCount 1 ]
+            [ sh:path pkg:rationale ; sh:minCount 1 ] ) ;
+    sh:message "I7: a Result needs producedBy (its analysis), derivedBy (its derivation step) or a rationale explaining why neither is described." .
+
+# I25. A derivation step names the equations it works with (implementsEquation, or an Equation among its inputs or
+# outputs): a derivation with no equation cannot be followed.
+pkgs:DerivationHasEquation a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+    sh:targetClass pkg:ProcessStep ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I25: a derivation step needs implementsEquation, or an Equation in hasInput or hasOutput, or a rationale." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:stepType pkgv:StepType_derivation .
+            FILTER NOT EXISTS { $this pkg:implementsEquation ?e }
+            FILTER NOT EXISTS { { $this pkg:hasInput ?x } UNION { $this pkg:hasOutput ?x } ?x a <http://purl.org/spar/doco/Formula> }
+            FILTER NOT EXISTS { $this pkg:rationale ?r }
+        }""" ] .
+
+# I20. Apparatus containment is a hierarchy: a material is never part of itself, directly or through a cycle.
+pkgs:MaterialPartOfAcyclic a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+    sh:targetSubjectsOf pkg:partOf ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I20: a material is part of itself (directly or through a cycle of partOf)." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+        sh:select """SELECT $this WHERE { $this pkg:partOf+ $this . }""" ] .
+
+# I21. A claim about this study's own finding is linked to the result or analysis behind it.
+pkgs:ThisStudyClaimLinked a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+    sh:targetClass mp:Claim ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I21: a this_study or mixed claim needs an EvidenceLink to a Result or Analysis of this paper." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:claimOrigin ?o .
+            FILTER (?o IN (pkgv:ClaimOrigin_this_study, pkgv:ClaimOrigin_mixed))
+            FILTER NOT EXISTS {
+                ?l a pkg:EvidenceLink .
+                { ?l rdf:subject ?r ; rdf:object $this } UNION { ?l rdf:subject $this ; rdf:object ?r }
+                { ?r a pkg:Result } UNION { ?r a pkg:Analysis }
+            }
+        }""" ] .
+
+# I23. Every claim's origin is classified ("unknown" marks a claim from a fragment older than claim_origin).
+pkgs:ClaimOriginClassified a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+    sh:targetClass mp:Claim ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I23: claim_origin is unknown (a fragment from before claim origin): run local_llm.py origin WORK or rerun pass E." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+        sh:select """SELECT $this WHERE { $this pkg:claimOrigin pkgv:ClaimOrigin_unknown }""" ] .
+
+# I22. A claim attributed to earlier work names the cited reference, or says why it cannot.
+pkgs:LiteratureClaimCited a sh:NodeShape ;
+    rdfs:isDefinedBy <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+    sh:targetClass mp:Claim ;
+    sh:sparql [ a sh:SPARQLConstraint ;
+        sh:message "I22: a prior_literature or mixed claim needs citesReference (a Reference of this paper) or a rationale." ;
+        sh:prefixes <https://brainkb.org/paper-kg/shapes/paper_kg/flow> ;
+        sh:select """SELECT $this WHERE {
+            $this pkg:claimOrigin ?o .
+            FILTER (?o IN (pkgv:ClaimOrigin_prior_literature, pkgv:ClaimOrigin_mixed))
+            FILTER NOT EXISTS { $this pkg:citesReference ?ref }
+            FILTER NOT EXISTS { $this pkg:rationale ?why }
+        }""" ] .

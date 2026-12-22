@@ -1,0 +1,49 @@
+id: theory_numerical
+title: Theoretical and numerical work (analytic derivations, proofs, numerical verification)
+mixable: true
+detect:
+  design_types: [theoretical_derivation, numerical_verification]
+  cues:
+    - "theorem"
+    - "lemma"
+    - "proof"
+    - "we derive"
+    - "derivation"
+    - "analytic solution"
+    - "analytical solution"
+    - "closed-form"
+    - "closed form"
+    - "ansatz"
+    - "asymptotic"
+    - "leading order"
+    - "boundary condition"
+    - "initial condition"
+    - "order of convergence"
+    - "convergence rate"
+    - "error norm"
+    - "l2 norm"
+    - "discretization"
+    - "exact solution"
+  min_cue_hits: 4
+guidelines: [THEORY-NUM]
+checklist_items: []
+deterministic_checks:
+  - cross_mention_equality
+  - dangling_crossrefs
+  - decimal_precision
+ontologies: [UO, QUDT, EDAM]
+repository_patterns: [Zenodo, Figshare, GitHub, Software Heritage, arXiv]
+rubric_weights:
+  D1_data_availability: 0.5
+  D2_code_availability: 1
+  D3_computational_environment: 1
+  D4_method_parameter_completeness: 1
+  D5_materials_availability: 0.5
+  D6_analysis_transparency: 1
+  D7_result_verifiability: 1
+  D8_generalizability: 1
+robustness_flags:
+  - "no limiting case checked"
+  - "no convergence study"
+  - "verified at a single resolution"
+  - "assumptions not stated"

@@ -3,11 +3,39 @@
   "version": "1.0.0",
   "sources_priority": [
     "trusted",
+    "semantic",
     "local_hybrid",
     "ols",
     "bioportal"
   ],
-  "_sources_priority": "Order in which mapping sources are consulted. An item is sent to the next source only if every earlier one left it unmapped. Default: the trusted ontology files in trusted_ontologes/ first; then the local hybrid mapper if it is running; then OLS through its MCP server (remote.ols_mcp_url, exact label matches only); BioPortal last (needs BIOPORTAL_API_KEY). Allowed: trusted, local_hybrid, ols (MCP), ols_rest (the REST search API), bioportal. Remove a source to disable it.",
+  "_sources_priority": "Order in which mapping sources are consulted. An item is sent to the next source only if every earlier one left it unmapped. Default: the trusted ontology files in trusted_ontologes/ first (exact keys); then `semantic` (exact + BM25 + embedding candidates over the same files, fused; judged by scripts/relation_judge.py, never accepted here; with semantic.park_for_judge, items two signals agree on are left for the judge instead of remote APIs); then the local hybrid mapper if it is running; then OLS through its MCP server (remote.ols_mcp_url, exact label matches only); BioPortal last (needs BIOPORTAL_API_KEY). Allowed: trusted, semantic, local_hybrid, ols (MCP), ols_rest (the REST search API), bioportal. Remove a source to disable it.",
+  "semantic": {
+    "_comment": "Semantic candidates over the trusted ontologies (scripts/semantic_index.py) and the SKOS relation judge (scripts/relation_judge.py). Everything runs on the cached ontology files; no per-term remote call.",
+    "k": 20,
+    "rrf_k": 60,
+    "context_query": true,
+    "park_for_judge": false,
+    "_park_for_judge": "true: an item on which two retrieval signals agree about a candidate is not sent to remote APIs and is left for scripts/relation_judge.py run. Only for runs that call the judge; otherwise candidates are attached and the cascade continues.",
+    "embedding": {
+      "_comment": "backend 'openai' (any /v1/embeddings server; URL from base_url_env or base_url) or 'command' (JSONL {id,text} in, JSONL {id,embedding} out; {input} {output} {model} substituted). Unset: dense retrieval is skipped and said so. orcd-llm (Qwen3-Embedding-8B on the cluster): backend command, model qwen3-embed, command [\"orcd-llm\",\"embed\",\"-m\",\"{model}\",\"-i\",\"{input}\",\"--format\",\"jsonl\",\"-o\",\"{output}\",\"--dimensions\",\"1024\"] and query_command the same plus [\"--prompt\",\"query\"]; the server must be up (orcd-llm up qwen3-embed).",
+      "backend": null,
+      "model": "",
+      "base_url": null,
+      "base_url_env": "STRUCTSENSE_EMBED_URL",
+      "api_key_env": "STRUCTSENSE_EMBED_KEY",
+      "batch_size": 256,
+      "query_prefix": "",
+      "doc_prefix": "",
+      "command": null,
+      "query_command": null
+    },
+    "judge": {
+      "_comment": "A decision model asked one choice question per (term, candidate); default orcd-llm batch on Clef with option-order averaging. min_probability: null = accept the strongest unflipped relation; set it only from an out-of-sample fit (relation_judge calibrate).",
+      "model": "clef",
+      "command": null,
+      "min_probability": null
+    }
+  },
   "trusted_ontologies": {
     "directory": "trusted_ontologes",
     "_directory": "Relative to the skill root (or absolute). Every file listed below must live here.",
@@ -98,18 +126,22 @@
       "BTO"
     ],
     "BrainRegion": [
+      "HOMBA",
       "UBERON"
     ],
     "CorticalLayer": [
+      "HOMBA",
       "UBERON"
     ],
     "NervousSystemPart": [
+      "HOMBA",
       "UBERON"
     ],
     "NeuralCircuit": [
       "UBERON"
     ],
     "Anatomy": [
+      "HOMBA",
       "UBERON"
     ],
     "CellularStructure": [

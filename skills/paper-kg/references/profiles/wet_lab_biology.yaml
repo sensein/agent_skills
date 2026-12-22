@@ -1,0 +1,137 @@
+id: wet_lab_biology
+title: Wet-lab biology (cell, molecular, biochemical, and in vivo experimental work)
+mixable: true
+detect:
+  design_types: [laboratory_experiment, animal_study, method_development]
+  cues:
+    - "cell line"
+    - "antibody"
+    - "western blot"
+    - "immunohistochemistry"
+    - "immunofluorescence"
+    - "pcr"
+    - "qpcr"
+    - "rna-seq"
+    - "transfection"
+    - "knockdown"
+    - "knockout"
+    - "plasmid"
+    - "mice"
+    - "rats"
+    - "zebrafish"
+    - "in vitro"
+    - "in vivo"
+    - "biological replicates"
+    - "technical replicates"
+    - "microscopy"
+    - "flow cytometry"
+    - "assay"
+    - "rrid"
+  min_cue_hits: 3
+guidelines: [ARRIVE-2.0, MDAR-2021]
+checklist_items:
+  - id: wet_lab_biology:replicate-type
+    text: "Check that each n is identified as biological or technical replicates, that the experimental unit is defined, and that statistics are computed on independent biological units."
+    look_in: [methods, caption, results]
+    default_severity_if_missing: critical
+    why: "Treating technical replicates or cells as independent units inflates n and produces false positives (pseudoreplication)."
+  - id: wet_lab_biology:exact-n-per-panel
+    text: "Check that the exact n for every figure panel and analysis is stated, not a range, and that it matches the methods."
+    look_in: [caption, results]
+    default_severity_if_missing: major
+    why: "Ranges or missing n prevent verification of the statistics and hide exclusions."
+  - id: wet_lab_biology:independent-repeats
+    text: "Check how many times each key experiment was independently repeated and whether representative images or blots state this."
+    look_in: [caption, methods]
+    default_severity_if_missing: major
+    why: "Single experiments presented as representative cannot establish reproducibility."
+  - id: wet_lab_biology:antibody-validation
+    text: "Check that antibodies are identified with supplier, catalog or clone number, dilution, and an RRID, and that their specificity for the application was validated or cited."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+    why: "Unvalidated antibodies are a major source of irreproducible results."
+  - id: wet_lab_biology:cell-line-authentication
+    text: "Check that cell lines have a source, RRID, authentication method and date (for example STR profiling), and mycoplasma testing status, and that none are known misidentified lines without acknowledgment."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+    why: "Misidentified or contaminated cell lines invalidate conclusions about the claimed cell type."
+  - id: wet_lab_biology:animal-randomization-blinding
+    text: "Check whether animals or samples were randomized to treatment and whether experimenters and outcome assessors were blinded."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Lack of randomization and blinding is associated with exaggerated effect sizes in animal research."
+  - id: wet_lab_biology:sex-as-variable
+    text: "Check that the sex of animals, cells, or donors is reported and whether sex was considered in design and analysis."
+    look_in: [methods, results]
+    default_severity_if_missing: minor
+    why: "Sex differences can alter outcomes and limit generalizability."
+  - id: wet_lab_biology:image-integrity
+    text: "Check for a statement on image acquisition and processing, that adjustments were applied uniformly, that spliced lanes are marked, and whether uncropped blots or raw images are provided."
+    look_in: [methods, caption, supplement]
+    default_severity_if_missing: major
+    why: "Undisclosed image manipulation undermines trust in the underlying data."
+  - id: wet_lab_biology:quantification-method
+    text: "Check how images, blots, or signals were quantified (software, region selection, normalization to loading controls or housekeeping genes) and whether quantification was blinded."
+    look_in: [methods]
+    default_severity_if_missing: major
+    why: "Selective region choice and unstated normalization can produce arbitrary effect sizes."
+  - id: wet_lab_biology:controls
+    text: "Check that appropriate positive, negative, vehicle, and isotype or scrambled controls are included and reported for each key assay."
+    look_in: [methods, results, caption]
+    default_severity_if_missing: major
+    why: "Without proper controls, effects cannot be attributed to the manipulation."
+  - id: wet_lab_biology:reagent-identifiers
+    text: "Check that key reagents, kits, oligonucleotide sequences, plasmids, and organisms carry supplier and catalog numbers, sequences, or repository identifiers."
+    look_in: [methods, supplement]
+    default_severity_if_missing: minor
+    why: "Reagent identity and lot matter for reproduction."
+  - id: wet_lab_biology:omics-deposition
+    text: "For sequencing, proteomics, structural, or other omics data, check deposition in the community repository with accession numbers and adherence to the relevant minimum-information standard."
+    look_in: [declarations, methods]
+    default_severity_if_missing: major
+    why: "Community repositories are the expected and often mandated route for these data types."
+  - id: wet_lab_biology:protocol-detail
+    text: "Check that concentrations, durations, temperatures, passage numbers, and other protocol parameters are stated or a detailed protocol is cited or deposited."
+    look_in: [methods, supplement]
+    default_severity_if_missing: major
+    why: "Missing protocol parameters are the most common barrier to replicating bench work."
+  - id: wet_lab_biology:source-data
+    text: "Check whether source data underlying graphs and the individual data points (not only bars with error) are shown or provided."
+    look_in: [caption, supplement, declarations]
+    default_severity_if_missing: minor
+    why: "Individual data points reveal distributions, outliers, and small n hidden by summary bars."
+deterministic_checks:
+  - percent_from_counts
+  - parts_sum_to_whole
+  - n_flow
+  - cross_mention_equality
+  - mean_sd_plausibility
+  - grim
+  - statcheck
+  - t_from_summary
+  - effect_size_p_coherence
+  - ci_contains_estimate
+  - multiplicity_count
+  - dangling_crossrefs
+  - decimal_precision
+ontologies: [NCBITaxon, CLO, CL, UBERON, GO, CHEBI, PR, SO, OBI, EFO, BAO, NCBIGene, HGNC]
+repository_patterns: [GEO, SRA, ENA, ArrayExpress, PRIDE, PDB, EMDB, BioImage Archive, Addgene, Cellosaurus, protocols.io, Antibody Registry, Figshare, Dryad, Zenodo]
+rubric_weights:
+  D1_data_availability: 1
+  D2_code_availability: 0.5
+  D3_computational_environment: 0.5
+  D4_method_parameter_completeness: 1.5
+  D5_materials_availability: 1.5
+  D6_analysis_transparency: 1
+  D7_result_verifiability: 1
+  D8_generalizability: 1
+robustness_flags:
+  - "single cell line"
+  - "single experiment"
+  - "technical replicates only"
+  - "pseudoreplication"
+  - "unvalidated antibody"
+  - "unauthenticated cell line"
+  - "no blinding"
+  - "single sex"
+  - "representative image only"

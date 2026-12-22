@@ -1,5 +1,244 @@
 # Changelog
 
+## Unreleased — AIT mode: parse-artifact check, evidence location, Turtle export
+
+- **Verbatim junk no longer passes as evidence.** The lexical check proves a quote is
+  in `paper.txt`, so text a bad PDF parse garbled (`(cid:12)` glyphs, `â€™` mojibake,
+  `c e l l s` letter-spacing, run-together columns, fused words) verified as `exact`
+  against itself. New `scripts/text_quality.py`:
+  - a Pass 0 gate on the whole text, scored per paragraph so one bad table does not
+    taint the prose around it (`ok` / `degraded` / `unusable`, exit 1 on unusable,
+    with which backend to re-extract with);
+  - per-entity checks in `ait_evidence`, written to the new `entities.quality_issues`
+    column (closed vocabulary `quality_issue`). A garbled label, a label that occurs
+    nowhere in the paper (repaired or invented), or evidence that is all junk holds
+    the entity back as the new `extraction_flag = parse_artifact`: kept and visible,
+    never a mapping edge, card or graph node, like `unverified_evidence`.
+  - the returned evidence must contain the extracted phrase (label or alias, case
+    and typography folded). A sentence that does not is not returned (review sheet,
+    entity cards, Turtle); an entity none of whose found sentences contains it is
+    held back (`label_not_in_evidence`), and `validate` rejects such an entity left
+    unflagged. In the match, a space, hyphen or slash between words are
+    interchangeable (`Sst Chodl` = `Sst-Chodl` = `Sst/Chodl`); a comma is not (`Sst,
+    Chodl` is two genes). The phrase must occur as whole words (`Sst` is not in
+    `Sstr2`; a token of at most two capitals, such as `IT` or the `ET` in `L5 ET`,
+    keeps its case), and simple plurals, a lower-case leading article and a
+    line-break hyphen that lost its newline are tolerated (`chandelier cells` is in
+    `a chandelier cell`). The quality check, `validate` and the Turtle export's
+    mention anchors share this one matcher (`text_quality.find_label`), so an entity
+    that passes the check is never dropped from the Turtle for want of an anchor; the
+    mention keeps the paper's own characters. Reported
+    case (doi 10.64898/2026.02.03.703645): "STR SST GABA" returned with figure text
+    that does not contain the phrase.
+  - fewer false junk calls: gene symbols may carry Greek letters (`IL-1β`, `Gαq`) or
+    be a full name with the symbol in parentheses (`Somatostatin (SST)`); cell type
+    labels that are layers (`L2/3`) or bare cluster ids (`14`) are not low-alpha; a
+    binomial's genus initial (`M. Musculus`) is not a sentence end; primer, sgRNA
+    and peptide sequences are not fused words; supplementary gene lists printed one
+    symbol per line are not fragmented columns (capitalized function words such as
+    `The` still are).
+  - a flag this check writes is recorded in `field_provenance` with its source and
+    value (`extraction_flag=code:text_quality`,
+    `extraction_flag[parse_artifact]=code:text_quality`). The hold-back is
+    re-applied on every run while its issue stands (a curator clears it by fixing
+    the label or evidence). A fixed entity is reset to `uncertain` only if the flag
+    still holds the value this check wrote and no `human:curator` source was
+    recorded after it; a hand-set flag is kept. `ait_tables.add_provenance` moves a
+    re-added `extraction_flag` source to the end, so the last one is the latest.
+- **Provenance is computed, not reported.** New `scripts/doc_layout.py` maps
+  `paper.txt` to sections, figure captions, tables (with their rows), the reference
+  list, appended supplements (`[SUPPLEMENTARY FILE: <name>]` marker) and physical PDF
+  pages (`--pdf`, or form feeds). `ait_evidence --layout` writes the new aligned
+  columns `evidence_page`, `evidence_locator_type`, `evidence_locator` and the
+  section (`code:layout_lookup`), in `entities.csv` and `methods.csv` (which also
+  gains `evidence_section`). `review_sheet.source_in_paper` and the new
+  `entity_cards.source_in_paper` read `Results; Fig. 3; p. 4`.
+- **Tested on a real preprint** (doi 10.64898/2026.02.03.703645), which showed three
+  general gaps, now fixed:
+  - manuscript line numbers (`1947    ...` on every line) broke quotes that cross a
+    line break (only `fuzzy`); they are now ignored when matching, when the text is
+    line-numbered, and offsets still index the raw text. Numbering is found as
+    rising runs of line-start numbers: a number rises by at most the document's own
+    step (1, or 2 when lines were merged) per line, with at most one unnumbered text
+    line per number advanced, so stray numbers far apart and page numbers never
+    link; numbering may restart per page; a run needs more than one number with text
+    after it, so an isolated number (a leading year or volume) or a column of bare
+    numbers (page numbers, cluster ids) stays text, and bare numbers never count
+    toward deciding that a text is line-numbered;
+  - legends written `1947    Figure 1 Title` (line number, no period) and a
+    `FIGURE LEGEND` heading were not recognised; they are now captions and a
+    `Figure legends` section, and back-to-back legends end where the next begins;
+  - figure pages after the reference list were located as References. With `--pdf`,
+    a page that is an image with almost no text, or labels scattered over the page
+    with almost no sentences, is a figure page: its text is located as
+    `evidence_locator_type = figure`, section `Figure page`. Evidence that is only
+    figure text is recorded (`evidence_figure_only`), not held back.
+- **AIT Turtle export.** New `scripts/ait_export.py` turns validated tables into one
+  Turtle file through `json_to_ttl` (same IRIs as a NER run of the paper) and gates it
+  with `validate_ttl`. Mapping edges are `ner:TaxonomyMappingAssertion` nodes to
+  shared `ner:TaxonomyNode`s, so "which papers map to this AIT node, on what evidence,
+  where" is one query. Held-back entities and `none` rows stay out and are listed in
+  the export report. Each evidence mention is matched to its own entity, so a gene
+  and a cell type with one surface on one span stay apart. Taxonomy and node IRIs
+  are minted from the catalog's preferred id (`AIT33`, `ait33`, its CCN and its
+  exact title give one IRI; a partial title does not resolve); a taxonomy not in the
+  catalog keeps its raw id and is listed
+  under `unresolved_taxonomies` in the report. Raw strings are plain literals, like
+  the rest of `json_to_ttl` output, so SPARQL with a plain `"..."` matches them.
+  `json_to_ttl.result_to_ttl` gains `source_text` and an `extend` hook for
+  mode-specific triples.
+- **Contract change.** The AIT tables have 156 columns (was 147): `entities.csv` 33,
+  `methods.csv` 34, `entity_cards.csv` 25. Outputs written before this change fail
+  `ait_tables validate` on the header; re-run `ait_tables init` and Pass 2.
+- **Migration: re-run `ait_evidence`.** `ait_tables validate` now rejects an entity
+  none of whose found evidence sentences contains its label or an alias ("no
+  evidence sentence contains ... the returned evidence must contain the phrase"),
+  so output folders written before this check fail it. Re-run
+  `python -m scripts.ait_evidence <out> --text paper.txt --layout paper.layout.json`:
+  it writes `quality_issues` and holds such entities back as `parse_artifact`. Then
+  re-derive the cards and the review sheet. A `parse_artifact` flag written by an
+  earlier run has no recorded value and is kept on re-run; clear it by hand if its
+  issues are gone.
+- **Named Entity Ontology 2.6.0.** Adds `CellTypeTaxonomy`, `TaxonomyNode`,
+  `TaxonomyMappingAssertion` and their properties, plus `onPage`, `inDocumentPart`,
+  `documentPartLabel`, `evidenceLocatorTypeRaw`; SHACL shapes for each. Additive: graphs
+  valid under 2.5.0 stay valid. `ttl_config.json` gains the `taxonomy` and
+  `taxonomy_node` global names and the `document_part` paper-shared kind.
+- Tests: `Layout`, `TextQuality`, `ParseArtifactsAndLocation`, `TurtleExport`
+  (skipped without rdflib/pyshacl) in `tests/test_structsense_ait.py`.
+
+## Unreleased — Ontologies fetched from their publishers, with a lockfile
+
+- **No ontology file is hosted by this repository any more.** Every file used to come from the
+  `structsense-ontologies-v1` GitHub release. `ontologies.json` (format 2) now lists each file's
+  publisher sources, tried in order: OBO PURLs, the publisher's GitHub release or commit, AberOWL,
+  other publisher URLs, and BioPortal (with `BIOPORTAL_API_KEY`, sent as a header). Without a key,
+  97 of the 111 earlier files arrive with their pinned bytes; 5 more
+  only at another version, 5 only from BioPortal, and the 3 basal-ganglia taxonomies only via
+  `import-local`.
+- **Conversions are part of the fetch.** OWL/XML and OBO uploads that were converted with ROBOT
+  1.9.10 are converted again (`robot` or `ROBOT_JAR`). The BICAN `cell_taxonomy` model is generated
+  with LinkML `gen-owl` from brain-bican/models at its pinned commit. That commit is still the
+  current model; the file is pinned by source, because the bytes depend on the LinkML version.
+- **A lockfile in the cache** (`ontologies.lock.json`) records the URL, sha256, size, version IRI,
+  conversion tool and time of each file. `prefetch --lock FILE` reproduces those bytes exactly.
+  A pinned file whose sources have moved on is refused unless `STRUCTSENSE_ONTOLOGY_ACCEPT_NEW=1`.
+- **The 8 enabled OBO ontologies that had no manifest entry now have one.** These are go-basic,
+  uberon, pcl, mondo-simple, chebi-lite, mp, fbbt and pr. They are unpinned and track their latest
+  release; `pin NAME` pins one at its lockfile bytes.
+- `discover` lists OBO Foundry (or `--ols`, OLS4) ontologies not in the manifest, and `--add ID`
+  adds one. `build-manifest` and `publish_ontologies.sh` are gone.
+
+## Unreleased — Scopes on modality or topic alone; controlled access with no named committee
+
+- **A scope pinned only by a modality or a topic failed `ApplicabilityScopeShape`.**
+  The converter writes `bkr:appliesToModality` / `bkr:appliesToTopic` (sub-properties
+  of `bkr:appliesToConcept`), but the shape's dimension list lacked both and SHACL
+  runs without subproperty entailment. A dataset with one mapped record-level
+  modality (EFO "spatial transcriptomics") and nothing else was rejected. Both
+  properties are now in the list.
+- **Controlled access without a named committee is a source-silence finding when
+  declared.** `ControlledAccessShape` is an absence shape (`access.committee`):
+  listed in `not_found_fields`, it is reported, not fatal; unlisted, it is still an
+  extraction gap. Absence checks follow a part of a resource (its access condition)
+  back to the resource's record. The extractor prompt now asks for
+  `access.committee` with `level: controlled` ("dbGaP protected access" → "dbGaP"),
+  or for it to be listed as not found.
+- `not_found_fields` entries with a dotted path (`access.committee`,
+  `access.request_url`) were dropped whenever the top-level field was filled; they
+  are now kept unless that exact path has a value.
+- Tests: `test_single_loose_dimension_is_a_valid_scope`,
+  `test_controlled_access_without_committee_fails_unless_declared`.
+
+## Unreleased — The source is the paper: DOI, title, authors, licence; the text is a version of it
+
+- **Resource KGs named the extracted text file as the paper** (`bkr:resourceName
+  "…_text.txt"`, `bkr:mediaType "text/plain"` on the publication). Now the
+  publication is identified by its DOI (or `preprint:<id>` until one is registered)
+  with title, authors, date, venue and licence: `doc_metadata.harvest` runs in the
+  resource path too (it ran only in `batch`), DOIs are cleaned of what text
+  extraction fuses onto them (`…703645doi:`), licences printed in the text are
+  recognised (`aCC-BY-NC-ND 4.0 International license`), and the DOI is resolved at
+  Crossref / bioRxiv's API (`metadata.resolve_doi`, `--resolve-doi/--no-resolve-doi`).
+  bioRxiv/medRxiv ids in a file name become a DOI only when a registry confirms it,
+  under the new `10.64898` prefix or `10.1101`.
+- The extractor reports the paper's own metadata as printed (`paper` block, prompt
+  rule 13, schema); values the text doesn't print are dropped.
+- The processed text is a `ner:DocumentVersion` (sha256, length) derived from the
+  source document's version; `resource_kg build --text` pairs a PDF with its text;
+  in-memory text is preserved as `<out>.source.txt`.
+- `json_to_ttl` and `resource_kg` share the `preprint:<id>` identity rule.
+- Tests: `scripts/tests/test_paper_metadata.py`; `scripts/tests/conftest.py` keeps
+  the suite offline.
+
+## Unreleased — Is the resource still maintained? Activity status from code hosts and registries
+
+- **`scripts/resource_activity.py`** (new, network, opt-in): for every resource that
+  names a repository or package — `url`, URL identifiers, usage-example URLs, install
+  commands in usage-example code, GitHub Pages sites — asks GitHub/GitLab (archived
+  flag, last commit on the default branch, latest release), PyPI, CRAN (crandb),
+  Bioconductor (r-universe), npm and conda. Status: `archived` > `deprecated` >
+  `unavailable` > `unknown` > `active` (≤ 365 days) / `stale` (≤ 1095) / `inactive`.
+  A registry's own repository link (PyPI `project_urls`, CRAN/Bioc `URL`, npm
+  `repository`, conda `dev_url`) is followed. Conda rebuilds and Bioconductor version
+  bumps are not counted as development. `check` (URLs / commands → JSON) and
+  `annotate` (existing Turtle → Turtle) subcommands; `GITHUB_TOKEN` lifts rate limits.
+- **On by default** for every resource conversion (`json_to_ttl`, `resource_kg build`,
+  `pipeline --task resource`, `batch`): `activity.enabled` in `resource_kg_config.json`;
+  `--no-check-activity` or `STRUCTSENSE_NO_NETWORK=1` to skip. Stops after 3
+  unreachable resources in a row when offline. Library calls stay offline unless
+  asked. Thresholds in the same `activity` section.
+- A rate-limited answer is not an observation: no check is recorded for that
+  resource (it would show as `unknown` and mask the last real check), the host is
+  not retried in the run, and the report names the resources to re-check.
+  `GITHUB_TOKEN` or `GH_TOKEN` is used for GitHub.
+- **Beyond code**: ontologies (OBO PURLs/term IRIs, OBO Foundry/OLS pages, exact OBO
+  Foundry titles) get OBO Foundry's curated status, OLS's release date and their
+  repository; tool RRIDs are resolved through SciCrunch for links and a "no longer in
+  service" mark; GEO series are datasets with `available` / `embargoed` (not judged
+  by age); a link-less software library is tried by exact-case name on
+  Bioconductor, then CRAN. Name guesses are marked inferred and record nothing when
+  they find nothing. New terms: `bkr:isEmbargoed`, `bkr:declaredActivityStatus`;
+  statuses `available`, `embargoed`; sources `obofoundry`, `ols`, `rrid`, `geo`.
+- **Provenance-tracked assessments** (PROV-O, structured after NIDM-Experiment):
+  each run is an `ActivityCheckRun` (cf. nidm:Session) with start/end times and a
+  versioned `prov:SoftwareAgent` (`nidm:NIDM_0000122`, version read from SKILL.md);
+  each resource check an `ActivityCheck` (cf. nidm:Acquisition) part of the run; each
+  source's answer an `ActivitySignal` with the time it arrived and the API URLs
+  queried (`prov:hadPrimarySource`); the result an `ActivityAssessment` (cf.
+  nidm:AcquisitionObject) `prov:wasGeneratedBy` the check at `prov:generatedAtTime`,
+  `prov:wasDerivedFrom` its signals. Times are xsd:dateTime to the microsecond (UTC).
+  Runs accumulate — the same-day replacement is gone. SHACL shapes enforce the
+  chain. Older checks are upgraded to assessments in place. BrainKB MCP:
+  activity queries read assessments; new `rs_activity_provenance`.
+- Each assessment says **how** it reached its status: `bkr:statusReason` (the rule
+  and evidence, e.g. "last activity 2019-07-03 (github), 2665 days before the check:
+  over 1095 days") and `bkr:statusDecidedBy` → the deciding signal(s) (a
+  sub-property of `prov:wasDerivedFrom`).
+- **Ontology**: `bkr:ActivityCheck` (a `ResourceLifecycleActivity`, dated, one per
+  check date, kept apart from the paper-stated `bkr:lifecycleStatus`),
+  `bkr:ActivitySignal` (one per source), `bkr:hasActivityCheck`,
+  `bkr:hasActivitySignal`, `bkr:activityStatus`, `bkr:activitySource`,
+  `bkr:lastActivityDate`, `bkr:lastCommitDate`, `bkr:lastReleaseDate`,
+  `bkr:latestVersion`, `bkr:isArchived`, `bkr:isDeprecated`, `bkr:isAvailable`,
+  `bkr:checkedURL`, `bkr:staleAfterDays`, `bkr:inactiveAfterDays`; schemes
+  `activity-status/` and `activity-source/`.
+- Tests: `scripts/tests/test_resource_activity.py` (offline fixtures).
+
+## Unreleased — Resource links split across PDF lines are kept
+
+- **`scripts/resource_kg.py` grounding** no longer drops a URL, DOI or accession that
+  the PDF wraps across a line break (e.g. `…/Cross-species-single-` ⏎ `cell-atlas-of-the-striatum`).
+  The normalised text joined the URL's own hyphen away and turned the break into a
+  space, so neither spelling matched. Values without whitespace (≥ 12 characters) are
+  now also matched against the source with all whitespace removed, a hyphen at the
+  break optional; the source's spelling is adopted, so an extracted value that lost
+  the hyphen (or kept the break as a space) is repaired, not dropped. Nested links
+  (`usage_examples[].url`, `access.request_url`, `provenance.source_documents[].url`)
+  are respelled the same way. Every rescue or respelling is listed in the grounding
+  report under `rejoined`. A URL the source does not state is still removed.
+- `scripts/ait_evidence.py`: `normalize_chars()` (NFKC + folding, no dehyphenation).
+
 ## Unreleased — One review loop for every mode: the judge and the human both correct
 
 Every mode — NER, ABCD/HBCD, AIT — now runs extract → concept map → judge → human
@@ -765,7 +1004,7 @@ copy has.
 - **`connecting/claude-desktop.md`** added. Explains Claude Desktop's
   **split execution model** (chat UI on your machine, code interpreter in
   Anthropic's cloud sandbox), why your `localhost:8000` is unreachable
-  from a sandboxed code-interpreter call (`/home/claude/work/...` paths
+  from a sandboxed code-interpreter call (sandbox working-directory paths
   are the giveaway), and how to bridge via an MCP server configured in
   `claude_desktop_config.json`.
 

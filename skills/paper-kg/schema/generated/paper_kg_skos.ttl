@@ -1,0 +1,2188 @@
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix pkgv: <https://brainkb.org/paper-kg/vocab/> .
+
+<https://brainkb.org/paper-kg/vocab/> a skos:Collection ; skos:prefLabel "paper-kg controlled vocabularies"@en .
+
+<https://brainkb.org/paper-kg/vocab/AccessClass> a skos:ConceptScheme ; skos:prefLabel "AccessClass"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/AccessClass> .
+<https://brainkb.org/paper-kg/vocab/AccessClass_open> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AccessClass> ;
+    skos:prefLabel "open"@en ;
+    skos:notation "open" .
+<https://brainkb.org/paper-kg/vocab/AccessClass> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AccessClass_open> .
+<https://brainkb.org/paper-kg/vocab/AccessClass_registration_required> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AccessClass> ;
+    skos:prefLabel "registration required"@en ;
+    skos:notation "registration_required" .
+<https://brainkb.org/paper-kg/vocab/AccessClass> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AccessClass_registration_required> .
+<https://brainkb.org/paper-kg/vocab/AccessClass_controlled_access> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AccessClass> ;
+    skos:prefLabel "controlled access"@en ;
+    skos:notation "controlled_access" .
+<https://brainkb.org/paper-kg/vocab/AccessClass> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AccessClass_controlled_access> .
+<https://brainkb.org/paper-kg/vocab/AccessClass_on_request> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AccessClass> ;
+    skos:prefLabel "on request"@en ;
+    skos:notation "on_request" .
+<https://brainkb.org/paper-kg/vocab/AccessClass> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AccessClass_on_request> .
+<https://brainkb.org/paper-kg/vocab/AccessClass_commercial_license> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AccessClass> ;
+    skos:prefLabel "commercial license"@en ;
+    skos:notation "commercial_license" .
+<https://brainkb.org/paper-kg/vocab/AccessClass> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AccessClass_commercial_license> .
+<https://brainkb.org/paper-kg/vocab/AccessClass_paywalled> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AccessClass> ;
+    skos:prefLabel "paywalled"@en ;
+    skos:notation "paywalled" .
+<https://brainkb.org/paper-kg/vocab/AccessClass> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AccessClass_paywalled> .
+<https://brainkb.org/paper-kg/vocab/AccessClass_dead> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AccessClass> ;
+    skos:prefLabel "dead"@en ;
+    skos:notation "dead" .
+<https://brainkb.org/paper-kg/vocab/AccessClass> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AccessClass_dead> .
+<https://brainkb.org/paper-kg/vocab/AccessClass_not_stated> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AccessClass> ;
+    skos:prefLabel "not stated"@en ;
+    skos:notation "not_stated" .
+<https://brainkb.org/paper-kg/vocab/AccessClass> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AccessClass_not_stated> .
+<https://brainkb.org/paper-kg/vocab/AccessClass_unknown> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AccessClass> ;
+    skos:prefLabel "unknown"@en ;
+    skos:notation "unknown" .
+<https://brainkb.org/paper-kg/vocab/AccessClass> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AccessClass_unknown> .
+
+<https://brainkb.org/paper-kg/vocab/AgentKind> a skos:ConceptScheme ; skos:prefLabel "AgentKind"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/AgentKind> .
+<https://brainkb.org/paper-kg/vocab/AgentKind_software> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AgentKind> ;
+    skos:prefLabel "software"@en ;
+    skos:notation "software" .
+<https://brainkb.org/paper-kg/vocab/AgentKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AgentKind_software> .
+<https://brainkb.org/paper-kg/vocab/AgentKind_language_model> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AgentKind> ;
+    skos:prefLabel "language model"@en ;
+    skos:notation "language_model" .
+<https://brainkb.org/paper-kg/vocab/AgentKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AgentKind_language_model> .
+<https://brainkb.org/paper-kg/vocab/AgentKind_person> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AgentKind> ;
+    skos:prefLabel "person"@en ;
+    skos:notation "person" .
+<https://brainkb.org/paper-kg/vocab/AgentKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AgentKind_person> .
+
+<https://brainkb.org/paper-kg/vocab/AnalysisType> a skos:ConceptScheme ; skos:prefLabel "AnalysisType"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/AnalysisType> .
+<https://brainkb.org/paper-kg/vocab/AnalysisType_descriptive> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AnalysisType> ;
+    skos:prefLabel "descriptive"@en ;
+    skos:notation "descriptive" .
+<https://brainkb.org/paper-kg/vocab/AnalysisType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AnalysisType_descriptive> .
+<https://brainkb.org/paper-kg/vocab/AnalysisType_hypothesis_test> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AnalysisType> ;
+    skos:prefLabel "hypothesis test"@en ;
+    skos:notation "hypothesis_test" .
+<https://brainkb.org/paper-kg/vocab/AnalysisType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AnalysisType_hypothesis_test> .
+<https://brainkb.org/paper-kg/vocab/AnalysisType_correlation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AnalysisType> ;
+    skos:prefLabel "correlation"@en ;
+    skos:notation "correlation" .
+<https://brainkb.org/paper-kg/vocab/AnalysisType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AnalysisType_correlation> .
+<https://brainkb.org/paper-kg/vocab/AnalysisType_regression> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AnalysisType> ;
+    skos:prefLabel "regression"@en ;
+    skos:notation "regression" .
+<https://brainkb.org/paper-kg/vocab/AnalysisType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AnalysisType_regression> .
+<https://brainkb.org/paper-kg/vocab/AnalysisType_classification> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AnalysisType> ;
+    skos:prefLabel "classification"@en ;
+    skos:notation "classification" .
+<https://brainkb.org/paper-kg/vocab/AnalysisType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AnalysisType_classification> .
+<https://brainkb.org/paper-kg/vocab/AnalysisType_clustering> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AnalysisType> ;
+    skos:prefLabel "clustering"@en ;
+    skos:notation "clustering" .
+<https://brainkb.org/paper-kg/vocab/AnalysisType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AnalysisType_clustering> .
+<https://brainkb.org/paper-kg/vocab/AnalysisType_dimensionality_reduction> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AnalysisType> ;
+    skos:prefLabel "dimensionality reduction"@en ;
+    skos:notation "dimensionality_reduction" .
+<https://brainkb.org/paper-kg/vocab/AnalysisType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AnalysisType_dimensionality_reduction> .
+<https://brainkb.org/paper-kg/vocab/AnalysisType_survival> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AnalysisType> ;
+    skos:prefLabel "survival"@en ;
+    skos:notation "survival" .
+<https://brainkb.org/paper-kg/vocab/AnalysisType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AnalysisType_survival> .
+<https://brainkb.org/paper-kg/vocab/AnalysisType_meta_analysis> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AnalysisType> ;
+    skos:prefLabel "meta analysis"@en ;
+    skos:notation "meta_analysis" .
+<https://brainkb.org/paper-kg/vocab/AnalysisType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AnalysisType_meta_analysis> .
+<https://brainkb.org/paper-kg/vocab/AnalysisType_simulation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AnalysisType> ;
+    skos:prefLabel "simulation"@en ;
+    skos:notation "simulation" .
+<https://brainkb.org/paper-kg/vocab/AnalysisType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AnalysisType_simulation> .
+<https://brainkb.org/paper-kg/vocab/AnalysisType_numerical_verification> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AnalysisType> ;
+    skos:prefLabel "numerical verification"@en ;
+    skos:notation "numerical_verification" ;
+    skos:definition "Compares a numerical solution with an analytic one or a reference solution (error norms, convergence order)."@en .
+<https://brainkb.org/paper-kg/vocab/AnalysisType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AnalysisType_numerical_verification> .
+<https://brainkb.org/paper-kg/vocab/AnalysisType_qualitative_coding> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AnalysisType> ;
+    skos:prefLabel "qualitative coding"@en ;
+    skos:notation "qualitative_coding" .
+<https://brainkb.org/paper-kg/vocab/AnalysisType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AnalysisType_qualitative_coding> .
+<https://brainkb.org/paper-kg/vocab/AnalysisType_other> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AnalysisType> ;
+    skos:prefLabel "other"@en ;
+    skos:notation "other" .
+<https://brainkb.org/paper-kg/vocab/AnalysisType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AnalysisType_other> .
+
+<https://brainkb.org/paper-kg/vocab/ArtifactKind> a skos:ConceptScheme ; skos:prefLabel "ArtifactKind"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/ArtifactKind> .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind_supplement> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ArtifactKind> ;
+    skos:prefLabel "supplement"@en ;
+    skos:notation "supplement" .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ArtifactKind_supplement> .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind_code_repository> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ArtifactKind> ;
+    skos:prefLabel "code repository"@en ;
+    skos:notation "code_repository" .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ArtifactKind_code_repository> .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind_dataset> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ArtifactKind> ;
+    skos:prefLabel "dataset"@en ;
+    skos:notation "dataset" .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ArtifactKind_dataset> .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind_protocol> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ArtifactKind> ;
+    skos:prefLabel "protocol"@en ;
+    skos:notation "protocol" .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ArtifactKind_protocol> .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind_materials> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ArtifactKind> ;
+    skos:prefLabel "materials"@en ;
+    skos:notation "materials" .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ArtifactKind_materials> .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind_preprint> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ArtifactKind> ;
+    skos:prefLabel "preprint"@en ;
+    skos:notation "preprint" .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ArtifactKind_preprint> .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind_registration> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ArtifactKind> ;
+    skos:prefLabel "registration"@en ;
+    skos:notation "registration" .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ArtifactKind_registration> .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind_software_package> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ArtifactKind> ;
+    skos:prefLabel "software package"@en ;
+    skos:notation "software_package" .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ArtifactKind_software_package> .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind_model_weights> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ArtifactKind> ;
+    skos:prefLabel "model weights"@en ;
+    skos:notation "model_weights" .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ArtifactKind_model_weights> .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind_webpage> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ArtifactKind> ;
+    skos:prefLabel "webpage"@en ;
+    skos:notation "webpage" .
+<https://brainkb.org/paper-kg/vocab/ArtifactKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ArtifactKind_webpage> .
+
+<https://brainkb.org/paper-kg/vocab/AssumptionKind> a skos:ConceptScheme ; skos:prefLabel "AssumptionKind"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/AssumptionKind> .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind_modeling> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AssumptionKind> ;
+    skos:prefLabel "modeling"@en ;
+    skos:notation "modeling" ;
+    skos:definition "A modeling assumption about the system (linearity, homogeneity, isotropy, independence)."@en .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AssumptionKind_modeling> .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind_ansatz> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AssumptionKind> ;
+    skos:prefLabel "ansatz"@en ;
+    skos:notation "ansatz" ;
+    skos:definition "An assumed form of the solution (a trial function, a separable form, a scaling form)."@en .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AssumptionKind_ansatz> .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind_boundary_condition> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AssumptionKind> ;
+    skos:prefLabel "boundary condition"@en ;
+    skos:notation "boundary_condition" .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AssumptionKind_boundary_condition> .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind_initial_condition> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AssumptionKind> ;
+    skos:prefLabel "initial condition"@en ;
+    skos:notation "initial_condition" .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AssumptionKind_initial_condition> .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind_approximation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AssumptionKind> ;
+    skos:prefLabel "approximation"@en ;
+    skos:notation "approximation" ;
+    skos:definition "An approximation or truncation (small parameter, leading order, neglected term)."@en .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AssumptionKind_approximation> .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind_parameter_regime> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AssumptionKind> ;
+    skos:prefLabel "parameter regime"@en ;
+    skos:notation "parameter_regime" ;
+    skos:definition "A range of parameters the result is restricted to."@en .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AssumptionKind_parameter_regime> .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind_other> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/AssumptionKind> ;
+    skos:prefLabel "other"@en ;
+    skos:notation "other" .
+<https://brainkb.org/paper-kg/vocab/AssumptionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/AssumptionKind_other> .
+
+<https://brainkb.org/paper-kg/vocab/ChecklistVerdict> a skos:ConceptScheme ; skos:prefLabel "ChecklistVerdict"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/ChecklistVerdict> .
+<https://brainkb.org/paper-kg/vocab/ChecklistVerdict_reported> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ChecklistVerdict> ;
+    skos:prefLabel "reported"@en ;
+    skos:notation "reported" .
+<https://brainkb.org/paper-kg/vocab/ChecklistVerdict> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ChecklistVerdict_reported> .
+<https://brainkb.org/paper-kg/vocab/ChecklistVerdict_partially_reported> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ChecklistVerdict> ;
+    skos:prefLabel "partially reported"@en ;
+    skos:notation "partially_reported" .
+<https://brainkb.org/paper-kg/vocab/ChecklistVerdict> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ChecklistVerdict_partially_reported> .
+<https://brainkb.org/paper-kg/vocab/ChecklistVerdict_not_reported> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ChecklistVerdict> ;
+    skos:prefLabel "not reported"@en ;
+    skos:notation "not_reported" .
+<https://brainkb.org/paper-kg/vocab/ChecklistVerdict> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ChecklistVerdict_not_reported> .
+<https://brainkb.org/paper-kg/vocab/ChecklistVerdict_not_applicable> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ChecklistVerdict> ;
+    skos:prefLabel "not applicable"@en ;
+    skos:notation "not_applicable" .
+<https://brainkb.org/paper-kg/vocab/ChecklistVerdict> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ChecklistVerdict_not_applicable> .
+<https://brainkb.org/paper-kg/vocab/ChecklistVerdict_unclear> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ChecklistVerdict> ;
+    skos:prefLabel "unclear"@en ;
+    skos:notation "unclear" .
+<https://brainkb.org/paper-kg/vocab/ChecklistVerdict> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ChecklistVerdict_unclear> .
+
+<https://brainkb.org/paper-kg/vocab/CitationIntent> a skos:ConceptScheme ; skos:prefLabel "CitationIntent"@en ; skos:definition "Subset of CiTO."@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/CitationIntent> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent_uses_method_in> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CitationIntent> ;
+    skos:prefLabel "uses method in"@en ;
+    skos:notation "uses_method_in" ;
+    skos:exactMatch <http://purl.org/spar/cito/usesMethodIn> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CitationIntent_uses_method_in> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent_obtains_background_from> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CitationIntent> ;
+    skos:prefLabel "obtains background from"@en ;
+    skos:notation "obtains_background_from" ;
+    skos:exactMatch <http://purl.org/spar/cito/obtainsBackgroundFrom> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CitationIntent_obtains_background_from> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent_confirms> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CitationIntent> ;
+    skos:prefLabel "confirms"@en ;
+    skos:notation "confirms" ;
+    skos:exactMatch <http://purl.org/spar/cito/confirms> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CitationIntent_confirms> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent_extends> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CitationIntent> ;
+    skos:prefLabel "extends"@en ;
+    skos:notation "extends" ;
+    skos:exactMatch <http://purl.org/spar/cito/extends> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CitationIntent_extends> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent_disagrees_with> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CitationIntent> ;
+    skos:prefLabel "disagrees with"@en ;
+    skos:notation "disagrees_with" ;
+    skos:exactMatch <http://purl.org/spar/cito/disagreesWith> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CitationIntent_disagrees_with> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent_uses_data_from> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CitationIntent> ;
+    skos:prefLabel "uses data from"@en ;
+    skos:notation "uses_data_from" ;
+    skos:exactMatch <http://purl.org/spar/cito/usesDataFrom> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CitationIntent_uses_data_from> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent_cites_as_authority> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CitationIntent> ;
+    skos:prefLabel "cites as authority"@en ;
+    skos:notation "cites_as_authority" ;
+    skos:exactMatch <http://purl.org/spar/cito/citesAsAuthority> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CitationIntent_cites_as_authority> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent_cites_as_data_source> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CitationIntent> ;
+    skos:prefLabel "cites as data source"@en ;
+    skos:notation "cites_as_data_source" ;
+    skos:exactMatch <http://purl.org/spar/cito/citesAsDataSource> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CitationIntent_cites_as_data_source> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent_cites_for_information> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CitationIntent> ;
+    skos:prefLabel "cites for information"@en ;
+    skos:notation "cites_for_information" ;
+    skos:exactMatch <http://purl.org/spar/cito/citesForInformation> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CitationIntent_cites_for_information> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent_cites_as_recommended_reading> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CitationIntent> ;
+    skos:prefLabel "cites as recommended reading"@en ;
+    skos:notation "cites_as_recommended_reading" ;
+    skos:exactMatch <http://purl.org/spar/cito/citesAsRecommendedReading> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CitationIntent_cites_as_recommended_reading> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent_uses_conclusions_from> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CitationIntent> ;
+    skos:prefLabel "uses conclusions from"@en ;
+    skos:notation "uses_conclusions_from" ;
+    skos:exactMatch <http://purl.org/spar/cito/usesConclusionsFrom> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CitationIntent_uses_conclusions_from> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent_cites> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CitationIntent> ;
+    skos:prefLabel "cites"@en ;
+    skos:notation "cites" ;
+    skos:exactMatch <http://purl.org/spar/cito/cites> .
+<https://brainkb.org/paper-kg/vocab/CitationIntent> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CitationIntent_cites> .
+
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin> a skos:ConceptScheme ; skos:prefLabel "ClaimOrigin"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/ClaimOrigin> .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin_this_study> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimOrigin> ;
+    skos:prefLabel "this study"@en ;
+    skos:notation "this_study" ;
+    skos:definition "A finding of this paper's own data or analysis (\"we found\", \"our results show\")."@en .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimOrigin_this_study> .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin_prior_literature> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimOrigin> ;
+    skos:prefLabel "prior literature"@en ;
+    skos:notation "prior_literature" ;
+    skos:definition "A finding attributed to earlier work, usually with a citation (\"has been shown [12]\")."@en .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimOrigin_prior_literature> .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin_mixed> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimOrigin> ;
+    skos:prefLabel "mixed"@en ;
+    skos:notation "mixed" ;
+    skos:definition "One sentence that compares or combines this study's finding with cited work (\"consistent with [12], we found\")."@en .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimOrigin_mixed> .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin_speculative> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimOrigin> ;
+    skos:prefLabel "speculative"@en ;
+    skos:notation "speculative" ;
+    skos:definition "A conjecture, interpretation, implication or proposal for future work that no data here or cited tests."@en .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimOrigin_speculative> .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin_unknown> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimOrigin> ;
+    skos:prefLabel "unknown"@en ;
+    skos:notation "unknown" ;
+    skos:definition "Not classified yet: set by merge.py for a claim from a fragment written before claim_origin existed. Never chosen by an extractor; shape I23 reports it until `local_llm.py origin` (or a rerun of pass E) classifies the claim."@en .
+<https://brainkb.org/paper-kg/vocab/ClaimOrigin> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimOrigin_unknown> .
+
+<https://brainkb.org/paper-kg/vocab/ClaimStrength> a skos:ConceptScheme ; skos:prefLabel "ClaimStrength"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/ClaimStrength> .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength_descriptive> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimStrength> ;
+    skos:prefLabel "descriptive"@en ;
+    skos:notation "descriptive" .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimStrength_descriptive> .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength_associational> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimStrength> ;
+    skos:prefLabel "associational"@en ;
+    skos:notation "associational" .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimStrength_associational> .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength_comparative> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimStrength> ;
+    skos:prefLabel "comparative"@en ;
+    skos:notation "comparative" .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimStrength_comparative> .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength_causal> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimStrength> ;
+    skos:prefLabel "causal"@en ;
+    skos:notation "causal" .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimStrength_causal> .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength_predictive> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimStrength> ;
+    skos:prefLabel "predictive"@en ;
+    skos:notation "predictive" .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimStrength_predictive> .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength_mechanistic> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimStrength> ;
+    skos:prefLabel "mechanistic"@en ;
+    skos:notation "mechanistic" .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimStrength_mechanistic> .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength_generalizing> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimStrength> ;
+    skos:prefLabel "generalizing"@en ;
+    skos:notation "generalizing" .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimStrength_generalizing> .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength_methodological> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimStrength> ;
+    skos:prefLabel "methodological"@en ;
+    skos:notation "methodological" ;
+    skos:definition "Claim about a method's validity or utility."@en .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimStrength_methodological> .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength_interpretive> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ClaimStrength> ;
+    skos:prefLabel "interpretive"@en ;
+    skos:notation "interpretive" ;
+    skos:definition "Explains what a result means (a proposed reading of the evidence, not a new empirical statement)."@en .
+<https://brainkb.org/paper-kg/vocab/ClaimStrength> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ClaimStrength_interpretive> .
+
+<https://brainkb.org/paper-kg/vocab/Comparator> a skos:ConceptScheme ; skos:prefLabel "Comparator"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/Comparator> .
+<https://brainkb.org/paper-kg/vocab/Comparator_eq> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/Comparator> ;
+    skos:prefLabel "eq"@en ;
+    skos:notation "eq" .
+<https://brainkb.org/paper-kg/vocab/Comparator> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/Comparator_eq> .
+<https://brainkb.org/paper-kg/vocab/Comparator_lt> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/Comparator> ;
+    skos:prefLabel "lt"@en ;
+    skos:notation "lt" .
+<https://brainkb.org/paper-kg/vocab/Comparator> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/Comparator_lt> .
+<https://brainkb.org/paper-kg/vocab/Comparator_le> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/Comparator> ;
+    skos:prefLabel "le"@en ;
+    skos:notation "le" .
+<https://brainkb.org/paper-kg/vocab/Comparator> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/Comparator_le> .
+<https://brainkb.org/paper-kg/vocab/Comparator_gt> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/Comparator> ;
+    skos:prefLabel "gt"@en ;
+    skos:notation "gt" .
+<https://brainkb.org/paper-kg/vocab/Comparator> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/Comparator_gt> .
+<https://brainkb.org/paper-kg/vocab/Comparator_ge> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/Comparator> ;
+    skos:prefLabel "ge"@en ;
+    skos:notation "ge" .
+<https://brainkb.org/paper-kg/vocab/Comparator> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/Comparator_ge> .
+<https://brainkb.org/paper-kg/vocab/Comparator_approx> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/Comparator> ;
+    skos:prefLabel "approx"@en ;
+    skos:notation "approx" .
+<https://brainkb.org/paper-kg/vocab/Comparator> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/Comparator_approx> .
+
+<https://brainkb.org/paper-kg/vocab/CreditRole> a skos:ConceptScheme ; skos:prefLabel "CreditRole"@en ; skos:definition "CRediT contributor roles (NISO Z39.104-2022)."@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/CreditRole> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_conceptualization> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "conceptualization"@en ;
+    skos:notation "conceptualization" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_conceptualization> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_data_curation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "data curation"@en ;
+    skos:notation "data_curation" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_data_curation> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_formal_analysis> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "formal analysis"@en ;
+    skos:notation "formal_analysis" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_formal_analysis> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_funding_acquisition> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "funding acquisition"@en ;
+    skos:notation "funding_acquisition" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_funding_acquisition> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_investigation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "investigation"@en ;
+    skos:notation "investigation" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_investigation> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_methodology> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "methodology"@en ;
+    skos:notation "methodology" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_methodology> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_project_administration> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "project administration"@en ;
+    skos:notation "project_administration" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_project_administration> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_resources> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "resources"@en ;
+    skos:notation "resources" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_resources> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_software> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "software"@en ;
+    skos:notation "software" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_software> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_supervision> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "supervision"@en ;
+    skos:notation "supervision" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_supervision> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_validation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "validation"@en ;
+    skos:notation "validation" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_validation> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_visualization> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "visualization"@en ;
+    skos:notation "visualization" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_visualization> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_writing_original_draft> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "writing original draft"@en ;
+    skos:notation "writing_original_draft" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_writing_original_draft> .
+<https://brainkb.org/paper-kg/vocab/CreditRole_writing_review_editing> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CreditRole> ;
+    skos:prefLabel "writing review editing"@en ;
+    skos:notation "writing_review_editing" .
+<https://brainkb.org/paper-kg/vocab/CreditRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CreditRole_writing_review_editing> .
+
+<https://brainkb.org/paper-kg/vocab/CriterionKind> a skos:ConceptScheme ; skos:prefLabel "CriterionKind"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/CriterionKind> .
+<https://brainkb.org/paper-kg/vocab/CriterionKind_inclusion> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CriterionKind> ;
+    skos:prefLabel "inclusion"@en ;
+    skos:notation "inclusion" .
+<https://brainkb.org/paper-kg/vocab/CriterionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CriterionKind_inclusion> .
+<https://brainkb.org/paper-kg/vocab/CriterionKind_exclusion> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/CriterionKind> ;
+    skos:prefLabel "exclusion"@en ;
+    skos:notation "exclusion" .
+<https://brainkb.org/paper-kg/vocab/CriterionKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/CriterionKind_exclusion> .
+
+<https://brainkb.org/paper-kg/vocab/DecisionMethod> a skos:ConceptScheme ; skos:prefLabel "DecisionMethod"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/DecisionMethod> .
+<https://brainkb.org/paper-kg/vocab/DecisionMethod_tool_rule> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DecisionMethod> ;
+    skos:prefLabel "tool rule"@en ;
+    skos:notation "tool_rule" ;
+    skos:definition "Accepted by the tool's own deterministic rule (structsense exact label or synonym, unambiguous; an identifier printed in the paper)."@en .
+<https://brainkb.org/paper-kg/vocab/DecisionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DecisionMethod_tool_rule> .
+<https://brainkb.org/paper-kg/vocab/DecisionMethod_decider> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DecisionMethod> ;
+    skos:prefLabel "decider"@en ;
+    skos:notation "decider" ;
+    skos:definition "Accepted by a decision model choosing among tool candidates."@en .
+<https://brainkb.org/paper-kg/vocab/DecisionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DecisionMethod_decider> .
+<https://brainkb.org/paper-kg/vocab/DecisionMethod_chat_escalation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DecisionMethod> ;
+    skos:prefLabel "chat escalation"@en ;
+    skos:notation "chat_escalation" ;
+    skos:definition "Accepted by a chat model after the decider was unsure."@en .
+<https://brainkb.org/paper-kg/vocab/DecisionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DecisionMethod_chat_escalation> .
+<https://brainkb.org/paper-kg/vocab/DecisionMethod_agent_decision> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DecisionMethod> ;
+    skos:prefLabel "agent decision"@en ;
+    skos:notation "agent_decision" ;
+    skos:definition "Accepted by the host agent answering a decision request."@en .
+<https://brainkb.org/paper-kg/vocab/DecisionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DecisionMethod_agent_decision> .
+
+<https://brainkb.org/paper-kg/vocab/DeferralCategory> a skos:ConceptScheme ; skos:prefLabel "DeferralCategory"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/DeferralCategory> .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory_paywalled> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DeferralCategory> ;
+    skos:prefLabel "paywalled"@en ;
+    skos:notation "paywalled" .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DeferralCategory_paywalled> .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory_no_oa_location> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DeferralCategory> ;
+    skos:prefLabel "no oa location"@en ;
+    skos:notation "no_oa_location" .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DeferralCategory_no_oa_location> .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory_fetch_failed> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DeferralCategory> ;
+    skos:prefLabel "fetch failed"@en ;
+    skos:notation "fetch_failed" .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DeferralCategory_fetch_failed> .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory_network_artifact> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DeferralCategory> ;
+    skos:prefLabel "network artifact"@en ;
+    skos:notation "network_artifact" ;
+    skos:definition "Blocked by this environment's network, not by the provider."@en .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DeferralCategory_network_artifact> .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory_not_machine_readable> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DeferralCategory> ;
+    skos:prefLabel "not machine readable"@en ;
+    skos:notation "not_machine_readable" .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DeferralCategory_not_machine_readable> .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory_licence_restricted> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DeferralCategory> ;
+    skos:prefLabel "licence restricted"@en ;
+    skos:notation "licence_restricted" .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DeferralCategory_licence_restricted> .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory_controlled_access> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DeferralCategory> ;
+    skos:prefLabel "controlled access"@en ;
+    skos:notation "controlled_access" .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DeferralCategory_controlled_access> .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory_not_found> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DeferralCategory> ;
+    skos:prefLabel "not found"@en ;
+    skos:notation "not_found" .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DeferralCategory_not_found> .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory_out_of_scope> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DeferralCategory> ;
+    skos:prefLabel "out of scope"@en ;
+    skos:notation "out_of_scope" .
+<https://brainkb.org/paper-kg/vocab/DeferralCategory> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DeferralCategory_out_of_scope> .
+
+<https://brainkb.org/paper-kg/vocab/DesignType> a skos:ConceptScheme ; skos:prefLabel "DesignType"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/DesignType> .
+<https://brainkb.org/paper-kg/vocab/DesignType_randomized_controlled_trial> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "randomized controlled trial"@en ;
+    skos:notation "randomized_controlled_trial" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_randomized_controlled_trial> .
+<https://brainkb.org/paper-kg/vocab/DesignType_non_randomized_trial> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "non randomized trial"@en ;
+    skos:notation "non_randomized_trial" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_non_randomized_trial> .
+<https://brainkb.org/paper-kg/vocab/DesignType_cohort> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "cohort"@en ;
+    skos:notation "cohort" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_cohort> .
+<https://brainkb.org/paper-kg/vocab/DesignType_case_control> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "case control"@en ;
+    skos:notation "case_control" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_case_control> .
+<https://brainkb.org/paper-kg/vocab/DesignType_cross_sectional> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "cross sectional"@en ;
+    skos:notation "cross_sectional" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_cross_sectional> .
+<https://brainkb.org/paper-kg/vocab/DesignType_diagnostic_accuracy> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "diagnostic accuracy"@en ;
+    skos:notation "diagnostic_accuracy" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_diagnostic_accuracy> .
+<https://brainkb.org/paper-kg/vocab/DesignType_prediction_model> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "prediction model"@en ;
+    skos:notation "prediction_model" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_prediction_model> .
+<https://brainkb.org/paper-kg/vocab/DesignType_laboratory_experiment> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "laboratory experiment"@en ;
+    skos:notation "laboratory_experiment" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_laboratory_experiment> .
+<https://brainkb.org/paper-kg/vocab/DesignType_animal_study> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "animal study"@en ;
+    skos:notation "animal_study" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_animal_study> .
+<https://brainkb.org/paper-kg/vocab/DesignType_computational_benchmark> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "computational benchmark"@en ;
+    skos:notation "computational_benchmark" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_computational_benchmark> .
+<https://brainkb.org/paper-kg/vocab/DesignType_simulation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "simulation"@en ;
+    skos:notation "simulation" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_simulation> .
+<https://brainkb.org/paper-kg/vocab/DesignType_theoretical_derivation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "theoretical derivation"@en ;
+    skos:notation "theoretical_derivation" ;
+    skos:definition "Theoretical work: an analytic or mathematical derivation of a result (closed form, bound, proof, asymptotics) or a formal argument, from stated assumptions; deterministic, no data collected or analysed, no sampled units. The one value for theory: it also covers what an earlier general value `theoretical` named, so the classifier never chooses between two names for the same work; profiles and graphs that still carry `theoretical` are renamed on load (pkglib.LEGACY_DESIGN_TYPES)."@en .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_theoretical_derivation> .
+<https://brainkb.org/paper-kg/vocab/DesignType_numerical_verification> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "numerical verification"@en ;
+    skos:notation "numerical_verification" ;
+    skos:definition "Deterministic numerical computation that checks an analytic result or a solver against it (error norms, convergence order); no sampled units."@en .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_numerical_verification> .
+<https://brainkb.org/paper-kg/vocab/DesignType_observational_measurement> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "observational measurement"@en ;
+    skos:notation "observational_measurement" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_observational_measurement> .
+<https://brainkb.org/paper-kg/vocab/DesignType_qualitative> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "qualitative"@en ;
+    skos:notation "qualitative" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_qualitative> .
+<https://brainkb.org/paper-kg/vocab/DesignType_systematic_review> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "systematic review"@en ;
+    skos:notation "systematic_review" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_systematic_review> .
+<https://brainkb.org/paper-kg/vocab/DesignType_meta_analysis> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "meta analysis"@en ;
+    skos:notation "meta_analysis" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_meta_analysis> .
+<https://brainkb.org/paper-kg/vocab/DesignType_case_report> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "case report"@en ;
+    skos:notation "case_report" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_case_report> .
+<https://brainkb.org/paper-kg/vocab/DesignType_method_development> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "method development"@en ;
+    skos:notation "method_development" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_method_development> .
+<https://brainkb.org/paper-kg/vocab/DesignType_narrative_review> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "narrative review"@en ;
+    skos:notation "narrative_review" ;
+    skos:definition "A non-systematic review or perspective of prior work; no data are extracted or analysed."@en .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_narrative_review> .
+<https://brainkb.org/paper-kg/vocab/DesignType_commentary> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "commentary"@en ;
+    skos:notation "commentary" ;
+    skos:definition "An editorial, commentary or opinion piece; no data are collected or analysed."@en .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_commentary> .
+<https://brainkb.org/paper-kg/vocab/DesignType_other> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/DesignType> ;
+    skos:prefLabel "other"@en ;
+    skos:notation "other" .
+<https://brainkb.org/paper-kg/vocab/DesignType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/DesignType_other> .
+
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod> a skos:ConceptScheme ; skos:prefLabel "ExtractionMethod"@en ; skos:definition "How a record was obtained from the source."@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/ExtractionMethod> .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod_text_stated> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ExtractionMethod> ;
+    skos:prefLabel "text stated"@en ;
+    skos:notation "text_stated" ;
+    skos:definition "Stated in body text."@en .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ExtractionMethod_text_stated> .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod_table_cell> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ExtractionMethod> ;
+    skos:prefLabel "table cell"@en ;
+    skos:notation "table_cell" ;
+    skos:definition "Read from a table cell."@en .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ExtractionMethod_table_cell> .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod_caption_stated> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ExtractionMethod> ;
+    skos:prefLabel "caption stated"@en ;
+    skos:notation "caption_stated" ;
+    skos:definition "Stated in a figure or table caption or note."@en .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ExtractionMethod_caption_stated> .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod_figure_read> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ExtractionMethod> ;
+    skos:prefLabel "figure read"@en ;
+    skos:notation "figure_read" ;
+    skos:definition "Read from a figure image: printed annotation, trend or digitized value."@en .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ExtractionMethod_figure_read> .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod_equation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ExtractionMethod> ;
+    skos:prefLabel "equation"@en ;
+    skos:notation "equation" ;
+    skos:definition "Read from an equation."@en .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ExtractionMethod_equation> .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod_computed> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ExtractionMethod> ;
+    skos:prefLabel "computed"@en ;
+    skos:notation "computed" ;
+    skos:definition "Computed by a script from stated values."@en .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ExtractionMethod_computed> .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod_inferred> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ExtractionMethod> ;
+    skos:prefLabel "inferred"@en ;
+    skos:notation "inferred" ;
+    skos:definition "Inferred by the extractor; requires rationale and supporting quotes."@en .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ExtractionMethod_inferred> .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod_external_metadata> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ExtractionMethod> ;
+    skos:prefLabel "external metadata"@en ;
+    skos:notation "external_metadata" ;
+    skos:definition "From Crossref, OpenAlex, PubMed, PMC, a repository API or another external source."@en .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ExtractionMethod_external_metadata> .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod_document_metadata> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ExtractionMethod> ;
+    skos:prefLabel "document metadata"@en ;
+    skos:notation "document_metadata" ;
+    skos:definition "From the source document's structured metadata (e.g. JATS front-matter tags), quoted from the document's text."@en .
+<https://brainkb.org/paper-kg/vocab/ExtractionMethod> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ExtractionMethod_document_metadata> .
+
+<https://brainkb.org/paper-kg/vocab/FindingSource> a skos:ConceptScheme ; skos:prefLabel "FindingSource"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/FindingSource> .
+<https://brainkb.org/paper-kg/vocab/FindingSource_deterministic_check> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/FindingSource> ;
+    skos:prefLabel "deterministic check"@en ;
+    skos:notation "deterministic_check" .
+<https://brainkb.org/paper-kg/vocab/FindingSource> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingSource_deterministic_check> .
+<https://brainkb.org/paper-kg/vocab/FindingSource_judgment> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/FindingSource> ;
+    skos:prefLabel "judgment"@en ;
+    skos:notation "judgment" .
+<https://brainkb.org/paper-kg/vocab/FindingSource> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingSource_judgment> .
+<https://brainkb.org/paper-kg/vocab/FindingSource_reviewer> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/FindingSource> ;
+    skos:prefLabel "reviewer"@en ;
+    skos:notation "reviewer" .
+<https://brainkb.org/paper-kg/vocab/FindingSource> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingSource_reviewer> .
+
+<https://brainkb.org/paper-kg/vocab/FindingStatus> a skos:ConceptScheme ; skos:prefLabel "FindingStatus"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/FindingStatus> .
+<https://brainkb.org/paper-kg/vocab/FindingStatus_confirmed> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/FindingStatus> ;
+    skos:prefLabel "confirmed"@en ;
+    skos:notation "confirmed" .
+<https://brainkb.org/paper-kg/vocab/FindingStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingStatus_confirmed> .
+<https://brainkb.org/paper-kg/vocab/FindingStatus_candidate> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/FindingStatus> ;
+    skos:prefLabel "candidate"@en ;
+    skos:notation "candidate" .
+<https://brainkb.org/paper-kg/vocab/FindingStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingStatus_candidate> .
+<https://brainkb.org/paper-kg/vocab/FindingStatus_not_checkable> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/FindingStatus> ;
+    skos:prefLabel "not checkable"@en ;
+    skos:notation "not_checkable" .
+<https://brainkb.org/paper-kg/vocab/FindingStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingStatus_not_checkable> .
+<https://brainkb.org/paper-kg/vocab/FindingStatus_refuted> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/FindingStatus> ;
+    skos:prefLabel "refuted"@en ;
+    skos:notation "refuted" .
+<https://brainkb.org/paper-kg/vocab/FindingStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingStatus_refuted> .
+
+<https://brainkb.org/paper-kg/vocab/FindingType> a skos:ConceptScheme ; skos:prefLabel "FindingType"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/FindingType> .
+<https://brainkb.org/paper-kg/vocab/FindingType_methodological_gap> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/FindingType> ;
+    skos:prefLabel "methodological gap"@en ;
+    skos:notation "methodological_gap" .
+<https://brainkb.org/paper-kg/vocab/FindingType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingType_methodological_gap> .
+<https://brainkb.org/paper-kg/vocab/FindingType_internal_inconsistency> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/FindingType> ;
+    skos:prefLabel "internal inconsistency"@en ;
+    skos:notation "internal_inconsistency" .
+<https://brainkb.org/paper-kg/vocab/FindingType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingType_internal_inconsistency> .
+<https://brainkb.org/paper-kg/vocab/FindingType_reporting_omission> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/FindingType> ;
+    skos:prefLabel "reporting omission"@en ;
+    skos:notation "reporting_omission" .
+<https://brainkb.org/paper-kg/vocab/FindingType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingType_reporting_omission> .
+<https://brainkb.org/paper-kg/vocab/FindingType_overclaim> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/FindingType> ;
+    skos:prefLabel "overclaim"@en ;
+    skos:notation "overclaim" .
+<https://brainkb.org/paper-kg/vocab/FindingType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingType_overclaim> .
+<https://brainkb.org/paper-kg/vocab/FindingType_arithmetic_error> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/FindingType> ;
+    skos:prefLabel "arithmetic error"@en ;
+    skos:notation "arithmetic_error" .
+<https://brainkb.org/paper-kg/vocab/FindingType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingType_arithmetic_error> .
+<https://brainkb.org/paper-kg/vocab/FindingType_statistical_concern> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/FindingType> ;
+    skos:prefLabel "statistical concern"@en ;
+    skos:notation "statistical_concern" .
+<https://brainkb.org/paper-kg/vocab/FindingType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingType_statistical_concern> .
+<https://brainkb.org/paper-kg/vocab/FindingType_reproducibility_barrier> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/FindingType> ;
+    skos:prefLabel "reproducibility barrier"@en ;
+    skos:notation "reproducibility_barrier" .
+<https://brainkb.org/paper-kg/vocab/FindingType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingType_reproducibility_barrier> .
+<https://brainkb.org/paper-kg/vocab/FindingType_transcription_discrepancy> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/FindingType> ;
+    skos:prefLabel "transcription discrepancy"@en ;
+    skos:notation "transcription_discrepancy" ;
+    skos:definition "Two routes to the same content disagree (e.g. table text layer vs image)."@en .
+<https://brainkb.org/paper-kg/vocab/FindingType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingType_transcription_discrepancy> .
+<https://brainkb.org/paper-kg/vocab/FindingType_check_passed> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/FindingType> ;
+    skos:prefLabel "check passed"@en ;
+    skos:notation "check_passed" ;
+    skos:definition "A deterministic check that ran and passed; kept for coverage reporting."@en .
+<https://brainkb.org/paper-kg/vocab/FindingType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/FindingType_check_passed> .
+
+<https://brainkb.org/paper-kg/vocab/GroundingStatus> a skos:ConceptScheme ; skos:prefLabel "GroundingStatus"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/GroundingStatus> .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus_grounded> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroundingStatus> ;
+    skos:prefLabel "grounded"@en ;
+    skos:notation "grounded" ;
+    skos:definition "At least one grounding accepted."@en .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroundingStatus_grounded> .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus_candidates_rejected> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroundingStatus> ;
+    skos:prefLabel "candidates rejected"@en ;
+    skos:notation "candidates_rejected" ;
+    skos:definition "Tools returned candidates; none was accepted."@en .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroundingStatus_candidates_rejected> .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus_undecided> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroundingStatus> ;
+    skos:prefLabel "undecided"@en ;
+    skos:notation "undecided" ;
+    skos:definition "Candidates await a decision (no decider was available)."@en .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroundingStatus_undecided> .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus_no_candidates> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroundingStatus> ;
+    skos:prefLabel "no candidates"@en ;
+    skos:notation "no_candidates" ;
+    skos:definition "The grounders ran and returned nothing."@en .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroundingStatus_no_candidates> .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus_grounder_unavailable> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroundingStatus> ;
+    skos:prefLabel "grounder unavailable"@en ;
+    skos:notation "grounder_unavailable" ;
+    skos:definition "The type's grounders could not run (no index, offline or a missing tool)."@en .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroundingStatus_grounder_unavailable> .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus_no_grounder> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroundingStatus> ;
+    skos:prefLabel "no grounder"@en ;
+    skos:notation "no_grounder" ;
+    skos:definition "No resolvable registry or ontology is configured for this type."@en .
+<https://brainkb.org/paper-kg/vocab/GroundingStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroundingStatus_no_grounder> .
+
+<https://brainkb.org/paper-kg/vocab/GroupRole> a skos:ConceptScheme ; skos:prefLabel "GroupRole"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/GroupRole> .
+<https://brainkb.org/paper-kg/vocab/GroupRole_case> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroupRole> ;
+    skos:prefLabel "case"@en ;
+    skos:notation "case" .
+<https://brainkb.org/paper-kg/vocab/GroupRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroupRole_case> .
+<https://brainkb.org/paper-kg/vocab/GroupRole_control> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroupRole> ;
+    skos:prefLabel "control"@en ;
+    skos:notation "control" .
+<https://brainkb.org/paper-kg/vocab/GroupRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroupRole_control> .
+<https://brainkb.org/paper-kg/vocab/GroupRole_intervention> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroupRole> ;
+    skos:prefLabel "intervention"@en ;
+    skos:notation "intervention" .
+<https://brainkb.org/paper-kg/vocab/GroupRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroupRole_intervention> .
+<https://brainkb.org/paper-kg/vocab/GroupRole_comparator> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroupRole> ;
+    skos:prefLabel "comparator"@en ;
+    skos:notation "comparator" .
+<https://brainkb.org/paper-kg/vocab/GroupRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroupRole_comparator> .
+<https://brainkb.org/paper-kg/vocab/GroupRole_whole_sample> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroupRole> ;
+    skos:prefLabel "whole sample"@en ;
+    skos:notation "whole_sample" .
+<https://brainkb.org/paper-kg/vocab/GroupRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroupRole_whole_sample> .
+<https://brainkb.org/paper-kg/vocab/GroupRole_subgroup> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroupRole> ;
+    skos:prefLabel "subgroup"@en ;
+    skos:notation "subgroup" .
+<https://brainkb.org/paper-kg/vocab/GroupRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroupRole_subgroup> .
+<https://brainkb.org/paper-kg/vocab/GroupRole_training_set> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroupRole> ;
+    skos:prefLabel "training set"@en ;
+    skos:notation "training_set" .
+<https://brainkb.org/paper-kg/vocab/GroupRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroupRole_training_set> .
+<https://brainkb.org/paper-kg/vocab/GroupRole_test_set> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroupRole> ;
+    skos:prefLabel "test set"@en ;
+    skos:notation "test_set" .
+<https://brainkb.org/paper-kg/vocab/GroupRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroupRole_test_set> .
+<https://brainkb.org/paper-kg/vocab/GroupRole_other> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/GroupRole> ;
+    skos:prefLabel "other"@en ;
+    skos:notation "other" .
+<https://brainkb.org/paper-kg/vocab/GroupRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/GroupRole_other> .
+
+<https://brainkb.org/paper-kg/vocab/HypothesisKind> a skos:ConceptScheme ; skos:prefLabel "HypothesisKind"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/HypothesisKind> .
+<https://brainkb.org/paper-kg/vocab/HypothesisKind_confirmatory> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/HypothesisKind> ;
+    skos:prefLabel "confirmatory"@en ;
+    skos:notation "confirmatory" .
+<https://brainkb.org/paper-kg/vocab/HypothesisKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/HypothesisKind_confirmatory> .
+<https://brainkb.org/paper-kg/vocab/HypothesisKind_exploratory> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/HypothesisKind> ;
+    skos:prefLabel "exploratory"@en ;
+    skos:notation "exploratory" .
+<https://brainkb.org/paper-kg/vocab/HypothesisKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/HypothesisKind_exploratory> .
+<https://brainkb.org/paper-kg/vocab/HypothesisKind_unclear> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/HypothesisKind> ;
+    skos:prefLabel "unclear"@en ;
+    skos:notation "unclear" .
+<https://brainkb.org/paper-kg/vocab/HypothesisKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/HypothesisKind_unclear> .
+
+<https://brainkb.org/paper-kg/vocab/HypothesisStatus> a skos:ConceptScheme ; skos:prefLabel "HypothesisStatus"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/HypothesisStatus> .
+<https://brainkb.org/paper-kg/vocab/HypothesisStatus_stated> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/HypothesisStatus> ;
+    skos:prefLabel "stated"@en ;
+    skos:notation "stated" ;
+    skos:definition "Explicitly stated as a hypothesis or aim."@en .
+<https://brainkb.org/paper-kg/vocab/HypothesisStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/HypothesisStatus_stated> .
+<https://brainkb.org/paper-kg/vocab/HypothesisStatus_implied> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/HypothesisStatus> ;
+    skos:prefLabel "implied"@en ;
+    skos:notation "implied" ;
+    skos:definition "Implied by the analyses; requires rationale."@en .
+<https://brainkb.org/paper-kg/vocab/HypothesisStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/HypothesisStatus_implied> .
+
+<https://brainkb.org/paper-kg/vocab/KeywordSource> a skos:ConceptScheme ; skos:prefLabel "KeywordSource"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/KeywordSource> .
+<https://brainkb.org/paper-kg/vocab/KeywordSource_author_keyword> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/KeywordSource> ;
+    skos:prefLabel "author keyword"@en ;
+    skos:notation "author_keyword" .
+<https://brainkb.org/paper-kg/vocab/KeywordSource> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/KeywordSource_author_keyword> .
+<https://brainkb.org/paper-kg/vocab/KeywordSource_mesh> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/KeywordSource> ;
+    skos:prefLabel "mesh"@en ;
+    skos:notation "mesh" ;
+    skos:definition "MeSH heading assigned by PubMed."@en .
+<https://brainkb.org/paper-kg/vocab/KeywordSource> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/KeywordSource_mesh> .
+<https://brainkb.org/paper-kg/vocab/KeywordSource_publisher_subject> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/KeywordSource> ;
+    skos:prefLabel "publisher subject"@en ;
+    skos:notation "publisher_subject" .
+<https://brainkb.org/paper-kg/vocab/KeywordSource> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/KeywordSource_publisher_subject> .
+
+<https://brainkb.org/paper-kg/vocab/LinkBasis> a skos:ConceptScheme ; skos:prefLabel "LinkBasis"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/LinkBasis> .
+<https://brainkb.org/paper-kg/vocab/LinkBasis_names_entity> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/LinkBasis> ;
+    skos:prefLabel "names entity"@en ;
+    skos:notation "names_entity" ;
+    skos:definition "A name slot of the record equals the entity's name or one of its mentions."@en .
+<https://brainkb.org/paper-kg/vocab/LinkBasis> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/LinkBasis_names_entity> .
+<https://brainkb.org/paper-kg/vocab/LinkBasis_evidence_overlap> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/LinkBasis> ;
+    skos:prefLabel "evidence overlap"@en ;
+    skos:notation "evidence_overlap" ;
+    skos:definition "Co-mention, a weak link: the record's verified evidence quote in the same block contains a mention; the record mentions the entity, it is not necessarily about it."@en .
+<https://brainkb.org/paper-kg/vocab/LinkBasis> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/LinkBasis_evidence_overlap> .
+
+<https://brainkb.org/paper-kg/vocab/LinkRelation> a skos:ConceptScheme ; skos:prefLabel "LinkRelation"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/LinkRelation> .
+<https://brainkb.org/paper-kg/vocab/LinkRelation_supports> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/LinkRelation> ;
+    skos:prefLabel "supports"@en ;
+    skos:notation "supports" ;
+    skos:exactMatch <http://purl.org/mp/supports> .
+<https://brainkb.org/paper-kg/vocab/LinkRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/LinkRelation_supports> .
+<https://brainkb.org/paper-kg/vocab/LinkRelation_partially_supports> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/LinkRelation> ;
+    skos:prefLabel "partially supports"@en ;
+    skos:notation "partially_supports" .
+<https://brainkb.org/paper-kg/vocab/LinkRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/LinkRelation_partially_supports> .
+<https://brainkb.org/paper-kg/vocab/LinkRelation_contradicts> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/LinkRelation> ;
+    skos:prefLabel "contradicts"@en ;
+    skos:notation "contradicts" ;
+    skos:exactMatch <http://purl.org/mp/challenges> .
+<https://brainkb.org/paper-kg/vocab/LinkRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/LinkRelation_contradicts> .
+<https://brainkb.org/paper-kg/vocab/LinkRelation_does_not_address> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/LinkRelation> ;
+    skos:prefLabel "does not address"@en ;
+    skos:notation "does_not_address" .
+<https://brainkb.org/paper-kg/vocab/LinkRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/LinkRelation_does_not_address> .
+<https://brainkb.org/paper-kg/vocab/LinkRelation_addresses> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/LinkRelation> ;
+    skos:prefLabel "addresses"@en ;
+    skos:notation "addresses" ;
+    skos:definition "Claim or result addresses a hypothesis or question."@en .
+<https://brainkb.org/paper-kg/vocab/LinkRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/LinkRelation_addresses> .
+<https://brainkb.org/paper-kg/vocab/LinkRelation_qualifies> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/LinkRelation> ;
+    skos:prefLabel "qualifies"@en ;
+    skos:notation "qualifies" ;
+    skos:definition "Limitation qualifies a claim."@en .
+<https://brainkb.org/paper-kg/vocab/LinkRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/LinkRelation_qualifies> .
+<https://brainkb.org/paper-kg/vocab/LinkRelation_tests> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/LinkRelation> ;
+    skos:prefLabel "tests"@en ;
+    skos:notation "tests" ;
+    skos:definition "Analysis tests a hypothesis."@en .
+<https://brainkb.org/paper-kg/vocab/LinkRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/LinkRelation_tests> .
+
+<https://brainkb.org/paper-kg/vocab/MaterialType> a skos:ConceptScheme ; skos:prefLabel "MaterialType"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/MaterialType> .
+<https://brainkb.org/paper-kg/vocab/MaterialType_stimulus> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/MaterialType> ;
+    skos:prefLabel "stimulus"@en ;
+    skos:notation "stimulus" .
+<https://brainkb.org/paper-kg/vocab/MaterialType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/MaterialType_stimulus> .
+<https://brainkb.org/paper-kg/vocab/MaterialType_instrument_device> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/MaterialType> ;
+    skos:prefLabel "instrument device"@en ;
+    skos:notation "instrument_device" .
+<https://brainkb.org/paper-kg/vocab/MaterialType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/MaterialType_instrument_device> .
+<https://brainkb.org/paper-kg/vocab/MaterialType_questionnaire_scale> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/MaterialType> ;
+    skos:prefLabel "questionnaire scale"@en ;
+    skos:notation "questionnaire_scale" .
+<https://brainkb.org/paper-kg/vocab/MaterialType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/MaterialType_questionnaire_scale> .
+<https://brainkb.org/paper-kg/vocab/MaterialType_reagent> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/MaterialType> ;
+    skos:prefLabel "reagent"@en ;
+    skos:notation "reagent" .
+<https://brainkb.org/paper-kg/vocab/MaterialType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/MaterialType_reagent> .
+<https://brainkb.org/paper-kg/vocab/MaterialType_antibody> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/MaterialType> ;
+    skos:prefLabel "antibody"@en ;
+    skos:notation "antibody" .
+<https://brainkb.org/paper-kg/vocab/MaterialType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/MaterialType_antibody> .
+<https://brainkb.org/paper-kg/vocab/MaterialType_cell_line> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/MaterialType> ;
+    skos:prefLabel "cell line"@en ;
+    skos:notation "cell_line" .
+<https://brainkb.org/paper-kg/vocab/MaterialType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/MaterialType_cell_line> .
+<https://brainkb.org/paper-kg/vocab/MaterialType_organism_strain> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/MaterialType> ;
+    skos:prefLabel "organism strain"@en ;
+    skos:notation "organism_strain" .
+<https://brainkb.org/paper-kg/vocab/MaterialType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/MaterialType_organism_strain> .
+<https://brainkb.org/paper-kg/vocab/MaterialType_sample_specimen> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/MaterialType> ;
+    skos:prefLabel "sample specimen"@en ;
+    skos:notation "sample_specimen" .
+<https://brainkb.org/paper-kg/vocab/MaterialType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/MaterialType_sample_specimen> .
+<https://brainkb.org/paper-kg/vocab/MaterialType_dataset_input> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/MaterialType> ;
+    skos:prefLabel "dataset input"@en ;
+    skos:notation "dataset_input" .
+<https://brainkb.org/paper-kg/vocab/MaterialType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/MaterialType_dataset_input> .
+<https://brainkb.org/paper-kg/vocab/MaterialType_protocol> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/MaterialType> ;
+    skos:prefLabel "protocol"@en ;
+    skos:notation "protocol" .
+<https://brainkb.org/paper-kg/vocab/MaterialType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/MaterialType_protocol> .
+<https://brainkb.org/paper-kg/vocab/MaterialType_model_pretrained> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/MaterialType> ;
+    skos:prefLabel "model pretrained"@en ;
+    skos:notation "model_pretrained" .
+<https://brainkb.org/paper-kg/vocab/MaterialType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/MaterialType_model_pretrained> .
+<https://brainkb.org/paper-kg/vocab/MaterialType_other> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/MaterialType> ;
+    skos:prefLabel "other"@en ;
+    skos:notation "other" .
+<https://brainkb.org/paper-kg/vocab/MaterialType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/MaterialType_other> .
+
+<https://brainkb.org/paper-kg/vocab/OrganizationRole> a skos:ConceptScheme ; skos:prefLabel "OrganizationRole"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/OrganizationRole> .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole_affiliation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/OrganizationRole> ;
+    skos:prefLabel "affiliation"@en ;
+    skos:notation "affiliation" .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/OrganizationRole_affiliation> .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole_funder> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/OrganizationRole> ;
+    skos:prefLabel "funder"@en ;
+    skos:notation "funder" .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/OrganizationRole_funder> .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole_ethics_body> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/OrganizationRole> ;
+    skos:prefLabel "ethics body"@en ;
+    skos:notation "ethics_body" .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/OrganizationRole_ethics_body> .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole_repository> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/OrganizationRole> ;
+    skos:prefLabel "repository"@en ;
+    skos:notation "repository" .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/OrganizationRole_repository> .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole_site> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/OrganizationRole> ;
+    skos:prefLabel "site"@en ;
+    skos:notation "site" .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/OrganizationRole_site> .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole_publisher> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/OrganizationRole> ;
+    skos:prefLabel "publisher"@en ;
+    skos:notation "publisher" .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/OrganizationRole_publisher> .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole_other> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/OrganizationRole> ;
+    skos:prefLabel "other"@en ;
+    skos:notation "other" .
+<https://brainkb.org/paper-kg/vocab/OrganizationRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/OrganizationRole_other> .
+
+<https://brainkb.org/paper-kg/vocab/ParameterStatus> a skos:ConceptScheme ; skos:prefLabel "ParameterStatus"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/ParameterStatus> .
+<https://brainkb.org/paper-kg/vocab/ParameterStatus_stated> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ParameterStatus> ;
+    skos:prefLabel "stated"@en ;
+    skos:notation "stated" .
+<https://brainkb.org/paper-kg/vocab/ParameterStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ParameterStatus_stated> .
+<https://brainkb.org/paper-kg/vocab/ParameterStatus_stated_without_value> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ParameterStatus> ;
+    skos:prefLabel "stated without value"@en ;
+    skos:notation "stated_without_value" ;
+    skos:definition "Named but value missing."@en .
+<https://brainkb.org/paper-kg/vocab/ParameterStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ParameterStatus_stated_without_value> .
+<https://brainkb.org/paper-kg/vocab/ParameterStatus_default_implied> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ParameterStatus> ;
+    skos:prefLabel "default implied"@en ;
+    skos:notation "default_implied" ;
+    skos:definition "Implied to be a software default."@en .
+<https://brainkb.org/paper-kg/vocab/ParameterStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ParameterStatus_default_implied> .
+<https://brainkb.org/paper-kg/vocab/ParameterStatus_in_supplement> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ParameterStatus> ;
+    skos:prefLabel "in supplement"@en ;
+    skos:notation "in_supplement" .
+<https://brainkb.org/paper-kg/vocab/ParameterStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ParameterStatus_in_supplement> .
+<https://brainkb.org/paper-kg/vocab/ParameterStatus_in_code> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ParameterStatus> ;
+    skos:prefLabel "in code"@en ;
+    skos:notation "in_code" .
+<https://brainkb.org/paper-kg/vocab/ParameterStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ParameterStatus_in_code> .
+<https://brainkb.org/paper-kg/vocab/ParameterStatus_not_reported> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ParameterStatus> ;
+    skos:prefLabel "not reported"@en ;
+    skos:notation "not_reported" ;
+    skos:definition "Expected for this method but never named in the paper or its supplements (a reporting gap; give a rationale)."@en .
+<https://brainkb.org/paper-kg/vocab/ParameterStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ParameterStatus_not_reported> .
+
+<https://brainkb.org/paper-kg/vocab/PersonRole> a skos:ConceptScheme ; skos:prefLabel "PersonRole"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/PersonRole> .
+<https://brainkb.org/paper-kg/vocab/PersonRole_author> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PersonRole> ;
+    skos:prefLabel "author"@en ;
+    skos:notation "author" .
+<https://brainkb.org/paper-kg/vocab/PersonRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PersonRole_author> .
+<https://brainkb.org/paper-kg/vocab/PersonRole_editor> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PersonRole> ;
+    skos:prefLabel "editor"@en ;
+    skos:notation "editor" .
+<https://brainkb.org/paper-kg/vocab/PersonRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PersonRole_editor> .
+<https://brainkb.org/paper-kg/vocab/PersonRole_reviewer> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PersonRole> ;
+    skos:prefLabel "reviewer"@en ;
+    skos:notation "reviewer" .
+<https://brainkb.org/paper-kg/vocab/PersonRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PersonRole_reviewer> .
+<https://brainkb.org/paper-kg/vocab/PersonRole_other> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PersonRole> ;
+    skos:prefLabel "other"@en ;
+    skos:notation "other" .
+<https://brainkb.org/paper-kg/vocab/PersonRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PersonRole_other> .
+
+<https://brainkb.org/paper-kg/vocab/PlotType> a skos:ConceptScheme ; skos:prefLabel "PlotType"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/PlotType> .
+<https://brainkb.org/paper-kg/vocab/PlotType_line> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PlotType> ;
+    skos:prefLabel "line"@en ;
+    skos:notation "line" .
+<https://brainkb.org/paper-kg/vocab/PlotType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PlotType_line> .
+<https://brainkb.org/paper-kg/vocab/PlotType_scatter> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PlotType> ;
+    skos:prefLabel "scatter"@en ;
+    skos:notation "scatter" .
+<https://brainkb.org/paper-kg/vocab/PlotType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PlotType_scatter> .
+<https://brainkb.org/paper-kg/vocab/PlotType_bar> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PlotType> ;
+    skos:prefLabel "bar"@en ;
+    skos:notation "bar" .
+<https://brainkb.org/paper-kg/vocab/PlotType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PlotType_bar> .
+<https://brainkb.org/paper-kg/vocab/PlotType_box> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PlotType> ;
+    skos:prefLabel "box"@en ;
+    skos:notation "box" .
+<https://brainkb.org/paper-kg/vocab/PlotType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PlotType_box> .
+<https://brainkb.org/paper-kg/vocab/PlotType_violin> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PlotType> ;
+    skos:prefLabel "violin"@en ;
+    skos:notation "violin" .
+<https://brainkb.org/paper-kg/vocab/PlotType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PlotType_violin> .
+<https://brainkb.org/paper-kg/vocab/PlotType_histogram> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PlotType> ;
+    skos:prefLabel "histogram"@en ;
+    skos:notation "histogram" .
+<https://brainkb.org/paper-kg/vocab/PlotType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PlotType_histogram> .
+<https://brainkb.org/paper-kg/vocab/PlotType_heatmap> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PlotType> ;
+    skos:prefLabel "heatmap"@en ;
+    skos:notation "heatmap" .
+<https://brainkb.org/paper-kg/vocab/PlotType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PlotType_heatmap> .
+<https://brainkb.org/paper-kg/vocab/PlotType_roc> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PlotType> ;
+    skos:prefLabel "roc"@en ;
+    skos:notation "roc" .
+<https://brainkb.org/paper-kg/vocab/PlotType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PlotType_roc> .
+<https://brainkb.org/paper-kg/vocab/PlotType_schematic> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PlotType> ;
+    skos:prefLabel "schematic"@en ;
+    skos:notation "schematic" .
+<https://brainkb.org/paper-kg/vocab/PlotType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PlotType_schematic> .
+<https://brainkb.org/paper-kg/vocab/PlotType_photograph> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PlotType> ;
+    skos:prefLabel "photograph"@en ;
+    skos:notation "photograph" .
+<https://brainkb.org/paper-kg/vocab/PlotType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PlotType_photograph> .
+<https://brainkb.org/paper-kg/vocab/PlotType_micrograph> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PlotType> ;
+    skos:prefLabel "micrograph"@en ;
+    skos:notation "micrograph" .
+<https://brainkb.org/paper-kg/vocab/PlotType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PlotType_micrograph> .
+<https://brainkb.org/paper-kg/vocab/PlotType_gel_blot> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PlotType> ;
+    skos:prefLabel "gel blot"@en ;
+    skos:notation "gel_blot" .
+<https://brainkb.org/paper-kg/vocab/PlotType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PlotType_gel_blot> .
+<https://brainkb.org/paper-kg/vocab/PlotType_map> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PlotType> ;
+    skos:prefLabel "map"@en ;
+    skos:notation "map" .
+<https://brainkb.org/paper-kg/vocab/PlotType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PlotType_map> .
+<https://brainkb.org/paper-kg/vocab/PlotType_network> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PlotType> ;
+    skos:prefLabel "network"@en ;
+    skos:notation "network" .
+<https://brainkb.org/paper-kg/vocab/PlotType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PlotType_network> .
+<https://brainkb.org/paper-kg/vocab/PlotType_table_image> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PlotType> ;
+    skos:prefLabel "table image"@en ;
+    skos:notation "table_image" .
+<https://brainkb.org/paper-kg/vocab/PlotType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PlotType_table_image> .
+<https://brainkb.org/paper-kg/vocab/PlotType_other> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/PlotType> ;
+    skos:prefLabel "other"@en ;
+    skos:notation "other" .
+<https://brainkb.org/paper-kg/vocab/PlotType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/PlotType_other> .
+
+<https://brainkb.org/paper-kg/vocab/ReadingTier> a skos:ConceptScheme ; skos:prefLabel "ReadingTier"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/ReadingTier> .
+<https://brainkb.org/paper-kg/vocab/ReadingTier_printed_annotation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ReadingTier> ;
+    skos:prefLabel "printed annotation"@en ;
+    skos:notation "printed_annotation" ;
+    skos:definition "Text or numbers printed inside the figure."@en .
+<https://brainkb.org/paper-kg/vocab/ReadingTier> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ReadingTier_printed_annotation> .
+<https://brainkb.org/paper-kg/vocab/ReadingTier_qualitative_trend> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ReadingTier> ;
+    skos:prefLabel "qualitative trend"@en ;
+    skos:notation "qualitative_trend" ;
+    skos:definition "Direction, ordering, crossing, saturation. Written as a Result statement_text with figure evidence (the figure region suffices) and listed in the panel reading_tiers; never a StatisticValue, which has a number."@en .
+<https://brainkb.org/paper-kg/vocab/ReadingTier> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ReadingTier_qualitative_trend> .
+<https://brainkb.org/paper-kg/vocab/ReadingTier_digitized_value> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ReadingTier> ;
+    skos:prefLabel "digitized value"@en ;
+    skos:notation "digitized_value" ;
+    skos:definition "Value estimated from axis calibration; always with an uncertainty band."@en .
+<https://brainkb.org/paper-kg/vocab/ReadingTier> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ReadingTier_digitized_value> .
+<https://brainkb.org/paper-kg/vocab/ReadingTier_descriptive> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ReadingTier> ;
+    skos:prefLabel "descriptive"@en ;
+    skos:notation "descriptive" ;
+    skos:definition "Description only (images without axes). Like qualitative_trend, a Result statement, never a StatisticValue."@en .
+<https://brainkb.org/paper-kg/vocab/ReadingTier> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ReadingTier_descriptive> .
+
+<https://brainkb.org/paper-kg/vocab/ResolutionStatus> a skos:ConceptScheme ; skos:prefLabel "ResolutionStatus"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/ResolutionStatus> .
+<https://brainkb.org/paper-kg/vocab/ResolutionStatus_resolved> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ResolutionStatus> ;
+    skos:prefLabel "resolved"@en ;
+    skos:notation "resolved" .
+<https://brainkb.org/paper-kg/vocab/ResolutionStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ResolutionStatus_resolved> .
+<https://brainkb.org/paper-kg/vocab/ResolutionStatus_unresolved> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ResolutionStatus> ;
+    skos:prefLabel "unresolved"@en ;
+    skos:notation "unresolved" .
+<https://brainkb.org/paper-kg/vocab/ResolutionStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ResolutionStatus_unresolved> .
+<https://brainkb.org/paper-kg/vocab/ResolutionStatus_ambiguous> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ResolutionStatus> ;
+    skos:prefLabel "ambiguous"@en ;
+    skos:notation "ambiguous" .
+<https://brainkb.org/paper-kg/vocab/ResolutionStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ResolutionStatus_ambiguous> .
+<https://brainkb.org/paper-kg/vocab/ResolutionStatus_not_attempted> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/ResolutionStatus> ;
+    skos:prefLabel "not attempted"@en ;
+    skos:notation "not_attempted" .
+<https://brainkb.org/paper-kg/vocab/ResolutionStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/ResolutionStatus_not_attempted> .
+
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> a skos:ConceptScheme ; skos:prefLabel "RetrievalRoute"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/RetrievalRoute> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_user_supplied> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "user supplied"@en ;
+    skos:notation "user_supplied" .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_user_supplied> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_pmc_jats> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "pmc jats"@en ;
+    skos:notation "pmc_jats" .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_pmc_jats> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_europepmc_jats> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "europepmc jats"@en ;
+    skos:notation "europepmc_jats" .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_europepmc_jats> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_pmc_cloud> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "pmc cloud"@en ;
+    skos:notation "pmc_cloud" ;
+    skos:definition "PMC Article Datasets open-access package (pmc-oa-opendata S3), md5-checked"@en .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_pmc_cloud> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_pmc_bin> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "pmc bin"@en ;
+    skos:notation "pmc_bin" ;
+    skos:definition "PMC or Europe PMC article bin/ file URL"@en .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_pmc_bin> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_publisher_file> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "publisher file"@en ;
+    skos:notation "publisher_file" ;
+    skos:definition "publisher's stated file URL for a supplement (e.g. PLOS article/file)"@en .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_publisher_file> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_doi_target> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "doi target"@en ;
+    skos:notation "doi_target" ;
+    skos:definition "the file a supplement DOI resolves to"@en .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_doi_target> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_publisher_oa> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "publisher oa"@en ;
+    skos:notation "publisher_oa" .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_publisher_oa> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_unpaywall> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "unpaywall"@en ;
+    skos:notation "unpaywall" .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_unpaywall> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_openalex> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "openalex"@en ;
+    skos:notation "openalex" .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_openalex> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_arxiv> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "arxiv"@en ;
+    skos:notation "arxiv" .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_arxiv> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_biorxiv> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "biorxiv"@en ;
+    skos:notation "biorxiv" .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_biorxiv> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_institutional_proxy> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "institutional proxy"@en ;
+    skos:notation "institutional_proxy" .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_institutional_proxy> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_repository> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "repository"@en ;
+    skos:notation "repository" .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_repository> .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute_not_retrieved> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RetrievalRoute> ;
+    skos:prefLabel "not retrieved"@en ;
+    skos:notation "not_retrieved" .
+<https://brainkb.org/paper-kg/vocab/RetrievalRoute> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RetrievalRoute_not_retrieved> .
+
+<https://brainkb.org/paper-kg/vocab/RubricDimension> a skos:ConceptScheme ; skos:prefLabel "RubricDimension"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/RubricDimension> .
+<https://brainkb.org/paper-kg/vocab/RubricDimension_D1_data_availability> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RubricDimension> ;
+    skos:prefLabel "D1 data availability"@en ;
+    skos:notation "D1_data_availability" .
+<https://brainkb.org/paper-kg/vocab/RubricDimension> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RubricDimension_D1_data_availability> .
+<https://brainkb.org/paper-kg/vocab/RubricDimension_D2_code_availability> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RubricDimension> ;
+    skos:prefLabel "D2 code availability"@en ;
+    skos:notation "D2_code_availability" .
+<https://brainkb.org/paper-kg/vocab/RubricDimension> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RubricDimension_D2_code_availability> .
+<https://brainkb.org/paper-kg/vocab/RubricDimension_D3_computational_environment> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RubricDimension> ;
+    skos:prefLabel "D3 computational environment"@en ;
+    skos:notation "D3_computational_environment" .
+<https://brainkb.org/paper-kg/vocab/RubricDimension> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RubricDimension_D3_computational_environment> .
+<https://brainkb.org/paper-kg/vocab/RubricDimension_D4_method_parameter_completeness> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RubricDimension> ;
+    skos:prefLabel "D4 method parameter completeness"@en ;
+    skos:notation "D4_method_parameter_completeness" .
+<https://brainkb.org/paper-kg/vocab/RubricDimension> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RubricDimension_D4_method_parameter_completeness> .
+<https://brainkb.org/paper-kg/vocab/RubricDimension_D5_materials_availability> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RubricDimension> ;
+    skos:prefLabel "D5 materials availability"@en ;
+    skos:notation "D5_materials_availability" .
+<https://brainkb.org/paper-kg/vocab/RubricDimension> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RubricDimension_D5_materials_availability> .
+<https://brainkb.org/paper-kg/vocab/RubricDimension_D6_analysis_transparency> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RubricDimension> ;
+    skos:prefLabel "D6 analysis transparency"@en ;
+    skos:notation "D6_analysis_transparency" .
+<https://brainkb.org/paper-kg/vocab/RubricDimension> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RubricDimension_D6_analysis_transparency> .
+<https://brainkb.org/paper-kg/vocab/RubricDimension_D7_result_verifiability> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RubricDimension> ;
+    skos:prefLabel "D7 result verifiability"@en ;
+    skos:notation "D7_result_verifiability" .
+<https://brainkb.org/paper-kg/vocab/RubricDimension> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RubricDimension_D7_result_verifiability> .
+<https://brainkb.org/paper-kg/vocab/RubricDimension_D8_generalizability> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/RubricDimension> ;
+    skos:prefLabel "D8 generalizability"@en ;
+    skos:notation "D8_generalizability" .
+<https://brainkb.org/paper-kg/vocab/RubricDimension> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/RubricDimension_D8_generalizability> .
+
+<https://brainkb.org/paper-kg/vocab/SectionRole> a skos:ConceptScheme ; skos:prefLabel "SectionRole"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/SectionRole> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_title> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "title"@en ;
+    skos:notation "title" .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_title> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_abstract> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "abstract"@en ;
+    skos:notation "abstract" .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_abstract> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_introduction> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "introduction"@en ;
+    skos:notation "introduction" .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_introduction> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_background> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "background"@en ;
+    skos:notation "background" .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_background> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_methods> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "methods"@en ;
+    skos:notation "methods" .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_methods> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_results> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "results"@en ;
+    skos:notation "results" .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_results> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_discussion> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "discussion"@en ;
+    skos:notation "discussion" .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_discussion> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_conclusion> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "conclusion"@en ;
+    skos:notation "conclusion" .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_conclusion> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_limitations> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "limitations"@en ;
+    skos:notation "limitations" .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_limitations> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_acknowledgements> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "acknowledgements"@en ;
+    skos:notation "acknowledgements" .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_acknowledgements> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_declarations> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "declarations"@en ;
+    skos:notation "declarations" .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_declarations> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_references> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "references"@en ;
+    skos:notation "references" .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_references> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_appendix> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "appendix"@en ;
+    skos:notation "appendix" .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_appendix> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_supplement> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "supplement"@en ;
+    skos:notation "supplement" .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_supplement> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_caption> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "caption"@en ;
+    skos:notation "caption" .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_caption> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_footnote> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "footnote"@en ;
+    skos:notation "footnote" ;
+    skos:definition "Table or page footnote, including author notes."@en .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_footnote> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_front_matter> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "front matter"@en ;
+    skos:notation "front_matter" ;
+    skos:definition "Authors, affiliations, history, permissions and other article metadata."@en .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_front_matter> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_peer_review> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "peer review"@en ;
+    skos:notation "peer_review" ;
+    skos:definition "Published peer-review history (JATS sub-article)."@en .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_peer_review> .
+<https://brainkb.org/paper-kg/vocab/SectionRole_other> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SectionRole> ;
+    skos:prefLabel "other"@en ;
+    skos:notation "other" .
+<https://brainkb.org/paper-kg/vocab/SectionRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SectionRole_other> .
+
+<https://brainkb.org/paper-kg/vocab/Severity> a skos:ConceptScheme ; skos:prefLabel "Severity"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/Severity> .
+<https://brainkb.org/paper-kg/vocab/Severity_critical> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/Severity> ;
+    skos:prefLabel "critical"@en ;
+    skos:notation "critical" ;
+    skos:definition "Would invalidate a headline claim if confirmed."@en .
+<https://brainkb.org/paper-kg/vocab/Severity> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/Severity_critical> .
+<https://brainkb.org/paper-kg/vocab/Severity_major> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/Severity> ;
+    skos:prefLabel "major"@en ;
+    skos:notation "major" ;
+    skos:definition "Materially weakens a claim or blocks reproduction."@en .
+<https://brainkb.org/paper-kg/vocab/Severity> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/Severity_major> .
+<https://brainkb.org/paper-kg/vocab/Severity_minor> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/Severity> ;
+    skos:prefLabel "minor"@en ;
+    skos:notation "minor" ;
+    skos:definition "Reporting defect."@en .
+<https://brainkb.org/paper-kg/vocab/Severity> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/Severity_minor> .
+<https://brainkb.org/paper-kg/vocab/Severity_info> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/Severity> ;
+    skos:prefLabel "info"@en ;
+    skos:notation "info" ;
+    skos:definition "Clarification or check that passed."@en .
+<https://brainkb.org/paper-kg/vocab/Severity> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/Severity_info> .
+
+<https://brainkb.org/paper-kg/vocab/SkosRelation> a skos:ConceptScheme ; skos:prefLabel "SkosRelation"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/SkosRelation> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation_exactMatch> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SkosRelation> ;
+    skos:prefLabel "exactMatch"@en ;
+    skos:notation "exactMatch" ;
+    skos:exactMatch <http://www.w3.org/2004/02/skos/core#exactMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SkosRelation_exactMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation_closeMatch> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SkosRelation> ;
+    skos:prefLabel "closeMatch"@en ;
+    skos:notation "closeMatch" ;
+    skos:exactMatch <http://www.w3.org/2004/02/skos/core#closeMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SkosRelation_closeMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation_broadMatch> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SkosRelation> ;
+    skos:prefLabel "broadMatch"@en ;
+    skos:notation "broadMatch" ;
+    skos:exactMatch <http://www.w3.org/2004/02/skos/core#broadMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SkosRelation_broadMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation_narrowMatch> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SkosRelation> ;
+    skos:prefLabel "narrowMatch"@en ;
+    skos:notation "narrowMatch" ;
+    skos:exactMatch <http://www.w3.org/2004/02/skos/core#narrowMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SkosRelation_narrowMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation_relatedMatch> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/SkosRelation> ;
+    skos:prefLabel "relatedMatch"@en ;
+    skos:notation "relatedMatch" ;
+    skos:exactMatch <http://www.w3.org/2004/02/skos/core#relatedMatch> .
+<https://brainkb.org/paper-kg/vocab/SkosRelation> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/SkosRelation_relatedMatch> .
+
+<https://brainkb.org/paper-kg/vocab/StatementType> a skos:ConceptScheme ; skos:prefLabel "StatementType"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/StatementType> .
+<https://brainkb.org/paper-kg/vocab/StatementType_funding> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatementType> ;
+    skos:prefLabel "funding"@en ;
+    skos:notation "funding" .
+<https://brainkb.org/paper-kg/vocab/StatementType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatementType_funding> .
+<https://brainkb.org/paper-kg/vocab/StatementType_ethics_approval> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatementType> ;
+    skos:prefLabel "ethics approval"@en ;
+    skos:notation "ethics_approval" .
+<https://brainkb.org/paper-kg/vocab/StatementType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatementType_ethics_approval> .
+<https://brainkb.org/paper-kg/vocab/StatementType_consent> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatementType> ;
+    skos:prefLabel "consent"@en ;
+    skos:notation "consent" .
+<https://brainkb.org/paper-kg/vocab/StatementType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatementType_consent> .
+<https://brainkb.org/paper-kg/vocab/StatementType_competing_interests> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatementType> ;
+    skos:prefLabel "competing interests"@en ;
+    skos:notation "competing_interests" .
+<https://brainkb.org/paper-kg/vocab/StatementType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatementType_competing_interests> .
+<https://brainkb.org/paper-kg/vocab/StatementType_data_availability> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatementType> ;
+    skos:prefLabel "data availability"@en ;
+    skos:notation "data_availability" .
+<https://brainkb.org/paper-kg/vocab/StatementType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatementType_data_availability> .
+<https://brainkb.org/paper-kg/vocab/StatementType_code_availability> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatementType> ;
+    skos:prefLabel "code availability"@en ;
+    skos:notation "code_availability" .
+<https://brainkb.org/paper-kg/vocab/StatementType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatementType_code_availability> .
+<https://brainkb.org/paper-kg/vocab/StatementType_materials_availability> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatementType> ;
+    skos:prefLabel "materials availability"@en ;
+    skos:notation "materials_availability" .
+<https://brainkb.org/paper-kg/vocab/StatementType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatementType_materials_availability> .
+<https://brainkb.org/paper-kg/vocab/StatementType_preregistration> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatementType> ;
+    skos:prefLabel "preregistration"@en ;
+    skos:notation "preregistration" .
+<https://brainkb.org/paper-kg/vocab/StatementType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatementType_preregistration> .
+<https://brainkb.org/paper-kg/vocab/StatementType_author_contributions> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatementType> ;
+    skos:prefLabel "author contributions"@en ;
+    skos:notation "author_contributions" .
+<https://brainkb.org/paper-kg/vocab/StatementType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatementType_author_contributions> .
+<https://brainkb.org/paper-kg/vocab/StatementType_acknowledgements> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatementType> ;
+    skos:prefLabel "acknowledgements"@en ;
+    skos:notation "acknowledgements" .
+<https://brainkb.org/paper-kg/vocab/StatementType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatementType_acknowledgements> .
+<https://brainkb.org/paper-kg/vocab/StatementType_other> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatementType> ;
+    skos:prefLabel "other"@en ;
+    skos:notation "other" .
+<https://brainkb.org/paper-kg/vocab/StatementType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatementType_other> .
+
+<https://brainkb.org/paper-kg/vocab/StatisticKind> a skos:ConceptScheme ; skos:prefLabel "StatisticKind"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/StatisticKind> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_n> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "n"@en ;
+    skos:notation "n" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_n> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_count> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "count"@en ;
+    skos:notation "count" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_count> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_percent> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "percent"@en ;
+    skos:notation "percent" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_percent> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_proportion> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "proportion"@en ;
+    skos:notation "proportion" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_proportion> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_mean> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "mean"@en ;
+    skos:notation "mean" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_mean> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_median> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "median"@en ;
+    skos:notation "median" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_median> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_sd> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "sd"@en ;
+    skos:notation "sd" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_sd> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_se> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "se"@en ;
+    skos:notation "se" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_se> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_iqr> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "iqr"@en ;
+    skos:notation "iqr" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_iqr> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_min> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "min"@en ;
+    skos:notation "min" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_min> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_max> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "max"@en ;
+    skos:notation "max" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_max> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_range> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "range"@en ;
+    skos:notation "range" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_range> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_p_value> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "p value"@en ;
+    skos:notation "p_value" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_p_value> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_test_statistic> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "test statistic"@en ;
+    skos:notation "test_statistic" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_test_statistic> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_effect_size> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "effect size"@en ;
+    skos:notation "effect_size" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_effect_size> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_correlation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "correlation"@en ;
+    skos:notation "correlation" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_correlation> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_r_squared> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "r squared"@en ;
+    skos:notation "r_squared" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_r_squared> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_odds_ratio> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "odds ratio"@en ;
+    skos:notation "odds_ratio" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_odds_ratio> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_risk_ratio> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "risk ratio"@en ;
+    skos:notation "risk_ratio" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_risk_ratio> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_hazard_ratio> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "hazard ratio"@en ;
+    skos:notation "hazard_ratio" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_hazard_ratio> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_regression_coefficient> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "regression coefficient"@en ;
+    skos:notation "regression_coefficient" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_regression_coefficient> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_auc> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "auc"@en ;
+    skos:notation "auc" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_auc> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_accuracy> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "accuracy"@en ;
+    skos:notation "accuracy" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_accuracy> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_precision> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "precision"@en ;
+    skos:notation "precision" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_precision> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_recall> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "recall"@en ;
+    skos:notation "recall" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_recall> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_sensitivity> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "sensitivity"@en ;
+    skos:notation "sensitivity" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_sensitivity> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_specificity> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "specificity"@en ;
+    skos:notation "specificity" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_specificity> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_f1> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "f1"@en ;
+    skos:notation "f1" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_f1> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_error_rate> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "error rate"@en ;
+    skos:notation "error_rate" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_error_rate> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_rmse> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "rmse"@en ;
+    skos:notation "rmse" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_rmse> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_error_norm> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "error norm"@en ;
+    skos:notation "error_norm" ;
+    skos:definition "A norm of the difference between a numerical and an analytic or reference solution (L1, L2, L-infinity, energy norm); name the norm in measured_quantity."@en .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_error_norm> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_convergence_order> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "convergence order"@en ;
+    skos:notation "convergence_order" ;
+    skos:definition "Observed or proven order of convergence (the exponent p in error ~ h^p), with the discretization quantity in measured_quantity."@en .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_convergence_order> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_asymptotic_value> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "asymptotic value"@en ;
+    skos:notation "asymptotic_value" ;
+    skos:definition "A limiting or asymptotic value of a quantity (a limit, a leading-order coefficient), with the limit taken in measured_quantity."@en .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_asymptotic_value> .
+<https://brainkb.org/paper-kg/vocab/StatisticKind_other> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StatisticKind> ;
+    skos:prefLabel "other"@en ;
+    skos:notation "other" .
+<https://brainkb.org/paper-kg/vocab/StatisticKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StatisticKind_other> .
+
+<https://brainkb.org/paper-kg/vocab/StepType> a skos:ConceptScheme ; skos:prefLabel "StepType"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/StepType> .
+<https://brainkb.org/paper-kg/vocab/StepType_recruitment> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "recruitment"@en ;
+    skos:notation "recruitment" .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_recruitment> .
+<https://brainkb.org/paper-kg/vocab/StepType_screening> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "screening"@en ;
+    skos:notation "screening" .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_screening> .
+<https://brainkb.org/paper-kg/vocab/StepType_assignment> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "assignment"@en ;
+    skos:notation "assignment" .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_assignment> .
+<https://brainkb.org/paper-kg/vocab/StepType_intervention_exposure> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "intervention exposure"@en ;
+    skos:notation "intervention_exposure" .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_intervention_exposure> .
+<https://brainkb.org/paper-kg/vocab/StepType_data_acquisition> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "data acquisition"@en ;
+    skos:notation "data_acquisition" .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_data_acquisition> .
+<https://brainkb.org/paper-kg/vocab/StepType_quality_control> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "quality control"@en ;
+    skos:notation "quality_control" .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_quality_control> .
+<https://brainkb.org/paper-kg/vocab/StepType_data_exclusion> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "data exclusion"@en ;
+    skos:notation "data_exclusion" .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_data_exclusion> .
+<https://brainkb.org/paper-kg/vocab/StepType_preprocessing> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "preprocessing"@en ;
+    skos:notation "preprocessing" .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_preprocessing> .
+<https://brainkb.org/paper-kg/vocab/StepType_feature_extraction> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "feature extraction"@en ;
+    skos:notation "feature_extraction" .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_feature_extraction> .
+<https://brainkb.org/paper-kg/vocab/StepType_statistical_analysis> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "statistical analysis"@en ;
+    skos:notation "statistical_analysis" .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_statistical_analysis> .
+<https://brainkb.org/paper-kg/vocab/StepType_model_training> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "model training"@en ;
+    skos:notation "model_training" .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_model_training> .
+<https://brainkb.org/paper-kg/vocab/StepType_model_evaluation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "model evaluation"@en ;
+    skos:notation "model_evaluation" .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_model_evaluation> .
+<https://brainkb.org/paper-kg/vocab/StepType_simulation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "simulation"@en ;
+    skos:notation "simulation" .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_simulation> .
+<https://brainkb.org/paper-kg/vocab/StepType_derivation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "derivation"@en ;
+    skos:notation "derivation" ;
+    skos:definition "An analytic derivation step: from the equations in inputs, applying implements_equations and the assumptions in assumes, to the equation in outputs."@en .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_derivation> .
+<https://brainkb.org/paper-kg/vocab/StepType_sample_preparation> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "sample preparation"@en ;
+    skos:notation "sample_preparation" .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_sample_preparation> .
+<https://brainkb.org/paper-kg/vocab/StepType_measurement> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "measurement"@en ;
+    skos:notation "measurement" .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_measurement> .
+<https://brainkb.org/paper-kg/vocab/StepType_other> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/StepType> ;
+    skos:prefLabel "other"@en ;
+    skos:notation "other" .
+<https://brainkb.org/paper-kg/vocab/StepType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/StepType_other> .
+
+<https://brainkb.org/paper-kg/vocab/TriState> a skos:ConceptScheme ; skos:prefLabel "TriState"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/TriState> .
+<https://brainkb.org/paper-kg/vocab/TriState_yes> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/TriState> ;
+    skos:prefLabel "yes"@en ;
+    skos:notation "yes" .
+<https://brainkb.org/paper-kg/vocab/TriState> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/TriState_yes> .
+<https://brainkb.org/paper-kg/vocab/TriState_no> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/TriState> ;
+    skos:prefLabel "no"@en ;
+    skos:notation "no" .
+<https://brainkb.org/paper-kg/vocab/TriState> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/TriState_no> .
+<https://brainkb.org/paper-kg/vocab/TriState_not_reported> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/TriState> ;
+    skos:prefLabel "not reported"@en ;
+    skos:notation "not_reported" .
+<https://brainkb.org/paper-kg/vocab/TriState> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/TriState_not_reported> .
+<https://brainkb.org/paper-kg/vocab/TriState_not_applicable> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/TriState> ;
+    skos:prefLabel "not applicable"@en ;
+    skos:notation "not_applicable" .
+<https://brainkb.org/paper-kg/vocab/TriState> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/TriState_not_applicable> .
+
+<https://brainkb.org/paper-kg/vocab/TypeOrigin> a skos:ConceptScheme ; skos:prefLabel "TypeOrigin"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/TypeOrigin> .
+<https://brainkb.org/paper-kg/vocab/TypeOrigin_seed> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/TypeOrigin> ;
+    skos:prefLabel "seed"@en ;
+    skos:notation "seed" ;
+    skos:definition "From the profile's curated seed list."@en .
+<https://brainkb.org/paper-kg/vocab/TypeOrigin> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/TypeOrigin_seed> .
+<https://brainkb.org/paper-kg/vocab/TypeOrigin_proposed> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/TypeOrigin> ;
+    skos:prefLabel "proposed"@en ;
+    skos:notation "proposed" ;
+    skos:definition "Proposed for this paper with a justification quoted from it."@en .
+<https://brainkb.org/paper-kg/vocab/TypeOrigin> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/TypeOrigin_proposed> .
+
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind> a skos:ConceptScheme ; skos:prefLabel "UncertaintyKind"@en ; skos:definition "How a result expresses uncertainty, read from its StatisticValues: dispersion of the data (sd, iqr, range) or precision of an estimate (se, ci), plus p_value for a test. A point estimate, count, percent or test statistic alone is not uncertainty."@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/UncertaintyKind> .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind_sd> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/UncertaintyKind> ;
+    skos:prefLabel "sd"@en ;
+    skos:notation "sd" ;
+    skos:definition "A value of kind sd."@en .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/UncertaintyKind_sd> .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind_se> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/UncertaintyKind> ;
+    skos:prefLabel "se"@en ;
+    skos:notation "se" ;
+    skos:definition "A value of kind se."@en .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/UncertaintyKind_se> .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind_iqr> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/UncertaintyKind> ;
+    skos:prefLabel "iqr"@en ;
+    skos:notation "iqr" ;
+    skos:definition "A value of kind iqr."@en .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/UncertaintyKind_iqr> .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind_range> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/UncertaintyKind> ;
+    skos:prefLabel "range"@en ;
+    skos:notation "range" ;
+    skos:definition "A value of kind range, or both a min and a max in one result."@en .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/UncertaintyKind_range> .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind_ci> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/UncertaintyKind> ;
+    skos:prefLabel "ci"@en ;
+    skos:notation "ci" ;
+    skos:definition "A confidence interval: a value carrying ci_low and ci_high."@en .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/UncertaintyKind_ci> .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind_p_value> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/UncertaintyKind> ;
+    skos:prefLabel "p value"@en ;
+    skos:notation "p_value" ;
+    skos:definition "A value of kind p_value."@en .
+<https://brainkb.org/paper-kg/vocab/UncertaintyKind> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/UncertaintyKind_p_value> .
+
+<https://brainkb.org/paper-kg/vocab/VariableRole> a skos:ConceptScheme ; skos:prefLabel "VariableRole"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/VariableRole> .
+<https://brainkb.org/paper-kg/vocab/VariableRole_outcome> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VariableRole> ;
+    skos:prefLabel "outcome"@en ;
+    skos:notation "outcome" .
+<https://brainkb.org/paper-kg/vocab/VariableRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VariableRole_outcome> .
+<https://brainkb.org/paper-kg/vocab/VariableRole_predictor> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VariableRole> ;
+    skos:prefLabel "predictor"@en ;
+    skos:notation "predictor" .
+<https://brainkb.org/paper-kg/vocab/VariableRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VariableRole_predictor> .
+<https://brainkb.org/paper-kg/vocab/VariableRole_exposure> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VariableRole> ;
+    skos:prefLabel "exposure"@en ;
+    skos:notation "exposure" .
+<https://brainkb.org/paper-kg/vocab/VariableRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VariableRole_exposure> .
+<https://brainkb.org/paper-kg/vocab/VariableRole_covariate> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VariableRole> ;
+    skos:prefLabel "covariate"@en ;
+    skos:notation "covariate" .
+<https://brainkb.org/paper-kg/vocab/VariableRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VariableRole_covariate> .
+<https://brainkb.org/paper-kg/vocab/VariableRole_confounder> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VariableRole> ;
+    skos:prefLabel "confounder"@en ;
+    skos:notation "confounder" .
+<https://brainkb.org/paper-kg/vocab/VariableRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VariableRole_confounder> .
+<https://brainkb.org/paper-kg/vocab/VariableRole_grouping> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VariableRole> ;
+    skos:prefLabel "grouping"@en ;
+    skos:notation "grouping" .
+<https://brainkb.org/paper-kg/vocab/VariableRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VariableRole_grouping> .
+<https://brainkb.org/paper-kg/vocab/VariableRole_mediator> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VariableRole> ;
+    skos:prefLabel "mediator"@en ;
+    skos:notation "mediator" .
+<https://brainkb.org/paper-kg/vocab/VariableRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VariableRole_mediator> .
+<https://brainkb.org/paper-kg/vocab/VariableRole_moderator> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VariableRole> ;
+    skos:prefLabel "moderator"@en ;
+    skos:notation "moderator" .
+<https://brainkb.org/paper-kg/vocab/VariableRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VariableRole_moderator> .
+<https://brainkb.org/paper-kg/vocab/VariableRole_feature> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VariableRole> ;
+    skos:prefLabel "feature"@en ;
+    skos:notation "feature" .
+<https://brainkb.org/paper-kg/vocab/VariableRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VariableRole_feature> .
+<https://brainkb.org/paper-kg/vocab/VariableRole_label_target> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VariableRole> ;
+    skos:prefLabel "label target"@en ;
+    skos:notation "label_target" .
+<https://brainkb.org/paper-kg/vocab/VariableRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VariableRole_label_target> .
+<https://brainkb.org/paper-kg/vocab/VariableRole_other> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VariableRole> ;
+    skos:prefLabel "other"@en ;
+    skos:notation "other" .
+<https://brainkb.org/paper-kg/vocab/VariableRole> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VariableRole_other> .
+
+<https://brainkb.org/paper-kg/vocab/VerificationStatus> a skos:ConceptScheme ; skos:prefLabel "VerificationStatus"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/VerificationStatus> .
+<https://brainkb.org/paper-kg/vocab/VerificationStatus_verified_exact> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VerificationStatus> ;
+    skos:prefLabel "verified exact"@en ;
+    skos:notation "verified_exact" ;
+    skos:definition "Quote is a literal substring of the source text."@en .
+<https://brainkb.org/paper-kg/vocab/VerificationStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VerificationStatus_verified_exact> .
+<https://brainkb.org/paper-kg/vocab/VerificationStatus_verified_normalized> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VerificationStatus> ;
+    skos:prefLabel "verified normalized"@en ;
+    skos:notation "verified_normalized" ;
+    skos:definition "Quote matches after the declared normalization."@en .
+<https://brainkb.org/paper-kg/vocab/VerificationStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VerificationStatus_verified_normalized> .
+<https://brainkb.org/paper-kg/vocab/VerificationStatus_verified_ocr> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VerificationStatus> ;
+    skos:prefLabel "verified ocr"@en ;
+    skos:notation "verified_ocr" ;
+    skos:definition "Quote matches source text in which a glyph the PDF text layer could not decode was read from the page image (parsed/glyph_map.json); located, but never counted as exact."@en .
+<https://brainkb.org/paper-kg/vocab/VerificationStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VerificationStatus_verified_ocr> .
+<https://brainkb.org/paper-kg/vocab/VerificationStatus_visual_region> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VerificationStatus> ;
+    skos:prefLabel "visual region"@en ;
+    skos:notation "visual_region" ;
+    skos:definition "Read from a figure/table image region; checked by the independent reviewer, not by substring."@en .
+<https://brainkb.org/paper-kg/vocab/VerificationStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VerificationStatus_visual_region> .
+<https://brainkb.org/paper-kg/vocab/VerificationStatus_judge_confirmed> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VerificationStatus> ;
+    skos:prefLabel "judge confirmed"@en ;
+    skos:notation "judge_confirmed" ;
+    skos:definition "Re-read and confirmed by the independent reviewer."@en .
+<https://brainkb.org/paper-kg/vocab/VerificationStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VerificationStatus_judge_confirmed> .
+<https://brainkb.org/paper-kg/vocab/VerificationStatus_unverified> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VerificationStatus> ;
+    skos:prefLabel "unverified"@en ;
+    skos:notation "unverified" ;
+    skos:definition "Not located; records relying only on this are dropped."@en .
+<https://brainkb.org/paper-kg/vocab/VerificationStatus> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VerificationStatus_unverified> .
+
+<https://brainkb.org/paper-kg/vocab/VersionType> a skos:ConceptScheme ; skos:prefLabel "VersionType"@en .
+<https://brainkb.org/paper-kg/vocab/> skos:member <https://brainkb.org/paper-kg/vocab/VersionType> .
+<https://brainkb.org/paper-kg/vocab/VersionType_version_of_record> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VersionType> ;
+    skos:prefLabel "version of record"@en ;
+    skos:notation "version_of_record" .
+<https://brainkb.org/paper-kg/vocab/VersionType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VersionType_version_of_record> .
+<https://brainkb.org/paper-kg/vocab/VersionType_accepted_manuscript> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VersionType> ;
+    skos:prefLabel "accepted manuscript"@en ;
+    skos:notation "accepted_manuscript" .
+<https://brainkb.org/paper-kg/vocab/VersionType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VersionType_accepted_manuscript> .
+<https://brainkb.org/paper-kg/vocab/VersionType_preprint> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VersionType> ;
+    skos:prefLabel "preprint"@en ;
+    skos:notation "preprint" .
+<https://brainkb.org/paper-kg/vocab/VersionType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VersionType_preprint> .
+<https://brainkb.org/paper-kg/vocab/VersionType_supplement> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VersionType> ;
+    skos:prefLabel "supplement"@en ;
+    skos:notation "supplement" .
+<https://brainkb.org/paper-kg/vocab/VersionType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VersionType_supplement> .
+<https://brainkb.org/paper-kg/vocab/VersionType_user_supplied> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VersionType> ;
+    skos:prefLabel "user supplied"@en ;
+    skos:notation "user_supplied" .
+<https://brainkb.org/paper-kg/vocab/VersionType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VersionType_user_supplied> .
+<https://brainkb.org/paper-kg/vocab/VersionType_extracted_text> a skos:Concept ;
+    skos:inScheme <https://brainkb.org/paper-kg/vocab/VersionType> ;
+    skos:prefLabel "extracted text"@en ;
+    skos:notation "extracted_text" .
+<https://brainkb.org/paper-kg/vocab/VersionType> skos:hasTopConcept <https://brainkb.org/paper-kg/vocab/VersionType_extracted_text> .
+

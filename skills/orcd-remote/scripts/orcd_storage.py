@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = []
+# ///
 """Discover which ORCD filesystems this user can write to, and which are fast.
 
 ORCD encodes storage entitlement in Unix group names of the form
@@ -18,9 +22,9 @@ read from ``/proc/mounts`` (never blocks) and sized individually under a
 timeout. And ``/orcd`` is autofs, so a directory only materialises once
 something touches it -- listing the parent is not a reliable inventory.
 
-    python3 orcd_storage.py             # what you can write to, and how fast
-    python3 orcd_storage.py --setup     # create your per-user dirs where missing
-    python3 orcd_storage.py --json
+    uv run orcd_storage.py             # what you can write to, and how fast
+    uv run orcd_storage.py --setup     # create your per-user dirs where missing
+    uv run orcd_storage.py --json
 """
 from __future__ import annotations
 
@@ -235,7 +239,9 @@ def print_conventions(cfg: dict) -> None:
     )
     labels = {
         "hf_home": "Hugging Face cache (export HF_HOME=...)",
-        "senselab_cache": "senselab shared cache (group-writable)",
+        "senselab_cache": "senselab shared cache (create on first use)",
+        "structsense_ontology_cache": "structsense ontologies (export STRUCTSENSE_ONTOLOGY_CACHE=...)",
+        "tool_caches": "other tool caches: create with mkdir -p + chmod 2775",
         "models": "shared model weights",
         "datasets": "shared datasets",
         "projects": "project trees",
@@ -247,7 +253,7 @@ def print_conventions(cfg: dict) -> None:
     }
     for key, label in labels.items():
         if key in conv:
-            print(f"  {conv[key]:<44} {label}")
+            print(f"  {conv[key]:<52} {label}")
     for key, label in (("hf_revision_policy", "HF models: "), ("group_scratch_mode", "Group scratch: ")):
         if key in conv:
             print(textwrap.fill(label + conv[key], width=78,
@@ -315,13 +321,14 @@ def main() -> int:
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--group-config", help="group conventions JSON (default: $ORCD_GROUP_CONFIG, then the skill's assets/sensein.json)")
     args = ap.parse_args()
+    oc.require_uv()
     group_cfg = load_group_config(args.group_config)
 
     try:
         raw = oc.run_remote(REMOTE, host=args.host, timeout=180)
     except oc.OrcdError as exc:
         print(f"error: {exc}", file=sys.stderr)
-        print("\nRun `python3 orcd_doctor.py` to diagnose access.", file=sys.stderr)
+        print("\nRun `uv run orcd_doctor.py` to diagnose access.", file=sys.stderr)
         return 1
 
     blocks = oc.parse_kv_blocks(raw)

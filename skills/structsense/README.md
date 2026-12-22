@@ -31,7 +31,8 @@ structsense/
 │   ├── ttl_config.json             ← IRI scheme (UUIDv5), guardrails, predicates, prefix registry (static part)
 │   ├── label_class_map.json        ← extractor label → ontology class
 │   └── key_synonyms.json           ← user overrides for keys (keys come from the trusted ontologies)
-├── trusted_ontologes/       ← the trusted ontology files (OWL/TTL)
+├── ontologies.json          ← manifest of the trusted ontology files (url, sha256, size); files are downloaded into a local cache, not bundled
+├── trusted_ontologes/       ← priority.md, sources.json, README (the OWL/TTL files themselves live in the cache)
 │   ├── priority.md                 ← THE priority table (edit to reorder / enable / add)
 │   ├── README.md                   ← generated list of the ontologies
 │   ├── sources.json                ← acquisition log
@@ -136,9 +137,12 @@ structsense/
 │   ├── abcd_synthesize.py   ← cross-paper consensus/divergence + role consistency
 │   ├── abcd_export.py       ← JSON + Markdown tables + Turtle (PROV-O) writers
 │   ├── ait_taxonomy.py      ← AIT taxonomy catalog: list / rank / show
-│   ├── ait_evidence.py      ← AIT Pass 2a: lexical evidence check + quarantine
+│   ├── ait_evidence.py      ← AIT Pass 2a: lexical evidence check, parse-artifact hold-back, evidence location
 │   ├── ait_tables.py        ← AIT column contract: init / derive / review-sheet / validate
-│   └── ait_gene_diff.py     ← AIT Pass 4: entity cards + marker-gene diff
+│   ├── ait_gene_diff.py     ← AIT Pass 4: entity cards + marker-gene diff
+│   ├── ait_export.py        ← AIT tables -> validated Turtle (taxonomy mappings, page/figure/table provenance)
+│   ├── doc_layout.py        ← layout map of paper.txt: sections, pages, figures, tables, supplements
+│   └── text_quality.py      ← parse-junk detection: document gate + label/evidence checks
 ├── data/
 │   ├── dictionaries/        ← bundled ABCD/HBCD dictionaries, all 7 releases,
 │   │                          539,781 variables in 8.6 MB gzipped (self-contained)
@@ -616,7 +620,11 @@ when a target is the wrong kind (`relation_range_hints`).
 
 ## Trusted ontologies (0.9)
 
-The ontology files in `trusted_ontologes/` are consulted before any remote mapper.
+The ontology files are consulted before any remote mapper. They are not bundled (about
+400 MB; claude.ai caps a plugin at 200 MB): `ontologies.json` lists them and they are downloaded on demand into
+`${STRUCTSENSE_ONTOLOGY_CACHE:-${XDG_CACHE_HOME:-~/.cache}/structsense/ontologies}`, sha256-verified.
+`python -m scripts.ontology_cache prefetch --all` fetches everything up front (offline/cluster use);
+`python -m scripts.ontology_cache import-local <dir>` seeds the cache from a checkout that still has the files.
 `trusted_ontologes/priority.md` is the only place that says which files are used and in
 what order (1 first; `off` disables a row); `trusted_ontologes/README.md` lists them.
 
