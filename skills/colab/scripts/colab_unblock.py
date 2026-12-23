@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 
 from colab_sync import Budget, DetailBudget, _repo_vis, _strictest, quote_within, tier_of
 from colab_policy import MAX_BLOCKED, blocked_people
-from colab_threads import last_speakers_bulk, repo_of, search_involved, thread_speakers, whose_move
+from colab_threads import discussion_hits, last_speakers_bulk, repo_of, search_involved, thread_speakers, whose_move
 
 DECISION_WORDS = re.compile(r"(?i)\b(decide|decision|decisions|choose|choice|pick|approve|which (?:one|option))\b")
 NUMBERED = re.compile(r"(?m)^\s*(?:[-*]\s*)?(?:\*\*)?(?:\d{1,2}|[A-Z]\d{1,2})[.):](?:\*\*)?\s+\S"   # 1. / A1) / **A1:**
@@ -262,6 +262,10 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
             raise
         except Exception as err:  # noqa: BLE001  GraphQL unavailable: fall back to reading threads one by one
             notes.append(f"whose move was read thread by thread ({str(err)[:80]})")
+        # Discussions you opened, commented on or are @mentioned in: read with their speakers, so no bulk read.
+        discussions = discussion_hits(gh, org, login, budget, since, bots_cfg, notes, open_only=True)
+        bulk.update({i["node_id"]: i["speakers"] for i in discussions if i.get("node_id")})
+        hits = sorted(hits + discussions, key=lambda i: i.get("updated_at") or "", reverse=True)
         def waited(i: dict) -> str:
             sp = [x for x in bulk.get(i.get("node_id") or "", []) if not x["bot"] and x["by"]]
             return sp[-1]["at"] if sp else (i.get("updated_at") or "")
@@ -413,6 +417,10 @@ def gather(gh, config: dict, login: str, now_t: datetime | None = None, board_it
             notes += view["notes"]
     except (DetailBudget, urllib.error.URLError, OSError):
         notes.append("repos in no space were not checked (budget or an API error)")
+    voting = {str(a.get("url") or "").split("#")[0] for a in asks.values() if a["kind"] == "knowledge_review"}
+    for k in [k for k, a in asks.items() if a["kind"] == "your_move" and "/discussions/" in str(a.get("url") or "")
+              and str(a["url"]).split("#")[0] in voting]:
+        del asks[k]  # a knowledge discussion waiting on your vote is listed once, as that
     goals: list[dict] = []
     if any(a.get("base_ref") for a in asks.values()):  # planned stacks: the Goals their pieces belong to
         try:

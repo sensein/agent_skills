@@ -7,6 +7,7 @@ carry no summary. Accounts outside the lab are marked untrusted; bots are counte
 """
 from __future__ import annotations
 
+import re
 import urllib.error
 import urllib.parse
 from datetime import datetime, timedelta, timezone
@@ -64,6 +65,97 @@ def search_involved(gh, login: str, budget: Budget, since: str | None = None, op
                 if last:  # read up to here for this query: in ascending order nothing later was seen
                     meta.setdefault("cutoffs", []).append(last)
     return list(seen.values())
+
+
+Q_DISCUSSIONS = """query($q: String!, $after: String) { search(type: DISCUSSION, query: $q, first: 50, after: $after) {
+  pageInfo { hasNextPage endCursor }
+  nodes { ... on Discussion { id number url title closed createdAt updatedAt body
+    repository { nameWithOwner } author { login __typename } labels(first: 20) { nodes { name } }
+    comments(last: 30) { totalCount nodes { createdAt url body author { login __typename }
+      replies(last: 10) { nodes { createdAt url body author { login __typename } } } } } } } } }"""
+DISCUSSION_COMMENTS = 30  # comments(last: 30) in Q_DISCUSSIONS: a mention in an older comment is not seen
+DISCUSSION_RESERVE = 10  # calls that must be left to read discussions at all (see discussion_hits)
+
+
+def _mentions(text: str, login: str) -> bool:
+    """`@login` in a post, outside a quoted (`>`) line: being asked by name, not quoted by someone else."""
+    pat = re.compile(rf"(?<![\w/@.-])@{re.escape(login)}(?![\w-])", re.IGNORECASE)
+    return any(pat.search(line) for line in str(text or "").splitlines() if not line.lstrip().startswith(">"))
+
+
+def search_discussions(gh, org: str, login: str, budget: Budget, since: str | None = None, open_only: bool = False,
+                       bots: set[str] | frozenset = frozenset(), meta: dict | None = None) -> list[dict]:
+    """Discussions in `org` the caller is involved in: opened, commented or replied on, or @mentioned in (outside a
+    quote). GitHub's discussion search ignores `involves:` and `mentions:`, so this lists the org's discussions updated
+    since `since` (one GraphQL call per 50, with their last DISCUSSION_COMMENTS comments) and checks each here.
+    Returned in the shape of an issue search hit plus `discussion: True` and `speakers` (as thread_speakers gives
+    them), so the thread code can treat them as threads. Post text is read only to find the mention and is not kept.
+    `meta`, when given, gets "truncated": True if more than SEARCH_PAGES pages matched."""
+    login = login.lower()
+    q = f"org:{org} sort:updated-desc" + (f" updated:>={since}" if since else "")
+    out, after = [], None
+
+    def person(a: dict | None) -> tuple[str, bool]:
+        a = a or {}
+        who = str(a.get("login") or "").lower()
+        return who, a.get("__typename") == "Bot" or is_bot({"login": who}, bots)
+    for _page in range(SEARCH_PAGES):
+        budget.spend()
+        res = (gh.graphql(Q_DISCUSSIONS, {"q": q, "after": after}) or {}).get("search") or {}
+        for d in res.get("nodes") or []:
+            if not isinstance(d, dict) or not d.get("number") or (open_only and d.get("closed")):
+                continue
+            full = str((d.get("repository") or {}).get("nameWithOwner") or "")
+            by, bot = person(d.get("author"))
+            speakers = [{"by": by, "at": d.get("createdAt") or "", "kind": "opened", "bot": bot, "url": d.get("url") or "",
+                         "state": "", "api": ""}]
+            involved = by == login or _mentions(d.get("body"), login)
+            for c in (d.get("comments") or {}).get("nodes") or []:
+                for post in [c] + list(((c or {}).get("replies") or {}).get("nodes") or []):
+                    pb, pbot = person((post or {}).get("author"))
+                    speakers.append({"by": pb, "at": post.get("createdAt") or "", "kind": "comment", "bot": pbot,
+                                     "url": post.get("url") or "", "state": "", "api": ""})
+                    involved = involved or pb == login or _mentions(post.get("body"), login)
+            if not involved:
+                continue
+            speakers.sort(key=lambda s: s["at"])
+            out.append({"number": d["number"], "title": d.get("title") or "", "html_url": d.get("url") or "",
+                        "state": "closed" if d.get("closed") else "open", "node_id": d.get("id") or "",
+                        "user": {"login": by, "type": "Bot" if bot else "User"},
+                        "created_at": d.get("createdAt") or "", "updated_at": d.get("updatedAt") or "",
+                        "repository_url": f"https://api.github.com/repos/{full}",
+                        "labels": [{"name": x.get("name")} for x in (d.get("labels") or {}).get("nodes") or [] if x],
+                        "comments": int((d.get("comments") or {}).get("totalCount") or 0),
+                        "discussion": True, "speakers": speakers})
+        page = res.get("pageInfo") or {}
+        if not page.get("hasNextPage"):
+            break
+        after = page.get("endCursor")
+    else:
+        if meta is not None:
+            meta["truncated"] = True
+    return out
+
+
+def discussion_hits(gh, org: str, login: str, budget: Budget, since: str | None, bots: set[str] | frozenset,
+                    notes: list[str], open_only: bool = False) -> list[dict]:
+    """search_discussions for the thread readers: a failure other than the budget running out is a note, never a
+    crash, and the issues and PRs are still read. Discussions come last: with fewer than DISCUSSION_RESERVE calls
+    left they are skipped, with a note, so the reads after them (repo tiers, parts) are not starved."""
+    if budget.left < DISCUSSION_RESERVE:
+        notes.append("discussions were not read (the call budget was nearly spent)")
+        return []
+    meta: dict = {}
+    try:
+        found = search_discussions(gh, org, login, budget, since=since, open_only=open_only, bots=bots, meta=meta)
+    except DetailBudget:
+        raise
+    except Exception as err:  # noqa: BLE001  GraphQL errors, HTTP errors: issues and PRs still come
+        notes.append(f"discussions were not read ({str(err)[:80]})")
+        return []
+    if meta.get("truncated"):
+        notes.append(f"more than {SEARCH_PAGES * 50} discussions changed; only the newest pages were read")
+    return found
 
 
 def thread_speakers(gh, ref: str, item: dict, budget: Budget, since: str,
@@ -189,9 +281,10 @@ def _thread_events(gh, config: dict, login: str, start: str, state: dict, now_t:
             out["complete"] = False
             out["notes"].append(f"more than {SEARCH_PAGES * 100} involved items changed; the oldest were read, the rest come next run")
         cutoff_at = min(smeta.get("cutoffs") or [""]) if order_is_capped(smeta) else ""
+        hits += discussion_hits(gh, org, login, budget, start[:19] + "Z" if len(start) >= 19 else start, bots, out["notes"])
         # Threads that changed since they were last reported, read in bulk (one GraphQL call per 50) rather than one
         # REST read each; a thread whose new comments may run past the bulk window is read in full below.
-        changed = [i for i in hits if str(i.get("updated_at") or "") > cursors.get(
+        changed = [i for i in hits if not i.get("discussion") and str(i.get("updated_at") or "") > cursors.get(
             f"{repo_key(repo_of(i) or '', org)}#{i.get('number')}", "") and (not cutoff_at or str(i.get("updated_at") or "") <= cutoff_at)]
         bulk = last_speakers_bulk(gh, changed, budget, bots, out["notes"]) if changed else {}
         for item in sorted(hits, key=lambda i: i.get("updated_at") or ""):
@@ -201,7 +294,7 @@ def _thread_events(gh, config: dict, login: str, start: str, state: dict, now_t:
             if not full:
                 continue
             key = repo_key(full, org)
-            kind = "pull_request" if "pull_request" in item else "issue"
+            kind = "discussion" if item.get("discussion") else "pull_request" if "pull_request" in item else "issue"
             tkey = f"{key}#{item['number']}"
             if full not in vis_cache:
                 vis_cache[full] = _repo_vis(gh, full, budget)
@@ -225,7 +318,10 @@ def _thread_events(gh, config: dict, login: str, start: str, state: dict, now_t:
             meta: dict = {}
             sp = bulk.get(item.get("node_id") or "")
             fresh = [s for s in sp or [] if s["kind"] in ("comment", "review") and s["at"] >= since]
-            if sp is not None and not (sum(s["kind"] == "comment" for s in fresh) >= BULK_COMMENTS
+            if item.get("discussion"):  # read with the search: its last DISCUSSION_COMMENTS comments and their replies
+                speakers = item["speakers"]
+                new = [s for s in speakers if s["kind"] == "comment" and s["at"] >= since]
+            elif sp is not None and not (sum(s["kind"] == "comment" for s in fresh) >= BULK_COMMENTS
                                        and int(item.get("comments") or 0) > BULK_COMMENTS) \
                     and sum(s["kind"] == "review" for s in fresh) < BULK_REVIEWS:
                 new, speakers = fresh, sp
