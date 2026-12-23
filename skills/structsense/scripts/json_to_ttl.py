@@ -625,6 +625,16 @@ class TurtleBuilder:
             text = cut.rstrip(" ,;:") + "…"
         self.add(node, RDFS.label, Literal(text))
 
+    def id_name(self, curie: str, pref: Optional[str] = None, acr: str = "") -> str:
+        """A name for a node that stands for an identifier: the CURIE when it fits
+        labels.max_length, else the concept's preferred label. An identifier is never
+        cut: a shortened CURIE ("BKBIT:0453…") names nothing. The full identifier is
+        always on the concept (ner:conceptIdentifier / ner:conceptIRI)."""
+        cap = self.cfg.label_max_length
+        if not cap or len(curie) <= cap or not (pref or acr):
+            return curie
+        return str(pref) if pref else f"{acr} concept"
+
     def mint(self, kind: str, local: str) -> URIRef:
         """A paper-scoped node: UUIDv5 of `paper_name` (see ttl_config.json `iri`)."""
         if self.cfg.iri_scheme == "slug":
@@ -943,7 +953,12 @@ class TurtleBuilder:
             cls, class_note = self.resolve_class(grp["label"], grp["kind"], plan)
             from_plan = bool(plan.get("normalized_key")) or len({it.get("identity_key") for it in grp["items"] if it.get("identity_key")}) == 1
             key = plan.get("normalized_key") or self.derive_key(grp)
-            if from_plan:
+            identities = {it.get("identity_key") for it in grp["items"]}
+            asserted = len(identities) == 1 and key == normalize_key(str(next(iter(identities)) or ""), {})
+            if from_plan and not asserted:
+                # an explicit identity_key is an identity assertion, never a wrapped
+                # surface: "str_d2_msn" must not become "str_d2msn" because one alias
+                # of the entity is written "D2MSN"
                 key = rejoin_wrapped(key, grp)
             if not key:
                 key = f"{fold(self.slug)}_{slugify(grp['surface']).replace('-', '_')}"
@@ -1289,7 +1304,7 @@ class TurtleBuilder:
         pref = it.get("ontology_label")
         if pref:
             self.add(node, NER.preferredLabel, self.lit(pref, XSD.string))
-        self.label(node, pref or curie)
+        self.label(node, pref or self.id_name(curie, None, acr))
         self.add(node, NER.conceptInOntologyVersion, self.ontology_version(acr))
         self.concepts[curie] = node
         return node
@@ -1351,7 +1366,7 @@ class TurtleBuilder:
         self.add(cand, NER.candidateConcept, concept)
         self.add(cand, NER.candidateForNormalizedEntity, ent["node"])
         self.add(cand, NER.mappingRank, self.lit(1, XSD.positiveInteger))  # the selected (top) candidate
-        self.label(cand, ref[1])
+        self.label(cand, self.id_name(ref[1], self.g.value(concept, NER.preferredLabel), ref[2]))
         score = it.get("mapping_score") or it.get("score")
         if isinstance(score, (int, float)):
             sc = self.mint("mapping_score", base)
@@ -1385,7 +1400,7 @@ class TurtleBuilder:
             conf = it["score"]
         if isinstance(conf, (int, float)):
             self.add(dec, NER.decisionConfidence, self.dec(round(float(conf), 4)))
-        self.label(dec, ref[1])
+        self.label(dec, self.id_name(ref[1], self.g.value(concept, NER.preferredLabel), ref[2]))
 
     # ---- reviews ------------------------------------------------------------
     def judge_agent(self, judge: str) -> URIRef:
