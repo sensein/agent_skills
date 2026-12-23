@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased — AIT mode: node lookup and gene links
+
+- **New `scripts/ait_nodes.py`**, the "AIT taxonomy reader" the prompt asked for. It reads
+  nodes, hierarchy and marker genes from the parsed Allen taxonomy files
+  (`info`, `search`, `show`, `markers`) and resolves gene symbols to `GeneAnnotation` IRIs
+  (`genes`). Files come from the trusted directory, then the ontology cache.
+- **`ait_tables validate` checks nodes.** For a taxonomy with a loaded file, an unknown
+  `ait_node_id` or a wrong label is an error and a wrong level a warning. When the file is
+  not loaded, validate warns that the node was not checked.
+- **Genes link to the taxonomy's markers.** `review_loop map --mode ait` (and a remap of a
+  gene) looks in the species' genome annotation first, then the usual cascade.
+- `data/allen_taxonomies.json` gains `trusted_files`, `trusted_model` and
+  `gene_annotations`; `ontologies.json` lists the four annotation files (no public copy,
+  use `import-local`).
+- Turtle: prefix `BKBIT` (`urn:bkbit:`) is registered and accepted as a concept IRI. A long
+  CURIE is no longer cut in a label, and an explicit `identity_key` is no longer rejoined
+  as if it were a line-wrapped word.
+
 ## Unreleased — AIT mode: parse-artifact check, evidence location, Turtle export
 
 - **Verbatim junk no longer passes as evidence.** The lexical check proves a quote is

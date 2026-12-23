@@ -35,6 +35,9 @@ Coverage without a BioPortal key, as checked on 2026-12-15:
 - **The three basal-ganglia taxonomies have no published copy.** `Human_BG.ttl`, `Macaque_BG.ttl` and
   `Marmoset_BG.ttl` are bkbit output. They can be regenerated from the HMBA final-release h5ad, or loaded with
   `import-local`. They are not enabled.
+- **The four genome annotations have no published copy.** `annotation-*.ttl` are bkbit `gff2jsonld` output;
+  `ontologies.json` names the source GFF of each. Generate them, or load them with `import-local`. They are
+  unpinned and not enabled. `scripts/ait_nodes.py` reads them and the three taxonomies for the AIT mode.
 
 How the cache works:
 - **Location.** `${STRUCTSENSE_ONTOLOGY_CACHE:-${XDG_CACHE_HOME:-~/.cache}/structsense/ontologies}`, shared by
