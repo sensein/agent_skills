@@ -88,6 +88,10 @@ anything a tool caches.
 | `/orcd/data/satra/002/cache/senselab` | senselab | intended shared cache, **not yet created**: create it as above on first use; models it pulls via HF follow the rules above |
 | `/orcd/data/satra/002/cache/structsense-ontologies` | structsense | all trusted ontologies, verified, with `ontologies.lock.json` (URL, sha256, version IRI per file), including 13 that no keyless source serves (BioPortal-only, other versions upstream, or unpublished), imported from earlier verified copies. `export STRUCTSENSE_ONTOLOGY_CACHE=/orcd/data/satra/002/cache/structsense-ontologies` |
 
+**Containers and test sets**: the group's ORCD storage also holds shared container images (with checksums) and
+test sets, each with a README beside it. Check there before building or downloading your own; for example, the
+GROBID container that paper-kg uses for PDF reference lists, and the paper-kg PDF test set.
+
 A new shared cache or dataset gets a row here (and a key in
 `assets/sensein.json`), so every member's agent finds it instead of fetching
 its own copy.
