@@ -41,6 +41,19 @@ CASES = [  # printed, numbers read (plain strings, as numbers_in gives them)
     ("Fig 3 e-4", ["3", "4"]),                     # spaced e only after a decimal mantissa
     ("3 E-2 grade", ["3", "2"]),
     ("- 12 mice", ["12"]),                         # a list bullet, not a sign
+    # a group of zeros never starts a thousands number: these are decimal commas, never 36, 250 or 1
+    ("N = 1,234", ["1234"]),
+    ("10,000 and 100,000", ["10000", "100000"]),
+    ("−1,234.5", ["-1234.5"]),
+]
+DECIMAL_COMMAS = [  # printed, numbers read: the parts, never the thousands reading
+    ("p = 0,036", ["0", "36"]),
+    ("p = 0,836", ["0", "836"]),
+    ("r = 0,250", ["0", "250"]),
+    ("p = 0,001", ["0", "1"]),
+    ("0\u2009250", ["0", "250"]),          # the same with a thin space
+    ("00,123", ["0", "123"]),
+    ("OR 0,750 (0,500–1,125)", ["0", "750", "0", "500", "1125"]),
 ]
 
 
@@ -55,6 +68,11 @@ class NumReadTest(unittest.TestCase):
         for printed, want in CASES:
             v, _, _ = sc.parse_number(printed)
             self.assertAlmostEqual(v, float(want[0]), msg=printed)
+
+    def test_a_zero_group_is_not_thousands(self):
+        for printed, want in DECIMAL_COMMAS:
+            self.assertEqual(numread.numbers_in(printed), want, printed)
+            self.assertNotIn(float(want[1]), [n.value for n in numread.number_tokens(printed)][:1], printed)
 
     def test_units_follow_the_printed_precision(self):
         self.assertEqual(sc.decimals_of("3.88 e-3"), 5)
