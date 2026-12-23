@@ -74,6 +74,25 @@ class NumReadTest(unittest.TestCase):
             self.assertEqual(numread.numbers_in(printed), want, printed)
             self.assertNotIn(float(want[1]), [n.value for n in numread.number_tokens(printed)][:1], printed)
 
+    def test_checks_do_not_compute_with_part_of_a_decimal_comma(self):
+        for text in ("p = 0,036", "p = 0,836", "r = 0,250", "0,750", "mean 1,5", "33,3%"):
+            with self.assertRaises(ValueError, msg=text):
+                sc.parse_number(text)
+        # after "(" or "[" the comma separates a pair, and thousands groups still read whole
+        self.assertEqual(sc.parse_number("F(2,57)")[0], 2.0)
+        self.assertEqual(sc.parse_number("[0,100]")[0], 0.0)
+        self.assertEqual(sc.parse_number("N = 1,234")[0], 1234.0)
+        # a correct p printed with a decimal comma is neither a pass nor a decision error, on either side of .05
+        self.assertTrue(sc.statcheck("t", 2.20, 28, None, "p = .036").passed)
+        self.assertTrue(sc.statcheck("t", 0.20, 28, None, "p = .836").passed)
+        for stat, p_text in ((2.20, "p = 0,036"), (0.20, "p = 0,836")):
+            with self.assertRaises(ValueError, msg=p_text):
+                sc.statcheck("t", stat, 28, None, p_text)
+        with self.assertRaises(ValueError):
+            sc.ci_p_coherence("0,750", "0,500", "1,125", "p = 0,160")
+        with self.assertRaises(ValueError):
+            sc.grim("0,55", 10)
+
     def test_units_follow_the_printed_precision(self):
         self.assertEqual(sc.decimals_of("3.88 e-3"), 5)
         self.assertEqual(sc.parse_p("p = 3 × 10 − 7")[1], 3e-07)
