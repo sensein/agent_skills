@@ -138,7 +138,9 @@ BODY_ROLES = {"abstract", "introduction", "background", "methods", "results", "d
               "conclusion", "limitations", "caption", "appendix", "other"}
 
 NUM = r"[-−–]?\s?\d+(?:\.\d+)?|[-−–]?\s?\.\d+"  # a sign set apart ("t(18) = − 2.10") is the sign
-P = r"p\s*(?P<cmp><=|>=|≤|≥|<|>|=)\s*(?P<p>\d(?:\.\d+)?\s*[x×]\s*10\s*[-−–]\s*\d+|\d(?:\.\d+)?\s*[eE]\s*[-−–]\s*\d+|0?\.\d+|1(?:\.0+)?)(?!\d|\.\d)"
+# "P" as well as "p": the F, r and z patterns are case-sensitive (their letters mean other things in the other
+# case), and results printed with a capital P (AMA style) would otherwise never be checked
+P = r"[pP]\s*(?P<cmp><=|>=|≤|≥|<|>|=)\s*(?P<p>\d(?:\.\d+)?\s*[x×]\s*10\s*[-−–]\s*\d+|\d(?:\.\d+)?\s*[eE]\s*[-−–]\s*\d+|0?\.\d+|1(?:\.0+)?)(?!\d|\.\d)"
 SEP = r"\s*[,;]\s*"
 STAT_PATTERNS = [
     ("t", re.compile(rf"\bt\s*\(\s*(?P<df1>\d+(?:\.\d+)?)\s*\)\s*=\s*(?P<stat>{NUM}){SEP}{P}", re.I)),
