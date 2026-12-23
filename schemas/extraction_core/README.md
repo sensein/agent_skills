@@ -22,7 +22,7 @@ Version: **0.1.0** (`schema_version` on a dataset says which version it conforms
 | `confidence`, `confidence_method` | | Producer confidence in [0, 1], plus how it was computed. |
 | `evidence_verification`, `evidence_similarity` | | The result of a code check of `source_excerpt` against the source (`exact`, `exact_offset_corrected`, `fuzzy`, `not_found`, `not_checked`, the same values structsense `ait_evidence.py` writes) and its similarity score. |
 | `claim_category` | | Whether the source states the content (`paper_asserted`), only cites it (`reference_only`), or the extractor inferred it (`system_inferred`). It is required on `Assertion`. |
-| `extraction_flags` | | Quality flags: `ok`, `uncertain`, `unverified_evidence`, `generic_phrase`, `duplicate_merged`. |
+| `extraction_flags` | | Quality flags: `ok`, `uncertain`, `unverified_evidence`, `generic_phrase`, `duplicate_merged`, `parse_artifact`. |
 | `field_provenance` | | Per-field list of the procedures that produced or checked each value (e.g. `surface_form`: `llm_extract`, `code_lexical_verify`). |
 | `record_status` | | Where the record is in curation: `candidate`, `verified`, `accepted`, `rejected`, `quarantined` or `superseded`. |
 | `reviews` | | `ReviewDecision`s from model judges or humans. Each one records the reviewer, review run, dimension, decision and score. |

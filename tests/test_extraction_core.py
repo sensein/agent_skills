@@ -66,15 +66,18 @@ class ExtractionCoreSchemaTest(unittest.TestCase):
         self.assertTrue(self.sv.induced_slot("prompt_sha256", "PromptVersion").required)
 
     def test_spreadsheet_provenance_vocabularies_match_ait_code(self):
-        # field_provenance labels and evidence outcomes must stay in step with
-        # the structsense AIT pipeline that writes them.
+        # field_provenance labels, evidence outcomes and extraction flags must stay
+        # in step with the structsense AIT pipeline that writes them.
         sys.path.insert(0, str(REPO_ROOT / "skills" / "structsense"))
         from scripts import ait_tables
 
         labels = self.sv.get_enum("FieldProvenanceLabelEnum").permissible_values
         self.assertEqual({pv.title for pv in labels.values()}, set(ait_tables.PROVENANCE_LABELS))
         outcomes = set(self.sv.get_enum("EvidenceVerificationEnum").permissible_values)
-        self.assertLessEqual(set(ait_tables.load_schema()["vocabularies"]["evidence_verified"]), outcomes)
+        vocabularies = ait_tables.load_schema()["vocabularies"]
+        self.assertLessEqual(set(vocabularies["evidence_verified"]), outcomes)
+        flags = set(self.sv.get_enum("ExtractionFlagEnum").permissible_values)
+        self.assertEqual(flags, set(vocabularies["extraction_flag"]))
 
     def test_every_enum_value_builds_its_enum_in_generated_python(self):
         # linkml-convert builds Python classes from the schema, and LinkML keeps the

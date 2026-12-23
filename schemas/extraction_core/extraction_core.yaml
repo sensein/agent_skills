@@ -1695,6 +1695,8 @@ enums:
         description: The mention is a generic phrase ("these cells"), not a named entity.
       duplicate_merged:
         description: The record was merged into another (see derived_from).
+      parse_artifact:
+        description: The label or evidence is junk from text extraction (e.g. broken glyphs); held back from mapping.
 
   FieldProvenanceLabelEnum:
     description: >-
