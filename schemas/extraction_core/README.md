@@ -1,11 +1,24 @@
 # Extraction Core schema
 
-`extraction_core.yaml` is a [LinkML](https://linkml.io) schema shared by every extraction type the skills in this repository produce: named entities, relations, resources, structured/ABCD records, Allen cell-type mappings, assertions and evidence, and systematic-review data. It does two things:
+`extraction_core.yaml` is a [LinkML](https://linkml.io) schema for what the extraction skills in this repository have in common: where each record came from, how it was produced, and the entities, mentions, ontology mappings, relations, assertions and evidence it contains. It is a shared core, not a replacement for each skill's own output format; see [Coverage](#coverage). It does two things:
 
 1. **Universal slots.** Every extracted item is an `ExtractionRecord`, and every `ExtractionRecord` carries the same core slots, so records from different skills and papers can be merged, queried and audited the same way.
 2. **Provenance for reproducibility.** Every record points to the `ExtractionRun` that produced it. Each run pins the exact skill version, model version(s), prompt hashes, configuration hash, software and ontology versions it used.
 
 Version: **0.1.0** (`schema_version` on a dataset says which version it conforms to).
+
+## Coverage
+
+What the core can hold from each skill's output today. Validation rejects fields the schema does not define, so content in the last column stays in the skill's own output until an extension schema covers it.
+
+| Skill output | In the core | Not in the core |
+| --- | --- | --- |
+| structsense NER | Mentions, entities, ontology mappings, relations, judge reviews | Effect sizes, evidence basis and chains of causal claims |
+| structsense cell types (AIT) | Mentions, taxonomy mappings, field provenance | Marker genes, brain region, assay methods, gene-set comparison ([details](#mapping-the-structsense-ait-tables)) |
+| structsense ABCD/HBCD | Variables and constructs as entities, findings | Statistical models, variable roles, timepoints |
+| structsense resources | Name, type, identifiers, versions | License, access, requirements, limitations, applicability, inputs and outputs |
+| paper-kg | Claims, results, evidence links | Groups, samples, analyses, figures, typed statistics, audit findings |
+| synthscholar | Papers, evidence, claims | Protocol, search, screening decisions, risk of bias, GRADE |
 
 ## Universal slots (on every `ExtractionRecord`)
 
