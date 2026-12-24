@@ -143,6 +143,66 @@ class ExtractionCoreSchemaTest(unittest.TestCase):
             for value in graph.objects(None, prop):
                 self.assertIsInstance(value, URIRef, f"{prop} -> {value!r} is not a node")
 
+    def example(self) -> dict:
+        return self.checker.load_instance(EXAMPLES / "ExtractionDataset-hu2026.yaml")
+
+    def problems(self, data: dict) -> list[str]:
+        return self.checker.schema_problems(data) + self.checker.integrity_problems(data)
+
+    def test_prefixes_cover_what_structsense_writes(self):
+        # A CURIE whose prefix the schema does not declare cannot be converted to RDF.
+        config = json.loads((REPO_ROOT / "skills" / "structsense" / "default_ontology" / "ttl_config.json")
+                            .read_text(encoding="utf-8"))
+        expected = {p: f"http://purl.obolibrary.org/obo/{p}_" for p in config["obo_prefixes"]}
+        expected.update({p: iri.removesuffix("{id}") for p, iri in config["curie_expansions"].items()
+                         if not p.startswith("_")})
+        declared = {p: str(self.sv.schema.prefixes[p].prefix_reference)
+                    for p in expected if p in self.sv.schema.prefixes}
+        self.assertEqual(declared, expected)
+
+    def test_ids_that_cannot_become_iris_are_rejected(self):
+        for bad in ("NOSUCH:0000181", "urn:uuid:1", "no-prefix", "CL:0000 540"):
+            with self.subTest(slot="entity_class", value=bad):
+                data = self.example()
+                data["entities"][1]["entity_class"] = bad
+                self.assertIn(f"entity_class {bad!r}", "\n".join(self.problems(data)))
+            with self.subTest(slot="id", value=bad):
+                data = self.example()
+                data["claim_clusters"][0]["id"] = bad
+                self.assertIn(f"id {bad!r}", "\n".join(self.problems(data)))
+        for good in ("ZFA:0000181", "HGNC:9704", "http://example.org/term/1"):
+            with self.subTest(value=good):
+                data = self.example()
+                data["entities"][1]["entity_class"] = good
+                self.assertEqual(self.problems(data), [])
+
+    def test_required_lists_may_not_be_empty(self):
+        # LinkML's generated Python refuses an empty required list, so RDF conversion fails.
+        data = self.example()
+        data["extraction_runs"][0]["models"] = []
+        self.assertTrue(any("/extraction_runs/0/models" in p for p in self.checker.schema_problems(data)))
+        data = self.example()
+        data["entity_mentions"][0]["field_provenance"][0]["provenance_labels"] = []
+        self.assertTrue(any("provenance_labels" in p for p in self.checker.schema_problems(data)))
+        for cname in self.sv.all_classes():
+            for slot in self.sv.class_induced_slots(cname):
+                if slot.required and slot.multivalued:
+                    self.assertEqual(slot.minimum_cardinality, 1, f"{cname}.{slot.name}")
+
+    def test_added_prefixes_convert_to_rdf(self):
+        # What linkml-convert does: build the Python objects, then dump Turtle.
+        from linkml.generators.pythongen import PythonGenerator
+        from linkml_runtime.dumpers import rdflib_dumper
+        from linkml_runtime.loaders import yaml_loader
+        from rdflib import URIRef
+
+        data = self.example()
+        data["entities"][1]["entity_class"] = "ZFA:0000181"
+        module = PythonGenerator(str(SCHEMA)).compile_module()
+        dataset = yaml_loader.load(json.loads(json.dumps(data, default=str)), target_class=module.ExtractionDataset)
+        graph = rdflib_dumper.as_rdf_graph(dataset, self.sv)
+        self.assertIn(URIRef("http://purl.obolibrary.org/obo/ZFA_0000181"), set(graph.objects()))
+
     def test_valid_example_passes(self):
         problems = self.checker.check(EXAMPLES / "ExtractionDataset-hu2026.yaml")
         self.assertEqual(problems, [])

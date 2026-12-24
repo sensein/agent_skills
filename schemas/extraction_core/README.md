@@ -173,7 +173,8 @@ python schemas/extraction_core/gen_jsonld_context.py
 - a concept mapping names a target unless it is `no_match`, and a `no_match` needs a `no_match_reason`;
 - `match_confidence` follows from the SKOS relation (exactMatch → exact, other matches → partial, no_match → none);
 - an accepted mapping has a `skos_relation`;
-- an entity's SKOS slots hold exactly its accepted mappings.
+- an entity's SKOS slots hold exactly its accepted mappings;
+- every id and ontology term is a full IRI or a CURIE whose prefix the schema declares, so the data converts to RDF.
 
 ## Files
 

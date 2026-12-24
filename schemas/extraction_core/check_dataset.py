@@ -17,6 +17,8 @@ rules that make a dataset reproducible:
   - an entity's SKOS slots (exact_match, close_match, ...) hold exactly its
     accepted concept mappings: every accepted mapping is asserted in the slot
     for its skos_relation, and nothing is asserted without an accepted mapping
+  - every id and ontology term can become an IRI: it is a full IRI or a CURIE
+    whose prefix the schema declares (otherwise RDF conversion fails)
 
 Usage:
   python schemas/extraction_core/check_dataset.py DATA.yaml [DATA2.json ...]
@@ -74,6 +76,28 @@ def _reference_slots(sv):
     return refs, descendants
 
 
+def _iri_slots(sv) -> dict[str, set[str]]:
+    """Map class name -> slots whose values are ids, references or ontology terms."""
+    return {cname: {slot.name for slot in sv.class_induced_slots(cname)
+                    if slot.range == "uriorcurie"
+                    or (slot.range in sv.all_classes() and sv.get_identifier_slot(slot.range))}
+            for cname in sv.all_classes()}
+
+
+def iri_problem(value: str, prefixes) -> str | None:
+    """Why ``value`` cannot be expanded to an IRI, or None if it can."""
+    if any(ch.isspace() for ch in value):
+        return "contains whitespace"
+    if "://" in value:
+        return None
+    prefix, colon, _local = value.partition(":")
+    if not colon:
+        return "is neither a CURIE nor a full IRI"
+    if prefix not in prefixes:
+        return f"uses prefix {prefix}, which the schema does not declare; use the full IRI or add the prefix"
+    return None
+
+
 def _walk(obj, cname, nested, out):
     """Yield (class, object) for every nested object we know the class of."""
     if not isinstance(obj, dict):
@@ -113,6 +137,16 @@ def integrity_problems(instance: dict) -> list[str]:
         if oid in index:
             problems.append(f"duplicate id {oid}")
         index[oid] = cname
+
+    iri_slots = _iri_slots(sv)
+    for cname, obj in objects:
+        where = obj.get("id") or cname
+        for slot in sorted(iri_slots[cname]):
+            value = obj.get(slot)
+            for item in value if isinstance(value, list) else [value]:
+                why = iri_problem(item, sv.schema.prefixes) if isinstance(item, str) else None
+                if why:
+                    problems.append(f"{where}: {slot} {item!r} {why}")
 
     for cname, obj in objects:
         where = obj.get("id") or cname

@@ -2,34 +2,183 @@
   "@context": {
     "@version": 1.1,
     "xsd": "http://www.w3.org/2001/XMLSchema#",
+    "BFO": {
+      "@id": "http://purl.obolibrary.org/obo/BFO_",
+      "@prefix": true
+    },
+    "BRAINKB": "https://brainkb.org/concept/",
+    "BSPO": {
+      "@id": "http://purl.obolibrary.org/obo/BSPO_",
+      "@prefix": true
+    },
+    "BTO": {
+      "@id": "http://purl.obolibrary.org/obo/BTO_",
+      "@prefix": true
+    },
     "CHEBI": {
       "@id": "http://purl.obolibrary.org/obo/CHEBI_",
+      "@prefix": true
+    },
+    "CIDO": {
+      "@id": "http://purl.obolibrary.org/obo/CIDO_",
       "@prefix": true
     },
     "CL": {
       "@id": "http://purl.obolibrary.org/obo/CL_",
       "@prefix": true
     },
+    "CLM": {
+      "@id": "http://purl.obolibrary.org/obo/CLM_",
+      "@prefix": true
+    },
+    "CLO": {
+      "@id": "http://purl.obolibrary.org/obo/CLO_",
+      "@prefix": true
+    },
+    "CP": {
+      "@id": "http://purl.obolibrary.org/obo/CP_",
+      "@prefix": true
+    },
     "DOI": "https://doi.org/",
+    "DOID": {
+      "@id": "http://purl.obolibrary.org/obo/DOID_",
+      "@prefix": true
+    },
+    "DRON": {
+      "@id": "http://purl.obolibrary.org/obo/DRON_",
+      "@prefix": true
+    },
     "ECO": {
       "@id": "http://purl.obolibrary.org/obo/ECO_",
+      "@prefix": true
+    },
+    "EFO": {
+      "@id": "http://www.ebi.ac.uk/efo/EFO_",
+      "@prefix": true
+    },
+    "EMAPA": {
+      "@id": "http://purl.obolibrary.org/obo/EMAPA_",
+      "@prefix": true
+    },
+    "ENVO": {
+      "@id": "http://purl.obolibrary.org/obo/ENVO_",
+      "@prefix": true
+    },
+    "FAO": {
+      "@id": "http://purl.obolibrary.org/obo/FAO_",
+      "@prefix": true
+    },
+    "FBbt": {
+      "@id": "http://purl.obolibrary.org/obo/FBbt_",
+      "@prefix": true
+    },
+    "FBdv": {
+      "@id": "http://purl.obolibrary.org/obo/FBdv_",
       "@prefix": true
     },
     "GO": {
       "@id": "http://purl.obolibrary.org/obo/GO_",
       "@prefix": true
     },
+    "HGNC": "https://identifiers.org/hgnc/",
+    "HOMBA": {
+      "@id": "https://purl.brain-bican.org/ontology/HOMBA_",
+      "@prefix": true
+    },
+    "HP": {
+      "@id": "http://purl.obolibrary.org/obo/HP_",
+      "@prefix": true
+    },
+    "HsapDv": {
+      "@id": "http://purl.obolibrary.org/obo/HsapDv_",
+      "@prefix": true
+    },
     "IAO": {
       "@id": "http://purl.obolibrary.org/obo/IAO_",
       "@prefix": true
     },
+    "MA": {
+      "@id": "http://purl.obolibrary.org/obo/MA_",
+      "@prefix": true
+    },
+    "MF": {
+      "@id": "http://purl.obolibrary.org/obo/MF_",
+      "@prefix": true
+    },
+    "MFOMD": {
+      "@id": "http://purl.obolibrary.org/obo/MFOMD_",
+      "@prefix": true
+    },
+    "MGI": "http://www.informatics.jax.org/marker/",
+    "MI": {
+      "@id": "http://purl.obolibrary.org/obo/MI_",
+      "@prefix": true
+    },
+    "MONDO": {
+      "@id": "http://purl.obolibrary.org/obo/MONDO_",
+      "@prefix": true
+    },
+    "MP": {
+      "@id": "http://purl.obolibrary.org/obo/MP_",
+      "@prefix": true
+    },
+    "MmusDv": {
+      "@id": "http://purl.obolibrary.org/obo/MmusDv_",
+      "@prefix": true
+    },
+    "NBO": {
+      "@id": "http://purl.obolibrary.org/obo/NBO_",
+      "@prefix": true
+    },
+    "NCBIGene": "https://www.ncbi.nlm.nih.gov/gene/",
     "NCBITaxon": {
       "@id": "http://purl.obolibrary.org/obo/NCBITaxon_",
       "@prefix": true
     },
+    "NCIT": {
+      "@id": "http://purl.obolibrary.org/obo/NCIT_",
+      "@prefix": true
+    },
+    "NIFSTD": "http://uri.neuinfo.org/nif/nifstd/",
+    "OBI": {
+      "@id": "http://purl.obolibrary.org/obo/OBI_",
+      "@prefix": true
+    },
+    "OGMS": {
+      "@id": "http://purl.obolibrary.org/obo/OGMS_",
+      "@prefix": true
+    },
+    "OMIT": {
+      "@id": "http://purl.obolibrary.org/obo/OMIT_",
+      "@prefix": true
+    },
+    "OMO": {
+      "@id": "http://purl.obolibrary.org/obo/OMO_",
+      "@prefix": true
+    },
     "ORCID": "https://orcid.org/",
+    "ORDO": {
+      "@id": "http://purl.obolibrary.org/obo/ORDO_",
+      "@prefix": true
+    },
+    "PATO": {
+      "@id": "http://purl.obolibrary.org/obo/PATO_",
+      "@prefix": true
+    },
+    "PCL": {
+      "@id": "http://purl.obolibrary.org/obo/PCL_",
+      "@prefix": true
+    },
     "PMCID": "https://www.ncbi.nlm.nih.gov/pmc/articles/",
     "PMID": "https://pubmed.ncbi.nlm.nih.gov/",
+    "PO": {
+      "@id": "http://purl.obolibrary.org/obo/PO_",
+      "@prefix": true
+    },
+    "PR": {
+      "@id": "http://purl.obolibrary.org/obo/PR_",
+      "@prefix": true
+    },
     "RO": {
       "@id": "http://purl.obolibrary.org/obo/RO_",
       "@prefix": true
@@ -39,12 +188,54 @@
       "@id": "http://purl.obolibrary.org/obo/SEPIO_",
       "@prefix": true
     },
+    "SO": {
+      "@id": "http://purl.obolibrary.org/obo/SO_",
+      "@prefix": true
+    },
+    "STATO": {
+      "@id": "http://purl.obolibrary.org/obo/STATO_",
+      "@prefix": true
+    },
+    "SYMP": {
+      "@id": "http://purl.obolibrary.org/obo/SYMP_",
+      "@prefix": true
+    },
+    "TRANS": {
+      "@id": "http://purl.obolibrary.org/obo/TRANS_",
+      "@prefix": true
+    },
     "UBERON": {
       "@id": "http://purl.obolibrary.org/obo/UBERON_",
       "@prefix": true
     },
+    "UO": {
+      "@id": "http://purl.obolibrary.org/obo/UO_",
+      "@prefix": true
+    },
+    "UniProtKB": "https://www.uniprot.org/uniprotkb/",
+    "VO": {
+      "@id": "http://purl.obolibrary.org/obo/VO_",
+      "@prefix": true
+    },
+    "WBbt": {
+      "@id": "http://purl.obolibrary.org/obo/WBbt_",
+      "@prefix": true
+    },
+    "XAO": {
+      "@id": "http://purl.obolibrary.org/obo/XAO_",
+      "@prefix": true
+    },
+    "ZFA": {
+      "@id": "http://purl.obolibrary.org/obo/ZFA_",
+      "@prefix": true
+    },
+    "ZFS": {
+      "@id": "http://purl.obolibrary.org/obo/ZFS_",
+      "@prefix": true
+    },
     "ae": "https://brainkb.org/assertion-evidence/",
     "bibo": "http://purl.org/ontology/bibo/",
+    "biolink": "https://w3id.org/biolink/vocab/",
     "dcterms": "http://purl.org/dc/terms/",
     "doap": "http://usefulinc.com/ns/doap#",
     "doco": "http://purl.org/spar/doco/",

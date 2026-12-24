@@ -58,6 +58,61 @@ prefixes:
   CHEBI: http://purl.obolibrary.org/obo/CHEBI_
   RO: http://purl.obolibrary.org/obo/RO_
   RRID: https://identifiers.org/RRID/
+  # Every other prefix structsense writes (obo_prefixes and curie_expansions in
+  # skills/structsense/default_ontology/ttl_config.json); a test keeps them in step.
+  BFO: http://purl.obolibrary.org/obo/BFO_
+  BSPO: http://purl.obolibrary.org/obo/BSPO_
+  BTO: http://purl.obolibrary.org/obo/BTO_
+  CIDO: http://purl.obolibrary.org/obo/CIDO_
+  CLM: http://purl.obolibrary.org/obo/CLM_
+  CLO: http://purl.obolibrary.org/obo/CLO_
+  CP: http://purl.obolibrary.org/obo/CP_
+  DOID: http://purl.obolibrary.org/obo/DOID_
+  DRON: http://purl.obolibrary.org/obo/DRON_
+  EMAPA: http://purl.obolibrary.org/obo/EMAPA_
+  ENVO: http://purl.obolibrary.org/obo/ENVO_
+  FAO: http://purl.obolibrary.org/obo/FAO_
+  FBbt: http://purl.obolibrary.org/obo/FBbt_
+  FBdv: http://purl.obolibrary.org/obo/FBdv_
+  HP: http://purl.obolibrary.org/obo/HP_
+  HsapDv: http://purl.obolibrary.org/obo/HsapDv_
+  MA: http://purl.obolibrary.org/obo/MA_
+  MF: http://purl.obolibrary.org/obo/MF_
+  MFOMD: http://purl.obolibrary.org/obo/MFOMD_
+  MI: http://purl.obolibrary.org/obo/MI_
+  MmusDv: http://purl.obolibrary.org/obo/MmusDv_
+  MONDO: http://purl.obolibrary.org/obo/MONDO_
+  MP: http://purl.obolibrary.org/obo/MP_
+  NBO: http://purl.obolibrary.org/obo/NBO_
+  NCIT: http://purl.obolibrary.org/obo/NCIT_
+  OBI: http://purl.obolibrary.org/obo/OBI_
+  OGMS: http://purl.obolibrary.org/obo/OGMS_
+  OMIT: http://purl.obolibrary.org/obo/OMIT_
+  OMO: http://purl.obolibrary.org/obo/OMO_
+  ORDO: http://purl.obolibrary.org/obo/ORDO_
+  PATO: http://purl.obolibrary.org/obo/PATO_
+  PCL: http://purl.obolibrary.org/obo/PCL_
+  PO: http://purl.obolibrary.org/obo/PO_
+  PR: http://purl.obolibrary.org/obo/PR_
+  SO: http://purl.obolibrary.org/obo/SO_
+  STATO: http://purl.obolibrary.org/obo/STATO_
+  SYMP: http://purl.obolibrary.org/obo/SYMP_
+  TRANS: http://purl.obolibrary.org/obo/TRANS_
+  UO: http://purl.obolibrary.org/obo/UO_
+  VO: http://purl.obolibrary.org/obo/VO_
+  WBbt: http://purl.obolibrary.org/obo/WBbt_
+  XAO: http://purl.obolibrary.org/obo/XAO_
+  ZFA: http://purl.obolibrary.org/obo/ZFA_
+  ZFS: http://purl.obolibrary.org/obo/ZFS_
+  EFO: http://www.ebi.ac.uk/efo/EFO_
+  HOMBA: https://purl.brain-bican.org/ontology/HOMBA_
+  HGNC: https://identifiers.org/hgnc/
+  NCBIGene: https://www.ncbi.nlm.nih.gov/gene/
+  UniProtKB: https://www.uniprot.org/uniprotkb/
+  NIFSTD: http://uri.neuinfo.org/nif/nifstd/
+  biolink: https://w3id.org/biolink/vocab/
+  MGI: http://www.informatics.jax.org/marker/
+  BRAINKB: https://brainkb.org/concept/
   # Placeholder namespace for examples and tests; real data should use a
   # project namespace.
   ex: https://example.org/extraction/
@@ -170,6 +225,7 @@ classes:
         required: true
       provenance_labels:
         required: true
+        minimum_cardinality: 1
 
   SpeciesContext:
     class_uri: ae:Species
@@ -302,6 +358,7 @@ classes:
         required: true
       models:
         required: true
+        minimum_cardinality: 1
         description: >-
           Every model that produced or judged output in this run. A run
           performed by the calling agent itself (no API call) still lists that
