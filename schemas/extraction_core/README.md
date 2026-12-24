@@ -30,7 +30,7 @@ What the core can hold from each skill's output today. Validation rejects fields
 | `source_excerpt` | | The source text, copied verbatim so code can find it again. |
 | `assertion` | | One normalized sentence stating what the record asserts. For an `Assertion`, this is the claim itself. |
 | `generated_by` | **yes** | The `ExtractionRun` that produced the record (`prov:wasGeneratedBy`). |
-| `extracted_by` | | The `ModelVersion` that produced this record when the run used several models, as in an NER ensemble. It must be one of the run's `models`. |
+| `extracted_by` | | The `ModelVersion` that produced this record when the run used several models, as in an NER ensemble. Required in that case. It must be one of the run's `models`. |
 | `extracted_at` | | When the record was produced. |
 | `confidence`, `confidence_method` | | Producer confidence in [0, 1], plus how it was computed. |
 | `evidence_verification`, `evidence_similarity` | | The result of a code check of `source_excerpt` against the source (`exact`, `exact_offset_corrected`, `fuzzy`, `not_found`, `not_checked`, the same values structsense `ait_evidence.py` writes) and its similarity score. |
@@ -112,7 +112,7 @@ ex:entity/pvalb-interneuron skos:exactMatch <http://purl.obolibrary.org/obo/CL_4
 
 ## What came from where
 
-The schema merges two draft ontologies and the provenance that structsense already writes. LinkML `class_uri`, `slot_uri`, enum `meaning` and `*_mappings` keep the link to each source, so converting to RDF loses nothing.
+The schema merges two draft ontologies and the provenance that structsense already writes. LinkML `class_uri`, `slot_uri`, enum `meaning` and `*_mappings` keep the link to each source, so converting to Turtle with `linkml-convert` loses nothing. Loading the data through the JSON-LD context does lose something for now: records have no `rdf:type`, and enum values stay plain strings.
 
 | Source | Taken into the core |
 | --- | --- |
@@ -135,6 +135,20 @@ The schema merges two draft ontologies and the provenance that structsense alrea
 | `run_metadata.{started_at, ended_at, extractor_model, judge_model, mode}` | `ExtractionRun.{started_at, ended_at, models, extraction_path}` + child judging run |
 | `causal_relations[]` | `EntityRelation` with `relation_type: causal` |
 | `extracted_resources[]` | `ResourceRecord` with `identifier_claims` / `version_claims` |
+
+structsense's `alignment_method` mixes how a mapping was made with how the step ended, so translate it. A mapping's status still comes from its review; the last column only says what the value rules out.
+
+| structsense `alignment_method` | `alignment_method` in the core | Also |
+| --- | --- | --- |
+| `trusted_ontology` | `local_index` | |
+| `direct_tool_call` | `ontology_lookup_service` | Use `local_index` when `mapping_source` is `local_hybrid`. |
+| `semantic_judged`, `judge_remapped` | `model_proposed_tool_verified` | |
+| `awaiting_relation_judge` | `embedding_similarity` | `mapping_status: candidate` |
+| `curated_mapping`, `human_remapped` | `curator` | |
+| `llm_agent` | `model_proposed_unverified` | Never `accepted`. |
+| `no_match` | leave out | `mapping_status: no_match` with a `no_match_reason` |
+| `validation_failed`, `judge_demoted` | leave out | `mapping_status: rejected` if the dropped term is known; otherwise write no mapping |
+| `skipped`, `remote_error` | leave out | Write no mapping: the term was not looked up. |
 
 ## Mapping the structsense AIT tables
 
@@ -159,7 +173,7 @@ These columns are specific to cell-type taxonomy mapping and stay out of the cor
 ## Using the schema
 
 ```bash
-pip install 'linkml>=1.9,<2'
+pip install 'linkml>=1.10,<2'
 
 # Validate a dataset: JSON Schema checks + cross-record provenance rules
 python schemas/extraction_core/check_dataset.py my_extraction.yaml
@@ -180,14 +194,16 @@ python schemas/extraction_core/gen_jsonld_context.py
 `check_dataset.py` adds the rules that JSON Schema cannot express:
 
 - every reference resolves inside the dataset;
-- `extracted_by` is one of the run's `models`, and a model reviewer is one of its review run's `models`;
-- a record whose grounding is `not_found` cannot be `accepted`;
+- `extracted_by` is one of the run's `models` and is given when the run used several, and a model reviewer is one of its review run's `models`;
+- a record whose grounding is `not_found` cannot be `verified` or `accepted`;
+- character offsets have an `offset_convention` and do not end before they start;
 - an `accepted` concept mapping cannot be `model_proposed_unverified`;
-- a concept mapping names a target unless it is `no_match`, and a `no_match` needs a `no_match_reason`;
+- a concept mapping names a target unless it is `no_match`, and a `no_match` needs a `no_match_reason` and has no `skos_relation`;
+- `mapped_iri`, when given, is `mapped_curie` written in full;
 - `match_confidence` follows from the SKOS relation (exactMatch → exact, other matches → partial, no_match → none);
 - an accepted mapping has a `skos_relation`;
 - an entity's SKOS slots hold exactly its accepted mappings;
-- every id and ontology term is a full IRI or a CURIE whose prefix the schema declares, so the data converts to RDF.
+- every id and ontology term is a valid full IRI or a CURIE whose prefix the schema declares, so the data converts to RDF.
 
 ## Files
 

@@ -74,7 +74,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install LinkML
-        run: python -m pip install --quiet 'linkml>=1.9,<2'
+        run: python -m pip install --quiet 'linkml>=1.10,<2'
       - name: Lint the schema
         run: linkml-lint --config schemas/extraction_core/.linkmllint.yaml schemas/extraction_core/extraction_core.yaml
       - name: JSON-LD context is up to date (with @version 1.1)

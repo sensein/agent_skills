@@ -21,7 +21,9 @@ description: >-
 
   Terms are mapped to the Assertion-Evidence ontology (ae:), the StructSense
   Named Entity ontology (ner:), PROV-O, PAV, SEPIO and SKOS so that data
-  conforming to this schema converts to those graphs without loss.
+  conforming to this schema converts to those graphs without loss when written
+  as Turtle with linkml-convert. The JSON-LD context does not yet add record
+  types or turn enum values into terms.
 see_also:
   - https://github.com/sensein/assertion-evidence
   - https://github.com/sensein/agent_skills/blob/main/skills/structsense/default_ontology/named_entity_ontology.owl
@@ -957,8 +959,8 @@ slots:
     slot_uri: prov:wasAttributedTo
     description: >-
       The specific model that surfaced this record when a run uses several
-      (e.g. an NER ensemble). Must be one of the run's models. When absent the
-      run's single model is implied.
+      (e.g. an NER ensemble); required then. Must be one of the run's models.
+      When absent the run's single model is implied.
     close_mappings:
       - ae:sourceModel
   extracted_at:
@@ -981,7 +983,7 @@ slots:
     range: EvidenceVerificationEnum
     description: >-
       Result of checking source_excerpt against the source text in code.
-      Records with not_found must not be promoted to accepted.
+      Records with not_found must not be marked verified or accepted.
   evidence_similarity:
     range: float
     minimum_value: 0
@@ -1385,6 +1387,7 @@ slots:
   mapped_iri:
     range: uri
     slot_uri: ae:mappedToURI
+    description: mapped_curie written as a full IRI.
   mapped_label:
     slot_uri: skos:prefLabel
   ontology:

@@ -167,8 +167,8 @@ entity_mentions:
         page: 4
         paragraph_index: 12
         sentence_index: 2
-        char_start: 18234
-        char_end: 18249
+        char_start: 18235
+        char_end: 18250
         offset_convention: zero_based_half_open
         sentence_text: Optogenetic silencing of PV interneurons abolished feedforward inhibition in layer 4.
     generated_by: ex:run/hu2026-ner-1
@@ -232,6 +232,7 @@ assertions:
     cited_source: [DOI:10.1234/earlier.2019.042]
     source_excerpt: Previous work suggested that SST cells do not participate in thalamocortical feedforward inhibition (Smith et al., 2019).
     generated_by: ex:run/hu2026-ner-1
+    extracted_by: ex:model/claude-opus-5-5
     record_status: candidate
 
 evidence_items:
@@ -268,6 +269,7 @@ assertion_relations:
     object_assertion: ex:assertion/hu2026/0002
     assertion_relation_type: related
     generated_by: ex:run/hu2026-ner-1
+    extracted_by: ex:model/claude-opus-5-5
 
 entity_relations:
   - id: ex:relation/hu2026/0001
@@ -300,6 +302,7 @@ resource_records:
         source_excerpt: RRID:SCR_011323
     source_excerpt: Data were acquired with pClamp 11.2 (Molecular Devices; RRID:SCR_011323).
     generated_by: ex:run/hu2026-ner-1
+    extracted_by: ex:model/claude-opus-5-5
     evidence_verification: exact
 
 claim_clusters:

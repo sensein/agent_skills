@@ -8,9 +8,13 @@ documents.
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
+import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -97,7 +101,6 @@ class ExtractionCoreSchemaTest(unittest.TestCase):
 
     def test_hashes_accept_structsense_format(self):
         import hashlib
-        import re
 
         digest = hashlib.sha256(b"prompt text").hexdigest()
         for cname, slot in (("PromptVersion", "prompt_sha256"), ("RunConfiguration", "config_sha256"),
@@ -202,6 +205,137 @@ class ExtractionCoreSchemaTest(unittest.TestCase):
         dataset = yaml_loader.load(json.loads(json.dumps(data, default=str)), target_class=module.ExtractionDataset)
         graph = rdflib_dumper.as_rdf_graph(dataset, self.sv)
         self.assertIn(URIRef("http://purl.obolibrary.org/obo/ZFA_0000181"), set(graph.objects()))
+
+    def test_id_characters_that_break_rdf_are_rejected(self):
+        # Wiley's older DOIs contain < and >, which linkml-convert refuses.
+        wiley = "DOI:10.1002/(SICI)1096-9861(19990503)407:3<345::AID-CNE4>3.0.CO;2-P"
+        for bad in (wiley, 'ex:a"b', "ex:a|b", "ex:a%b", "http://example.org/a<b>"):
+            with self.subTest(value=bad):
+                data = self.example()
+                data["assertions"][1]["cited_source"] = [bad]
+                self.assertIn(f"cited_source {bad!r}", "\n".join(self.problems(data)))
+        for good in ("DOI:10.1016/S0896-6273(00)80701-1", wiley.replace("<", "%3C").replace(">", "%3E")
+                     .replace("DOI:", "https://doi.org/")):
+            with self.subTest(value=good):
+                data = self.example()
+                data["assertions"][1]["cited_source"] = [good]
+                self.assertEqual(self.problems(data), [])
+
+    def test_provenance_rules(self):
+        def location(**changes):
+            def change(data):
+                data["entity_mentions"][0]["source_location"][0].update(changes)
+            return change
+
+        def mention(**changes):
+            return lambda data: data["entity_mentions"][0].update(changes)
+
+        cases = [
+            (location(char_start=50, char_end=10), "char_end 10 is before char_start 50"),
+            (location(offset_convention=None), "offsets have no offset_convention"),
+            (mention(extracted_by=None), "has no extracted_by"),
+            (mention(evidence_verification="not_found", record_status="verified"),
+             "grounding not_found but record_status is verified"),
+        ]
+        for change, message in cases:
+            with self.subTest(message=message):
+                data = self.example()
+                change(data)
+                self.assertIn(message, "\n".join(self.problems(data)))
+        # A run with one model implies the extractor, and start 0 is still an offset.
+        data = self.example()
+        data["entity_mentions"][0].update(generated_by="ex:run/hu2026-ner-1-judge", extracted_by=None)
+        self.assertEqual(self.problems(data), [])
+        data = self.example()
+        data["entity_mentions"][0]["source_location"][0] = {"char_start": 0}
+        self.assertIn("offsets have no offset_convention", "\n".join(self.problems(data)))
+
+    def test_mapping_details_must_agree(self):
+        data = self.example()
+        mapping = data["entities"][0]["concept_mappings"][0]
+        mapping["mapped_iri"] = "http://purl.obolibrary.org/obo/CL_4023018"
+        self.assertEqual(self.problems(data), [])
+        mapping["mapped_iri"] = "http://purl.obolibrary.org/obo/CL_0000540"
+        self.assertIn("mapped_iri http://purl.obolibrary.org/obo/CL_0000540 is not mapped_curie CL:4023018",
+                      "\n".join(self.problems(data)))
+        data = self.example()
+        data["entities"][1]["concept_mappings"][0]["skos_relation"] = "exact_match"
+        self.assertIn("no_match mapping has skos_relation exact_match", "\n".join(self.problems(data)))
+
+    def test_curie_and_full_iri_are_the_same_term(self):
+        iri = "http://purl.obolibrary.org/obo/CL_4023018"
+        data = self.example()
+        data["entities"][0]["exact_match"] = [iri]
+        self.assertEqual(self.problems(data), [])
+        data = self.example()
+        data["entities"][0]["concept_mappings"][0]["mapped_curie"] = iri
+        self.assertEqual(self.problems(data), [])
+
+    def test_wrongly_shaped_data_is_reported_not_raised(self):
+        def on(collection, **changes):
+            return lambda data: data[collection][0].update(changes)
+
+        cases = {
+            "skill as object": on("extraction_runs", skill={"id": "ex:skill/x"}),
+            "review as string": on("entity_mentions", reviews=["x"]),
+            "mapping as string": on("entities", concept_mappings=["CL:1"]),
+            "match as object": on("entities", exact_match=[{"id": "CL:4023018"}]),
+            "match as string": on("entities", exact_match="CL:4023018"),
+            "id as list": on("entities", id=["ex:a"]),
+            "runs as mapping": lambda data: data.update(
+                extraction_runs={r["id"]: r for r in data["extraction_runs"]}),
+        }
+        for name, change in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                data = self.example()
+                change(data)
+                path = Path(tmp) / "data.json"
+                path.write_text(json.dumps(data, default=str), encoding="utf-8")
+                problems = self.checker.check(path)
+                self.assertTrue(any(p.startswith("schema:") for p in problems), problems)
+                self.assertIn(self.checker.CHECKS_SKIPPED, problems)
+
+    def test_unreadable_files_do_not_stop_the_others(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_yaml, bad_json, bad_text = (Path(tmp) / n for n in ("bad.yaml", "bad.json", "bad-text.yaml"))
+            bad_yaml.write_text("id: [unclosed", encoding="utf-8")
+            bad_json.write_text('{"id": NOPE', encoding="utf-8")
+            bad_text.write_bytes(b"id: \xff\xfe")
+            bad = [bad_yaml, bad_json, bad_text, Path(tmp) / "missing.yaml"]
+            good = EXAMPLES / "ExtractionDataset-hu2026.yaml"
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = self.checker.main(["--json", *map(str, bad), str(good)])
+        report = json.loads(out.getvalue())
+        self.assertEqual(code, 1)
+        self.assertEqual(report[str(good)], [])
+        for path in bad:
+            self.assertTrue(report[str(path)][0].startswith("cannot read file: "), report[str(path)])
+
+    def test_alignment_method_table_covers_structsense(self):
+        structsense = REPO_ROOT / "skills" / "structsense"
+        written = set()
+        for path in (structsense / "scripts").glob("*.py"):
+            written |= set(re.findall(r"""alignment_method["']?\]?\s*[:=]\s*["']([a-z_]+)["']""",
+                                      path.read_text(encoding="utf-8")))
+        item = json.loads((structsense / "schemas" / "aligned-item.schema.json").read_text(encoding="utf-8"))
+        written |= set(item["properties"]["alignment_method"]["enum"]) - {None}
+        self.assertIn("trusted_ontology", written)
+
+        readme = (SCHEMA_DIR / "README.md").read_text(encoding="utf-8")
+        table = readme.split("| structsense `alignment_method` |")[1].split("\n\n")[0]
+        rows = [line.strip("|").split("|") for line in table.splitlines()[2:]]
+        self.assertLessEqual(written, {v for row in rows for v in re.findall(r"`([a-z_]+)`", row[0])})
+        methods = {v for row in rows for v in re.findall(r"`([a-z_]+)`", row[1])}
+        self.assertTrue(methods)
+        self.assertLessEqual(methods, set(self.sv.get_enum("AlignmentMethodEnum").permissible_values))
+
+    def test_example_offsets_match_its_text(self):
+        data = self.example()
+        claim, mention = data["assertions"][0], data["entity_mentions"][0]
+        at, start = mention["source_location"][0], claim["source_location"][0]["char_start"]
+        self.assertEqual(claim["source_excerpt"][at["char_start"] - start:at["char_end"] - start],
+                         mention["surface_form"])
 
     def test_valid_example_passes(self):
         problems = self.checker.check(EXAMPLES / "ExtractionDataset-hu2026.yaml")
