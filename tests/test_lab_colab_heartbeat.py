@@ -19,6 +19,7 @@ import test_lab_colab_verbs as tv  # noqa: E402
 
 colab, sync = people.colab, people.sync
 import colab_claims as cc  # noqa: E402
+import colab_clock as cl  # noqa: E402
 import colab_touch as ct  # noqa: E402
 import colab_verbs as cv  # noqa: E402
 
@@ -72,7 +73,7 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        patch = mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.root / "cache"),
+        patch = mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.root / "cache"), "SLURM_JOB_NAME": "",
                                              "XDG_STATE_HOME": str(self.root / "state")})
         patch.start()
         self.addCleanup(patch.stop)
@@ -138,7 +139,7 @@ class ClaimRegistryTests(Base):
         elsewhere.mkdir()
         self.assertEqual(self.beat({"session_id": "S1", "cwd": str(elsewhere)}, now=T0 + timedelta(minutes=30)), 0)
         lease = self.leases["sensein/proj#3"]["body"]
-        self.assertIn("until=2026-12-20T13:15:00Z", lease)  # renewed: 45 minutes from this beat
+        self.assertIn("until=2026-12-20T14:30:00Z", lease)  # renewed: 45 minutes from this beat
         self.assertIn("<!-- colab-status -->", lease)
         self.assertIn("PR sensein/proj#5 (CI passing; review requested from @kab)", lease)
         self.assertEqual(len(colab.LEASE.findall(lease)), 1)
@@ -147,7 +148,7 @@ class ClaimRegistryTests(Base):
         self.assertNotIn(str(self.root), body)  # worktree paths are never posted
         [s] = colab.parse_sessions([{"id": 1, "body": body}])
         self.assertEqual(s["items"], ["sensein/proj#3"])
-        self.assertEqual(s["progress"][0]["lease_until"], "2026-12-20T13:15:00Z")
+        self.assertEqual(s["progress"][0]["lease_until"], "2026-12-20T14:30:00Z")
         self.assertEqual((s["progress"][0]["ahead"], s["progress"][0]["dirty"]), (1, 1))
 
     def test_several_worktrees_in_one_session(self) -> None:
@@ -199,7 +200,7 @@ class ClaimRegistryTests(Base):
         self.assertIn("Released sensein/proj#3 at 2026-12-20T12:01:00Z.", body)
         [s] = colab.parse_sessions([{"id": 1, "body": body}])
         self.assertEqual(s["items"], [])
-        [h] = cc.hold_states(s, colab_now + timedelta(hours=3), 60, set())
+        [h] = cc.hold_states(s, colab_now + timedelta(hours=3), cl.times({}), set())
         self.assertEqual(h["state"], "released")
 
     def test_released_block_replaces_the_status_on_the_item(self) -> None:
@@ -352,7 +353,7 @@ class BackCompatTests(Base):
         (wt / ".git" / "colab-claim").write_text("sensein/p#4\n")
         self.leases["sensein/p#4"] = {"id": 50, "body": colab.compose_lease("me", 0.75, T0)}
         self.beat({"session_id": "S6", "cwd": str(wt)}, now=T0)
-        self.assertIn("until=2026-12-20T12:45:00Z", self.leases["sensein/p#4"]["body"])
+        self.assertIn("until=2026-12-20T14:00:00Z", self.leases["sensein/p#4"]["body"])
         self.assertEqual([c["item"] for c in cc.load("S6")["claims"]], ["sensein/p#4"])
 
     def test_no_claim_stays_quiet(self) -> None:
@@ -427,7 +428,7 @@ class ReleaseStaysReleasedTests(Base):
         subprocess.run(["git", "init", "-q", str(wt)], check=True)
         (wt / ".git" / "colab-claim").write_text("sensein/proj#3\n")
         cc.add_claim("R1", "sensein/proj#3", wt, T0)
-        released = cc.with_status(colab.compose_lease("me", 0.75, T0).replace("until=2026-12-20T12:45:00Z",
+        released = cc.with_status(colab.compose_lease("me", 0.75, T0).replace("until=2026-12-20T14:00:00Z",
                                                                                "until=2026-12-20T12:10:00Z"),
                                   cc.released_block(T0 + timedelta(minutes=10)), colab.LEASE)
         self.leases["sensein/proj#3"] = {"id": 80, "body": released}  # reported from another machine
@@ -513,7 +514,7 @@ class MarkerValidationTests(Base):
     def test_active_needs_a_live_hold(self) -> None:
         body = colab.session_comment("x", "me", T0, None, "o/r#1", progress=[{"item": "o/r#1", "lease_until": "2026-12-20T11:00:00Z"}])
         [s] = colab.parse_sessions([{"id": 1, "body": body}])
-        [h] = cc.hold_states(s, T0 + timedelta(minutes=5), 60, set())
+        [h] = cc.hold_states(s, T0 + timedelta(minutes=5), cl.times({}), set())
         self.assertEqual(h["state"], "stale")
 
 
@@ -542,7 +543,7 @@ class FollowupTests(Base):
         self.assertEqual(len(calls), 2)  # one partial read, one strict read: no third read for the decision
         patched = [b["body"] for m, p, b in self.sent if p.endswith("/issues/comments/41")]
         self.assertEqual(len(patched), 1)
-        self.assertIn("until=2026-12-20T13:15:00Z", patched[0])
+        self.assertIn("until=2026-12-20T14:30:00Z", patched[0])
         self.assertEqual([c["item"] for c in cc.load("P1")["claims"]], ["sensein/proj#3"])  # kept, not released
         self.assertEqual(cc.load("P1")["released"], [])
 
@@ -622,14 +623,14 @@ class FollowupTests(Base):
         cc.add_claim("A2", "sensein/p#10", None, T0)
         self.leases["sensein/p#10"] = {"id": 91, "body": colab.compose_lease("me", 0.75, T0 - timedelta(hours=2))}
         self.beat(session="A2", now=T0)
-        self.assertIn("until=2026-12-20T12:45:00Z", self.leases["sensein/p#10"]["body"])
+        self.assertIn("until=2026-12-20T14:00:00Z", self.leases["sensein/p#10"]["body"])
         # an adopted claim whose hold is live is renewed once, then counts as the session's own
         wt3 = self.root / "live"
         subprocess.run(["git", "init", "-q", str(wt3)], check=True)
         (wt3 / ".git" / "colab-claim").write_text("sensein/p#11\n")
         self.leases["sensein/p#11"] = {"id": 92, "body": colab.compose_lease("me", 0.75, T0)}
         self.beat({"session_id": "A3", "cwd": str(wt3)}, now=T0 + timedelta(minutes=10))
-        self.assertIn("until=2026-12-20T12:55:00Z", self.leases["sensein/p#11"]["body"])
+        self.assertIn("until=2026-12-20T14:10:00Z", self.leases["sensein/p#11"]["body"])
         self.assertNotIn("adopted", cc.load("A3")["claims"][0])
 
     def test_a_corrupt_beat_state_file_is_treated_as_empty(self) -> None:

@@ -297,7 +297,7 @@ class PartViewTests(unittest.TestCase):
 class TakeoverTests(Base):
     def test_takeover_of_a_stalled_part_posts_note_and_hold_assigns_and_makes_the_taker_lead(self) -> None:
         stale = colab.compose_lease("kab", 1, NOW - timedelta(hours=3))
-        self.comments["5"] = [comment(1, f"Picking this up\n\n{stale}", "kab")]
+        self.comments["5"] = [comment(1, f"Picking this up\n\n{stale}", "kab", iso(NOW - timedelta(hours=3)))]
         gh = self.gh = GH(issues={5: issue(5, BLOCK, by="kab")})
         with self.assertRaises(ValueError) as e:
             cv.pick(cfg(), "sensein/proj#5", gh, "me", worktree=self.wt, takeover=True)
@@ -416,7 +416,7 @@ class TakeoverTests(Base):
 
     def test_the_impact_line_names_the_governing_space_not_the_one_the_body_names(self) -> None:
         stale = colab.compose_lease("kab", 1, NOW - timedelta(hours=3))
-        self.comments["5"] = [comment(1, f"Picking this up\n\n{stale}", "kab")]
+        self.comments["5"] = [comment(1, f"Picking this up\n\n{stale}", "kab", iso(NOW - timedelta(hours=3)))]
         gh = self.gh = GH(issues={5: issue(5, BLOCK.replace("space: proj", "space: infra"), by="kab")})
         cv.pick(cfg(), "sensein/proj#5", gh, "me", worktree=self.wt, takeover=True, reason="kab moved on")
         note = gh.bodies()[0]

@@ -221,6 +221,7 @@ def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None =
     With `takeover`, take the item over to finish it (see `take_over`)."""
     from colab import claimed_item, compose_lease, lease_refusal  # noqa: PLC0415
     import colab_claims as cc  # noqa: PLC0415
+    import colab_clock as cl  # noqa: PLC0415
     if takeover:
         if not item:
             raise ValueError("name the item, part or stack to take over")
@@ -243,10 +244,11 @@ def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None =
     refusal = lease_refusal(config, ref["ref"], acting_for=login)
     if refusal:
         raise ValueError(f"refused: {refusal}")
-    why = claim_blockers(ref, gh, login, members=_members(gh, config, members))
+    freed: list[str] = []
+    why = claim_blockers(ref, gh, login, members=_members(gh, config, members), config=config, notes=freed)
     if why:
         raise ValueError(f"not picked: {why}")
-    hours = hours if hours is not None else float((config.get("sessions") or {}).get("lease_minutes", 45)) / 60
+    hours = hours if hours is not None else cl.lease_hours(config)
     body = f"Picking this up ({login}'s agent). I'll report back here.\n\n{compose_lease(login, hours)}"
     url = _comment(gh, config, ref, body)
     it = gh.get(f"/repos/{ref['full']}/issues/{ref['n']}", conditional=False) or {}
@@ -264,7 +266,7 @@ def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None =
     if (config.get("sync") or {}).get("seen_reaction") and it.get("node_id"):
         receipts.react_eyes(gh, it["node_id"])  # optional: a visible 👀 on GitHub itself
     return {"picked": ref["ref"], "url": url, "hold_hours": hours, "remembered": bool(git_dir or session),
-            "session": session}
+            "session": session, **({"was_held": freed} if freed else {})}
 
 
 def _members(gh, config: dict, members: set[str] | None) -> set[str] | None:
@@ -281,9 +283,10 @@ def _assignees(it: dict) -> set[str]:
     return {str((a or {}).get("login") or "").lower() for a in it.get("assignees") or [] if isinstance(a, dict)}
 
 
-def claim_blockers(ref: dict, gh, login: str, members: set[str] | None = None) -> str | None:
+def claim_blockers(ref: dict, gh, login: str, members: set[str] | None = None, config: dict | None = None,
+                   notes: list[str] | None = None) -> str | None:
     """Why this person may not pick the item now, or None: it is closed, something it depends on is still open, someone
-    else holds it, someone else took it over to finish it (that lasts until merge or close), or it is a part someone
+    else holds it and it is not free to take yet (colab_clock.why_not_free: the newest sign, the times in the config), someone else took it over to finish it (that lasts until merge or close), or it is a part someone
     else leads (`next` never offers those either). Unreadable comments fail closed (a live hold can't be ruled out)."""
     import colab  # noqa: PLC0415
     import colab_parts as cp  # noqa: PLC0415
@@ -310,12 +313,8 @@ def claim_blockers(ref: dict, gh, login: str, members: set[str] | None = None) -
     lead = cp.block_lead(it.get("body"), str((it.get("user") or {}).get("login") or ""), members)
     if lead and lead != me and not taken:
         return f"{lead} leads this part: ask them, or take it over to finish it (pick --takeover --reason)"
-    held = colab.live_lease(comments)
-    if held and held["user"].lower() != me:
-        return f"{held['user']}'s agent holds it until {held['until']:%Y-%m-%d %H:%M} UTC"
-    if held:
-        return f"you already hold it (until {held['until']:%Y-%m-%d %H:%M} UTC); report on it, or keep working"
-    return None
+    import colab_clock as cl  # noqa: PLC0415
+    return cl.why_not_free(config or colab.load_config(), ref["ref"], it, comments, me, notes=notes)
 
 
 def _previous_owner(it: dict, comments: list[dict], part: dict | None, login: str, members: set[str] | None) -> str:
@@ -403,6 +402,7 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
     from datetime import datetime, timezone  # noqa: PLC0415
     import colab  # noqa: PLC0415
     import colab_claims as cc  # noqa: PLC0415
+    import colab_clock as cl  # noqa: PLC0415
     import colab_parts as cp  # noqa: PLC0415
     import colab_stack as st  # noqa: PLC0415
     from colab_policy import neutralise_mentions  # noqa: PLC0415
@@ -445,13 +445,12 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
         comments = colab.recent_comments(f"repos/{tr['full']}/issues/{tr['n']}")
         if comments is None:
             raise ValueError(f"{tr['ref']}'s comments couldn't be read, so a live hold can't be ruled out")
-        held = colab.live_lease(comments)
-        if held and held["user"].lower() != me:
+        busy = [(who, why) for who, why in cl.busy_holds(config, tr["ref"], ti, comments, me, now=now) if who != me]
+        if busy:
             if not override:
-                raise ValueError(f"{held['user']}'s session holds {tr['ref']} until {held['until']:%Y-%m-%d %H:%M} UTC: it "
-                                 "is not stalled. Ask them, or wait until the hold lapses (a steward of its space may "
-                                 "override with --override --reason)")
-            overridden.append(held["user"].lower())
+                raise ValueError(f"{tr['ref']} is not stalled: {busy[0][1]}. Ask them, or wait until it is free (a steward of its "
+                                 "space may override with --override --reason)")
+            overridden += [who for who, _ in busy]
         read[tr["ref"]] = (tr, ti, comments)
     mref, mit, mcomments = read[main]
     body = str(mit.get("body") or "")
@@ -464,7 +463,7 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
         who = before or overridden[0]
         raise ValueError(f"{mref['ref']} was {who}'s: say why you are taking it over (--reason); {cp.RULE}")
     branches = [b for b in (_branch_of(gh, config, tr, ti) for tr, ti, _ in read.values()) if b]
-    hours = hours if hours is not None else float((config.get("sessions") or {}).get("lease_minutes", 45)) / 60
+    hours = hours if hours is not None else cl.lease_hours(config)
     space = cp.governing_space(config, mref["full"], (part or {}).get("space") or "")  # as part_view shows it
     held_with = [r for r in read if r != mref["ref"]]
     pause = (f"Please hold pushes to {', '.join(f'`{b}`' for b in branches)} until this is merged or closed"

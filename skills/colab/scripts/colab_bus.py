@@ -579,7 +579,7 @@ def session_stats(gh, config: dict, state: dict, state_dir: Path, jobs=running_j
     counts = {"sessions_active": 0, "sessions_waiting": 0, "sessions_stale": 0}
     reported = state.setdefault("stale_reported", {})
     for x in sessions:
-        st = session_state(x, now_t, int(sess.get("stale_minutes", 60)), running)
+        st = session_state(x, now_t, int(sess.get("stale_minutes", 120)), running)
         counts[f"sessions_{st}"] += 1
         if st == "stale" and x.get("item") and reported.get(x["session"]) != x["beat"].isoformat():
             reported[x["session"]] = x["beat"].isoformat()
