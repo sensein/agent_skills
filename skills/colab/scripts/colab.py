@@ -6048,13 +6048,29 @@ def cmd_brief_org(config: dict, since: str | None = None, peek: bool = False, bo
     except Exception:  # noqa: BLE001 - the brief stands without it
         read = None
     people = team_notes(config, read, sync.org_members(gh, org), now_t, me=login)
+    try:
+        import colab_order as co  # noqa: PLC0415
+        try:
+            decided = co.read_decisions(gh, config, sync.org_members(gh, org))
+        except Exception as e:  # noqa: BLE001
+            decided = {}
+            print(f"brief: the group meeting's decisions were not read ({str(e)[:120]})", file=err)
+        plans = co.stale_plans(co.Reader(config, _gh_json, now_t), decided)
+        if decided:
+            people["sections"].insert(0, ("Decided by the group", [f"{s} ({d['at'][:10]}): {d['text']}" for s, d in sorted(decided.items())]))
+        if plans:
+            people["sections"].append(("Plans to update", plans))
+    except Exception as e:  # noqa: BLE001 - the brief stands without it
+        decided, plans = {}, []
+        print(f"brief: plans not read ({str(e)[:120]})", file=err)
     if text:
         print("\n".join(colab_orgview.brief_lines(view)), file=out)
         for title, lines in people["sections"]:
             print("\n".join([f"## {title}"] + [f"- {line}" for line in lines]), file=out)
     else:
         print(json.dumps({**view, "no_heartbeat": people["no_heartbeat"], "maintenance": people["maintenance"],
-                          "coordinators": people["coordinators"]}, indent=2), file=out)
+                          "coordinators": people["coordinators"],
+                          "decided": decided, "plans_to_update": plans}, indent=2), file=out)
     if not peek and not since_iso:
         state.setdefault("looks", {})["org"] = now_t.strftime("%Y-%m-%dT%H:%M:%SZ")
         sync.save_state(path, state)
@@ -6439,11 +6455,12 @@ def cmd_verb(config: dict, args, client=None, login: str | None = None, out=None
         elif args.cmd == "pick":
             res = cv.pick(config, args.item, gh, login, session=args.session, takeover=getattr(args, "takeover", False),
                           reason=getattr(args, "reason", "") or "", prev=getattr(args, "prev", None),
-                          override=getattr(args, "override", False))
+                          override=getattr(args, "override", False), access_ok=getattr(args, "access_ok", False))
         elif args.cmd == "report":
             if getattr(args, "item", None) == "agenda":  # a lab review was held: the next agenda starts after it
                 import colab_knowledge as kn  # noqa: PLC0415
-                res = kn.agenda_close(gh, config, login, text_of(), sync.org_members(gh, config["org"]["name"]))
+                res = kn.agenda_close(gh, config, login, text_of(), sync.org_members(gh, config["org"]["name"]),
+                                      decided=getattr(args, "decided", None) or [])
             else:
                 res = cv.report(config, args.item, text_of(), gh, login, handoff=args.handoff, session=args.session,
                                 reason=getattr(args, "reason", "") or "", asks=getattr(args, "ask", None) or [],
@@ -6798,6 +6815,28 @@ def private_external_items(config: dict, login: str, gh=None, per_repo: int = 20
     return out
 
 
+def _in_order(config: dict, picks: list[dict], comments: dict[str, list[dict]], login: str, client=None, err=None) -> list[dict]:
+    """The picks in the order to take them, with why, doubts and access (colab_order). As they are when that fails."""
+    import colab_order as co  # noqa: PLC0415
+    now = datetime.now(timezone.utc)
+    try:
+        sync, gh = client or _sync_client()
+        try:
+            decided = co.read_decisions(gh, config, sync.org_members(gh, config["org"]["name"]))
+        except Exception as e:  # noqa: BLE001 - the rest of the order stands without the meeting's decisions
+            decided = {}
+            print(f"next: the group meeting's decisions were not read ({str(e)[:120]})", file=err or sys.stderr)
+        try:
+            sessions = all_sessions(config)
+        except Exception:  # noqa: BLE001
+            sessions = []
+        r = co.Reader(config, _gh_json, now, sessions, _clock_mod().look_up(sessions, config))
+        return co.arrange(r, picks, comments, (login or "").lower(), decided)
+    except Exception as e:  # noqa: BLE001 - a list in the old order is better than none, and `pick` checks again
+        print(f"next: the order and the checks were not worked out ({str(e)[:120]})", file=err or sys.stderr)
+        return picks
+
+
 def _still_held(config: dict, picks: list[dict], comments: dict[str, list[dict]], me: str) -> set[str]:
     """The urls of listed items whose hold lapsed while its holder is away, between two cluster jobs, or gave another
     sign: not free yet, so not offered. The sessions are read once, and only when there is such a hold."""
@@ -6869,10 +6908,12 @@ def cmd_next(config: dict, items_path: Path | None, limit: int, me: bool = False
         lab_logins = resolve_context(config, group="lab", fetch=fetch).get("logins")
         if lab_logins is None:
             lab_logins = []  # unreadable: no takeover counts, and the items stay listed (marked by the claim's own check)
-    picks = pick_next(cands[: limit * 3], comments, blocked, limit=limit, me=login or None, contexts=contexts, home=home,
+    picks = pick_next(cands[: limit * 3], comments, blocked, limit=limit if items_path else limit * 3, me=login or None, contexts=contexts, home=home,
                       members=set(lab_logins) if lab_logins is not None else None)
     held_by = _still_held(config, [c for c in picks if c["url"] not in lease_unknown], comments, login)
     picks = [c for c in picks if c["url"] not in held_by]
+    if not items_path and picks:
+        picks = _in_order(config, picks, comments, login, client, err)[:limit]
     cache: dict = {}
     for c in picks:  # the gate, decided now for each listed item (marking, not blocking: claim and run enforce it)
         gate = gate_status(config, f"{c['repo']}#{c['number']}", gh, acting_for=login or None, cache=cache)
@@ -6880,7 +6921,7 @@ def cmd_next(config: dict, items_path: Path | None, limit: int, me: bool = False
         c["security_reason"] = gate["reason"]
         if c["security"] == "unscanned":
             c["security_note"] = "not fully scanned"
-        c["claimable"] = c["security"] == "ok"
+        c["claimable"] = c["security"] == "ok" and not c.get("stop")
         if c["url"] in lease_unknown:
             c["lease"] = "unknown"
             c["lease_note"] = "its comments could not be read, so a live lease cannot be ruled out"
@@ -6973,6 +7014,7 @@ def _main(argv: list[str] | None = None) -> int:
                    "through to merge or close)")
     p.add_argument("--override", action="store_true", help="--takeover by a steward of the item's space over a live hold "
                    "(needs --reason; the note says so)")
+    p.add_argument("--access-ok", action="store_true", help="your person confirmed that they have access to what the item needs")
     p.add_argument("--reason", default="", help="--takeover: why (needed when it was someone else's)")
     p.add_argument("--from", dest="prev", help="--takeover: the previous owner, when it can't be read from the item")
     p = sub.add_parser("report", help="post the outputs back where the task came from; --handoff if unfinished")
@@ -6980,6 +7022,9 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--handoff", action="store_true"); p.add_argument("--session")
     p.add_argument("--coordinate", action="store_true", help="hand the coordination of space:<name> or a part back to its lead, "
                    "with a short note: what was merged, what is open, what was decided")
+    p.add_argument("--decided", action="append", default=[], metavar="'space:NAME what the group decided'",
+                   help="report agenda: a priority the group set in the meeting, items as <repo>#<n>, most important first; "
+                   "only what people decided; repeatable")
     p.add_argument("--reason", default="", help="why it isn't finished (needed on an item you took over or a part you lead)")
     p.add_argument("--ask", action="append", default=[], metavar="'KIND @login: what'",
                    help="an interaction point that goes back to someone (decision, review, shared, data, other); repeatable")

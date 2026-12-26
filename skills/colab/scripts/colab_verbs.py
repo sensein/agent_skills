@@ -62,8 +62,11 @@ def _clean_text(config: dict, text: str) -> None:
 
 
 def _comment(gh, config: dict, ref: dict, body: str) -> str:
-    """Comment on an issue, PR or discussion, after the scan."""
+    """Comment on an issue, PR or discussion, after the scan. A name from a stricter tier than the place is refused."""
     _clean_text(config, body)
+    import colab_order as co  # noqa: PLC0415
+    if co.private_names(config, body, ref["full"]):
+        raise ValueError(f"the text names a repo or item that not everyone who reads {ref['full']} may know of; nothing was posted")
     if ref["kind"] == "discussions":
         d = _discussion(gh, ref)
         if not d:
@@ -115,7 +118,11 @@ def inbox(config: dict, limit: int = 8, space: str | None = None, since: str | N
     picks = _next_picks(config, client=client, err=err)
     shown = [p for p in picks if p.get("claimable")][:3]
     for p in shown:
-        print(f"- {p.get('repo')}#{p.get('number')}: {p.get('title', '')} {p.get('url', '')}", file=out)
+        print(f"- {p.get('repo')}#{p.get('number')}: {p.get('title', '')} {p.get('url', '')}" + (f" ({p['why']})" if p.get("why") else ""), file=out)
+        for d in p.get("check_first") or []:
+            print(f"  - check with the coordinator first: {d}", file=out)
+        if p.get("access"):
+            print(f"  - {p['access']}", file=out)
     if not shown:
         print("- nothing open to agents right now", file=out)
     if shown and not peek:
@@ -213,11 +220,13 @@ def _next_picks(config: dict, client=None, err=None) -> list[dict]:
 
 def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None = None, hours: float | None = None,
          session: str | None = None, takeover: bool = False, reason: str = "", prev: str | None = None,
-         members: set[str] | None = None, override: bool = False) -> dict:
+         members: set[str] | None = None, override: bool = False, access_ok: bool = False) -> dict:
     """Pick up a task: refuse what may not be claimed (external, flagged), say so on the item with a hold, assign the
     person, and remember it for this session (with the worktree's path) and in this worktree, so the hooks keep the
     hold alive wherever the session runs them. With no item, take the first open task from `inbox`'s list, and only
     when neither this worktree nor this session is already on one (an idle agent takes one task at a time).
+    An item on hold, or one this person has no access to, is refused; other doubts come back as `check_first`
+    (colab_order). `access_ok`: the person confirmed the access that could not be checked.
     With `takeover`, take the item over to finish it (see `take_over`)."""
     from colab import claimed_item, compose_lease, lease_refusal  # noqa: PLC0415
     import colab_claims as cc  # noqa: PLC0415
@@ -226,7 +235,7 @@ def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None =
         if not item:
             raise ValueError("name the item, part or stack to take over")
         return take_over(config, item, gh, login, reason=reason, prev=prev, worktree=worktree, hours=hours,
-                         session=session, members=members, override=override)
+                         session=session, members=members, override=override, access_ok=access_ok)
     if override:
         raise ValueError("--override goes with --takeover")
     org = config["org"]["name"]
@@ -239,6 +248,11 @@ def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None =
         picks = [p for p in _next_picks(config) if p.get("claimable")]
         if not picks:
             raise ValueError("nothing is open to agents in your spaces right now")
+        sure = [p for p in picks if not p.get("check_first")]
+        if not sure:
+            raise ValueError("every open item may be out of date, so none was taken. Check with the coordinator, then name one. "
+                             + "; ".join(f"{p['repo']}#{p['number']}: {p['check_first'][0]}" for p in picks[:3]))
+        picks = sure
         item = f"{picks[0]['repo']}#{picks[0]['number']}"
     ref = parse_ref(item, org)
     refusal = lease_refusal(config, ref["ref"], acting_for=login)
@@ -248,6 +262,9 @@ def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None =
     why = claim_blockers(ref, gh, login, members=_members(gh, config, members), config=config, notes=freed)
     if why:
         raise ValueError(f"not picked: {why}")
+    wanted = _still_wanted(config, ref, access_ok)
+    if wanted["stop"]:
+        raise ValueError(f"not picked: {'; '.join(wanted['stop'])}")
     hours = hours if hours is not None else cl.lease_hours(config)
     body = f"Picking this up ({login}'s agent). I'll report back here.\n\n{compose_lease(login, hours)}"
     url = _comment(gh, config, ref, body)
@@ -266,7 +283,26 @@ def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None =
     if (config.get("sync") or {}).get("seen_reaction") and it.get("node_id"):
         receipts.react_eyes(gh, it["node_id"])  # optional: a visible 👀 on GitHub itself
     return {"picked": ref["ref"], "url": url, "hold_hours": hours, "remembered": bool(git_dir or session),
-            "session": session, **({"was_held": freed} if freed else {})}
+            "session": session, **({"was_held": freed} if freed else {}),
+            **{k: wanted[k] for k in ("check_first", "coordinator", "access") if wanted.get(k)}}
+
+
+def _still_wanted(config: dict, ref: dict, access_ok: bool) -> dict:
+    """colab_order.judge for one item, read now, with the space's lead to check with."""
+    import colab  # noqa: PLC0415
+    import colab_lead as le  # noqa: PLC0415
+    import colab_order as co  # noqa: PLC0415
+    from datetime import datetime, timezone  # noqa: PLC0415
+    r = co.Reader(config, colab._gh_json, datetime.now(timezone.utc))
+    full = f"{ref['full']}#{ref['n']}"
+    path = f"repos/{ref['full']}/issues/{ref['n']}"
+    f = co.facts([full], colab._gh_json).get(full)
+    if f is None and isinstance(it := colab._gh_json(["api", path]), dict):  # a pull request
+        f = co.from_rest(it)
+    got = co.judge(r, full, f, colab.recent_comments(path) or [], access_ok)
+    if got["check_first"]:
+        got["coordinator"] = next((x for s in r.spaces(ref["full"]) if (x := le.space_lead(config, s))), "")
+    return got
 
 
 def _members(gh, config: dict, members: set[str] | None) -> set[str] | None:
@@ -386,7 +422,7 @@ def _stewards_of(config: dict, ref: dict, part: dict | None) -> set[str]:
 
 def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: str | None = None,
               worktree: Path | None = None, hours: float | None = None, session: str | None = None,
-              members: set[str] | None = None, override: bool = False, now=None) -> dict:
+              members: set[str] | None = None, override: bool = False, now=None, access_ok: bool = False) -> dict:
     """Take an item, a part or a stack over to finish it. The rule: whoever takes it over finishes it, through to merge
     or close; only named interaction points go back to others.
 
@@ -462,6 +498,9 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
     if (detected or named or overridden) and not reason.strip():
         who = before or overridden[0]
         raise ValueError(f"{mref['ref']} was {who}'s: say why you are taking it over (--reason); {cp.RULE}")
+    wanted = _still_wanted(config, mref, access_ok)  # the same access as for picking it up, and no explicit hold
+    if wanted["stop"]:
+        raise ValueError(f"not taken over: {'; '.join(wanted['stop'])}")
     branches = [b for b in (_branch_of(gh, config, tr, ti) for tr, ti, _ in read.values()) if b]
     hours = hours if hours is not None else cl.lease_hours(config)
     space = cp.governing_space(config, mref["full"], (part or {}).get("space") or "")  # as part_view shows it
@@ -516,7 +555,8 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
     return {"taken_over": mref["ref"], "held_with": held_with, "from": before, "override": sorted(set(overridden)),
             "urls": urls, "lead": me, "lead_update": lead_update, "branches_paused": branches, "rule": cp.RULE,
             "note": "it stays yours until it is merged or closed; report --handoff needs --reason, and only named "
-                    "interaction points (--ask) go back to others"}
+                    "interaction points (--ask) go back to others",
+            **{k: wanted[k] for k in ("check_first", "coordinator", "access") if wanted.get(k)}}
 
 
 def _release(ref: dict, login: str) -> bool:

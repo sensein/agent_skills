@@ -1015,15 +1015,22 @@ def agenda_add(gh, config: dict, login: str, item: str, why: str, members: set[s
     return {"added": _clean(item, 200)}
 
 
-def agenda_close(gh, config: dict, login: str, note: str = "", members: set[str] | None = None) -> dict:
-    """Mark a lab review as held: the next agenda starts after it."""
+def agenda_close(gh, config: dict, login: str, note: str = "", members: set[str] | None = None,
+                 decided: list[str] | None = None) -> dict:
+    """Mark a lab review as held: the next agenda starts after it. `decided`: the priorities the group set, one dated
+    record per space, which `pick` and `inbox` follow (colab_order). An agent passes on only what people decided."""
     if members is None or login not in members:
         raise ValueError("only a lab member can mark a lab review as held")
     _, cat = category(gh, config)
     d = _agenda_of(discussions(gh, config, cat), members)
     if d is None:
         raise ValueError("there is no agenda yet")
-    gh.graphql(M_COMMENT, {"id": d["id"], "body": f"Lab review held. {_clean(note, 800)} (closed by {login})\n\n<!-- colab-agenda-closed -->"})
+    import colab_order as co  # noqa: PLC0415
+    record = co.compose_decisions(config, decided or [])
+    if co.private_names(config, f"{note} {record}", "/".join(where(config))):
+        raise ValueError("a decision names a repo or item that not everyone who reads the agenda may know of; nothing was posted")
+    gh.graphql(M_COMMENT, {"id": d["id"], "body": f"Lab review held. {_clean(note, 800)} (closed by {login})\n\n"
+                                                  + (f"{record}\n\n" if record else "") + "<!-- colab-agenda-closed -->"})
     return {"closed": True}
 
 

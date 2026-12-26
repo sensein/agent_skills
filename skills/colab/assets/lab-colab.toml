@@ -314,6 +314,13 @@ secret = ['ghp_[A-Za-z0-9]{36}', 'github_pat_[A-Za-z0-9_]{40,}', 'sk-ant-[A-Za-z
 path = ['''/orcd/(?:scratch|data|pool|home)/[^\s"']+''', '/home/[a-z][a-z0-9_-]+/']
 participant_id = []   # add the lab's participant-ID formats in the meta-repo copy
 
+# What `needs-access: <name>` in an item means: a Unix group, or a path this account must be able to read.
+# [access]
+# my-dataset = { group = "my-group" }
+
+[order]
+roadmap_stale_days = 14          # `brief` names a space whose work went on this long after its roadmap last changed
+
 # When agents may merge, set by the lead of a space ([merge.<space>]), a repo or a branch ("owner/repo@branch").
 # Without a table, agents do not merge. See "Who may merge" in SKILL.md.
 # [merge.myspace]

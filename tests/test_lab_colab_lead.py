@@ -91,8 +91,18 @@ class PresenceTests(unittest.TestCase):
 
 
 class StepInTests(tp.Base):
+    readable = True
+
+    def test_without_access_to_the_repos_nobody_coordinates(self) -> None:
+        self.readable = False
+        with self.assertRaises(ValueError) as e:
+            self.go("kab", [beat("a", 500)])
+        self.assertIn("cannot read everything", str(e.exception))
+        self.assertEqual(self.gh.posts, [])
+
     def go(self, login, sessions=(), target=S, gh=None):
         self.gh = gh or tp.GH(issues={7: tp.issue(7, "status")})
+        colab._gh_json = lambda args: {"visibility": "private"} if self.readable else None
         return le.step_in(cfg(), target, self.gh, login, MEMBERS, NOW, list(sessions), {})
 
     def test_refused_while_the_lead_is_there(self) -> None:
