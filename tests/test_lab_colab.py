@@ -1300,7 +1300,7 @@ class SetupTests(unittest.TestCase):
             home = Path(tmp) / "home"
             self.run_setup(home, cfg=cfg, install=True)
             data = json.loads((home / ".claude" / "settings.json").read_text())
-            self.assertEqual(sorted(data["hooks"]), ["PostToolUse", "Stop"])
+            self.assertEqual(sorted(data["hooks"]), ["PostToolUse", "Stop", "SubagentStop"])
             self.assertEqual(list((home / ".claude").glob("*bak*")), [])
 
     def test_invalid_settings_and_unresolved_config_are_never_overwritten(self) -> None:
@@ -1321,8 +1321,10 @@ class SetupTests(unittest.TestCase):
         script = SKILL / "scripts" / "colab.py"
         hand = f"COLAB_CONFIG=/my/cfg python3.12 {script} beat --from-hook"  # hand-edited, same live script
         settings = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": hand}]}]}}
-        self.assertEqual(colab.merge_hooks(settings, colab.hook_command("/c", "py", SKILL)), ["PostToolUse"])
+        self.assertEqual(colab.merge_hooks(settings, colab.hook_command("/c", "py", SKILL)), ["PostToolUse", "SubagentStop"])
         self.assertEqual(settings["hooks"]["Stop"][0]["hooks"][0]["command"], hand)
+        self.assertEqual(settings["hooks"]["SubagentStop"][0]["hooks"][0]["command"],
+                         settings["hooks"]["PostToolUse"][0]["hooks"][0]["command"])  # what the tool-use hook runs, config included
 
     def test_dead_beat_hook_is_rewritten_in_place_keeping_its_config(self) -> None:
         new = colab.hook_command("/c", "py", SKILL)
@@ -1331,7 +1333,7 @@ class SetupTests(unittest.TestCase):
                           "--from-hook", "/lab2/cfg.toml")):
             settings = {"hooks": {"Stop": [{"matcher": "*", "hooks": [{"type": "command", "command": old, "timeout": 30}]}],
                                   "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": old}]}]}}
-            self.assertEqual(colab.merge_hooks(settings, new), ["PostToolUse", "Stop"])
+            self.assertEqual(colab.merge_hooks(settings, new), ["PostToolUse", "Stop", "SubagentStop"])
             for event in ("Stop", "PostToolUse"):
                 self.assertEqual(len(settings["hooks"][event]), 1)  # updated in place, not added
                 got = settings["hooks"][event][0]["hooks"][0]["command"]

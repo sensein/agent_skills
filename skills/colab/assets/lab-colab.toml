@@ -297,6 +297,7 @@ participant_id = []   # add the lab's participant-ID formats in the meta-repo co
 [sessions]
 # Session heartbeats. Claude Code hooks call `colab.py beat`; see SKILL.md.
 issue = 0                        # number of the "Session activity" issue in the meta repo (0 = not created yet)
+project_issues = {}              # repo -> issue number: where agents whose sign-in covers only that repo send heartbeats
 lease_minutes = 45               # a claim lapses this long after the session's last beat
 beat_min_seconds = 600           # at most one GitHub write per session per this many seconds
 stale_minutes = 60               # no beat this long, and no running Slurm job: the session is stale
