@@ -322,9 +322,18 @@ def test_steps(gh, config: dict, full: str, base: str, head: str, paths: list[st
             return {}
         start = gh.get(f"/repos/{full}/compare/{urllib.parse.quote(base, safe='')}...{head}", conditional=False)["merge_base_commit"]["sha"]
         for file, rule in named.items():
-            blobs = [gh.get(f"/repos/{full}/contents/{file}?ref={ref}", conditional=False) for ref in (start, head)]
-            if all(isinstance(b, dict) and b.get("type") == "file" for b in blobs):
-                out[f"/{file}"] = tt.check(*map(po._decode, blobs), rule)
+            # from the git tree, which shows a symbolic link as one; /contents/ would answer with the file it points to
+            folder, _, leaf = file.rpartition("/")
+            texts = []
+            for ref in (start, head):
+                tree = gh.get(f"/repos/{full}/git/trees/{ref}:{folder}", conditional=False)
+                entry = next((e for e in tree["tree"] if e["path"] == leaf), {})
+                if (entry.get("mode"), entry.get("type")) != ("100644", "blob"):
+                    out[f"/{file}"] = "it is not an ordinary file before and after"
+                    break
+                texts.append(po._decode(gh.get(f"/repos/{full}/git/blobs/{entry['sha']}", conditional=False)))
+            else:
+                out[f"/{file}"] = tt.check(*texts, rule)
     except (urllib.error.URLError, OSError, KeyError, TypeError, ValueError, AttributeError):
         pass
     return out

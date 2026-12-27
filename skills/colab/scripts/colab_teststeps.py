@@ -21,12 +21,13 @@ NAME = "<name>"
 FILE = re.compile(r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml\Z")
 FORM = re.compile(r"[A-Za-z0-9_./-]+(?: [A-Za-z0-9_./-]+)*\Z")
 MAX_GROUPS, MAX_MINUTES = 40, 60
-JOB = re.compile(r"  ([A-Za-z_][A-Za-z0-9_-]*):\s*(?:#.*)?\Z")
+END = r"[ ]*(?:[ ]#.*)?\Z"  # of a line: spaces, and a comment only after a space, as YAML has it
+JOB = re.compile(r"  ([A-Za-z_][A-Za-z0-9_-]*):" + END)
 GROUP_IF = re.compile(r"matrix\.([A-Za-z_][A-Za-z0-9_-]*) == ([1-9][0-9]?)\Z")
-GROUPS = re.compile(r"        ([A-Za-z_][A-Za-z0-9_-]*): \[([0-9]+(?:, ?[0-9]+)*)\]\s*(?:#.*)?\Z")
-MINUTES = re.compile(r"    timeout-minutes: ([0-9]{1,3})\s*(?:#.*)?\Z")
-BLOCK = re.compile(r"(?:^|[:\-]\s)\s*[|>][0-9+-]{0,2}\s*(?:#.*)?\Z")
-OPEN = re.compile(r"""(?:^\s*(?:- )*|:\s+)(?:"(?:[^"\\]|\\.)*|'(?:[^']|'')*)\Z|^\s*(?:- )*(?:[\w-]+:\s+)?[\[{](?!.*[\]}]\s*(?:\#.*)?\Z)""")
+GROUPS = re.compile(r"        ([A-Za-z_][A-Za-z0-9_-]*): \[([0-9]+(?:, ?[0-9]+)*)\]" + END)
+MINUTES = re.compile(r"    timeout-minutes: ([0-9]{1,3})" + END)
+BLOCK = re.compile(r"(?:^|[:-][ ])[ ]*(?:[!&][^ ]+[ ]+)*[|>][0-9+-]{0,2}" + END)
+OPEN = re.compile(r"""(?:^\s*(?:- )*|:\s+)(?:"(?:[^"\\]|\\.)*|'(?:[^']|'')*)\Z|^\s*(?:- )*(?:[\w-]+:\s+)?[\[{](?!.*[\]}][ ]*(?:[ ]\#.*)?\Z)""")
 
 
 class Unclear(ValueError):
@@ -84,8 +85,8 @@ def _step(lines: list[str], i: int, runs: list[re.Pattern]) -> tuple[dict, int] 
 
 def _split(text: str, runs: list[re.Pattern], count: str) -> dict:
     """{"rest": the lines that may not change, "jobs": {job: {"steps", "groups", "key", "minutes"}}, "counts": numbers}"""
-    if re.search(r"[^\n\x20-\x7e\xa0-\U0010ffff]|[\x85\u2028\u2029\ufeff]", text):
-        raise Unclear("it holds tabs or other characters that no line should have")
+    if any(not (c in "\n " or c.isprintable() and not c.isspace()) or c == "\ufffd" for c in text):
+        raise Unclear("it holds tabs, no-break spaces or other characters that no line should have")
     lines = text.split("\n")
     if lines.count("jobs:") != 1:
         raise Unclear("it has no plain `jobs:` line")
@@ -100,7 +101,7 @@ def _split(text: str, runs: list[re.Pattern], count: str) -> dict:
         _job(lines, inside, a, b, name, runs, out)
     rest += lines[end:] if heads else []
     if count:
-        pat = re.compile(rf'(\s+{re.escape(count)}: )"([0-9]{{1,2}})"(\s*(?:#.*)?)\Z')
+        pat = re.compile(rf'([ ]+{re.escape(count)}: )"([0-9]{{1,2}})"([ ]*(?:[ ]#.*)?)\Z')
         for i, line in enumerate(rest):
             if m := pat.match(line):
                 out["counts"].append(int(m[2]))
@@ -109,7 +110,7 @@ def _split(text: str, runs: list[re.Pattern], count: str) -> dict:
 
 
 def _job(lines: list[str], inside: list[bool], a: int, b: int, name: str, runs: list[re.Pattern], out: dict) -> None:
-    at = [i for i in range(a, b) if not inside[i] and re.match(r"    steps:\s*(?:#.*)?\Z", lines[i])]
+    at = [i for i in range(a, b) if not inside[i] and re.match(r"    steps:" + END, lines[i])]
     steps, rest, i, seen = [], [], at[0] if len(at) == 1 else b, 0
     while i < b:
         got = None if inside[i] else _step(lines, i, runs)

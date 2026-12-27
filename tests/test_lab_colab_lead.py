@@ -209,6 +209,7 @@ class MergeGH(ts.FakeGH):
         self.comments = {1: [ts.comment("a", base="sandbox")]}
         self.labels, self.files, self.reviews, self.threads = [], ["x.py"], [], []
         self.workflow = self.meta = None
+        self.modes = ("100644", "100644")  # of ci.yml, before and after
 
     def get(self, path, cache=False, conditional=True):
         if path == "/repos/sensein/proj/issues/1":
@@ -217,9 +218,12 @@ class MergeGH(ts.FakeGH):
             return [{"filename": f, "patch": self.patch, "changes": 1} for f in self.files] if path.endswith("&page=1") else []
         if "/compare/" in path:
             return {"merge_base_commit": {"sha": "b" * 40}}
-        if "/contents/.github/workflows/ci.yml?ref=" in path:
-            text = self.ci_yml[0 if path.endswith("b" * 40) else 1]
-            return {"type": "file", "content": base64.b64encode(text.encode()).decode()} if text else None
+        if "/git/trees/" in path and path.endswith(":.github/workflows"):
+            side = 0 if "b" * 40 in path else 1
+            return {"tree": [{"path": "a.yml", "mode": "100644", "type": "blob", "sha": "other"}]
+                    + [{"path": "ci.yml", "mode": self.modes[side], "type": "blob", "sha": f"blob{side}"}] * bool(self.ci_yml[side])}
+        if "/git/blobs/blob" in path:
+            return {"encoding": "base64", "content": base64.b64encode(self.ci_yml[int(path[-1])].encode()).decode()}
         if path == "/repos/sensein/lab-colab/contents/.colab/config.toml":
             return self.meta
         if "/pulls/1/reviews" in path:
@@ -351,6 +355,14 @@ agents = "reviewed"
         self.assertTrue(got["agent_may_merge"], got)
         self.assertEqual(got["only_tests"], [".github/workflows/ci.yml"])
         self.assertIn("only tests changed", le.merge_words(got))
+
+    def test_a_link_in_place_of_the_workflow_file_waits_for_a_person(self) -> None:
+        for modes in (("100644", "120000"), ("120000", "120000"), ("120000", "100644"), ("100644", "100755"), ("100644", "160000")):
+            gh = self.with_tests(self.CI + self.MORE)
+            gh.modes = modes  # GitHub's /contents/ would show the text of the file behind a link
+            got = self.check(gh)
+            self.assertFalse(got["agent_may_merge"], got)
+            self.assertIn("not an ordinary file", "; ".join(got["needs_person"]))
 
     def test_everything_else_in_workflows_waits_for_a_person(self) -> None:
         good, ci = self.CI + self.MORE, ".github/workflows/ci.yml"

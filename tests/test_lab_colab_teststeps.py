@@ -170,6 +170,15 @@ class PersonTests(Base):
         self.person(self.swap('E2E_SHARDS: "8"', "E2E_SHARDS: 8"))
         self.person(self.swap("}}/8", "}}/7"))
 
+    def test_lines_that_yaml_reads_in_another_way(self) -> None:
+        for old, new in (("7, 8]", "7, 8]#c"), ("minutes: 30   # a", "minutes: 30# a"), ('"8"   # the', '"8"# the'), ("    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with",
+                          "    steps:#c\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with"), ("  e2e_shards:\n", "  e2e_shards:#c\n")):
+            self.person(self.swap(old, new))
+        for c in "\u00a0\u2003\u3000\u200b\u2028\u0085\ufeff\ufffd\t\r\x0b":
+            for old, new in (("7, 8]", "7, 8]" + c), ("7, 8]", f"7, 8]{c}# c"), ("7, 8]", f"7,{c}8]"), ("minutes: 30 ", f"minutes: 30{c}"), ("  # -- smoke", f"  # -- smoke{c}")):
+                self.person(self.swap(old, new), "characters")
+        self.ok(self.swap("7, 8]", "7, 8] # c", self.swap("minutes: 30   # a shard runs 13-20 min", "minutes: 31  ")))
+
     def test_a_file_this_does_not_know(self) -> None:
         odd = self.swap("    needs: [tree]\n", '    needs: "tree\n      # x"\n')
         self.person(self.swap("# x", "# y", odd), "several lines", before=odd)

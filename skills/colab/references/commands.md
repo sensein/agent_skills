@@ -326,6 +326,7 @@ The impact check (proposed Constitution rule 9, agent_skills#90) uses them to na
      - A new test stands next to other tests, in a group that exists, with an `env` that another test of the job has.
      - A test may move to another group or place, and its name may change (names hold the expected times). It may not disappear or change its command or `env`.
      - In the job of the tests, comments, the list of groups (1, 2, 3 and so on, at most 40) and the time limit (at most 60 minutes) may change. `group_count` names the variable that repeats the number of groups; it must fit the list.
+     - The file must be an ordinary file before and after, not a symbolic link, and hold no tabs or no-break spaces. A comment needs a space before its `#`.
      - Everything else must be the same, letter by letter. Paths in `human_review` still wait for a person.
 
    `--at` evaluates against the config as it stood then.
