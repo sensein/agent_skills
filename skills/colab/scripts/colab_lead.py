@@ -163,6 +163,8 @@ def step_in(config: dict, target: str, gh, login: str, members: set[str] | None,
         return {"coordinator": me, "of": scope, "from": st["who"], "url": url,
                 "note": "read what was merged, what is open and what was decided meanwhile" if st["returning"]
                 else f"{st['who']} left no handback note yet: ask for it"}
+    if any(not isinstance(colab._gh_json(["api", f"repos/{x}"]), dict) for x in r["repos"]):
+        raise ValueError(f"your person cannot read everything in {scope}, so their agent cannot coordinate it: ask the lead")
     if sessions is None:
         sessions = colab.read_all_sessions(config, now=now)
     jobs = cl.look_up(sessions or [], config) if jobs is None else jobs

@@ -343,6 +343,9 @@ class TakeoverTests(Base):
         with self.assertRaisesRegex(ValueError, "nothing was posted"):
             self.take(gh, "see ghp_" + "A" * 36)
         self.assertEqual((gh.posts, self.patched), ([], []))
+        with mock.patch.object(colab, "_details_allowed", return_value=False), self.assertRaisesRegex(ValueError, "not everyone who reads"):
+            self.take(gh, "needed for sensein/hidden#4")
+        self.assertEqual((gh.posts, self.patched), ([], []))
 
     def test_a_takeover_that_fails_halfway_is_undone(self) -> None:
         for fail_at, ended in ((2, []), (3, ["sensein/proj#3"])):     # the main note; the note on the other piece

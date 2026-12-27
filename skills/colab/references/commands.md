@@ -369,6 +369,7 @@ The impact check (proposed Constitution rule 9, agent_skills#90) uses them to na
 **Guardrails.**
 
 - Read only, apart from the opening sync. `next` never claims an item.
+- The order, the reason for each item (`why`), doubts (`check_first`), what stops it (`stop`) and `access` come from `colab_order.py`; see "What to take next" in SKILL.md.
 - An expired lease does not block an item, unless its holder is away, between two cluster jobs, or gave another sign (a push, a comment) in the last 2 hours; such an item is not listed.
 
 ## claim

@@ -108,8 +108,18 @@ class PresenceTests(unittest.TestCase):
 
 
 class StepInTests(tp.Base):
+    readable = True
+
+    def test_without_access_to_the_repos_nobody_coordinates(self) -> None:
+        self.readable = False
+        with self.assertRaises(ValueError) as e:
+            self.go("kab", [beat("a", 500)])
+        self.assertIn("cannot read everything", str(e.exception))
+        self.assertEqual(self.gh.posts, [])
+
     def go(self, login, sessions=(), target=S, gh=None):
         self.gh = gh or tp.GH(issues={7: tp.issue(7, "status")})
+        colab._gh_json = lambda args: None if not self.readable else [] if "?" in args[1] else {"visibility": "private"}
         return le.step_in(cfg(), target, self.gh, login, MEMBERS, NOW, list(sessions), {})
 
     def test_refused_while_the_lead_is_there(self) -> None:
@@ -153,7 +163,7 @@ class StepInTests(tp.Base):
 
     def test_nothing_readable_nobody_steps_in(self) -> None:
         orig = colab._gh_json, colab.read_all_sessions
-        colab._gh_json, colab.read_all_sessions = lambda args: None, lambda *a, **k: False
+        colab._gh_json, colab.read_all_sessions = lambda args: None if "?" in args[1] else {"visibility": "private"}, lambda *a, **k: False
         self.addCleanup(lambda: (setattr(colab, "_gh_json", orig[0]), setattr(colab, "read_all_sessions", orig[1])))
         gh = tp.GH(issues={7: tp.issue(7, "status")})
         with self.assertRaisesRegex(ValueError, "whether they are there is unknown: Session activity and the pushes to"):
