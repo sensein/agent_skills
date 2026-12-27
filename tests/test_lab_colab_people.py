@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
+import test_lab_colab  # noqa: E402,F401 - the stand-ins for squeue, scontrol and GitHub's clock
 import test_lab_colab_operators as ops  # noqa: E402  (loads colab and colab_bus once, with the hermetic setup)
 
 colab = ops.colab
