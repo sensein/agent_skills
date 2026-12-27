@@ -578,6 +578,8 @@ def open_release(gh, config: dict, goal: dict, members: set[str] | None) -> dict
         return {**s, "opened": False, "note": "a release PR is already open"}
     if s["blockers"]:
         raise ValueError("not ready for the release pass: " + "; ".join(s["blockers"]))
+    import colab_order as co  # noqa: PLC0415
+    co.keep_names(config, goal["repo"], goal["title"], s["body"])
     owner, name = goal["repo"].split("/")
     repo_id = ((gh.graphql(Q_REPO, {"owner": owner, "name": name}) or {}).get("repository") or {}).get("id")
     made = ((gh.graphql(M_CREATE_PR, {"repo": repo_id, "base": goal["release"], "head": goal["branch"],

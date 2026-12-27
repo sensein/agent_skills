@@ -402,6 +402,15 @@ def gh_login() -> str:
     return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
+def names_ok(config: dict, ref: dict, text: str) -> bool:
+    import colab_order as co  # noqa: PLC0415
+    try:
+        co.keep_names(config, f"{ref['owner']}/{ref['repo']}", text)
+    except ValueError:
+        return False
+    return True
+
+
 def post_issue_comment(ref: dict, body: str) -> bool:
     proc = subprocess.run(["gh", "api", "-X", "POST", f"repos/{ref['owner']}/{ref['repo']}/issues/{ref['n']}/comments",
                            "--input", "-"], input=jdumps({"body": body}), capture_output=True, text=True)
@@ -972,6 +981,9 @@ def maybe_comment(run_dir: Path, spec: dict, iteration: int, colab_mod, config: 
     if not clean:
         log_md(run_dir, "progress comment withheld: scan finding")
         return
+    if not names_ok(config, spec["issue_ref"], text):
+        log_md(run_dir, "progress comment withheld: it names a repo or item that not everyone who reads the issue may know of")
+        return
     ok = post_issue_comment(spec["issue_ref"], text)
     log_md(run_dir, f"progress comment {'posted' if ok else 'FAILED'} at iteration {iteration}")
 
@@ -1266,6 +1278,8 @@ def cmd_stage(args, config: dict, colab_mod, runner=subprocess.run) -> int:
                 print(jdumps({"scan": "finding"}))
                 print("scan findings: nothing was posted", file=sys.stderr)
                 return 1
+        if not names_ok(config, ref, body):
+            raise RunError(f"the records name a repo or item that not everyone who reads {spec['issue']} may know of; nothing was posted")
         login = gh_login()
         if not login:
             raise RunError("no GitHub login (gh auth status), so a repeat post can't be ruled out; nothing was posted")

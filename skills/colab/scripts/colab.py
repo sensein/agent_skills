@@ -683,9 +683,10 @@ def cmd_app_manifest(config: dict, out_dir: Path, bus_id: str | None = None, out
 
 
 def _gh_json(args: list[str]) -> object | None:
-    """Run gh and parse JSON; None when the object does not exist or gh fails."""
+    """Run gh and parse JSON; None when the object does not exist or gh fails. gh also fails when one part of a GraphQL
+    answer has an error; a query that its caller named `Partial` gets the parts that arrived."""
     proc = subprocess.run(["gh", *args], capture_output=True, text=True)
-    if proc.returncode != 0:
+    if proc.returncode != 0 and not any(a.startswith("query=query Partial") for a in args):
         return None
     out = proc.stdout.strip()
     try:
@@ -5418,9 +5419,15 @@ def _local_audit(record: dict, err) -> None:
         print(f"security: could not write the local audit file ({e})", file=err)
 
 
-def _post_audit(config: dict, text: str, gh, err) -> bool:
+def _post_audit(config: dict, text: str, gh, err, item: str = "") -> bool:
     if any(scan_text(text, config.get("scan", {}).get("patterns", {})).values()):
         print("security: refused: the audit record has leak-scan findings; reword the reason", file=err)
+        return False
+    import colab_order as co  # noqa: PLC0415
+    try:  # the record names the cleared item by design; the reason may name nothing else
+        co.keep_names(config, f"{config['org']['name']}/{config['org']['meta_repo']}", text, cleared=[item.split("#")[0]])
+    except ValueError as e:
+        print(f"security: refused: {e}", file=err)
         return False
     issue = int((config.get("security") or {}).get("audit_issue") or 0)
     if gh(["api", "-X", "POST", f"repos/{config['org']['name']}/{config['org']['meta_repo']}/issues/{issue}/comments",
@@ -5581,7 +5588,7 @@ def cmd_security(config: dict, action: str, item: str, reason: str = "", gh=None
         return 2
     text = (f"Security cleared on {ref} by @{login} at {at}.\n\n"
             f"Reason: {reason or '(none given)'}\n\n<!-- colab-security-clear item={ref} -->")
-    if not _post_audit(audit_cfg, text, gh, err):  # the record is what counts: each member's CLI verifies it when acting
+    if not _post_audit(audit_cfg, text, gh, err, ref):  # the record is what counts: each member's CLI verifies it when acting
         return 1
     _set_display(config, ref, "cleared", gh)
     print("security: record posted. It counts at once for everyone else's claims and runs (each checks it through the "
@@ -5811,6 +5818,12 @@ def file_one_issue(sync, gh, config: dict, env: dict, to: str, login: str, err) 
     if any(scan_text(f"{title}\n{body}", config.get("scan", {}).get("patterns", {})).values()):
         print("refused: the issue text has leak-scan findings; nothing was filed", file=err)
         return 1
+    import colab_order as co  # noqa: PLC0415
+    try:
+        co.keep_names(config, f"{org}/{target}", title, body, cleared=re.findall(r"github\.com/([^/\s]+/[^/\s]+)", str(env["source"])))
+    except ValueError as e:
+        print(f"refused: {e}", file=err)
+        return 2
     if sync.already_delivered(gh, f"/repos/{org}/{target}", env["id"], env["at"] or "1970-01-01T00:00:00Z", {login}):
         print(f"already filed: {org}/{target} has your issue for {env['id']}", file=err)
         return 0
@@ -6272,6 +6285,12 @@ def cmd_critical(config: dict, space: str, title: str, body: str, repo: str | No
         return 2
     if plan_["why"]:
         print(f"critical: {plan_['why']}", file=err)
+    import colab_order as co  # noqa: PLC0415
+    try:
+        co.keep_names(config, plan_["repo"], plan_["title"], plan_["body"])
+    except ValueError as e:
+        print(f"critical: {e}", file=err)
+        return 2
     if not post:
         print(f"critical: not opened; pass --post to open it in {plan_['repo']}", file=err)
         return 0
@@ -6408,6 +6427,8 @@ def cmd_stack(config: dict, action: str, args, client=None, login: str | None = 
             if args.base and args.base != base:
                 raise ValueError(f"the PR's base is now {base}, not {args.base}; review it against the new base")
             body = st.review_body(args.verdict, head, args.reason, session, base)
+            import colab_order as co  # noqa: PLC0415
+            co.keep_names(config, full, body)
             gh.graphql(st.M_COMMENT, {"id": pr["node_id"], "body": body})
             res = {"pr": f"{full}#{number}", "verdict": args.verdict, "sha": (pr.get("head") or {}).get("sha"), "session": session}
         else:
@@ -6873,11 +6894,8 @@ def _in_order(config: dict, picks: list[dict], comments: dict[str, list[dict]], 
         except Exception as e:  # noqa: BLE001 - the rest of the order stands without the meeting's decisions
             decided = {}
             print(f"next: the group meeting's decisions were not read ({str(e)[:120]})", file=err or sys.stderr)
-        try:
-            sessions = all_sessions(config)
-        except Exception:  # noqa: BLE001
-            sessions = []
-        r = co.Reader(config, _gh_json, now, sessions, _clock_mod().look_up(sessions, config))
+        sessions = read_all_sessions(config)
+        r = co.Reader(config, _gh_json, now, sessions, _clock_mod().look_up(sessions or [], config))
         return co.arrange(r, picks, comments, (login or "").lower(), decided)
     except Exception as e:  # noqa: BLE001 - a list in the old order is better than none, and `pick` checks again
         print(f"next: the order and the checks were not worked out ({str(e)[:120]})", file=err or sys.stderr)

@@ -513,6 +513,7 @@ def surface(gh, config: dict, login: str, nid: str | None = None, members: set[s
     """Surface the member's recommended nodes that pass the checks (re-run now), each as one discussion of theirs
     (never twice), labelled by destination. A `project` node goes to its space's own private repo when the space has
     one, pinging the space's leads; restricted nodes surface only there, and otherwise stay personal."""
+    import colab_order as co  # noqa: PLC0415
     names = labels_cfg(config)
     repos: dict[str, tuple] = {}
 
@@ -561,8 +562,13 @@ def surface(gh, config: dict, login: str, nid: str | None = None, members: set[s
             continue
         node["curator"] = node.get("curator") or res["curator"]
         title = f"[knowledge] {quiet(_clean(node.get('statement'), 120))}"
-        data = gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": title,
-                                     "body": body_for(node, login.lower(), dest, members, config, home=bool(home), ping=ping)}) or {}
+        body = body_for(node, login.lower(), dest, members, config, home=bool(home), ping=ping)
+        try:
+            co.keep_names(config, "/".join(where(config, home, gh)), title, body)
+        except ValueError as e:
+            out.append({"id": node["id"], "result": f"not surfaced: {e}"})
+            continue
+        data = gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": title, "body": body}) or {}
         d = ((data.get("createDiscussion") or {}).get("discussion") or {})
         label = label_ids.get(names.get(dest, ""))
         if label and d.get("id"):
@@ -759,8 +765,16 @@ def review(gh, config: dict, login: str, number: int, verdict: str, reason: str,
         if not st["node"].get("blocks"):
             raise ValueError("the fast path is for unblocking items: the node must name who it unblocks (\"blocks\")")
     body = f"**{verdict}**: {_clean(reason, 1500)}\n\n<!-- colab-knowledge-review verdict={verdict} -->"
+    import colab_order as co  # noqa: PLC0415
+    co.keep_names(config, _repo_of(d, config), body)
     gh.graphql(M_COMMENT, {"id": d["id"], "body": body})
     return {"number": number, "verdict": verdict}
+
+
+def _repo_of(d: dict, config: dict) -> str:
+    """The repo a discussion is in, from its link."""
+    m = re.match(r"https://github\.com/([^/\s]+/[^/\s]+)/discussions/", str(d.get("url") or ""))
+    return m[1] if m else "/".join(where(config))
 
 
 def withdraw(gh, config: dict, login: str, number: int, space: str | None = None) -> dict:
@@ -865,6 +879,8 @@ def announce(gh, config: dict, login: str, results: list[dict], members: set[str
     lines = [f"{who}: {n} knowledge finding{'s are' if n != 1 else ' is'} up for your votes. On each, react 👍 to accept, "
              "or 👎 plus a reply saying why to reject; two agreeing votes decide. If you use the lab-colab skill, you can "
              "tell your assistant instead.", ""] + [f"- {r['url']}" for r in done]
+    import colab_order as co  # noqa: PLC0415
+    co.keep_names(config, full, *lines)
     gh.graphql("""mutation($id: ID!, $body: String!) { addComment(input: {subjectId: $id, body: $body}) { clientMutationId } }""",
                {"id": node_id, "body": "\n".join(lines)})
     out = {"announced": n, "on": f"{full}#{number}", "pinged": pinged}
@@ -948,8 +964,12 @@ def promote(gh, config: dict, login: str, space: str, number: int, members: set[
         raise ValueError("the lab copy fails the checks (" + ", ".join(sorted({p.split(":", 1)[0] for p in res["problems"]}))[:300] + ")")
     repo_id, cat, label_ids = category(gh, config, with_labels=True)
     title = f"[knowledge:{space}] {quiet(_clean(node.get('statement'), 110))}"
-    made = ((gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": title,
-                                   "body": body_for(node, login, "project", members, config)}) or {})
+    body = body_for(node, login, "project", members, config)
+    import colab_order as co  # noqa: PLC0415
+    org = config["org"]["name"]  # the lead clears the names of their own space's repos, and no others
+    co.keep_names(config, "/".join(where(config)), title, body,
+                  cleared=[x if "/" in x else f"{org}/{x}" for x in config["spaces"][space].get("repos", [])])
+    made = ((gh.graphql(M_CREATE, {"repo": repo_id, "cat": cat, "title": title, "body": body}) or {})
             .get("createDiscussion") or {}).get("discussion") or {}
     label = label_ids.get(labels_cfg(config)["project"])
     if label and made.get("id"):
@@ -997,6 +1017,8 @@ def agenda_add(gh, config: dict, login: str, item: str, why: str, members: set[s
         raise ValueError("give the item and why it needs a joint decision")
     if members is None or login not in members:
         raise ValueError("only a lab member can add to the lab review agenda")
+    import colab_order as co  # noqa: PLC0415
+    co.keep_names(config, "/".join(where(config)), item, why)
     repo_id, cat = category(gh, config)
     d = _agenda_of(discussions(gh, config, cat), members)
     if d is None:
@@ -1027,8 +1049,7 @@ def agenda_close(gh, config: dict, login: str, note: str = "", members: set[str]
         raise ValueError("there is no agenda yet")
     import colab_order as co  # noqa: PLC0415
     record = co.compose_decisions(config, decided or [])
-    if co.private_names(config, f"{note} {record}", "/".join(where(config))):
-        raise ValueError("a decision names a repo or item that not everyone who reads the agenda may know of; nothing was posted")
+    co.keep_names(config, "/".join(where(config)), note, record)
     gh.graphql(M_COMMENT, {"id": d["id"], "body": f"Lab review held. {_clean(note, 800)} (closed by {login})\n\n"
                                                   + (f"{record}\n\n" if record else "") + "<!-- colab-agenda-closed -->"})
     return {"closed": True}

@@ -7,6 +7,8 @@ milestone). The group meeting sets the priorities across projects; leads and age
 An item can be out of date. `doubts` says why it might be, from GitHub now; a doubt asks the agent to check with the
 coordinator, and only an explicit hold (or a closed item) stops it. Text in an item can only make these checks stricter.
 
+Names: `keep_names` stands in front of every post that carries somebody's words.
+
 Access: an agent takes only what its own person has access to, checked with that person's sign-in and groups. What
 cannot be checked is said, and for restricted work it stops until the person confirms.
 """
@@ -17,13 +19,16 @@ import grp
 import json
 import os
 import re
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
+from urllib.parse import unquote
 
 import colab_clock as cl
 import colab_parts as cp
 
 REF = re.compile(r"(?<![\w./-])(?P<repo>[A-Za-z0-9-]+/[A-Za-z0-9._-]+)#(?P<n>\d+)\b")
-LINK = re.compile(r"github\.com/(?P<repo>[A-Za-z0-9-]+/[A-Za-z0-9._-]+)")
+SHORT = re.compile(r"(?<![\w./-])(?P<name>[A-Za-z0-9._-]+)#\d+\b")
+PATHS = re.compile(r"@?[A-Za-z0-9._/-]*/[A-Za-z0-9._/-]*")  # anything with a slash: a ref, a link, a git address
 LATER = {"priority:later", "later", "someday", "duplicate", "wontfix", "superseded", "invalid", "needs-decision"}
 HOLD = {"hold", "on-hold", "on hold", "paused"}
 HOLD_LINE = re.compile(r"(?im)^\W*(on hold|hold|please hold|please wait|wait|do not start|don't start|paused?)\b")
@@ -34,26 +39,28 @@ DECISION = re.compile(r"<!-- colab-decision space=(?P<space>[A-Za-z0-9_.-]{1,60}
 DECIDED = re.compile(r"^space:(?P<space>[A-Za-z0-9_.-]{1,60})\s*:?\s+(?P<text>\S.*)$", re.S)
 ROADMAPS = ".colab/roadmaps"
 STALE_DAYS = 14
-FACTS = """state createdAt author{login} body milestone{number title} labels(first:50){nodes{name}} assignees(first:20){nodes{login}}
- closedByPullRequestsReferences(first:10,includeClosedPrs:true){nodes{number state repository{nameWithOwner}}}"""
+BOTH = "createdAt author{login} body milestone{number title} labels(first:50){nodes{name}} assignees(first:20){nodes{login}}"
+FACTS = f"""...on Issue{{state {BOTH} closedByPullRequestsReferences(first:10,includeClosedPrs:true){{nodes{{number state
+ repository{{nameWithOwner}}}}}}}} ...on PullRequest{{prState:state {BOTH}}}"""
 
 
 # --------------------------------------------------------------------------- reading
 
 def facts(refs: list[str], gh_json) -> dict[str, dict]:
-    """The issues named in `refs`, read in one call: {ref: {...}}. One that cannot be read is left out."""
+    """The issues and pull requests named in `refs`, read in one call: {ref: {...}}. One that cannot be read is left
+    out, and costs the others nothing (the query is a `Partial` one, see colab._gh_json)."""
     asked = [(r, m) for r in refs if (m := REF.fullmatch(r))]
     if not asked:
         return {}
-    q = " ".join(f'i{i}: repository(owner:"{m["repo"].split("/")[0]}",name:"{m["repo"].split("/")[1]}"){{issue(number:{m["n"]}){{{FACTS}}}}}'
+    q = " ".join(f'i{i}: repository(owner:"{m["repo"].split("/")[0]}",name:"{m["repo"].split("/")[1]}"){{item:issueOrPullRequest(number:{m["n"]}){{{FACTS}}}}}'
                  for i, (_, m) in enumerate(asked))
-    got = gh_json(["api", "graphql", "-f", f"query=query{{{q}}}"])
+    got = gh_json(["api", "graphql", "-f", f"query=query Partial{{{q}}}"])
     data = (got or {}).get("data") or {} if isinstance(got, dict) else {}
     out = {}
     for i, (ref, _) in enumerate(asked):
-        it = (data.get(f"i{i}") or {}).get("issue")
+        it = (data.get(f"i{i}") or {}).get("item")
         if isinstance(it, dict):
-            out[ref] = {"state": str(it.get("state") or "").lower(), "created": it.get("createdAt"), "body": str(it.get("body") or ""),
+            out[ref] = {"state": str(it.get("state") or it.get("prState") or "").lower(), "created": it.get("createdAt"), "body": str(it.get("body") or ""),
                         "author": str((it.get("author") or {}).get("login") or "").lower(), "milestone": it.get("milestone"),
                         "labels": {str(x["name"]).lower() for x in (it.get("labels") or {}).get("nodes") or []},
                         "assignees": {str(x["login"]).lower() for x in (it.get("assignees") or {}).get("nodes") or []},
@@ -73,11 +80,11 @@ def from_rest(it: dict) -> dict:
 class Reader:
     """What several items share, read once each: milestones, roadmaps, repo tiers, and who is at work where."""
 
-    def __init__(self, config: dict, gh_json, now: datetime, sessions: list[dict] | None = None, jobs=None):
+    def __init__(self, config: dict, gh_json, now: datetime, sessions: list[dict] | bool | None = None, jobs=None):
         self.config, self.gh_json, self.now, self.org = config, gh_json, now, config["org"]["name"]
         self.meta = f"{self.org}/{config['org']['meta_repo']}"
         self.memo: dict = {}
-        self.sessions, self.jobs = sessions or [], jobs
+        self.sessions, self.jobs, self.unread = sessions or [], jobs, sessions is False
 
     def _once(self, key, make):
         if key not in self.memo:
@@ -126,7 +133,10 @@ class Reader:
         return self._once(("roadmap", space), make)
 
     def agents(self, spaces: list[str]) -> int:
-        """Live sessions on items of these spaces. Fewer is where an idle agent helps most."""
+        """Live sessions on items of these spaces. Fewer is where an idle agent helps most. Unread: nobody is said to be
+        missing, so 1."""
+        if self.unread:
+            return 1
         t = cl.times(self.config)
         live = self._once("live", lambda: [
             {s for i in x["items"] + [a["item"] for a in x.get("agents") or [] if a.get("item")] for s in self.spaces(str(i).split("#")[0])}
@@ -158,7 +168,7 @@ def doubts(r: Reader, ref: str, f: dict, comments: list[dict]) -> tuple[list[str
         text = "\n".join(x for x in str(last["body"]).splitlines() if not x.lstrip().startswith(">"))
         who, day = cp._author(last), str(last.get("created_at") or "")[:10]
         if HOLD_LINE.search(text):
-            stop.append(f"{who} put it on hold ({day})")
+            stop.append(f"{who}, or an agent under that name, put it on hold ({day}); a later comment by a lead lifts it")
         elif HOLD_WORDS.search(text):
             doubt.append(f"{who}'s last comment ({day}) may change it: read it")
     for pr, state in f["prs"]:
@@ -186,6 +196,12 @@ def needs_access(body: str) -> list[str]:
     return [x for x in dict.fromkeys(out) if x][:20]
 
 
+def _tier_named(need: str) -> str:
+    """The tier a `needs-access` entry names, however it is written; any but public and lab counts as restricted."""
+    m = re.fullmatch(r"tier\s*:\s*(\S+)", need.strip().lower())
+    return "" if not m else m[1] if m[1] in ("public", "lab") else "restricted"
+
+
 def access(r: Reader, ref: str, f: dict, env=None) -> tuple[bool | None, str]:
     """(True | False | None = not confirmed, why). A repo is asked of GitHub with this person's sign-in. A dataset or a
     model is looked up in `[access]` of the config: a Unix `group`, or a `path` this account can read."""
@@ -195,9 +211,10 @@ def access(r: Reader, ref: str, f: dict, env=None) -> tuple[bool | None, str]:
         tier = "restricted"
     needs = needs_access(f["body"])
     for need in needs:
-        if re.fullmatch(r"tier:[a-z]+", need):
-            tier = "restricted" if need != "tier:public" and need != "tier:lab" else tier
-            unknown += [need] if need == "tier:restricted" else []
+        if _tier_named(need):
+            if _tier_named(need) == "restricted":
+                tier = "restricted"
+                unknown.append("tier:restricted")
         elif re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", need):
             if not isinstance(r.gh_json(["api", f"repos/{need}"]), dict):
                 return False, "your sign-in cannot read a repo it needs"
@@ -216,14 +233,14 @@ def access(r: Reader, ref: str, f: dict, env=None) -> tuple[bool | None, str]:
                 unknown.append(need)
     if unknown:
         return None, f"access not confirmed: {', '.join(unknown)}"
-    if not needs and tier != "public":
-        return None, f"access not confirmed: the item does not say what it needs ({tier})"
+    if tier != "public":  # an item's text never confirms anything: it may name less than the work needs
+        return None, "access not confirmed: " + ("only what the item names was checked" if needs else "the item does not say what it needs") + f" ({tier})"
     return True, ""
 
 
 def needs_yes(r: Reader, ref: str, f: dict) -> bool:
     """Restricted work stops until the person confirms the access."""
-    return "tier:restricted" in f["labels"] or "tier:restricted" in needs_access(f["body"]) or r.tier(ref.split("#")[0]) == "restricted"
+    return "tier:restricted" in f["labels"] or any(_tier_named(x) == "restricted" for x in needs_access(f["body"])) or r.tier(ref.split("#")[0]) == "restricted"
 
 
 def judge(r: Reader, ref: str, f: dict | None, comments: list[dict], access_ok: bool = False) -> dict:
@@ -354,10 +371,32 @@ def stale_plans(r: Reader, decided: dict[str, dict]) -> list[str]:
 # --------------------------------------------------------------------------- names stay where they may be read
 
 def private_names(config: dict, text: str, dest: str, now: datetime | None = None) -> list[str]:
-    """Items and repos of the lab named in `text` whose tier is stricter than `dest`'s, so they must not be written
-    there. The meta repo's own name is known to everyone who has the skill."""
+    """Repos named in `text` (alone, with a number, in a link or a git address, or in the short form `name#4`) whose
+    tier is stricter than `dest`'s, so they must not be written there: the lab's own, and those of other organizations
+    that a space lists. The meta repo's own name is known to everyone who has the skill."""
     import colab  # noqa: PLC0415
     now, org, cache = now or datetime.now(timezone.utc), config["org"]["name"].lower(), {}
+    text = re.sub("[\u200b-\u200d\u2060\ufeff]", "", unquote(text or ""))  # a name is a name, also split or encoded
+    listed = {k if "/" in k else f"{org}/{k}" for k in colab.repo_spaces(config)}
     known = {dest.lower(), f"{org}/{str(config['org'].get('meta_repo') or '').lower()}"}
-    repos = {m["repo"].lower().removesuffix(".git").rstrip(".") for rx in (REF, LINK) for m in rx.finditer(text or "")}
-    return sorted(x for x in repos - known if x.split("/")[0] == org and not colab._details_allowed(config, x, dest, cache, now))
+    clean = lambda x: x.lower().strip("_").rstrip(".").removesuffix(".git")  # noqa: E731
+    sure, maybe = set(), {f"{org}/{clean(m['name'])}" for m in SHORT.finditer(text)}
+    for m in PATHS.finditer(text):
+        parts = [clean(p) for p in m[0].lstrip("@").split("/")]
+        for i, (a, b) in enumerate(zip(parts, parts[1:])):
+            pair = f"{org if a == f'{org}.github.io' else a}/{b}"
+            if b and (pair in listed or pair.split("/")[0] == org):  # `@org/team` and `lib/org/x.py` may be no repo
+                unsure = m[0].startswith("@") if i == 0 else a == org and "." not in parts[i - 1] and parts[i - 1] not in ("", "repos")
+                (maybe if unsure else sure).add(pair)
+
+    def exists(x: str) -> bool:  # `PR#4` is no repo; a listed one counts even when it cannot be read here
+        return x in listed or isinstance(colab._gh_json(["api", f"repos/{x}"]), dict)
+    return sorted(x for x in (sure | maybe) - known if (x in sure or exists(x)) and not colab._details_allowed(config, x, dest, cache, now))
+
+
+def keep_names(config: dict, dest: str, *text: str, cleared: Iterable[str] = ()) -> None:
+    """The check in front of every post that carries somebody's words: refuse a name from a stricter tier than `dest`,
+    except the repos (owner/name) in `cleared`. The refusal does not repeat the name, since it may be shown where the
+    post was meant to go."""
+    if set(private_names(config, "\n".join(str(t or "") for t in text), dest)) - {x.lower() for x in cleared}:
+        raise ValueError(f"the text names a repo or item that not everyone who reads {dest} may know of; nothing was posted")

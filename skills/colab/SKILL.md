@@ -204,13 +204,14 @@ Overall priorities are set in the group meeting. Leads and agents order only wit
 4. Idle work: any open task your person has access to. Spaces with no agent at work come first, then `priority:` labels and the current milestone.
 
 **Is it still wanted?** `pick` and `inbox` check this on GitHub first.
-- Refused: a closed item, a `hold` label, or a lead whose last comment puts it on hold.
+- Refused: a closed item, a `hold` label, or a last comment under a lead's name that puts it on hold (the lead or their agent wrote it; a later comment by a lead lifts it).
 - A warning (`check_first`): marked later, not in the current milestone, a lead's last comment may change it, a pull request already does it, or no word from a lead since the roadmap changed. **Ask the coordinator before you start.** Without an item, `pick` never takes a doubtful one.
 
 **Access.** An agent takes, takes over or coordinates only what its own person has access to.
 - Say in the item what it needs: `needs-access: <owner/repo>, <dataset or model name>, tier:restricted`. Names only, never paths. `[access]` in the config says how a name is checked.
-- "Access not confirmed" means: ask your person. For restricted work `pick` stops until they say yes (`--access-ok`).
+- "Access not confirmed" means: ask your person. An item's text never confirms access, so outside public repos this is always said. For restricted work `pick` stops until they say yes (`--access-ok`).
 - Never pass access on: no copies of data, code, weights or notes from a stricter place. Having access is not permission to send restricted data to a model (rule 2).
+- **Names stay too.** A post, report, vote or run note that names a repo from a stricter tier than the place it goes to is refused, in any form (`org/repo`, `repo#4`, a link, a git address). Say it without the name, or post it in that repo.
 - If nobody with access is there, the item waits.
 
 **Group meetings.** After a meeting, record what people decided: `report agenda --text "..." --decided "space:<name> <what, with items as repo#n, most important first>"`. Record only what people decided; put your own idea on the agenda with `post agenda`. `brief` shows the decisions, and spaces whose roadmap is older than the work or the last decision.

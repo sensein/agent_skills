@@ -51,8 +51,9 @@ def _discussion(gh, ref: dict) -> dict | None:
     return d or None
 
 
-def _clean_text(config: dict, text: str) -> None:
-    """Every post is scanned first (secrets, paths, participant ids, restricted names): a finding stops it."""
+def _clean_text(config: dict, text: str, dest: str) -> None:
+    """Every post is scanned first (secrets, paths, participant ids, restricted names), and may name nothing from a
+    stricter tier than `dest`: a finding stops it."""
     from colab import scan_text  # noqa: PLC0415
     patterns = (config.get("scan") or {}).get("patterns") or {}
     if not patterns:
@@ -60,14 +61,13 @@ def _clean_text(config: dict, text: str) -> None:
     hits = scan_text(text, patterns)
     if any(hits.values()):
         raise ValueError(f"the scan found something in the text ({ {k: v for k, v in hits.items() if v} }); nothing was posted")
+    import colab_order as co  # noqa: PLC0415
+    co.keep_names(config, dest, text)
 
 
 def _comment(gh, config: dict, ref: dict, body: str) -> str:
     """Comment on an issue, PR or discussion, after the scan. A name from a stricter tier than the place is refused."""
-    _clean_text(config, body)
-    import colab_order as co  # noqa: PLC0415
-    if co.private_names(config, body, ref["full"]):
-        raise ValueError(f"the text names a repo or item that not everyone who reads {ref['full']} may know of; nothing was posted")
+    _clean_text(config, body, ref["full"])
     if ref["kind"] == "discussions":
         d = _discussion(gh, ref)
         if not d:
@@ -831,7 +831,7 @@ def post(config: dict, kind: str, title: str, text: str, gh, login: str, repo: s
                 raise ValueError("an interaction point names lab members only")
             points.append(pt)
         block = cp.compose_block(space, who, points)
-    _clean_text(config, title + "\n" + text + "\n" + block)
+    _clean_text(config, title + "\n" + text + "\n" + block, full)
     from colab import is_external, repo_key  # noqa: PLC0415
     from colab_policy import neutralise_mentions  # noqa: PLC0415
     if is_external(repo_key(full, org)):
@@ -912,6 +912,7 @@ def vote(config: dict, target: str, verdict: str, reason: str, gh, login: str, m
             raise ValueError("only a lab member's piece review counts")
         import colab_claims as cc  # noqa: PLC0415
         body = st.review_body(verdict, head, reason, cc.session_from_env() or None, base)
+        _clean_text(config, body, ref["full"])
         gh.graphql(st.M_COMMENT, {"id": pr["node_id"], "body": body})
         return {"voted": ref["ref"], "verdict": verdict}
     if verdict == "accept" and ref["kind"] != "discussions":

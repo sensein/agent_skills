@@ -15,6 +15,7 @@ colab, cv = tp.colab, tp.cv
 import colab_knowledge as kn  # noqa: E402
 import colab_order as co  # noqa: E402
 
+tp_real = colab._gh_json
 NOW = datetime(2027, 1, 6, 12, tzinfo=timezone.utc)
 MEMBERS = {"a", "b", "me", "kab"}
 REF = "sensein/proj#5"
@@ -191,10 +192,12 @@ class OrderTests(unittest.TestCase):
 
         def gh(args):
             calls.append(args)
-            return {"data": {"i0": {"issue": {"state": "OPEN", "createdAt": iso(1), "author": {"login": "A"}, "labels": {"nodes": [{"name": "P0"}]}}},
-                             "i1": {"issue": None}}}
-        got = co.facts(["sensein/proj#1", "sensein/proj#2"], gh)
-        self.assertEqual((len(calls), list(got), got["sensein/proj#1"]["labels"], got["sensein/proj#1"]["author"]), (1, ["sensein/proj#1"], {"p0"}, "a"))
+            return {"data": {"i0": {"item": {"state": "OPEN", "createdAt": iso(1), "author": {"login": "A"}, "labels": {"nodes": [{"name": "P0"}]}}},
+                             "i1": {"item": None}, "i2": {"item": {"prState": "MERGED", "createdAt": iso(1), "author": None}}}}
+        got = co.facts(["sensein/proj#1", "sensein/proj#2", "sensein/proj#3"], gh)
+        self.assertEqual((len(calls), list(got), got["sensein/proj#1"]["labels"], got["sensein/proj#1"]["author"]),
+                         (1, ["sensein/proj#1", "sensein/proj#3"], {"p0"}, "a"))
+        self.assertEqual((got["sensein/proj#3"]["state"], got["sensein/proj#3"]["prs"]), ("merged", []))
 
 
 class PickTests(tp.Base):
@@ -259,6 +262,39 @@ class DecisionTests(unittest.TestCase):
         self.assertIn("has no roadmap", co.stale_plans(reader(), {"infra": {"at": iso(1)}})[0])
 
 
+class ReadTests(unittest.TestCase):
+    """What GitHub answers in part, a tier however it is written, and a list of sessions that could not be read."""
+
+    def test_one_unreadable_repo_does_not_hide_the_others(self) -> None:
+        answer = '{"data": {"i0": {"item": {"state": "OPEN"}}, "i1": null}, "errors": [{"type": "NOT_FOUND"}]}'
+        with mock.patch.object(colab.subprocess, "run", return_value=mock.Mock(returncode=1, stdout=answer, stderr="gh: not found")):
+            self.assertEqual(list(co.facts(["sensein/proj#1", "sensein/gone#2"], tp_real)), ["sensein/proj#1"])
+            self.assertIsNone(tp_real(["api", "graphql", "-f", "query=query{x}"]))      # any other query: an error is an error
+        with mock.patch.object(colab.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="", stderr="no network")):
+            self.assertEqual(co.facts(["sensein/proj#1"], tp_real), {})
+
+    def test_a_tier_counts_however_it_is_written(self) -> None:
+        r = reader(Hub(vis="public"))
+        for need in ("tier:restricted", "tier:Restricted", "Tier: restricted", "tier :RESTRICTED", "tier:secret"):
+            f = fact(body=f"needs-access: {need}")
+            with self.subTest(need):
+                self.assertTrue(co.needs_yes(r, REF, f))
+                self.assertIsNone(co.access(r, REF, f)[0])
+        self.assertFalse(co.needs_yes(r, REF, fact(body="needs-access: tier:Lab")))
+
+    def test_the_text_of_an_item_never_confirms_access(self) -> None:
+        r = reader(Hub(vis="private"))
+        for body in ("", "needs-access: tier:public", "needs-access: sensein/infra"):
+            with self.subTest(body):
+                ok, why = co.access(r, REF, fact(body=body))
+                self.assertIsNone(ok)
+                self.assertIn("access not confirmed", why)
+
+    def test_unread_sessions_are_not_an_empty_space(self) -> None:
+        self.assertEqual(co.Reader(cfg(), Hub(), NOW, False, {}).agents(["proj"]), 1)
+        self.assertEqual(co.Reader(cfg(), Hub(), NOW, [], {}).agents(["proj"]), 0)
+
+
 class NameTests(unittest.TestCase):
     def test_a_private_name_does_not_reach_a_wider_place(self) -> None:
         vis = {"sensein/open": "public", "sensein/proj": "private", "sensein/infra": "private"}
@@ -275,6 +311,125 @@ class NameTests(unittest.TestCase):
                 cv._comment(gh, c, {"full": "sensein/proj", "n": 5, "ref": REF, "kind": "issues"}, text)
             self.assertNotIn("infra", str(e.exception))
             self.assertEqual(gh.posts, [])
+
+    HIDDEN = ("sensein/hidden", "Sensein/Hidden.", "sensein/hidden#4", "https://github.com/sensein/hidden", "`sensein/hidden`",
+              "https://github.com/sensein/hidden/blob/main/a.py", "git@github.com:sensein/hidden.git", "_sensein/hidden_",
+              "https://api.github.com/repos/sensein/hidden/issues", "https://raw.githubusercontent.com/sensein/hidden/main/a",
+              "https://sensein.github.io/hidden/", "hidden#4", "(hidden#4)", "up/secret", "git clone https://github.com/up/secret.git",
+              "https://github.com/sensein%2Fhidden", "sensein/hid\u200bden", "[x](https://github.com/sensein/hidden)", "@sensein/hidden")
+
+    def config(self):
+        c = cfg()
+        c["spaces"]["proj"]["repos"] += ["hidden", "up/secret", "locked"]
+        vis = {"sensein/open": "public", "up/secret": "private", "sensein/hidden": "private", "sensein/quiet": "private", "sensein/lab-colab": "private"}
+        p = mock.patch.object(colab, "_gh_json", side_effect=lambda a: {"visibility": vis[a[1][6:]]} if a[1][6:] in vis else None)
+        p.start()
+        self.addCleanup(p.stop)
+        return c
+
+    def test_every_form_of_a_name(self) -> None:
+        c = self.config()
+        for text in self.HIDDEN:
+            with self.subTest(text), self.assertRaises(ValueError) as e:
+                co.keep_names(c, "sensein/open", f"see {text}, please")
+            self.assertNotRegex(str(e.exception), "(?i)hidden|secret")
+        for text in ("quiet#3", "sensein/quiet", "sensein/not-readable", "locked#2"):  # in no space, or listed and not readable
+            with self.subTest(text), self.assertRaises(ValueError):
+                co.keep_names(c, "sensein/open", text)
+
+    def test_what_is_no_private_name(self) -> None:
+        c = self.config()
+        for text in ("sensein/open#3", "open#3", "@sensein/all", "PR#4", "other/x#1", "and/or", "share/sensein/colab/bin", "sensein/lab-colab#2",
+                     "https://doi.org/10.1/x", "a hidden file", ""):
+            with self.subTest(text):
+                co.keep_names(c, "sensein/open", text)
+        co.keep_names(c, "sensein/hidden", "sensein/hidden#4")
+        co.keep_names(c, "sensein/open", "sensein/hidden#4", cleared=["Sensein/hidden"])
+
+    def test_the_commands_refuse_before_they_post(self) -> None:
+        import io
+        import colab_run as cr
+        import colab_stack as st
+        c, posts = self.config(), []
+        c["security"] = {"audit_issue": 9}
+
+        class GH:
+            def get(self, path, *a, **k):
+                return {"visibility": "public", "node_id": "N", "private": False}
+
+            def graphql(self, q, v=None):
+                posts.append(q) if "mutation" in q else None
+                return {"repository": {"id": "R", "hasDiscussionsEnabled": True, "discussionCategories": {"nodes": [{"id": "C", "name": "Ideas", "slug": "ideas"}]}}}
+
+            def send(self, *a, **k):
+                posts.append(a)
+        gh, bad, words = GH(), "see up/secret#1", "not everyone who reads"
+        ref = {"owner": "sensein", "repo": "open", "n": 1}
+        self.assertFalse(cr.names_ok(c, ref, bad))
+        self.assertTrue(cr.names_ok(c, ref, "all fine"))
+        err = io.StringIO()
+        self.assertFalse(colab._post_audit({**c, "tiers": {"restricted": ["up/secret"], "lab": []}}, bad, lambda a: posts.append(a), err, "sensein/open#1"))
+        self.assertIn(words, err.getvalue())
+        plan = {"repo": "sensein/open", "title": "t", "body": bad, "scan": {}, "problems": [], "why": ""}
+        import colab_policy
+        with mock.patch.object(colab_policy, "critical_issue", return_value=plan):
+            err = io.StringIO()
+            self.assertEqual(colab.cmd_critical(c, "proj", "t", bad, post=True, client=(None, gh), out=io.StringIO(), err=err), 2)
+            self.assertIn(words, err.getvalue())
+        s = {"release_pr": None, "blockers": [], "approvers": [], "body": bad}
+        with mock.patch.object(st, "release_summary", return_value=s), self.assertRaisesRegex(ValueError, words):
+            st.open_release(gh, c, {"repo": "sensein/open", "title": "t", "release": "main", "branch": "b"}, MEMBERS)
+        for kind in ("task", "idea", "question"):
+            with self.subTest(kind), self.assertRaisesRegex(ValueError, words):
+                cv.post(c, kind, bad, "text", gh, "me", repo="open", members=MEMBERS, yes=True)
+        pr = {"node_id": "P", "head": {"sha": "a" * 40}, "base": {"ref": "main"}}
+        with mock.patch.object(GH, "get", return_value=pr), self.assertRaisesRegex(ValueError, words):
+            cv.vote(c, "sensein/open#1", "changes", bad, gh, "me", MEMBERS, sha="a" * 8)
+        d = {"id": "D", "url": "https://github.com/sensein/open/discussions/3"}
+        with mock.patch.object(kn, "_find", return_value=d), \
+                mock.patch.object(kn, "status_of", return_value={"node": {"space": "proj"}}), self.assertRaisesRegex(ValueError, words):
+            kn.review(gh, c, "me", 3, "reject", bad, MEMBERS)
+        c["knowledge"] = {"repo": "open"}
+        with self.assertRaisesRegex(ValueError, words):
+            kn.agenda_add(gh, c, "me", bad, "why", MEMBERS)
+        with self.assertRaisesRegex(ValueError, words):
+            kn.agenda_add(gh, c, "me", "an item", bad, MEMBERS)
+        self.assertEqual(posts, [])
+
+    # Posts without the names check, and why.
+    EXEMPT = {
+        "colab_bus": "the relay: fixed texts, and deliveries that move only to an equal or stricter tier",
+        "colab_digest": "machine-made, written for its own tier",
+        "colab_receipts": "a proposal made from the config, in the meta repo",
+        "colab.build_plan": "a fixed command text for a steward", "colab._main": "command-line options",
+        "colab._renew_lease": "the hold's own text, with a new time", "colab._test_beat": "a fixed text",
+        "colab._beat": "never names a repo from a stricter tier (_details_allowed)",
+        "colab_run.post_issue_comment": "its caller asks names_ok first (this test looks at the callers)",
+        "colab_verbs._rewrite_body": "the part's own lines; asks were checked with the report they came in",
+        "colab_verbs._release": "the hold's own text, with a new time",
+    }
+
+    def test_no_command_posts_without_the_check(self) -> None:
+        import ast
+        from pathlib import Path
+        missing = []
+        for path in sorted(Path(co.__file__).parent.glob("*.py")):
+            if path.stem in self.EXEMPT:
+                continue
+            tree = ast.parse(path.read_text())
+            for fn in [x for x in ast.walk(tree) if isinstance(x, ast.FunctionDef)]:
+                posts = checks = False
+                for x in ast.walk(fn):
+                    if isinstance(x, ast.Call):
+                        name = getattr(x.func, "attr", getattr(x.func, "id", ""))
+                        checks |= name in ("keep_names", "names_ok", "_clean_text")
+                        if name in ("_gh_send", "send", "graphql", "jdumps"):
+                            posts |= any(isinstance(d, ast.Dict) and any(getattr(k, "value", "") == "body" for k in d.keys) for d in x.args)
+                        posts |= name == "post_issue_comment"
+                    posts |= isinstance(x, ast.Constant) and x.value in ("--body", "body=")
+                if posts and not checks and f"{path.stem}.{fn.name}" not in self.EXEMPT:
+                    missing.append(f"{path.stem}.{fn.name}")
+        self.assertEqual(missing, [])
 
 
 if __name__ == "__main__":

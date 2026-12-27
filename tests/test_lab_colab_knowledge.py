@@ -15,11 +15,17 @@ colab, sync = people.colab, people.sync
 import colab_knowledge as kn  # noqa: E402
 
 
+REAL = colab._gh_json
+
+
 def setUpModule() -> None:
     people.setUpModule()
+    seen = {"proj": "private", "lab-colab": "private", "pub": "public"}  # what the names check in front of a post reads
+    colab._gh_json = lambda args: {"visibility": seen[args[1].split("/")[-1]]} if args[1].split("/")[-1] in seen else None
 
 
 def tearDownModule() -> None:
+    colab._gh_json = REAL
     people.tearDownModule()
 
 
@@ -719,16 +725,18 @@ class ProjectKnowledgeTests(unittest.TestCase):
         posted = []
         gh.get_orig = gh.get
         gh.get = lambda path, cache=False, conditional=True: ({"node_id": "I44"} if path.endswith("/issues/44") else
-                                                             {"private": True} if path == "/repos/sensein/lab-colab" else gh.get_orig(path, cache, conditional))
+                                                             {"private": True} if path in ("/repos/sensein/lab-colab", "/repos/sensein/proj") else gh.get_orig(path, cache, conditional))
         res = kn.surface(gh, c, "me", members=MEMBERS, ping=False)
         self.assertTrue(all("@a" not in d["body"] and "@b" not in d["body"] for d in gh.by_repo["proj"]))
         orig = gh.graphql
         gh.graphql = lambda q, v=None: posted.append(v) or {} if "addComment" in q else orig(q, v)
-        a = kn.announce(gh, c, "me", res, MEMBERS, "sensein/lab-colab#44")
+        a = kn.announce(gh, c, "me", res, MEMBERS, "sensein/proj#44")
         self.assertEqual((a["announced"], a["pinged"]), (3, ["a", "b"]))
         self.assertIn("@a @b: 3 knowledge findings", posted[0]["body"])
         again = kn.surface(gh, c, "me", members=MEMBERS, ping=False)               # a re-run still announces the batch
-        self.assertEqual(kn.announce(gh, c, "me", again, MEMBERS, "sensein/lab-colab#44")["announced"], 3)
+        self.assertEqual(kn.announce(gh, c, "me", again, MEMBERS, "sensein/proj#44")["announced"], 3)
+        with self.assertRaisesRegex(ValueError, "not everyone who reads sensein/lab-colab"):   # proj is restricted here
+            kn.announce(gh, c, "me", again, MEMBERS, "sensein/lab-colab#44")
         gh.get = lambda path, cache=False, conditional=True: {"private": False} if path == "/repos/sensein/pub" else None
         with self.assertRaises(ValueError):
             kn.announce_target(gh, c, "sensein/pub#1")

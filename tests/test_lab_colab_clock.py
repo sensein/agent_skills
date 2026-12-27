@@ -389,12 +389,12 @@ class RaceTests(th.Base):
         self.assertEqual(cc.load("S9")["claims"], [])
 
     def test_a_hold_that_cannot_be_read_again_is_given_back(self) -> None:
-        reads = [[], None]
-        with mock.patch.object(colab, "recent_comments", side_effect=lambda *a, **k: reads.pop(0)), \
+        gh = th.tv.GH()
+        with mock.patch.object(colab, "recent_comments", side_effect=lambda *a, **k: None if gh.posts else []), \
                 mock.patch.object(colab, "lease_refusal", return_value=None), \
                 mock.patch.object(colab, "_gh_json", side_effect=self.gh_json), mock.patch.object(cv, "_release", return_value=True):
             with self.assertRaisesRegex(ValueError, "could not be read again"):
-                cv.pick(th.tv.tk.cfg(), "sensein/proj#7", th.tv.GH(), "me", worktree=self.root, members={"me"})
+                cv.pick(th.tv.tk.cfg(), "sensein/proj#7", gh, "me", worktree=self.root, members={"me"})
 
     def test_the_first_renewal_settles_a_race_the_same_way(self) -> None:
         for mine, theirs, kept in ((2, 0, False), (0, 2, True), (0, 600, False), (600, 0, True)):
