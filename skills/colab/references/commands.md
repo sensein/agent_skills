@@ -41,8 +41,8 @@ Prefer review by more people to building checks that try to prove a human acted;
 - **To park** is to file one issue with the label `parked` (`colab.py tag <item> parked`) and these five lines: the steps; how often it happens, and how you know; the harm; the way around it; and **what would bring it back** (it is seen again, a person reports it, a goal needs it, a release). Then go on with the priorities.
 - **Seen again:** whoever meets it again adds a comment that begins with "Seen again" and says where.
 - **Reviews:** a reviewer blocks a change for new harm in normal use, and for harm without a word. A rare case that was there before, or that only a made-up order of steps shows, goes into the review as "can be parked". No more than one extra round for rare cases without asking the lead.
-- **Follow-up:** `brief` and the agenda show the parked list in one line: how many, and which were seen again. The lead decides at the group meeting. Parked is not closed. To bring one back, remove the label and say why.
-- **Override:** a person or an agent can fix a rare case now, or park a likely one, with the reason in the item. Security, privacy and safety faults are not parked; their details never go into a public issue.
+- **Follow-up:** `brief` and the agenda show the parked list in one line: how many, and which were seen again. The lead decides at the group meeting. Parked is not closed. To bring one back, remove the label and say why. The line can name issues of private repos: check it before the agenda goes anywhere public.
+- **Override:** anybody can fix a rare case now, with the reason in the item. Only a lead can park a likely one. Security, privacy and safety faults, and wrong data that others will use, are not parked. Work that is lost or wrong without a word is not parked before the program says so, unless a lead decides it. Details of a security fault never go into a public issue.
 
 A remote-control session takes a task on alone only when the check comes out "only its person is affected", or low risk inside its person's standing approvals. Otherwise it asks first.
 
