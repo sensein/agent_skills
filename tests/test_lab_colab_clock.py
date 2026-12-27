@@ -324,6 +324,25 @@ class FreeTests(unittest.TestCase):
         out = [hold("zed", until=far, assoc="NONE")]
         self.assertIn("unknown", self.why(m(60 * 25), out, sessions=False, activity=[("zed", m(60 * 20))]))  # still at work
 
+    def test_a_hold_that_was_given_back_takes_nothing_from_the_first(self) -> None:
+        first, back = hold("kab"), hold("b", at=m(1), cid=2)                # b was second, saw it, and gave it back
+        back["body"] = cc.with_status(back["body"], cc.released_block(m(1)), colab.LEASE)
+        for comments in ([first, back], [back, first]):
+            self.assertEqual([h["user"] for h in cl.newest_holds(comments)], ["kab"])
+            self.assertIn("kab's", self.why(m(5), comments, [session()]))    # a third person may not take it
+        self.assertEqual(colab.live_lease([first, back], m(5))["user"], "kab")
+        self.assertIsNone(colab.live_lease([back], m(5)))
+        self.assertEqual(cv._previous_owner({}, [first, back], None, "me", {"kab", "b"}), "kab")
+        self.assertEqual(cv._previous_owner({}, [back], None, "me", {"kab", "b"}), "b")
+
+    def test_a_release_ends_the_live_hold_not_one_given_back_later(self) -> None:
+        live, back, sent = hold("me", cid=7), hold("me", at=m(1), cid=8), []
+        back["body"] = cc.with_status(back["body"], cc.released_block(m(1)), colab.LEASE)
+        with mock.patch.object(colab, "issue_comments", return_value=[live, back]), \
+                mock.patch.object(colab, "_gh_send", side_effect=lambda how, path, data: sent.append(path) or True):
+            self.assertTrue(cv._release({"full": "sensein/proj", "n": 3}, "me"))
+        self.assertEqual(sent, ["repos/sensein/proj/issues/comments/7"])
+
     def test_a_long_lapsed_hold_is_no_hold(self) -> None:
         self.assertIsNone(self.why(m(60 * 27), [hold()], activity=[("kab", m(60 * 27 - 1))]))
 
