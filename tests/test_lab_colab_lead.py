@@ -2,6 +2,7 @@
 when agents may merge. Fake GitHub and clock throughout."""
 from __future__ import annotations
 
+import base64
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
@@ -208,12 +209,21 @@ class MergeGH(ts.FakeGH):
         self.comments = {1: [ts.comment("a", base="sandbox")]}
         self.labels, self.files, self.reviews, self.threads = [], ["x.py"], [], []
         self.workflow = self.meta = None
+        self.modes = ("100644", "100644")  # of ci.yml, before and after
 
     def get(self, path, cache=False, conditional=True):
         if path == "/repos/sensein/proj/issues/1":
             return {"user": self.prs[0]["user"], "pull_request": {}, "title": "t"}
         if "/pulls/1/files" in path:
             return [{"filename": f, "patch": self.patch, "changes": 1} for f in self.files] if path.endswith("&page=1") else []
+        if "/compare/" in path:
+            return {"merge_base_commit": {"sha": "b" * 40}}
+        if "/git/trees/" in path and path.endswith(":.github/workflows"):
+            side = 0 if "b" * 40 in path else 1
+            return {"tree": [{"path": "a.yml", "mode": "100644", "type": "blob", "sha": "other"}]
+                    + [{"path": "ci.yml", "mode": self.modes[side], "type": "blob", "sha": f"blob{side}"}] * bool(self.ci_yml[side])}
+        if "/git/blobs/blob" in path:
+            return {"encoding": "base64", "content": base64.b64encode(self.ci_yml[int(path[-1])].encode()).decode()}
         if path == "/repos/sensein/lab-colab/contents/.colab/config.toml":
             return self.meta
         if "/pulls/1/reviews" in path:
@@ -329,6 +339,48 @@ agents = "reviewed"
             self.assertFalse(got["agent_may_merge"], change)
             self.assertIn(word, le.merge_words(got))
         self.assertFalse(self.check(self.published(ok), agents="no")["agent_may_merge"])
+
+    CI = ("on: pull_request\njobs:\n  t:\n    strategy:\n      matrix:\n        shard: [1, 2]\n    steps:\n      - uses: actions/checkout@v4\n"
+          "      - name: A\n        if: matrix.shard == 1\n        run: node test/a_test.mjs\n")
+    MORE = "      - name: B (a minute)\n        if: matrix.shard == 2\n        run: node test/b_test.mjs\n"
+    STEPS = 'test_steps = { ".github/workflows/ci.yml" = { run = ["node test/<name>_test.mjs"] } }\n'
+
+    def with_tests(self, after: str, meta: str = META + STEPS, files=(".github/workflows/ci.yml", "x.py")) -> dict:
+        gh = MergeGH()
+        gh.meta, gh.files, gh.ci_yml = meta, list(files), (self.CI, after)
+        return gh
+
+    def test_agents_may_merge_new_tests_in_the_named_workflow_file(self) -> None:
+        got = self.check(self.with_tests(self.CI + self.MORE))
+        self.assertTrue(got["agent_may_merge"], got)
+        self.assertEqual(got["only_tests"], [".github/workflows/ci.yml"])
+        self.assertIn("only tests changed", le.merge_words(got))
+
+    def test_a_link_in_place_of_the_workflow_file_waits_for_a_person(self) -> None:
+        for modes in (("100644", "120000"), ("120000", "120000"), ("120000", "100644"), ("100644", "100755"), ("100644", "160000")):
+            gh = self.with_tests(self.CI + self.MORE)
+            gh.modes = modes  # GitHub's /contents/ would show the text of the file behind a link
+            got = self.check(gh)
+            self.assertFalse(got["agent_may_merge"], got)
+            self.assertIn("not an ordinary file", "; ".join(got["needs_person"]))
+
+    def test_everything_else_in_workflows_waits_for_a_person(self) -> None:
+        good, ci = self.CI + self.MORE, ".github/workflows/ci.yml"
+        for gh in (self.with_tests(good, self.META),  # off by default
+                   self.with_tests(self.CI.replace("@v4", "@v5") + self.MORE), self.with_tests(self.CI.partition("      - name")[0]), self.with_tests(""),
+                   self.with_tests(good, files=(ci, ".github/workflows/deploy.yml")), self.with_tests(good, files=(ci, ".github/CODEOWNERS")),
+                   self.with_tests(good, self.META + self.STEPS.replace("ci.yml", "other.yml")), self.with_tests(good, self.META + self.STEPS.replace("node test/<name>_test.mjs", "<name>")),
+                   self.with_tests(good, self.META + "test_steps = true\n"), self.with_tests(good, self.META + 'test_steps = { "x.py" = 1 }\n')):
+            got = self.check(gh)
+            self.assertFalse(got["agent_may_merge"], got)
+            self.assertIn("it changes /.github/", "; ".join(got["needs_person"]))
+        self.assertFalse(self.check(self.with_tests(good), human_review=["/.github/"])["agent_may_merge"])
+        gh = self.with_tests(good, self.META)
+        rule = {ci: {"run": ["node test/<name>_test.mjs"]}}
+        self.assertFalse(self.check(gh, test_steps=rule)["agent_may_merge"])  # the copy in use sets nothing
+        gh = self.with_tests(good)
+        gh.comments = {}
+        self.assertIn("a review", le.merge_words(self.check(gh)))  # the review stays
 
     def test_a_request_for_changes_stands_until_the_same_reviewer_takes_it_back(self) -> None:
         gh = MergeGH()
