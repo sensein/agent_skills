@@ -318,7 +318,7 @@ def newest_holds(comments: list[dict]) -> list[dict]:
         for m in marks:
             until, who = cc._parse(m["until"]), m["user"].lower()
             if until and (who not in best or until > best[who]["until"]):
-                best[who] = {"user": who, "until": until, "id": c.get("id"),
+                best[who] = {"user": who, "until": until, "id": c.get("id"), "trusted": trusted(c),
                              "seen": cc._parse(c.get("updated_at") or c.get("created_at"))}
     return [h for h in best.values() if not (h["seen"] and any(w != h["user"] and at > h["seen"] for at, w in placed))]
 
@@ -430,7 +430,9 @@ def _why_held(config, ref, item, comments, me, hold, now, gh_json, sessions, job
     if got["state"] in ("away", "restarting"):
         return f"{who}'s agent holds it: {got['note']}"
     urgent = got["state"] == "quiet" and is_urgent(config, item, lambda: _blocks(gh_json, ref))
-    if missed and (urgent or got["state"] == "stopped"):
+    # an outsider chooses the date on their hold, so without a full check it counts for a day after their last sign
+    lapsed = not hold["trusted"] and now - sign > timedelta(hours=RESTART_MAX_HOURS)
+    if missed and not lapsed and (urgent or got["state"] == "stopped"):
         return (f"{who}'s agent holds it ({until}), and whether they are at work is unknown: {' and '.join(missed)} could not "
                 "be read from here; somebody who can read it may pick it")
     if notes is not None:

@@ -315,6 +315,15 @@ class FreeTests(unittest.TestCase):
         self.assertEqual({h["user"] for h in cl.newest_holds([hold(), out])}, {"kab", "zed"})
         self.assertEqual([h["user"] for h in cl.newest_holds([hold(), hold("me", at=m(150), cid=2)])], ["me"])
 
+    def test_an_outsiders_far_date_does_not_block_who_cannot_check(self) -> None:
+        far = m(60 * 24 * 3000)
+        for assoc, minutes, free in (("NONE", 60 * 23, False), ("NONE", 60 * 25, True), ("MEMBER", 60 * 25, False)):
+            with self.subTest(assoc=assoc, minutes=minutes):
+                got = self.why(m(minutes), [hold("zed", until=far, assoc=assoc)], sessions=False)
+                self.assertIsNone(got) if free else self.assertIn("unknown", got)
+        out = [hold("zed", until=far, assoc="NONE")]
+        self.assertIn("unknown", self.why(m(60 * 25), out, sessions=False, activity=[("zed", m(60 * 20))]))  # still at work
+
     def test_a_long_lapsed_hold_is_no_hold(self) -> None:
         self.assertIsNone(self.why(m(60 * 27), [hold()], activity=[("kab", m(60 * 27 - 1))]))
 

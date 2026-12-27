@@ -506,21 +506,35 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
              f"Held with it: {', '.join(held_with)}." if held_with else "",
              impact]
     note = "\n\n".join(x for x in lines if x) + "\n\n" + cp.compose_takeover(me, before or None, now)
-    # the hold the heartbeat renews lives in its own comment, so the takeover note is never edited. It goes first: when
-    # somebody else was a moment earlier, there is no note to take back
-    _place_hold(gh, config, mref, me, f"Holding it while I finish it ({me}'s agent).\n\n{colab.compose_lease(me, hours, now)}", mcomments)
-    urls = {mref["ref"]: _comment(gh, config, mref, note)}
+    held = f"Holding it while I finish it ({me}'s agent).\n\n{colab.compose_lease(me, hours, now)}"
+    notes = [(mref, note)]
     for r in held_with:
         tr, ti, _ = read[r]
         b = _branch_of(gh, config, tr, ti)
         short = (f"{cp.HELD_TEXT} {me}'s takeover of {mref['ref']}, to finish it"
                  + (f"; please hold pushes to `{b}` until it is merged or closed." if b else ".")
                  + "\n\n" + cp.compose_takeover(me, before or None, now, of=mref["ref"]))
-        urls[r] = _comment(gh, config, tr, short)
-    uid = ((gh.graphql(Q_USER, {"login": me}) or {}).get("user") or {}).get("id")
-    for tr, ti, _ in read.values():
-        if ti.get("node_id") and uid:
-            gh.graphql(M_ASSIGN, {"id": ti["node_id"], "users": [uid]})
+        notes.append((tr, short))
+    for tr, text in [(mref, held), *notes]:  # all of them, before the first one is posted
+        _clean_text(config, text)
+    # the hold the heartbeat renews lives in its own comment, so the takeover note is never edited. It goes first: when
+    # somebody else was a moment earlier, there is no note to take back
+    hold_url = _place_hold(gh, config, mref, me, held, mcomments)
+    urls: dict[str, str] = {}
+    for tr, text in notes:
+        try:
+            urls[tr["ref"]] = _comment(gh, config, tr, text)
+        except Exception as e:  # noqa: BLE001 - whatever stopped it, half a takeover must not stay
+            raise ValueError(f"not taken over: the note on {tr['ref']} could not be posted ({str(e).removesuffix('; nothing was posted')[:160]}). "
+                             + _undo_takeover(gh, config, mref, me, members, now, hold_url, [t for t, _ in notes], urls)) from e
+    assigned = True
+    try:
+        uid = ((gh.graphql(Q_USER, {"login": me}) or {}).get("user") or {}).get("id")
+        for tr, ti, _ in read.values():
+            if ti.get("node_id") and uid:
+                gh.graphql(M_ASSIGN, {"id": ti["node_id"], "users": [uid]})
+    except (OSError, ValueError, RuntimeError):  # the notes say who has it: this only shows it
+        assigned = False
     lead_update = None
     if part is not None or st.BLOCK.search(body):
         lead_update = _rewrite_body(gh, mref, lambda b: cp.set_lead(b, me), expected=body)
@@ -539,9 +553,37 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
     import colab_sync as sync  # noqa: PLC0415
     receipts.record(sync, config, me, list(read))
     return {"taken_over": mref["ref"], "held_with": held_with, "from": before, "override": sorted(set(overridden)),
-            "urls": urls, "lead": me, "lead_update": lead_update, "branches_paused": branches, "rule": cp.RULE,
+            "urls": urls, "lead": me, "lead_update": lead_update, "assigned": assigned, "branches_paused": branches, "rule": cp.RULE,
             "note": "it stays yours until it is merged or closed; report --handoff needs --reason, and only named "
                     "interaction points (--ask) go back to others"}
+
+
+def _undo_takeover(gh, config: dict, ref: dict, me: str, members: set[str], at, hold_url: str, refs: list[dict],
+                   urls: dict[str, str]) -> str:
+    """After a takeover that failed halfway: end the notes that were posted (also one that arrived although its answer
+    was lost) and give the hold back. Returns what happened, in words."""
+    import colab  # noqa: PLC0415
+    import colab_parts as cp  # noqa: PLC0415
+    ended, left = [], []
+    for tr in refs:
+        try:
+            got = cp.active_takeover(colab.recent_comments(f"repos/{tr['full']}/issues/{tr['n']}"), members)
+            if tr["ref"] not in urls and not (got and got["user"] == me and got["at"] == cp._iso(at)):
+                continue
+            _comment(gh, config, tr, f"{cp.END_TEXT} ({me}'s agent): it could not be completed, so nothing changes here.\n\n"
+                                     f"{cp.compose_end(me, at)}")
+            ended.append(tr["ref"])
+        except Exception:  # noqa: BLE001
+            if tr["ref"] in urls:
+                left.append(tr["ref"])
+    try:
+        back = _release(ref, me, hold_url.rpartition("#issuecomment-")[2] if "#issuecomment-" in hold_url else None)
+    except Exception:  # noqa: BLE001
+        back = False
+    said = ["your hold was given back" if back else f"your hold on {ref['ref']} could not be given back: run report --handoff on it"]
+    said += [f"the note on {', '.join(ended)} was ended with a new comment"] if ended else []
+    said += [f"the note on {', '.join(left)} still says that you took it over: run report --handoff --release-lead --reason on it"] if left else []
+    return "; ".join(said)
 
 
 def _release(ref: dict, login: str, comment_id: str | None = None) -> bool:
