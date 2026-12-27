@@ -30,6 +30,8 @@ CONFIG = colab.load_config()
 colab_clock = colab._clock_mod()
 _slurm = colab_clock._run
 colab_clock._run = lambda args, run=None: _slurm(args, run) if run else None  # never the real squeue or scontrol
+_github_now = colab_clock.github_now
+colab_clock.github_now = lambda run=None: _github_now(run) if run else colab.datetime.now(colab.timezone.utc)
 
 
 # Hermetic: never read the member's COLAB_CONFIG, ~/.claude, caches, or tokens while these tests run.

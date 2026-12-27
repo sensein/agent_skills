@@ -195,14 +195,18 @@ class MaintenanceTests(unittest.TestCase):
 class FreeTests(unittest.TestCase):
     REF = "sensein/proj#3"
 
-    def why(self, now, comments, sessions=(), me="me", item=ISSUE, activity=(), blocking=(), jobs=None, notes=None):
+    def why(self, now, comments, sessions=(), me="me", item=ISSUE, activity=(), blocking=(), jobs=None, notes=None,
+            said=(), unread=()):
         def gh(args):
+            if any(u in args[1] for u in unread):
+                return None
             if "/activity?" in args[1]:
                 return [{"activity_type": "push", "actor": {"login": w}, "timestamp": cc._iso(at)} for w, at in activity]
+            if "/proj/issues/comments?" in args[1]:
+                return [{"user": {"login": w}, "created_at": cc._iso(at)} for w, at in said]
             return list(blocking) if args[1].endswith("/dependencies/blocking") else []
-        with mock.patch.object(colab, "_running_jobs", return_value=set()):
-            return cl.why_not_free(colab.load_config(), self.REF, item, comments, me, now, gh, list(sessions),
-                                   {} if jobs is None else jobs, notes)
+        return cl.why_not_free(colab.load_config(), self.REF, item, comments, me, now, gh,
+                               sessions if sessions is False else list(sessions), {} if jobs is None else jobs, notes)
 
     def test_plain_items_after_two_hours_urgent_ones_after_one(self) -> None:
         c = [hold()]
@@ -224,6 +228,66 @@ class FreeTests(unittest.TestCase):
         self.assertIsNotNone(self.why(m(130), c + [{"id": 2, "user": {"login": "kab"}, "created_at": cc._iso(m(30)), "body": "on it"}]))
         self.assertIsNotNone(self.why(m(130), c, activity=[("kab", m(40))]))
         self.assertIsNone(self.why(m(130), c, activity=[("other", m(40))]))
+
+    def test_any_session_of_the_holder_and_any_comment_in_the_repo_counts(self) -> None:
+        c = [hold()]  # three hours old; the session that placed it is gone
+        self.assertIsNone(self.why(m(180), c, [session()]))
+        after_restart = session(session="K2", beat=m(179), items=())
+        self.assertIn("last sign 2026-12-20T14:59:00Z", self.why(m(180), c, [session(), after_restart]))
+        self.assertIsNotNone(self.why(m(180), c, [session()], said=[("kab", m(179))]))
+        self.assertIsNone(self.why(m(180), c, [session()], said=[("other", m(179))]))
+        away = session(session="K2", beat=m(5), items=(), away=cl.parse_away({}, "+10h", "break", m(5)))
+        self.assertIn("a break", self.why(m(180), c, [session(), away]))
+
+    def test_what_cannot_be_read_is_unknown_and_not_free(self) -> None:
+        away = [hold(until=m(12 * 60))]  # said away for ten hours; the reader cannot see the session
+        text = self.why(m(300), away, sessions=False)
+        self.assertIn("until 2026-12-21 00:00 UTC", text)
+        self.assertIn("unknown: Session activity could not be read", text)
+        for part in ("/activity?", "/issues/comments?", "/pulls/comments?"):
+            self.assertIn("unknown", self.why(m(130), [hold()], [session()], unread=[part]), part)
+            self.assertIn("unknown", self.why(m(70), [hold()], [session()], unread=[part], item={"labels": ["P0"]}), part)
+        self.assertIsNone(self.why(m(130), [hold()], [session()]))
+        self.assertIsNone(self.why(m(27 * 60), [hold()], sessions=False))  # a day after its date it is no hold
+
+    def test_sessions_unread_or_only_partly_known_are_no_empty_list(self) -> None:
+        cfg = colab.load_config()
+        cfg["sessions"].update(issue=7, project_issues={"proj": 34})
+        gh = lambda a: None if "lab-colab" in a[1] else []  # noqa: E731
+        self.assertIs(colab.read_all_sessions(cfg, gh, T0), False)
+        self.assertEqual(colab.read_all_sessions(cfg, lambda a: [], T0), [])
+        cfg["sessions"]["issue"] = None  # what a sign-in for one repo knows
+        self.assertIs(colab.read_all_sessions(cfg, lambda a: [], T0), False)
+        cfg["sessions"]["issue"] = 7
+        self.assertIs(colab.read_all_sessions(cfg, lambda a: [{}] * 100, T0), False)  # more than is read
+
+    def test_a_running_cluster_job_keeps_it_and_one_that_cannot_be_checked_too(self) -> None:
+        c, s = [hold(until=m(600))], [session(waiting=["job:77"])]
+        for out, words in (("77\n", "waits on a running cluster job"), (None, "cannot be checked from here")):
+            with mock.patch.object(cl, "_run", return_value=out):
+                self.assertIn(words, self.why(m(300), c, s))
+        with mock.patch.object(cl, "_run", return_value=""):
+            self.assertIsNone(self.why(m(300), c, s))  # the job is done
+        with mock.patch.object(cl, "_run", return_value=None):
+            self.assertIsNone(self.why(m(700), c, s))  # its end has passed
+
+    def test_githubs_clock_decides(self) -> None:
+        run = fake("HTTP/2.0 200 OK\r\nDate: Sun, 20 Dec 2026 12:00:00 GMT\r\nX: y\r\n\r\n{}")
+        self.assertEqual(cl.github_now(run), T0)
+        self.assertIsNone(cl.github_now(fake(rc=1)))
+        with mock.patch.object(cl, "github_now", return_value=m(1)):  # this computer's own clock is years off
+            self.assertIn("last sign", self.why(None, [hold()], [session()]))
+        with mock.patch.object(cl, "github_now", return_value=None):
+            self.assertIn("time could not be read", self.why(None, [hold()], [session()]))
+
+    def test_a_heartbeat_is_as_old_as_its_comment(self) -> None:
+        def seen(clock):
+            c = {"id": 1, "user": {"login": "kab"}, "updated_at": cc._iso(T0), "body": colab.session_comment("K", "kab", clock, None, None)}
+            return colab.own_sessions([c])[0]["beat"]
+        self.assertEqual(seen(m(24 * 60)), T0)  # a clock that runs ahead
+        self.assertEqual(seen(m(-180)), T0)     # one that is behind
+        ahead = {"away": {"from": cc._iso(m(1440)), "until": cc._iso(m(2040)), "why": "break"}}
+        self.assertEqual(cl.read(ahead, T0, m(300), {}, TIMES)["state"], "away")
 
     def test_away_and_restart_keep_it_and_an_unchecked_restart_is_said(self) -> None:
         c = [hold()]
@@ -294,7 +358,65 @@ class BeatTests(th.Base):
             self.assertEqual(bool(cc.load("S1").get("claims")), kept, assoc)
 
 
+class RaceTests(th.Base):
+    """Two agents take the same item at the same time."""
+    BODY = "Picking this up\n\n<!-- colab-lease user=me until=2026-12-20T14:00:02Z -->"
+
+    def test_the_earlier_hold_stands(self) -> None:
+        ours = {**hold("me", at=T0 + timedelta(seconds=2), cid=12), "body": self.BODY}
+        old, first, later = hold("zed", cid=3), hold("kab", at=T0, cid=11), hold("kab", at=T0 + timedelta(seconds=3), cid=13)
+        self.assertEqual(cl.first_taker([], [first, ours], "", self.BODY), "kab")
+        self.assertIsNone(cl.first_taker([], [ours, later], "", self.BODY))
+        self.assertIsNone(cl.first_taker([old], [old, ours], "", self.BODY))  # the one that was free to take
+        self.assertEqual(cl.first_taker([], [first], "", self.BODY), "kab")   # ours does not show yet
+        self.assertIsNone(cl.first_taker([], [{**first, "author_association": "NONE"}, ours], "", self.BODY))
+        same = {**ours, "id": 11}  # another session of the same person, in the same second
+        self.assertEqual(cl.first_taker([], [same, ours], "https://github.com/o/r/issues/3#issuecomment-12", self.BODY), "me")
+
+    def test_pick_and_takeover_give_the_item_back_to_the_first(self) -> None:
+        rival, gave = hold("kab", at=T0, cid=11), []
+        for takeover in (False, True):
+            gh, reads = th.tv.GH(), [[], [rival]]
+            with mock.patch.object(colab, "recent_comments", side_effect=lambda *a, r=reads, **k: r.pop(0) if len(r) > 1 else r[0]), \
+                    mock.patch.object(colab, "lease_refusal", return_value=None), \
+                    mock.patch.object(colab, "_gh_json", side_effect=self.gh_json), \
+                    mock.patch.object(cv, "_release", side_effect=lambda *a: gave.append(a[1]) or True):
+                with self.assertRaisesRegex(ValueError, "kab took sensein/proj#7 a moment earlier; your hold was given back"):
+                    cv.pick(th.tv.tk.cfg(), "sensein/proj#7", gh, "me", worktree=self.root, takeover=takeover, reason="r",
+                            members={"me", "kab"}, session="S9")
+            self.assertEqual(len([q for q, _ in gh.posts]), 1)  # the hold only: nobody assigned, no takeover note
+        self.assertEqual(gave, ["me", "me"])
+        self.assertEqual(cc.load("S9")["claims"], [])
+
+    def test_a_hold_that_cannot_be_read_again_is_given_back(self) -> None:
+        reads = [[], None]
+        with mock.patch.object(colab, "recent_comments", side_effect=lambda *a, **k: reads.pop(0)), \
+                mock.patch.object(colab, "lease_refusal", return_value=None), \
+                mock.patch.object(colab, "_gh_json", side_effect=self.gh_json), mock.patch.object(cv, "_release", return_value=True):
+            with self.assertRaisesRegex(ValueError, "could not be read again"):
+                cv.pick(th.tv.tk.cfg(), "sensein/proj#7", th.tv.GH(), "me", worktree=self.root, members={"me"})
+
+    def test_the_first_renewal_settles_a_race_the_same_way(self) -> None:
+        for mine, theirs, kept in ((2, 0, False), (0, 2, True), (0, 600, False), (600, 0, True)):
+            cc.add_claim("S1", "sensein/proj#3", None, T0)
+            at = lambda s: T0 + timedelta(seconds=s)  # noqa: E731
+            self.leases["sensein/proj#3"] = {**hold("me", at=at(mine), until=m(300), cid=31), "created_at": cc._iso(at(mine))}
+            self.recent = [hold("kab", at=at(theirs), until=m(300), cid=30)]
+            self.beat(session="S1", now=m(20), force=True)
+            self.assertEqual(bool(cc.load("S1")["claims"]), kept, (mine, theirs))
+            (self.root / "cache/colab/beats/S1.json").unlink()
+
+
 class ShownTests(th.Base):
+    def test_silence_that_could_not_be_read_is_unknown(self) -> None:
+        self.cfg["spaces"] = {"proj": {"steward": "a", "repos": ["proj"]}}
+        read = colab.read_sessions(self.cfg, gh=lambda a: None, now_t=T0, jobs=lambda ids: set())
+        notes = colab.team_notes(self.cfg, read, {"kab"}, T0, gh=lambda a: [])
+        self.assertEqual((notes["no_heartbeat"], notes["sections"][0][1]), ([], ["Session activity could not be read, so that is unknown."]))
+        pr = {"user": {"login": "kab"}, "repository_url": "https://api.github.com/repos/sensein/proj"}
+        self.assertEqual(cl.no_heartbeat(self.cfg, [], {"kab"}, lambda a: {"items": [pr]} if "search/" in a[1] else None, T0, {}), [])
+        self.assertEqual(len(cl.no_heartbeat(self.cfg, [], {"kab"}, lambda a: {"items": [pr]} if "search/" in a[1] else [], T0, {})), 1)
+
     def test_hold_states(self) -> None:
         away = cl.parse_away({}, "+10h", "break", T0)
         for minutes, extra, state in ((10, {}, "active"), (70, {}, "quiet"), (130, {}, "stale"), (300, {"away": away}, "away")):

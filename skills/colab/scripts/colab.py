@@ -3991,7 +3991,9 @@ def parse_sessions(comments: list[dict]) -> list[dict]:
 def own_sessions(comments: list[dict]) -> list[dict]:
     """parse_sessions, keeping a marker only in a comment its own user wrote, per the API. A comment with no known
     author fails closed (dropped), so nobody can show sessions or holds for someone else."""
-    return [x for c in comments for x in parse_sessions([c]) if _author(c) and _author(c) == x["user"].lower()]
+    out = [{**x, "beat": _parse_time(c.get("updated_at")) or x["beat"]} for c in comments for x in parse_sessions([c])
+           if _author(c) and _author(c) == x["user"].lower()]
+    return out  # `beat` by GitHub's clock (when the comment was last written), not by the session's own
 
 
 def session_state(s: dict, now: datetime, stale_minutes: int, running_jobs: set[str], jobs: dict | None = None) -> str:
@@ -4220,8 +4222,16 @@ def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | N
         _gh_send("PATCH", f"repos/{m['repo']}/issues/comments/{lease['id']}",
                  {"body": cc.with_status(lease["body"], block, LEASE)})
         return None, f"taken over by {taker}", None
-    later = next((x for c in whole if renewed and isinstance(c, dict) and c.get("id") != lease.get("id") and _clock_mod().trusted(c)
-                  and (_parse_time(c.get("created_at")) or renewed) > renewed and not cc.is_released(c.get("body"))
+    placed, race = _parse_time(lease.get("created_at")), _clock_mod().RACE
+
+    def beats_ours(c: dict) -> bool:
+        at = _parse_time(c.get("created_at"))
+        if renewed or not (at and placed):
+            return bool(renewed and (at or renewed) > renewed)
+        # not renewed yet: of two holds taken at the same time the earlier one stands
+        return at > placed + race or (placed - race < at and (at, c.get("id") or 0) < (placed, lease.get("id") or 0))
+    later = next((x for c in whole if isinstance(c, dict) and c.get("id") != lease.get("id") and _clock_mod().trusted(c)
+                  and beats_ours(c) and not cc.is_released(c.get("body"))
                   for x in own_lease_markers(c) if (_parse_time(x["until"]) or now) > now), None)
     if later and not (taker and taker == user.lower()):
         return None, f"held by {later['user'] if later['user'].lower() != user.lower() else 'another of your sessions'}", None
@@ -4359,6 +4369,10 @@ def _read_beat_state(path: Path) -> dict | None:
     return data
 
 
+def _count(value) -> int:
+    return value if isinstance(value, int) and value > 0 else 0
+
+
 def _write_beat_state(path: Path, data: dict) -> None:
     """Write the beat state atomically: a temp file in the same directory, fsync, then os.replace."""
     tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
@@ -4396,8 +4410,10 @@ def _test_beat(config: dict, nonce: str, no_config: str = "") -> int:
     targets = [] if no_config else beat_targets(config, "*")
     why = no_config or ("" if targets else "the lab's settings name no Session activity issue")
     for repo, issue in targets:
-        if _gh_send("POST", f"repos/{repo}/issues/{issue}/comments",
-                    {"body": "Test heartbeat from `setup`; it is removed again.\n\n" + TEST_MARK.format(nonce)}):
+        sent = _gh_send("POST", f"repos/{repo}/issues/{issue}/comments",
+                        {"body": "Test heartbeat from `setup`; it is removed again.\n\n" + TEST_MARK.format(nonce)})
+        if sent:
+            print(f"wrote repos/{repo}/issues/comments/{sent.get('id')}")  # so `setup` can remove it when it cannot read it
             return 0
         why = "this GitHub sign-in could not write to the Session activity issue (it may cover only some repos)"
     if why:
@@ -4426,6 +4442,10 @@ def check_heartbeat(config: dict, command: str, runner=None, nonce: str | None =
             runner(["gh", "api", "-X", "DELETE", f"repos/{repo}/issues/comments/{c['id']}"], capture_output=True, text=True)
         if found:
             return True, ""
+    wrote = re.match(r"^wrote (repos/([^\s/]+/[^\s/]+)/issues/comments/\d+)\Z", said)
+    if wrote and wrote[2] in [t for t, _ in beat_targets(config, "*")]:
+        gone = runner(["gh", "api", "-X", "DELETE", wrote[1]], capture_output=True, text=True).returncode == 0
+        return False, "the test heartbeat was written but could not be read back" + ("" if gone else "; remove its comment by hand")
     if not read:
         return False, "this GitHub sign-in cannot read the Session activity issue (it may cover only some repos)"
     return False, said[:200] or "the hook ran and wrote nothing (an older copy of the skill, or a broken path in the hook)"
@@ -4470,7 +4490,7 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
     if not session:
         print("beat needs --session or hook input with session_id", file=sys.stderr)
         return 2
-    now = now or datetime.now(timezone.utc)
+    given, now = now, now or datetime.now(timezone.utc)
     # claims: this session's registry, wherever the hook runs; a colab-claim file in the cwd is adopted into it
     # (never one this session released, and never from the cwd of someone else's command: use_cwd=False)
     claims = cc.claims_for(session, cwd, claimed_item(cwd) if use_cwd else None, now)
@@ -4494,7 +4514,8 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
     if not (explicit or items or waiting or had or ct.is_lab_work(registry, now)):
         return 0  # a session that claimed nothing, waits on nothing and wrote to no space's repo is not lab work
     problem = no_config or ("" if beat_targets(config, registry.get("repo")) else "the lab's settings name no Session activity issue") or \
-        ("" if shutil.which("gh") else "the GitHub tool (gh) is not installed here") or str((last or {}).get("failed") or "")
+        ("" if shutil.which("gh") else "the GitHub tool (gh) is not installed here") or \
+        (str(last.get("failed") or "") if last and _count(last.get("fails")) > 1 else "")  # one lost connection is no news
     if problem and (from_hook or lab_work):
         if not from_hook or hook.get("hook_event_name") == "PostToolUse":  # an event that can carry text to the model
             text = ct.tell_once(session, problem)
@@ -4516,6 +4537,7 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
     if first_job:  # a finished Slurm job is no longer waited on (where squeue can tell)
         waiting = cc.update_waiting(session, [], False, running_jobs=_running_jobs)
         first_job = next((w[4:] for w in waiting if w.startswith("job:")), None)
+    here, now = now, given or cl.github_now() or now  # what others read carries GitHub's time; the throttle is local
     org, meta = config["org"]["name"], config["org"]["meta_repo"]
     user = (last or {}).get("user") or (_gh_json(["api", "user"]) or {}).get("login", "")
     patterns = config.get("scan", {}).get("patterns", {})
@@ -4594,12 +4616,12 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
     ours = cl.chain(config)
     comment_id, failed = None, "" if user else "gh is not signed in here, or GitHub did not answer"
     targets = beat_targets(config, registry.get("repo")) if user else []
-    was = (last or {}).get("target") or (targets[0][0] if targets else "")
-    targets.sort(key=lambda t: t[0] != was)  # where the last one went, first
+    fails = _count((last or {}).get("fails"))
+    ids = (last or {}).get("comment_ids")  # place -> the session's own comment there: edited in place, no search
+    ids = dict(ids) if isinstance(ids, dict) else {targets[0][0]: last["comment_id"]} if targets and (last or {}).get("comment_id") else {}
     sid = re.sub(r"[^A-Za-z0-9._-]", "-", session)[:64]
     since = datetime.fromisoformat(last["at"]) - timedelta(minutes=5) if last and last.get("at") else None
-    target = ""
-    for target, issue in targets:
+    for target, issue in targets:  # Session activity first, each time: a project's issue may be open to more people
         # a stricter repo is never named there
         shown = [e for e in entries if nameable(e["item"], target)]
         path = f"repos/{target}/issues/{issue}"
@@ -4608,28 +4630,30 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
                                agents=[a if not a.get("item") or nameable(a["item"], target) else {"at": a["at"]} for a in agents],
                                away=pause["away"], maint=pause["maint"], chain=ours)
         mine = _own_comment(path, SESSION, lambda m: m["id"] == sid, author=user,
-                            cached_id=(last or {}).get("comment_id") if target == was else None, since=since)
+                            cached_id=ids.get(target), since=since)
         if mine:
             sent = _gh_send("PATCH", f"repos/{target}/issues/comments/{mine['id']}", {"body": body})
         else:
             sent = _gh_send("POST", f"{path}/comments", {"body": body})
         comment_id = (sent or {}).get("id") or (mine or {}).get("id")
+        if comment_id:
+            ids[target] = comment_id
         if sent:
             failed = ""
             break
         failed = (f"this GitHub sign-in cannot write to the Session activity issue in {org}/{meta}. It may cover only some "
                   "repos; then a lead can name an issue in this project for it ([sessions] project_issues)")
+        if target in ids and not fails:
+            break  # it could write here before, so this is a lost connection: try again before going elsewhere
     kept = [e["item"] for e in entries if e["item"] in held]
-    out = {"at": now.isoformat(), "user": user, "job": first_job, "item": kept[0] if kept else None,
-           "items": kept, "failed": failed, "waiting": waiting, "lease_ids": lease_ids, "kinds": kinds,
+    out = {"at": here.isoformat(), "user": user, "job": first_job, "item": kept[0] if kept else None,
+           "items": kept, "failed": failed, "fails": fails + 1 if failed else 0, "waiting": waiting, "lease_ids": lease_ids, "kinds": kinds,
            "visibility": state["visibility"], "renewed": {i: t for i, t in renewed_at.items() if i in items}}
     if state.get("members"):
         out["members"] = state["members"]
-    if comment_id:
-        out["target"] = target
-        out["comment_id"] = comment_id  # the session's own comment: edited in place next time, no search
-    elif (last or {}).get("comment_id"):
-        out["comment_id"] = last["comment_id"]
+    out["comment_ids"] = ids
+    if not failed:
+        ct.works_again(session)
     _write_beat_state(state_file, out)
     return 0
 
@@ -4646,7 +4670,7 @@ def beat_without_hook(config: dict, session: str | None = None, home: Path | Non
         return
     try:
         cmd_beat(config, session, None, None, False, False, lab_work=True)
-        text = _touch_mod().tell_once(session, "the heartbeat hook is not installed, so only the lab-colab verbs send one")
+        text = _touch_mod().tell_once(session, _touch_mod().NO_HOOK)
         if text:
             print(text, file=sys.stderr)
     except Exception as e:  # noqa: BLE001 - the verb itself is done
@@ -6526,14 +6550,33 @@ def cmd_decisions(config: dict, login: str, since: str | None = None, client=Non
     return 0
 
 
-def all_sessions(config: dict, gh=None) -> list[dict]:
-    """Every session that sent a heartbeat (Session activity and the projects' own issues), each once, at its newest."""
+SESSION_PAGES, SESSION_DAYS = 10, 15  # comments read, 100 a page: those written since the longest absence began
+
+
+def read_all_sessions(config: dict, gh=None, now: datetime | None = None) -> list[dict] | bool:
+    """`all_sessions`, or False when a place where heartbeats go could not be read: then who is silent is unknown. So it
+    is for the settings of a sign-in for one repo, which know the project's issue only."""
+    missed: list[str] = []
+    try:
+        sessions = all_sessions(config, gh, now, missed)
+    except Exception:  # noqa: BLE001
+        return False
+    sess = config.get("sessions") or {}
+    return False if missed or (sess.get("project_issues") and not sess.get("issue")) else sessions
+
+
+def all_sessions(config: dict, gh=None, now: datetime | None = None, missed: list[str] | None = None) -> list[dict]:
+    """Every session that sent a heartbeat (Session activity and the projects' own issues), each once, at its newest.
+    `missed` gets the repos whose issue could not be read, or not to the end."""
     gh = gh or _gh_json
+    since = _iso((now or datetime.now(timezone.utc)) - timedelta(days=SESSION_DAYS))
     newest: dict[tuple[str, str], dict] = {}
     home = f"{config['org']['name']}/{config['org']['meta_repo']}"
     for repo, issue in beat_targets(config, "*"):
-        for page in range(1, 4):
-            batch = gh(["api", f"repos/{repo}/issues/{issue}/comments?per_page=100&page={page}"])
+        for page in range(1, SESSION_PAGES + 1):
+            batch = gh(["api", f"repos/{repo}/issues/{issue}/comments?per_page=100&since={since}&page={page}"])
+            if missed is not None and (not isinstance(batch, list) or (page == SESSION_PAGES and len(batch) >= 100)):
+                missed.append(repo)
             if not isinstance(batch, list):
                 break
             # a project's issue may be public: only people who belong to it count there
@@ -6554,13 +6597,13 @@ def read_sessions(config: dict, gh=None, now_t: datetime | None = None, jobs=Non
     if not beat_targets(config, "*"):
         return None
     cl = _clock_mod()
-    sessions = all_sessions(config, gh)
+    now_t, missed = now_t or cl.github_now() or datetime.now(timezone.utc), []
+    sessions = all_sessions(config, gh, now_t, missed)
     if jobs is None:
         jobs = _running_jobs
     ids = {x["job"] for x in sessions if x.get("job")} | {w[4:] for x in sessions for w in x.get("waiting") or []
                                                            if w.startswith("job:")}
     running = jobs(ids)
-    now_t = now_t or datetime.now(timezone.utc)
     t = cl.times(config)
     chains = cl.look_up(sessions, config) if chains is None else chains
     cc = _claims_mod()
@@ -6573,7 +6616,8 @@ def read_sessions(config: dict, gh=None, now_t: datetime | None = None, jobs=Non
     order = {"stale": 0, "quiet": 1, "restarting": 2, "away": 3, "waiting": 4, "active": 5, "released": 6}
     holds.sort(key=lambda h: (order[h["state"]], h["beat"]), reverse=False)
     agents.sort(key=lambda a: a["at"])  # the longest silent first
-    return {"counts": counts, "holds": holds, "agents": agents, "sessions": sessions, "chains": chains}
+    return {"counts": counts, "holds": holds, "agents": agents, "sessions": sessions, "chains": chains,
+            "missed": missed}
 
 
 def team_notes(config: dict, read: dict | None, members, now: datetime, gh=None, run=None, me: str = "") -> dict:
@@ -6588,9 +6632,12 @@ def team_notes(config: dict, read: dict | None, members, now: datetime, gh=None,
             out["sections"].append(("Maintenance", cl.maintenance_lines(config, out["maintenance"], gh)))
         if read is not None and members:
             import colab_lead as le  # noqa: PLC0415
-            out["coordinators"] = le.overview(config, sessions, members, gh, now, (read or {}).get("chains"))
+            out["coordinators"] = le.overview(config, False if read.get("missed") else sessions, members, gh, now, read.get("chains"))
             if out["coordinators"]:
                 out["sections"].append(("Who coordinates", [le.line(r, me) for r in out["coordinators"]]))
+        if read is not None and read.get("missed"):
+            out["sections"].append(("Who gives no sign", ["Session activity could not be read, so that is unknown."]))
+        elif read is not None and members:
             out["no_heartbeat"] = cl.no_heartbeat(config, sessions, members, gh, now, (read or {}).get("chains"))
             if out["no_heartbeat"]:
                 out["sections"].append(("Who gives no sign", [cl.no_heartbeat_line(out["no_heartbeat"], now)]))
@@ -6801,14 +6848,12 @@ def private_external_items(config: dict, login: str, gh=None, per_repo: int = 20
 def _still_held(config: dict, picks: list[dict], comments: dict[str, list[dict]], me: str) -> set[str]:
     """The urls of listed items whose hold lapsed while its holder is away, between two cluster jobs, or gave another
     sign: not free yet, so not offered. The sessions are read once, and only when there is such a hold."""
-    cl, now = _clock_mod(), datetime.now(timezone.utc)
+    cl = _clock_mod()
     rows = [c for c in picks if any(h["user"] != (me or "").lower() for h in cl.newest_holds(comments.get(c["url"], [])))]
     if not rows:
         return set()
-    try:
-        sessions = all_sessions(config)
-    except Exception:  # noqa: BLE001 - the pick's own check decides
-        sessions = []
+    now = cl.github_now()
+    sessions = read_all_sessions(config, now=now)
     return {c["url"] for c in rows if any(who != (me or "").lower() for who, _ in cl.busy_holds(
         config, f"{c['repo']}#{c['number']}", {"labels": c.get("labels") or []}, comments[c["url"]], me or "", now, sessions=sessions))}
 
@@ -7325,7 +7370,7 @@ def _main(argv: list[str] | None = None) -> int:
             print(f"beat: --wait takes job:<id>, ci:<run id>, review:<login>, or pr:<owner/repo#n>; got {bad[0]!r}", file=sys.stderr)
             return 2
         try:
-            away = _clock_mod().parse_away(config, args.away, args.because, datetime.now(timezone.utc)) if args.away else None
+            away = _clock_mod().parse_away(config, args.away, args.because, _clock_mod().github_now() or datetime.now(timezone.utc)) if args.away else None
         except ValueError as err:
             print(f"beat: {err}", file=sys.stderr)
             return 2

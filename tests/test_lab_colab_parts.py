@@ -304,7 +304,7 @@ class TakeoverTests(Base):
         self.assertIn("--reason", str(e.exception))
         res = cv.pick(cfg(), "sensein/proj#5", gh, "me", worktree=self.wt, takeover=True, reason="kab moved on")
         self.assertEqual((res["taken_over"], res["from"], res["lead"], res["lead_update"]), ("sensein/proj#5", "kab", "me", "written"))
-        note, hold = gh.bodies()
+        hold, note = gh.bodies()  # the hold first: who loses a race has no note to take back
         self.assertIn(f"{cp.TAKE_TEXT} (me's agent)", note)
         self.assertIn("Previous owner: @kab", note)
         self.assertIn("Affects: @kab (their branch), the proj space · Risk: low", note)
@@ -361,7 +361,7 @@ class TakeoverTests(Base):
         res = cv.pick(cfg(), "sensein/proj#5", gh, "a", worktree=self.wt, takeover=True, override=True,
                       reason="deadline; kab is away")
         self.assertEqual(res["override"], ["kab"])
-        self.assertIn("**Override:** a steward took this over while kab's session still held it", gh.bodies()[0])
+        self.assertIn("**Override:** a steward took this over while kab's session still held it", gh.bodies()[1])
 
     def test_override_authority_comes_from_the_repos_spaces_not_the_body(self) -> None:
         self.comments["5"] = [comment(3, f"hold\n\n{colab.compose_lease('kab', 1)}", "kab")]
@@ -389,8 +389,8 @@ class TakeoverTests(Base):
         self.assertEqual(sorted(res["held_with"]), ["sensein/proj#8", "sensein/proj#9"])
         self.assertEqual(sorted(res["branches_paused"]), ["piece-a", "piece-b"])
         bodies = gh.bodies()
-        self.assertEqual(len(bodies), 4)                                       # note, hold, two short holds
-        self.assertIn("Held with it: sensein/proj#8, sensein/proj#9", bodies[0])
+        self.assertEqual(len(bodies), 4)                                       # hold, note, two short holds
+        self.assertIn("Held with it: sensein/proj#8, sensein/proj#9", bodies[1])
         self.assertIn("of=sensein/proj#3", bodies[2])
         self.assertIn(cp.HELD_TEXT, bodies[2])
         self.assertNotIn("colab-lease", bodies[2])                             # not renewed by the heartbeat
@@ -419,7 +419,7 @@ class TakeoverTests(Base):
         self.comments["5"] = [comment(1, f"Picking this up\n\n{stale}", "kab", iso(NOW - timedelta(hours=3)))]
         gh = self.gh = GH(issues={5: issue(5, BLOCK.replace("space: proj", "space: infra"), by="kab")})
         cv.pick(cfg(), "sensein/proj#5", gh, "me", worktree=self.wt, takeover=True, reason="kab moved on")
-        note = gh.bodies()[0]
+        note = gh.bodies()[1]
         self.assertIn("Affects: @kab (their branch), the proj space · Risk: low", note)
         self.assertNotIn("infra", note)
 
