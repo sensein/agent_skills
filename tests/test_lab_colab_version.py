@@ -64,8 +64,9 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(cv.check(GH(), cfg, here)["state"], "current")          # newest skill commit is in the pin
         plugin(self.syn / "sensein~g3", "2026.11.29+abcdef1")
         self.assertEqual(cv.check(GH(pin="abcdef1" + "0" * 33), cfg, here)["state"], "restart")
-        self.assertEqual(cv.check(GH(pin="1234567" + "0" * 33), cfg, here)["state"], "sync_pending")
+        self.assertEqual(cv.check(GH(pin="1234567" + "0" * 33), cfg, here)["state"], "restart")  # newer on disk, if not the newest
         (self.syn / "sensein~g3" / ".claude-plugin" / "plugin.json").unlink()
+        self.assertEqual(cv.check(GH(pin="1234567" + "0" * 33), cfg, here)["state"], "sync_pending")
         import calendar
         old = calendar.timegm(time.strptime("2026-11-29T00:00:00", "%Y-%m-%dT%H:%M:%S"))
         r = cv.check(GH(status="ahead", date="2026-11-28T00:00:00Z"), cfg, here, now=old)
