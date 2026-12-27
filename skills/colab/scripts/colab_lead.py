@@ -267,7 +267,7 @@ def merge_policy(config: dict, full: str, base: str) -> dict:
     def one(name: str, t: dict) -> dict:
         return {"agents": "reviewed" if str(t.get("agents")).lower() == "reviewed" else "no", "from": name,
                 **{k: [str(x) for x in t.get(k) or []] for k in ("production", "sandbox", "human_review")},
-                **({"not_in_production": t["not_in_production"]} if t.get("not_in_production") else {})}
+                **{k: t[k] for k in ("not_in_production", "test_steps") if t.get(k)}}
     short = full.split("/")[-1] if full.lower().startswith(f"{org.lower()}/") else full
     for name in (f"{full}@{base}", f"{short}@{base}", full, short):
         if name.lower() in tables and (("@" in name) or "/" in name or name not in (config.get("spaces") or {})):
@@ -283,12 +283,9 @@ def not_in_production(gh, config: dict, full: str, base: str, now: datetime | No
     """`not_in_production = { by = "<lead>", at = <date> }` in the project's merge table: {"by", "at"}, or None. Read from
     the config on the meta repo's default branch, where changes are reviewed, never from the copy in use here. `by` must
     lead a space of the repo. Any gap means that it is not set."""
-    import tomllib  # noqa: PLC0415
     import colab_policy as po  # noqa: PLC0415
-    org = config["org"]
     try:
-        there = tomllib.loads(po._decode(gh.get(f"/repos/{org['name']}/{org['meta_repo']}/contents/.colab/config.toml", conditional=False)))
-        there["org"]  # noqa: B018 - an empty or partial file sets nothing
+        there = _reviewed_config(gh, config)
         said = merge_policy(there, full, base).get("not_in_production")
         by, at = str(said["by"]).strip().lstrip("@").lower(), str(said["at"])[:10]
         day = datetime.fromisoformat(at).replace(tzinfo=timezone.utc)
@@ -296,6 +293,41 @@ def not_in_production(gh, config: dict, full: str, base: str, now: datetime | No
     except (urllib.error.URLError, OSError, KeyError, TypeError, ValueError, AttributeError):
         return None
     return {"by": by, "at": at} if by in leads and day <= (now or datetime.now(timezone.utc)) else None
+
+
+def _reviewed_config(gh, config: dict) -> dict:
+    """The config on the meta repo's default branch: what loosens a rule counts only from there."""
+    import tomllib  # noqa: PLC0415
+    import colab_policy as po  # noqa: PLC0415
+    org = config["org"]
+    there = tomllib.loads(po._decode(gh.get(f"/repos/{org['name']}/{org['meta_repo']}/contents/.colab/config.toml", conditional=False)))
+    there["org"]  # noqa: B018 - an empty or partial file sets nothing
+    return there
+
+
+def test_steps(gh, config: dict, full: str, base: str, head: str, paths: list[str]) -> dict[str, str]:
+    """The workflow files this PR changes that the lead's `test_steps` names: {path: "" when only tests changed, by
+    colab_teststeps, else why a person looks}. Compared are the point where the PR left `base`, and its head."""
+    import urllib.parse  # noqa: PLC0415
+    import colab_policy as po  # noqa: PLC0415
+    import colab_teststeps as tt  # noqa: PLC0415
+    if not any(p.startswith("/.github/workflows/") for p in paths):
+        return {}
+    out: dict[str, str] = {}
+    try:
+        named = merge_policy(_reviewed_config(gh, config), full, base).get("test_steps")
+        named = {f: r for f, r in named.items() if tt.FILE.match(f) and f"/{f}" in paths} if isinstance(named, dict) else {}
+        out = dict.fromkeys((f"/{f}" for f in named), "it could not be read before and after")
+        if not named:
+            return {}
+        start = gh.get(f"/repos/{full}/compare/{urllib.parse.quote(base, safe='')}...{head}", conditional=False)["merge_base_commit"]["sha"]
+        for file, rule in named.items():
+            blobs = [gh.get(f"/repos/{full}/contents/{file}?ref={ref}", conditional=False) for ref in (start, head)]
+            if all(isinstance(b, dict) and b.get("type") == "file" for b in blobs):
+                out[f"/{file}"] = tt.check(*map(po._decode, blobs), rule)
+    except (urllib.error.URLError, OSError, KeyError, TypeError, ValueError, AttributeError):
+        pass
+    return out
 
 
 def merge_check(gh, config: dict, item: str, members: set[str] | None) -> dict:
@@ -328,8 +360,13 @@ def merge_check(gh, config: dict, item: str, members: set[str] | None) -> dict:
     listed = {x.lower() for x in pol["human_review"] if not x.startswith("/")} | set(HUMAN_LABELS)
     person += [f"label `{x}`" for x in sorted(cl._labels(pr) & listed)]
     facts = po.item_facts(gh, full, number)
-    paths = tuple(x for x in pol["human_review"] if x.startswith("/")) + tuple(po.TRUST_PATHS)
-    hit = sorted({p for p in paths for f in facts["paths"] if f.startswith(p)})
+    tests = test_steps(gh, config, full, base, head, facts["paths"])
+    only = [f for f, why in tests.items() if not why]  # the lead's own paths below count for these files too
+    hit = sorted({p for p in pol["human_review"] if p.startswith("/") for f in facts["paths"] if f.startswith(p)}
+                 | {p for p in po.TRUST_PATHS for f in facts["paths"] if f.startswith(p) and f not in only})
+    if only:
+        out["only_tests"] = [f.lstrip("/") for f in only]
+    person += [f"{f.lstrip('/')}: {why}" for f, why in tests.items() if why]
     if hit or facts.get("files_truncated"):
         person.append("it changes " + ", ".join(hit) if hit else "it changes more files than can be read")
     ci, scan, review = sk._ci(gh, config, full, head), sk._scan(gh, config, full, number), sk._review(gh, full, pr, members)
@@ -387,6 +424,7 @@ def _open_threads(gh, full: str, number: int) -> int | None:
 def merge_words(r: dict) -> str:
     early = r.get("not_in_production")
     said = f"; `{r['base']}` is not in production yet, says {early['by']} ({early['at']})" if early else ""
+    said += f"; in {', '.join(r['only_tests'])} only tests changed" if r.get("only_tests") else ""
     if r["agent_may_merge"]:
         return f"an agent may merge {r['item']} at {r['sha'][:10]} (`gh pr merge --match-head-commit {r['sha']}`){said}"
     ask = f"a person decides ({'; '.join(r['needs_person'])})" + (f": {', '.join(r['person'])}" if r.get("person") else "") if r["needs_person"] else ""

@@ -329,6 +329,9 @@ roadmap_stale_days = 14          # `brief` names a space whose work went on this
 # production = ["main"]
 # human_review = ["design", "/deploy/"]
 # not_in_production = { by = "<lead>", at = 2026-01-31 }  # remove it when the project goes live
+# Agents may merge changes of this workflow file that only add tests or move them; `run` lists what a test's command
+# looks like, `group_count` the variable that repeats the number of groups (leave it out if there is none):
+# test_steps = { ".github/workflows/ci.yml" = { run = ["node test/<name>_test.mjs"], group_count = "SHARDS" } }
 
 [sessions]
 # Session heartbeats. Claude Code hooks call `colab.py beat`; see SKILL.md.

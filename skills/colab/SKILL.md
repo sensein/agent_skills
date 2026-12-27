@@ -227,12 +227,14 @@ sandbox = ["sandbox"]                     # a clear result is enough here
 production = ["main"]                     # always a person
 human_review = ["design", "/deploy/"]     # labels, or paths that start with "/"
 # not_in_production = { by = "<lead>", at = 2026-01-31 }   # a lead says so: no branch here reaches production yet
+# test_steps = { ".github/workflows/ci.yml" = { run = ["node test/<name>_test.mjs"], group_count = "SHARDS" } }
 ```
 
 Before a merge, run `colab.py who-can merge <pr>`. An agent merges only when it says so, and only that commit:
 - CI is green on the exact head, the scan is clean, someone who did not write it reviewed that commit (`vote <pr> pass --sha ...`), and nothing is left to fix. One reviewer's `changes` stands on that commit until the same reviewer takes it back. Who pushed commits to it is no reviewer of it.
 - A person decides about production, a branch the lead did not list, the label `needs-human-review`, what `human_review` lists, and changes to `.colab/` or workflows. The agent waits for a lead's approval on GitHub; where the only lead wrote it, they merge it themselves. An agent never gives that approval.
 - **Not in production yet:** a branch that a workflow publishes from is production, also when it is listed as a sandbox. A lead can say that a project is not in production yet (`not_in_production`, with who and when). Then its branches need no person; every other rule above stays. It counts only from the meta repo's default branch, so by a reviewed change, and `who-can merge` says when it was used. Remove it when the project goes live.
+- **Tests in a workflow** (`test_steps`, off by default): agents may merge a change of the named workflow file that only adds tests or moves them between groups, after the usual review. A program compares the file before and after: every line outside the test steps must be the same, but for comments, the list and number of groups, and the time limit of that job. A test that is gone, another command, action, permission, setting or file, and whatever the program does not know, wait for a person. The setting counts only from the meta repo's default branch. See commands.md, `who-can`.
 - A person can always hold their own agents to less.
 
 ## Day-to-day: seven verbs for group + agents teamwork

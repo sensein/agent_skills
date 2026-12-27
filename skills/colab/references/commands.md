@@ -321,6 +321,13 @@ The impact check (proposed Constitution rule 9, agent_skills#90) uses them to na
    - **critical:** anyone; it lists the leads to @mention.
    - **merge:** whether an agent may merge this PR at its current commit, and what it waits on, by the lead's `[merge.*]` table (see "Who may merge" in SKILL.md).
 
+     With `test_steps = { "<workflow file>" = { run = [<forms>], group_count = "<name>" } }`, `only_tests` lists the workflow files in which only tests changed (`colab_teststeps.py`), so they need no person. The rules:
+     - A test step has a `name`, an optional `if: matrix.<key> == <n>`, an optional one-line `env`, and a `run` of a named form. `<name>` in a form stands for letters, digits, `_` and `-`; a form is plain words, with no shell signs.
+     - A new test stands next to other tests, in a group that exists, with an `env` that another test of the job has.
+     - A test may move to another group or place, and its name may change (names hold the expected times). It may not disappear or change its command or `env`.
+     - In the job of the tests, comments, the list of groups (1, 2, 3 and so on, at most 40) and the time limit (at most 60 minutes) may change. `group_count` names the variable that repeats the number of groups; it must fit the list.
+     - Everything else must be the same, letter by letter. Paths in `human_review` still wait for a person.
+
    `--at` evaluates against the config as it stood then.
 2. `colab.py release-paths <repo>` lists release branches and why:
    - a workflow there publishes or releases from them (and whether tagged releases publish);
