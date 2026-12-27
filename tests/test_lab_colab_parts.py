@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 import test_lab_colab_people as people  # noqa: E402
 import test_lab_colab_knowledge as tk  # noqa: E402
@@ -318,6 +319,79 @@ class TakeoverTests(Base):
         self.assertEqual(cp.load_record()[-1]["item"], "sensein/proj#5")
         # as GitHub would return the note, it counts
         self.assertEqual(cp.active_takeover([comment(2, note, "me", created=iso(datetime.now(timezone.utc)))], MEMBERS)["user"], "me")
+
+    def stack_of_two(self):
+        """A goal (3) with one open piece (9); the fake posts what is written, as GitHub would."""
+        goal = issue(3, "```stack\nrepo: sensein/proj\nbranch: stack/x\nrelease: main\nlead: kab\n```", by="kab")
+        gh = self.gh = GH(issues={3: goal, 9: issue(9, "", by="kab", pr=True)}, pulls={9: pr(9, "piece-b", "stack/x")},
+                          search=[{**goal, "labels": [{"name": "goal"}]}])
+        real = gh.graphql
+
+        def post(query, variables=None):
+            if "addComment" in query:
+                n = variables["id"].lstrip("IP_")
+                self.comments.setdefault(n, []).append(comment(50 + len(gh.posts), variables["body"], "me", iso(datetime.now(timezone.utc))))
+            return real(query, variables)
+        gh.graphql = post
+        return gh, post
+
+    def take(self, gh, reason="stalled"):
+        return cv.take_over(cfg(), "sensein/proj#3", gh, "me", reason=reason, worktree=self.wt, members=MEMBERS)
+
+    def test_every_note_is_checked_before_anything_is_posted(self) -> None:
+        gh, _ = self.stack_of_two()
+        with self.assertRaisesRegex(ValueError, "nothing was posted"):
+            self.take(gh, "see ghp_" + "A" * 36)
+        self.assertEqual((gh.posts, self.patched), ([], []))
+
+    def test_a_takeover_that_fails_halfway_is_undone(self) -> None:
+        for fail_at, ended in ((2, []), (3, ["sensein/proj#3"])):     # the main note; the note on the other piece
+            with self.subTest(fail_at):
+                self.comments.clear(), self.patched.clear()
+                gh, post = self.stack_of_two()
+                tries = []
+
+                def flaky(query, variables=None):
+                    tries.append(1) if "addComment" in query else None
+                    if "addComment" in query and len(tries) == fail_at:
+                        raise OSError("connection lost")
+                    return post(query, variables)
+                gh.graphql = flaky
+                with self.assertRaises(ValueError) as e:
+                    self.take(gh)
+                self.assertIn("not taken over", str(e.exception))
+                self.assertIn("your hold was given back", str(e.exception))
+                self.assertEqual("was ended" in str(e.exception), bool(ended))
+                self.assertIn("released", self.patched[-1][1]["body"])
+                self.assertIsNone(cp.active_takeover(self.comments["3"], MEMBERS))
+                self.assertFalse(any("addAssigneesToAssignable" in q for q, _ in gh.posts))
+                self.assertFalse((self.wt / ".git" / "colab-claim").exists())
+
+    def test_what_could_not_be_undone_is_said(self) -> None:
+        gh, post = self.stack_of_two()
+        tries = []
+
+        def dead(query, variables=None):
+            tries.append(1) if "addComment" in query else None
+            if len(tries) >= 3:
+                raise OSError("connection lost")
+            return post(query, variables)
+        gh.graphql = dead
+        with mock.patch.object(colab, "_gh_send", return_value=None), self.assertRaises(ValueError) as e:
+            self.take(gh)
+        self.assertIn("could not be given back: run report --handoff", str(e.exception))
+        self.assertIn("the note on sensein/proj#3 still says that you took it over", str(e.exception))
+
+    def test_a_failed_assignment_does_not_undo_the_takeover(self) -> None:
+        gh, post = self.stack_of_two()
+
+        def no_assign(query, variables=None):
+            if "addAssignees" in query:
+                raise RuntimeError("forbidden")
+            return post(query, variables)
+        gh.graphql = no_assign
+        res = self.take(gh)
+        self.assertEqual((res["taken_over"], res["assigned"]), ("sensein/proj#3", False))
 
     def test_from_naming_yourself_is_refused_and_a_detected_owner_still_needs_a_reason(self) -> None:
         gh = GH(issues={5: issue(5, BLOCK, by="kab", assignees=("kab",))})
