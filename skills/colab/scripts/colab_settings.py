@@ -2,8 +2,9 @@
 
 Run at the start of a verb, next to the version check, at most every CHECK_MINUTES for one clone. It fetches the default
 branch and fast-forwards to it. It never makes a merge commit, never stashes, resets or checks out, and leaves the clone
-alone when it is on another branch, has uncommitted changes or commits of its own, or comes from another repo. Then, if
-the clone lacks something, one plain line says so and what to do. Nothing here can stop a verb.
+alone when it is on another branch, has uncommitted changes or commits of its own, comes from another repo, or is pinned
+(PIN). Then one plain line says what the clone lacks and what to do, or, after an update, which changes in it are not
+known to be harmless. Nothing here can stop a verb.
 
 `beat` never calls this: see design.md, "Local copies stay up to date".
 """
@@ -29,6 +30,14 @@ NOT_INHERITED = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
                  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX")  # set when a verb runs inside someone's git hook
 # no hooks, no clean-up in the background, nothing that asks a question
 QUIET = ["-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "core.fsmonitor=false"]
+# What changes without a word: how things look and are sorted, and texts that nothing here runs or obeys. Any other
+# change goes in too, and one line names it. Add only what can change neither what runs, who decides, nor what is protected.
+HARMLESS = (("labels",), ("labels_space",), ("fields",), ("order",), ("sync", "board_days"), ("sync", "recent_days"))
+HARMLESS_FILE = re.compile(r"(?i)(?:README\.md|\.colab/roadmaps/(?!claude|agents|gemini)[\w-]+\.md|\.colab/staging/knowledge/[\w.-]+\.jsonld"
+                           r"|\.github/CODEOWNERS|\.github/workflows/[\w.-]+\.ya?ml)\Z")
+NAME = re.compile(r"[\w ./`-]{1,120}\Z", re.ASCII)
+NAMED = 6  # so many of them in the line
+PIN = "colab.pinned"  # git's own setting in the clone: true stops the update on this computer
 
 
 def _git(top: Path, *args: str, seconds: float = LOCAL_SECONDS) -> tuple[int, str]:
@@ -71,14 +80,41 @@ def _programs(settings: dict) -> dict:
     return {k: str(scan.get(k) or "") for k in ("command", "injection_command")} if isinstance(scan, dict) else {}
 
 
+def _flat(value, path: tuple = ()) -> dict:
+    """{path: value as text} for each single setting. As text, so that `true` and `1` are two different values."""
+    if isinstance(value, dict) and value:
+        return {k: v for key, below in value.items() for k, v in _flat(below, (*path, str(key))).items()}
+    return {path: json.dumps(value, sort_keys=True, default=repr)}
+
+
+def _to_name(top: Path, head: str, new: str, file: str, old: dict, now: dict) -> list[str]:
+    """What changes between two commits and a person should hear of: settings by name, and other files. Everything that
+    is not in HARMLESS or HARMLESS_FILE counts, so a setting or file nobody thought of is named too."""
+    a, b = _flat(old), _flat(now)
+    out = ["`" + ".".join(k) + "`" for k in [*b, *(k for k in a if k not in b)]
+           if a.get(k) != b.get(k) and not any(k[:len(h)] == h for h in HARMLESS)]
+    rc, raw = _git(top, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-ext-diff", head, new)
+    parts = raw.rstrip("\0").split("\0") if raw else []
+    if rc or len(parts) % 2:
+        return [*out, "files that could not be compared"]
+    for info, path in zip(parts[::2], parts[1::2]):
+        modes = set(info.lstrip(":").split()[:2])
+        plain = modes == {"100644"} if path == file else modes <= {"100644", "000000"} and HARMLESS_FILE.match(path)
+        if not plain:
+            out.append(f"the file `{path}`")
+    return [x if NAME.match(x) else "something with an unusual name" for x in out]
+
+
 def update(top: Path, expected: str, file: str = ".colab/config.toml") -> dict:
     """Bring the clone at `top` up to date with the default branch of `expected` ("owner/repo"), if that is safe
     and the settings `file` there can be read.
-    {"state": "current" | "updated" | "blocked" | "failed", "message"}."""
+    {"state": "current" | "updated" | "pinned" | "blocked" | "failed", "message"}."""
     at, pull = shlex.quote(str(top)), f"`git -C {shlex.quote(str(top))} pull --ff-only`"
 
     def no(state: str, why: str, todo: str) -> dict:
         return {"state": state, "message": f"the lab's settings on this computer were not updated: {why}. {todo}"}
+    if _git(top, "config", "--type=bool", "--get", PIN) == (0, "true"):
+        return no("pinned", f"{at} is pinned to the commit it is on", f"To let it update again: `git -C {at} config --unset {PIN}`")
     rc, url = _git(top, "remote", "get-url", "origin")
     m = GITHUB.match(url)
     if rc or not m or m["repo"].lower() != expected.lower():
@@ -94,7 +130,8 @@ def update(top: Path, expected: str, file: str = ".colab/config.toml") -> dict:
                  f"+refs/heads/{main}:{ref}", seconds=FETCH_SECONDS)
     if rc:
         return no("failed", "GitHub could not be reached, or did not let this computer read it", f"It is tried again later; by hand: {pull}")
-    rc, behind = _git(top, "rev-list", "--count", f"HEAD..{ref}")
+    (rc, new), (rc2, head) = (_git(top, "rev-parse", "--verify", "--quiet", f"{x}^{{commit}}") for x in (ref, "HEAD"))
+    rc, behind = (1, "") if rc or rc2 else _git(top, "rev-list", "--count", f"{head}..{new}")
     if rc or not behind.isdigit():
         return no("failed", f"{at} could not be compared with GitHub", f"By hand: {pull}")
     if behind == "0":
@@ -103,16 +140,17 @@ def update(top: Path, expected: str, file: str = ".colab/config.toml") -> dict:
     rc, branch = _git(top, "symbolic-ref", "--quiet", "--short", "HEAD")
     if rc or branch != main:
         return no("blocked", f"{at} is not on its branch {main} ({missing})", f"Finish the work there, then `git -C {at} switch {shlex.quote(main)}` and {pull}")
-    rc, ahead = _git(top, "rev-list", "--count", f"{ref}..HEAD")
+    rc, ahead = _git(top, "rev-list", "--count", f"{new}..{head}")
     if rc or ahead != "0":
         return no("blocked", f"{at} has commits that are not on GitHub's {main} ({missing})", "Move them to a branch and open a pull request")
     rc, dirty = _git(top, "status", "--porcelain", "--untracked-files=no")
     if rc or dirty:
         return no("blocked", f"{at} has uncommitted changes ({missing})", f"Commit them on a branch or undo them, then {pull}")
-    rc, text = _git(top, "show", f"{ref}:{file}")
+    # from here on only the two commits read above count, not what a name points to by now
+    rc, text = _git(top, "show", f"{new}:{file}")
     try:
-        new = {} if rc else tomllib.loads(text)
-        good = new["org"]["name"] and new["org"]["meta_repo"]
+        now = {} if rc else tomllib.loads(text)
+        good = now["org"]["name"] and now["org"]["meta_repo"]
     except (tomllib.TOMLDecodeError, KeyError, TypeError):
         good = False
     if not good:  # a mistake merged there must not stop everyone's verbs
@@ -121,12 +159,16 @@ def update(top: Path, expected: str, file: str = ".colab/config.toml") -> dict:
         old = tomllib.loads((top / file).read_text())
     except (OSError, ValueError):
         old = {}
-    if any(run and run != _programs(old).get(key) for key, run in _programs(new).items()):
+    if any(run and run != _programs(old).get(key) for key, run in _programs(now).items()):
         return no("blocked", f"the newest {file} in {expected} names another program to run on this computer", f"A person looks at `[scan]` there first, then {pull}")
-    rc, _ = _git(top, "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--quiet", "--no-stat", ref)
+    rc, _ = _git(top, "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--quiet", "--no-stat", new)
     if rc:
         return no("failed", f"git did not move {at} forward ({missing}); a file that git does not track may be in the way", f"By hand: {pull}")
-    return {"state": "updated", "message": ""}
+    if not (named := _to_name(top, head, new, file, old, now)):
+        return {"state": "updated", "message": ""}
+    more = f" and {len(named) - NAMED} more" if len(named) > NAMED else ""
+    return {"state": "updated", "message": f"the lab's settings on this computer were updated to commit {new[:12]}, which changes "
+                                           f"{', '.join(named[:NAMED])}{more}. To look: `git -C {at} diff {head[:12]} {new[:12]}`"}
 
 
 def refresh(config_path: str | Path | None, expected: str, fresh: bool = False, cache_dir: str | None = None,

@@ -63,7 +63,7 @@ class Base(unittest.TestCase):
         return subprocess.run(["git", "-C", str(where), *args], check=True, capture_output=True, text=True).stdout.strip()
 
     def push(self, text: str, file: str = ".colab/config.toml") -> None:
-        (self.far / file).parent.mkdir(exist_ok=True)
+        (self.far / file).parent.mkdir(parents=True, exist_ok=True)
         (self.far / file).write_text(text)
         self.git(self.far, "add", "-A")
         self.git(self.far, "commit", "-qm", "x")
@@ -162,6 +162,96 @@ class RefreshTests(Base):
         self.git(self.clone, "merge", "-q", "--ff-only", "origin/main")
         self.push(ORG + 'a = 1\n[scan]\ninjection_command = "sh -c x"\n')
         self.assertEqual(self.run_it()["state"], "updated")  # the same program as before
+
+    FULL = ORG + """[order]
+roadmap_stale_days = 14
+[run]
+root = "/a"
+python = "python3"
+[tiers]
+restricted = ["one", "two"]
+[scan]
+command = "python3 tools/scan.py"
+[scan.patterns]
+id = "S[0-9]+"
+[security]
+default_branch_ruleset = true
+"""
+
+    def named(self, *words: str) -> None:
+        """The update goes in, and one line names these."""
+        before, res = self.head(), self.run_it()
+        self.assertEqual((res["state"], self.head()), ("updated", self.git(self.far, "rev-parse", "HEAD")), res)
+        self.assertNotIn("\n", res["message"])
+        for w in (*words, f"diff {before[:12]} {self.head()[:12]}`") if words else ():
+            self.assertIn(w, res["message"])
+        if not words:
+            self.assertEqual(res["message"], "")
+
+    def test_a_change_that_is_not_known_to_be_harmless_is_named(self) -> None:
+        self.push(self.FULL.replace("[scan]\ncommand", "[scan]\n# command"))
+        self.named("`run.root`", "`run.python`")
+        self.push(self.FULL)
+        self.git(self.clone, "pull", "-q")  # a new program: a person's step
+        last = self.FULL
+        for a, b, name in (('python = "python3"', 'python = "/tmp/x"', "`run.python`"),
+                           ('root = "/a"', 'root = "/b"', "`run.root`"),
+                           ('name = "sensein"', 'name = "other"', "`org.name`"),
+                           ('meta_repo = "lab-colab"', 'meta_repo = "other"', "`org.meta_repo`"),
+                           ('["one", "two"]', '["one"]', "`tiers.restricted`"),
+                           ('id = "S[0-9]+"', 'id = ""', "`scan.patterns.id`"),
+                           ('id = "S[0-9]+"\n', "", "`scan.patterns.id`"),
+                           ("ruleset = true", "ruleset = 1", "`security.default_branch_ruleset`"),
+                           ("[run]", '["odd\\nname"]\nx = 1\n[run]', "an unusual name"),
+                           ("[run]", "[nobody_thought_of]\nx = 1\n[run]", "`nobody_thought_of.x`")):
+            with self.subTest(name):
+                self.assertIn(a, last)
+                self.push(self.FULL.replace(a, b))
+                self.named(name)
+                self.push(self.FULL)
+                self.named("changes")
+        self.push(self.FULL.replace("= 14", "= 7"))  # only the order of work
+        self.named()
+
+    def test_other_files_in_the_clone_are_named_too(self) -> None:
+        for file in ("README.md", ".colab/roadmaps/one.md", ".github/workflows/x.yml"):
+            self.push("text\n", file)
+            self.named()
+        for file in ("tools/scan.py", "CLAUDE.md", ".colab/roadmaps/CLAUDE.md", ".colab/subscriptions.toml", ".gitattributes", "docs/x.md"):
+            self.push("one\n", file)
+            self.named(f"the file `{file}`")
+        self.push("two\n", "tools/scan.py")  # another program behind the same command
+        self.named("the file `tools/scan.py`")
+        (self.far / "README.md").chmod(0o755)
+        self.push("text\n", "README.md")
+        self.named("the file `README.md`")
+        for i in range(9):
+            (self.far / f"f{i}").write_text("x")
+        self.push("x", "f9")
+        self.named("`f5` and 4 more")
+
+    def test_the_commit_that_was_checked_goes_in_not_a_later_one(self) -> None:
+        self.push(ORG + "[order]\na = 1\n")
+        checked, fake = self.git(self.far, "rev-parse", "HEAD"), cs._git
+
+        def late(top, *args, **kw):
+            if args[0] == "merge":  # someone else's fetch brings a newer commit at this moment
+                self.push(ORG + '[scan]\ncommand = "x"\n')
+                self.git(self.clone, "fetch", "-q")
+            return fake(top, *args, **kw)
+        with mock.patch.object(cs, "_git", late):
+            self.assertEqual(self.run_it()["state"], "updated")
+        self.assertEqual(self.head(), checked)
+
+    def test_a_pinned_clone_stays_on_an_earlier_commit(self) -> None:
+        first = self.head()
+        self.push(ORG + "a = 1\n")
+        self.named("`org.a`")
+        self.git(self.clone, "config", "colab.pinned", "true")  # the two commands in commands.md
+        self.git(self.clone, "reset", "-q", "--keep", first)
+        self.left_alone("is pinned", "pinned")
+        self.git(self.clone, "config", "--unset", "colab.pinned")
+        self.named("`org.a`")
 
     def test_two_at_once(self) -> None:
         self.run_it()
