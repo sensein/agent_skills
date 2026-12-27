@@ -246,6 +246,14 @@ def parse_wait(text: str) -> tuple[str, str] | None:
     return (kind.lower(), value.lstrip("@") if kind.lower() == "review" else value) if rx and rx.match(value) else None
 
 
+def wait_repo(wait: str) -> str | None:
+    """The repo a wait names (`pr:owner/repo#n`, `ci:owner/repo/<run>`), if any."""
+    kind, _, value = wait.partition(":")
+    if kind == "pr":
+        return value.partition("#")[0]
+    return value.rpartition("/")[0] or None if kind == "ci" else None
+
+
 def update_waiting(session: str, add: list[str], clear: bool, running_jobs=None, replace_jobs: bool = False) -> list[str]:
     """Persist what the session waits on: `add` entries join (validated), `clear` empties it first, `replace_jobs`
     drops earlier Slurm jobs (`beat --job` names the one job now waited on). With `running_jobs`, a Slurm job that
@@ -457,9 +465,10 @@ def describe(p: dict) -> str:
     return f"{p.get('stage') or 'unknown'}" + (f": {', '.join(bits)}" if bits else "")
 
 
-def compose_progress(items: list[dict], waiting: list[str], released: list[dict]) -> str:
-    """A second marker after the session marker (older readers ignore it): per-item progress, waits, releases."""
-    data = {"v": 1, "items": items, "waiting": waiting, "released": released}
+def compose_progress(items: list[dict], waiting: list[str], released: list[dict], **more) -> str:
+    """A second marker after the session marker (older readers ignore it): per-item progress, waits, releases, and
+    `more` keys that have a value (an older reader ignores those it does not know)."""
+    data = {"v": 1, "items": items, "waiting": waiting, "released": released, **{k: v for k, v in more.items() if v}}
     text = json.dumps(data, separators=(",", ":"), sort_keys=True).replace("--", "-\\u002d").replace(">", "\\u003e")
     return f"<!-- colab-progress {text} -->"
 
@@ -477,7 +486,8 @@ def parse_progress(body: str) -> dict | None:
     items = [clean(i) for i in data.get("items") or [] if isinstance(i, dict) and ITEM_RX.match(str(i.get("item")))]
     released = [{"item": r["item"], **({"at": r["at"]} if isinstance(r.get("at"), str) and ISO_RX.match(r["at"]) else {})}
                 for r in data.get("released") or [] if isinstance(r, dict) and ITEM_RX.match(str(r.get("item")))]
-    return {"items": items, "waiting": [w for w in data.get("waiting") or [] if isinstance(w, str) and parse_wait(w)],
+    import colab_touch  # noqa: PLC0415 - it imports this module
+    return {"items": items, "agents": colab_touch.clean_agents(data.get("agents")), "waiting": [w for w in data.get("waiting") or [] if isinstance(w, str) and parse_wait(w)],
             "released": released}
 
 
@@ -541,6 +551,23 @@ def hold_states(s: dict, now: datetime, stale_minutes: int, running: set[str]) -
         rows.append({"session": s["session"], "user": s["user"], "item": r["item"], "state": "released",
                      "note": f"released at {r.get('at')}", "beat": _iso(s["beat"]), "waiting": [], "progress": {}})
     return rows
+
+
+def agent_states(s: dict, now: datetime, stale_minutes: int) -> list[dict]:
+    """One row per item a session's subagent is on, apart from the coordinator's own holds: `at work`, or `silent`
+    once the subagent itself has done nothing for `stale_minutes`, however busy the coordinator is."""
+    rows = []
+    for a in s.get("agents") or []:
+        at = _parse(a["at"])
+        silent = now - at > timedelta(minutes=stale_minutes)
+        rows.append({"session": s["session"], "user": s["user"], "item": a.get("item"), "at": a["at"],
+                     "state": "silent" if silent else "at work"})
+    return rows
+
+
+def agent_line(a: dict) -> str:
+    return (f"@{a['user']}'s subagent on {a.get('item') or 'no named item'}: "
+            + (f"SILENT since {a['at']}" if a["state"] == "silent" else f"at work, last active {a['at']}"))
 
 
 def hold_line(h: dict) -> str:

@@ -6,7 +6,9 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -17,6 +19,7 @@ import test_lab_colab_verbs as tv  # noqa: E402
 
 colab, sync = people.colab, people.sync
 import colab_claims as cc  # noqa: E402
+import colab_touch as ct  # noqa: E402
 import colab_verbs as cv  # noqa: E402
 
 T0 = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
@@ -53,6 +56,15 @@ def make_repo(root: Path, name: str, remote_url: str | None = None) -> Path:
     if remote_url:
         git(wt, "remote", "set-url", "origin", remote_url)
     return wt
+
+
+def hook(command: str, session: str = "S", cwd=None, agent: str | None = None, stdout: str = "", **kw) -> dict:
+    """PostToolUse's JSON for a Bash call, as Claude Code 2.1 sends it (inside a subagent, agent_id is added)."""
+    return {"session_id": session, "transcript_path": "/t.jsonl", "cwd": str(cwd or "/"), "permission_mode": "default",
+            **({"agent_id": agent, "agent_type": "general-purpose"} if agent else {}),
+            "hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": command, "description": "d"},
+            "tool_response": {"stdout": stdout, "stderr": "", "interrupted": False, "isImage": False},
+            "tool_use_id": "toolu_1", "duration_ms": 20, **kw}
 
 
 class Base(unittest.TestCase):
@@ -375,7 +387,7 @@ class TierTests(Base):
         # the lab-tier Session activity issue may show it: the private repo is lab tier too
         self.assertIn("PR sensein/sailsprep#5", self.session_body())
 
-    def test_restricted_or_unknown_source_gives_the_stage_only_in_session_activity(self) -> None:
+    def test_a_restricted_or_unknown_repo_is_never_named_in_session_activity(self) -> None:
         wt = make_repo(self.root, "secret", "https://github.com/sensein/restricted-data.git")
         self.cfg.setdefault("tiers", {})["restricted"] = ["restricted-data"]
         self.visibility["sensein/restricted-data"] = "private"
@@ -383,9 +395,30 @@ class TierTests(Base):
         self.leases["sensein/restricted-data#4"] = {"id": 71, "body": colab.compose_lease("me", 0.75, T0)}
         self.beat({"session_id": "T2", "cwd": str(self.root)}, now=T0)
         self.assertIn("PR sensein/restricted-data#5", self.leases["sensein/restricted-data#4"]["body"])  # same repo
-        [s] = colab.parse_sessions([{"id": 1, "body": self.session_body()}])
-        self.assertEqual(set(s["progress"][0]), {"item", "stage", "lease_until"})
+        self.assertNotIn("restricted-data", self.session_body())
         self.assertNotIn("feat", self.session_body())
+        cc.add_claim("T3", "sensein/unreadable#4", None, T0)
+        self.beat({"session_id": "T3", "cwd": str(self.root)}, now=T0)
+        self.assertNotIn("unreadable", self.session_body())
+
+    def test_no_private_repo_is_named_through_a_wait_a_release_or_a_subagent(self) -> None:
+        self.cfg.setdefault("tiers", {})["restricted"] = ["hidden"]
+        self.visibility.update({"sensein/hidden": "private", "sensein/site": "public"})
+        self.cfg["spaces"] = {"s": {"repos": ["hidden", "a", "site"]}}
+        cc.add_claim("T4", "sensein/hidden#8", None, T0)
+        cc.drop_claim("sensein/hidden#8", T0)
+        cc.add_claim("T4", "sensein/site#2", make_repo(self.root, "site", "https://github.com/sensein/site.git"), T0)
+        self.leases["sensein/site#2"] = {"id": 72, "body": colab.compose_lease("me", 0.75, T0)}
+        cc.update_waiting("T4", ["pr:sensein/hidden#9", "ci:sensein/hidden/77", "pr:sensein/a#1"], False)
+        self.beat(hook("gh pr comment 9 -R sensein/hidden --body x", session="T4", agent="ag1"), now=T0)
+        body = self.session_body()
+        self.assertNotIn("hidden", body)
+        self.assertIn("pr:sensein/a#1", body)  # the same tier: named
+        self.assertIn("no item named (last active 2026-12-20T12:00:00Z)", body)
+        lease = self.leases["sensein/site#2"]["body"]  # a public item names no private repo, not even the lab-tier one
+        self.assertIn("<!-- colab-status -->", lease)
+        for private in ("hidden", "sensein/a"):
+            self.assertNotIn(private, lease)
 
 
 class ReleaseStaysReleasedTests(Base):
@@ -620,3 +653,398 @@ class SessionKeyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TouchTests(Base):
+    """What starts a heartbeat without a pick or a wait: a write to a repo of a configured space, seen locally."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg["spaces"] = {"s": {"stewards": ["me"], "repos": ["proj", "partner/lib"]}}
+        self.proj = make_repo(self.root, "proj", "git@github.com:sensein/proj.git")
+        self.mine = make_repo(self.root, "mine", "https://github.com/me/mine.git")
+
+    def touched(self, command, cwd=None, **kw):
+        return ct.touched(hook(command, cwd=cwd or self.mine, **kw), self.cfg)
+
+    def test_writes_that_count(self) -> None:
+        proj, both = str(self.proj), {"repo": "sensein/proj", "item": "sensein/proj#5"}
+        repo = {"repo": "sensein/proj", "item": None}
+        for command, cwd, want in (
+                ("git push", proj, repo),
+                ("git commit -m 'x' && git push -u origin feat 2>&1 | tail -3", proj, repo),
+                (f"cd {proj} && git push", None, repo),
+                (f"git -C {proj} push origin HEAD", None, repo),
+                ("GIT_TERMINAL_PROMPT=0 timeout 60 git push https://github.com/sensein/proj.git HEAD:x", None, repo),
+                ("gh pr comment 5 -R sensein/proj --body hi", None, both),
+                ("gh pr merge --squash 5 --repo sensein/proj", None, both),
+                ("gh issue comment https://github.com/sensein/proj/issues/5 --body-file /tmp/x", None, both),
+                ("R=sensein/proj; gh pr edit 5 -R $R --title t", None, both),
+                ("gh pr comment 5 -R sensein/proj --body \"$(cat <<'EOF'\nit's done; see `git push`\nEOF\n)\"", None, both),
+                ("gh api -X PATCH repos/sensein/proj/issues/5 -f state=open", None, both),
+                ("gh api repos/sensein/proj/issues/5/comments --field body=hi", None, both),
+                ("gh issue comment 7 -R partner/lib --body x", None, {"repo": "partner/lib", "item": "partner/lib#7"}),
+                ("python3.11 /s/colab.py report sensein/proj#5 --file r.md", None, both),
+                ("python3.11 /s/colab.py beat --item sensein/proj#5", None, both),
+                ("python3.11 /s/colab.py post task T --file t.md", None, {"repo": "sensein/lab-colab", "item": None})):
+            with self.subTest(command=command):
+                self.assertEqual(self.touched(command, cwd), want)
+        self.assertEqual(self.touched("gh pr create -R sensein/proj --fill", stdout="https://github.com/sensein/proj/pull/5\n"), both)
+
+    def test_what_does_not_count(self) -> None:
+        proj = str(self.proj)
+        for command, cwd in (
+                ("git push", None),                                    # another repo
+                ("git push --dry-run", proj), ("git stash push", proj), ("git status", proj), ("echo git push", proj),
+                ("gh pr view 5 -R sensein/proj", None), ("gh api repos/sensein/proj/issues/5", None),
+                ("gh pr comment 5 -R someone/else --body sensein/proj", None),
+                ("cat > /tmp/x <<EOF\ngit push\ngh pr comment 5 -R sensein/proj\nEOF", proj),
+                ("gh pr comment 5 -R \"$UNKNOWN\" --body x", proj),
+                ("gh pr comment 'unbalanced", proj)):
+            with self.subTest(command=command):
+                self.assertIsNone(self.touched(command, cwd))
+        self.assertIsNone(ct.touched({**hook("git push", cwd=proj), "tool_response": {"interrupted": True}}, self.cfg))
+        self.assertIsNone(ct.touched({"tool_name": "Read", "tool_input": {"file_path": "/x/git push"}}, self.cfg))
+
+    def test_the_github_connector_counts_for_writes_only(self) -> None:
+        def call(tool):
+            return ct.touched({"tool_name": tool, "tool_input": {"owner": "sensein", "repo": "proj", "issue_number": 5}}, self.cfg)
+        self.assertEqual(call("mcp__github__add_issue_comment"), {"repo": "sensein/proj", "item": "sensein/proj#5"})
+        self.assertIsNone(call("mcp__github__issue_read"))
+        self.assertIsNone(call("mcp__github__list_issues"))
+
+    def test_a_push_starts_the_heartbeat_and_it_goes_on(self) -> None:
+        self.beat(hook("git push", session="P1", cwd=self.proj), now=T0)
+        [(method, path, body)] = self.sent
+        self.assertEqual((method, path), ("POST", "repos/sensein/lab-colab/issues/7/comments"))
+        self.assertEqual(body["body"], "Session `P1` of @me: last activity 2026-12-20T12:00:00Z.\n\n"
+                         "<!-- colab-session id=P1 user=me beat=2026-12-20T12:00:00Z -->\n"
+                         '<!-- colab-progress {"items":[],"released":[],"v":1,"waiting":[]} -->')  # no command, path or branch
+        other = hook("ls", session="P1", cwd=self.mine)
+        self.beat(other, now=T0 + timedelta(minutes=5))
+        self.assertEqual(len(self.sent), 1)  # at most one write per ten minutes
+        self.beat(other, now=T0 + timedelta(minutes=11))
+        self.assertEqual(len(self.sent), 2)
+        self.beat(other, now=T0 + timedelta(hours=25))  # a day after its last write to a lab repo it stops
+        self.assertEqual(len(self.sent), 2)
+
+    def test_an_unrelated_session_makes_no_network_call_and_leaves_no_file(self) -> None:
+        with mock.patch.object(colab, "_gh_json", side_effect=AssertionError("network")), \
+                mock.patch.object(colab, "_gh_send", side_effect=AssertionError("write")):
+            for command in ("git push", "gh pr comment 1 -R me/mine --body x", "ls", "gh pr view 5 -R sensein/proj"):
+                for agent in (None, "ag"):
+                    with mock.patch("sys.stdin", io.StringIO(json.dumps(hook(command, session="U", cwd=self.mine, agent=agent)))):
+                        self.assertEqual(colab.cmd_beat(self.cfg, None, None, None, True, False), 0)
+        self.assertFalse(cc._path("U").exists())
+
+
+class MissingHeartbeatTests(Base):
+    """The agent is told once, with the reason, and never blocked."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg["spaces"] = {"s": {"repos": ["proj"]}}
+        self.write = "gh pr comment 5 -R sensein/proj --body x"
+
+    def said(self, given, **kw) -> str:
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            self.assertEqual(self.beat(given, **kw), 0)
+        return out.getvalue()
+
+    def test_no_gh(self) -> None:
+        with mock.patch.object(colab.shutil, "which", return_value=None):
+            text = self.said(hook(self.write), now=T0)
+            again = self.said(hook(self.write), now=T0 + timedelta(minutes=30))
+        given = json.loads(text)["hookSpecificOutput"]
+        self.assertEqual(given["hookEventName"], "PostToolUse")
+        self.assertIn("no heartbeat goes out: the GitHub tool (gh) is not installed here", given["additionalContext"])
+        self.assertNotIn("\n", given["additionalContext"])
+        self.assertEqual((again, self.sent), ("", []))
+
+    def test_no_config_and_no_issue(self) -> None:
+        self.assertIn("COLAB_CONFIG) cannot be read", self.said(hook(self.write), now=T0, no_config="the lab's settings file (COLAB_CONFIG) cannot be read"))
+        self.assertEqual(self.sent, [])
+        self.cfg["sessions"]["issue"] = 0
+        self.assertIn("name no Session activity issue", self.said(hook(self.write, session="S2"), now=T0))
+
+    def test_two_failed_writes_are_told_at_the_next_tool_call(self) -> None:
+        with mock.patch.object(self, "send", return_value=None):
+            self.assertEqual(self.said(hook(self.write), now=T0), "")  # found out in the background
+            self.assertEqual(self.said(hook("ls"), now=T0 + timedelta(minutes=11)), "")
+            stop = {"session_id": "S", "cwd": "/", "hook_event_name": "Stop"}
+            self.assertEqual(self.said(stop, now=T0 + timedelta(minutes=12)), "")  # Stop has no way to tell the model
+            text = self.said(hook("ls"), now=T0 + timedelta(minutes=13))
+            self.assertIn("cannot write to the Session activity issue in sensein/lab-colab", text)
+            self.assertEqual(self.said(hook("ls"), now=T0 + timedelta(minutes=25)), "")
+
+    def test_one_lost_connection_is_no_alarm_and_hides_no_later_one(self) -> None:
+        at = lambda m: T0 + timedelta(minutes=m)  # noqa: E731
+        for start in (0, 100):  # the second round is a new break, after heartbeats that arrived
+            with mock.patch.object(self, "send", return_value=None):
+                self.assertEqual(self.said(hook(self.write), now=at(start)), "")
+            for m in (1, 11, 21):
+                self.assertEqual(self.said(hook("ls"), now=at(start + m)), "")
+            with mock.patch.object(self, "send", return_value=None):
+                said = [self.said(hook("ls"), now=at(start + m)) for m in (40, 51, 52, 63, 64)]
+            self.assertEqual([bool(s) for s in said], [False, False, True, False, False])
+            self.assertEqual(self.said(hook("ls"), now=at(start + 75)), "")  # it works again
+
+    def test_a_missing_hook_is_not_told_again_after_a_heartbeat_that_arrived(self) -> None:
+        self.assertTrue(ct.tell_once("S", ct.NO_HOOK))
+        self.assertTrue(ct.tell_once("S", "x"))
+        ct.works_again("S")
+        self.assertIsNone(ct.tell_once("S", ct.NO_HOOK))
+        self.assertTrue(ct.tell_once("S", "x"))
+
+    def test_a_write_counts_as_lab_work_for_a_few_hours_only(self) -> None:
+        self.said(hook(self.write), now=T0)
+        self.said(hook("ls"), now=T0 + timedelta(hours=3))
+        self.assertEqual(len(self.sent), 2)
+        self.said(hook("ls"), now=T0 + timedelta(hours=5))
+        self.assertEqual(len(self.sent), 2)
+
+    def test_an_unrelated_session_is_told_nothing(self) -> None:
+        with mock.patch.object(colab.shutil, "which", return_value=None):
+            self.assertEqual(self.said(hook("ls")), "")
+
+    def test_a_verb_without_a_hook_sends_one_and_says_so_once(self) -> None:
+        home = self.root / "home"
+        with mock.patch.object(colab, "cmd_beat") as beat, mock.patch("sys.stderr", io.StringIO()) as err:
+            colab.beat_without_hook(self.cfg, "V", home=home)
+            colab.beat_without_hook(self.cfg, "V", home=home)
+        self.assertEqual(beat.call_count, 2)
+        self.assertEqual(err.getvalue().count("the heartbeat hook is not installed"), 1)
+        (home / ".claude").mkdir(parents=True)
+        live = f"python3.11 {Path(colab.__file__).resolve()} beat --from-hook"
+        (home / ".claude" / "settings.json").write_text(json.dumps({"hooks": {"PostToolUse": [{"hooks": [{"command": live}]}]}}))
+        with mock.patch.object(colab, "cmd_beat", side_effect=AssertionError("the hook does it")):
+            colab.beat_without_hook(self.cfg, "V", home=home)
+
+
+class SubagentTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.cfg["spaces"] = {"s": {"repos": ["a", "b"]}}
+
+    def sessions(self):
+        return colab.parse_sessions([{"id": 1, "body": self.session_body()}])[0]
+
+    def test_a_subagents_tool_use_keeps_the_heartbeat_fresh(self) -> None:
+        self.beat(hook("gh pr comment 1 -R sensein/a --body x"), now=T0)
+        for m in range(1, 61):  # the coordinator is idle for an hour; only its subagent works
+            self.beat(hook("ls", agent="ag1"), now=T0 + timedelta(minutes=m))
+        self.assertEqual(self.sessions()["beat"], T0 + timedelta(hours=1))
+        self.assertEqual(len(self.sent), 7)  # one comment, once per ten minutes
+        self.assertEqual({p.rpartition("/")[2] for _, p, _ in self.sent}, {"comments"})
+
+    def test_items_and_last_activity_only(self) -> None:
+        self.beat(hook("gh pr comment 1 -R sensein/a --body secret-words", agent="ag1", cwd="/home/x/secret-path"), now=T0)
+        self.beat(hook("python3.11 /s/colab.py beat --item sensein/b#2", agent="ag2"), now=T0 + timedelta(minutes=2))
+        self.beat(hook("ls", agent="ag3"), now=T0 + timedelta(minutes=3))
+        self.beat(hook("ls"), now=T0 + timedelta(minutes=12))
+        body = self.session_body()
+        self.assertIn("Subagents: no item named (last active 2026-12-20T12:03:00Z); sensein/b#2 (last active "
+                      "2026-12-20T12:02:00Z); sensein/a#1 (last active 2026-12-20T12:00:00Z).", body)
+        for private in ("ag1", "ag2", "secret", "general-purpose"):
+            self.assertNotIn(private, body)
+
+    def test_a_subagent_in_a_claims_worktree_is_on_that_item(self) -> None:
+        cc.add_claim("S", "sensein/a#4", self.root, T0)
+        ct.note("S", hook("ls", agent="ag1", cwd=self.root / "src"), None, T0)
+        self.assertEqual(ct.agent_rows(cc.load("S"), T0), [{"item": "sensein/a#4", "at": "2026-12-20T12:00:00Z"}])
+
+    def test_silent_is_told_apart_from_a_busy_coordinator(self) -> None:
+        self.beat(hook("gh pr comment 1 -R sensein/a --body x", agent="ag1"), now=T0)
+        self.beat(hook("gh pr comment 2 -R sensein/b --body x", agent="ag2"), now=T0 + timedelta(minutes=80))
+        rows = [{"id": 1, "user": {"login": "me"}, "body": self.session_body()}]
+        now = T0 + timedelta(minutes=85)
+        read = colab.read_sessions({**self.cfg, "sessions": {"issue": 7, "stale_minutes": 60}},
+                                   gh=lambda a: rows if "page=1" in a[1] else [], now_t=now, jobs=lambda ids: set())
+        self.assertEqual([(a["item"], a["state"]) for a in read["agents"]], [("sensein/a#1", "silent"), ("sensein/b#2", "at work")])
+        self.assertEqual(cc.agent_line(read["agents"][0]), "@me's subagent on sensein/a#1: SILENT since 2026-12-20T12:00:00Z")
+        self.assertEqual(read["counts"]["active"], 1)
+
+    def test_a_finished_subagent_is_not_listed(self) -> None:
+        for n, end in (("ag1", {"hook_event_name": "SubagentStop", "agent_id": "ag1", "session_id": "S"}),
+                       ("ag2", {"hook_event_name": "PostToolUse", "tool_name": "Agent", "session_id": "S", "tool_input": {},
+                                "tool_response": {"status": "completed", "agentId": "ag2"}})):
+            self.beat(hook("gh pr comment 1 -R sensein/a --body x", agent=n), now=T0)
+            self.assertIn(n, cc.load("S")["agents"])
+            self.beat(end, now=T0 + timedelta(minutes=1))
+            self.assertEqual(cc.load("S")["agents"], {})
+
+    def test_an_item_named_by_a_subagent_forces_no_extra_write(self) -> None:
+        self.beat(hook("gh pr comment 1 -R sensein/a --body x"), now=T0)
+        for i in range(2, 6):
+            self.beat(session="S", item=f"sensein/a#{i}", now=T0 + timedelta(minutes=i))
+        self.assertEqual(len(self.sent), 1)
+
+
+class OneRepoTests(Base):
+    """A sign-in that covers one repo: it cannot read the lab's settings or write to Session activity."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg["spaces"] = {"s": {"repos": ["proj"]}}
+        self.cfg["sessions"]["project_issues"] = {"proj": 34}
+
+    def send(self, method, path, body):
+        return super().send(method, path, body) if path.startswith("repos/sensein/proj/") else None
+
+    def test_the_heartbeat_goes_to_the_projects_issue_and_names_no_stricter_repo(self) -> None:
+        self.visibility = {"sensein/proj": "public", "sensein/a": "private"}
+        cc.update_waiting("S", ["pr:sensein/a#1", "pr:sensein/proj#2"], False)
+        write = hook("gh pr comment 5 -R sensein/proj --body x")
+        self.beat(write, now=T0)
+        [(method, path, body)] = self.sent
+        self.assertEqual((method, path), ("POST", "repos/sensein/proj/issues/34/comments"))
+        self.assertIn("pr:sensein/proj#2", body["body"])
+        self.assertNotIn("sensein/a", body["body"])  # the project's repo is public, the other is not
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            self.beat(write, now=T0 + timedelta(minutes=11))
+        self.assertEqual((len(self.sent), out.getvalue()), (2, ""))  # it goes out: nothing to complain about
+
+    def test_session_activity_is_tried_first_each_time(self) -> None:
+        refuse, sent = [True], []
+
+        def send(method, path, body):
+            sent.append(path)
+            return None if refuse[0] and "lab-colab" in path else {"id": 5}
+        ls, meta, proj = hook("ls"), "repos/sensein/lab-colab/issues/7/comments", "repos/sensein/proj/issues/34/comments"
+        with mock.patch.object(self, "send", side_effect=send):
+            self.beat(hook("gh pr comment 5 -R sensein/proj --body x"), now=T0)
+            self.assertEqual(sent, [meta, proj])
+            refuse[0] = False
+            self.beat(ls, now=T0 + timedelta(minutes=11))
+            self.assertEqual(sent[2:], [meta])  # back at once
+            refuse[0] = True
+            self.beat(ls, now=T0 + timedelta(minutes=22))
+            self.assertEqual(sent[3:], [meta])  # it could write there: one lost connection does not move it
+            self.beat(ls, now=T0 + timedelta(minutes=33))
+            self.assertEqual(sent[4:], [meta, proj])
+
+    def test_inbox_reads_both_places_and_a_projects_issue_counts_members_only(self) -> None:
+        def row(user, at, sid, **kw):
+            return {"id": 1, "user": {"login": user}, "body": colab.session_comment(sid, user, at, None, None), **kw}
+        rows = {"repos/sensein/lab-colab/issues/7": [row("me", T0 - timedelta(hours=3), "A")],
+                "repos/sensein/proj/issues/34": [row("me", T0, "A", author_association="MEMBER"),
+                                                  row("kab", T0, "B", author_association="COLLABORATOR"),
+                                                  row("stranger", T0, "C", author_association="NONE")]}
+        read = colab.read_sessions(self.cfg, gh=lambda a: rows[a[1].partition("/comments")[0]], now_t=T0, jobs=lambda ids: set())
+        self.assertEqual(read["counts"], {"active": 2, "waiting": 0, "stale": 0})  # A once, at its newest
+
+    def test_setup_project_writes_the_few_settings_it_needs(self) -> None:
+        def runner(cmd, **kw):
+            if cmd[:3] == ["gh", "auth", "status"]:
+                return mock.Mock(returncode=0, stdout="Logged in", stderr="")  # no scopes shown: a fine-grained sign-in
+            return mock.Mock(returncode=1 if cmd[0] == "gh" else 0, stdout="1", stderr="")
+        checks, rc = colab.cmd_setup(None, True, home=self.root, env={}, runner=runner, which=lambda n: f"/usr/bin/{n}",
+                                     project="sensein/proj#34")
+        got = {c["name"]: c for c in checks}
+        self.assertEqual((rc, got["hooks"]["status"]), (0, "ok"), checks)
+        self.assertEqual(got["org membership"]["status"], "info")  # not "you are not a member"
+        self.assertIn("may not look up", got["org membership"]["say"])
+        cfg = colab.load_config(self.root / ".config" / "lab-colab" / "project.toml")
+        self.assertEqual(colab.beat_targets(cfg, "sensein/proj"), [("sensein/proj", 34)])
+        self.assertTrue(ct.space_repo(cfg, "sensein/proj"))
+        self.assertFalse(ct.space_repo(cfg, "sensein/other"))
+
+
+GH_STUB = """#!/bin/sh
+echo "$@" >> "$GH_LOG"
+case "$*" in
+  "api user") echo '{"login": "me"}';;
+  "api -X POST"*) cat > "$GH_LOG.body"; echo '{"id": 5}';;
+  "api -X DELETE"*) rm "$GH_LOG.body";;
+  *"/comments?"*) if [ -f "$GH_LOG.body" ]; then printf '['; sed 's/^{/{"id": 5, /' "$GH_LOG.body"; echo ']'; else echo '[]'; fi;;
+  *) echo '{"visibility": "private"}';;
+esac
+"""
+
+
+class HookProcessTests(unittest.TestCase):
+    """The hook as it is installed: a real process, real hook JSON on stdin, and a stub `gh` that logs every call."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.log = self.root / "gh.log"
+        bin_ = self.root / "bin"
+        bin_.mkdir()
+        (bin_ / "gh").write_text(GH_STUB)
+        (bin_ / "gh").chmod(0o755)
+        self.cfg = self.root / "config.toml"
+        self.cfg.write_text('[org]\nname = "sensein"\nmeta_repo = "lab-colab"\n[sessions]\nissue = 7\n'
+                            '[spaces]\ns = { stewards = ["me"], repos = ["proj"] }\n')
+        self.env = {**{k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "COLAB", "GH_"))},
+                    "PATH": f"{bin_}:{os.environ['PATH']}", "HOME": str(self.root), "GH_LOG": str(self.log),
+                    "XDG_CACHE_HOME": str(self.root / "cache"), "XDG_STATE_HOME": str(self.root / "state")}
+        self.command = colab.hook_command(self.cfg, sys.executable)
+
+    def run_hook(self, given: dict, command: str | None = None):
+        return subprocess.run(["sh", "-c", command or self.command], input=json.dumps(given), capture_output=True, text=True,
+                              env=self.env, timeout=60)
+
+    def calls(self, wait: bool = True) -> str:
+        end = time.monotonic() + (20 if wait else 1)
+        while time.monotonic() < end and not (wait and self.log.exists() and "-X" in self.log.read_text()):
+            time.sleep(0.05)
+        return self.log.read_text() if self.log.exists() else ""
+
+    def test_an_unrelated_session_calls_nothing(self) -> None:
+        for command in ("ls -la", "git push", "gh pr comment 1 -R me/mine --body x"):
+            res = self.run_hook(hook(command, cwd=self.root))
+            self.assertEqual((res.returncode, res.stdout), (0, ""))
+        self.assertEqual(self.calls(wait=False), "")
+
+    def test_a_comment_on_a_spaces_repo_posts_one_heartbeat(self) -> None:
+        res = self.run_hook(hook("gh pr comment 5 -R sensein/proj --body x", agent="ag1"))
+        self.assertEqual((res.returncode, res.stdout), (0, ""))
+        self.assertIn("api -X POST repos/sensein/lab-colab/issues/7/comments", self.calls())
+
+    def test_a_missing_config_is_told_and_never_fails(self) -> None:
+        command = self.command.replace(str(self.cfg), "/nowhere/config.toml")
+        res = self.run_hook(hook("gh pr comment 5 -R sensein/proj --body x"), command)
+        self.assertEqual(res.returncode, 0)
+        self.assertIn("(COLAB_CONFIG) cannot be read", json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(self.calls(wait=False), "")
+
+    def runner(self, cmd, **kw):
+        return subprocess.run(cmd, env=self.env, **kw)
+
+    def test_setup_sends_a_test_heartbeat_reads_it_back_and_removes_it(self) -> None:
+        cfg = colab.load_config(self.cfg)
+        self.assertEqual(colab.check_heartbeat(cfg, self.command, self.runner), (True, ""))
+        self.assertIn("api -X DELETE repos/sensein/lab-colab/issues/comments/5", self.log.read_text())
+        self.assertEqual(colab.parse_sessions([{"id": 5, "body": colab.TEST_MARK.format("ab" * 8)}]), [])  # no sign
+
+    def test_setup_removes_a_test_heartbeat_it_cannot_read_back(self) -> None:
+        stub = self.root / "bin" / "gh"
+        stub.write_text(stub.read_text().replace('  *"/comments?"*)', '  *"/comments?"*) exit 1;;\n  *"/never?"*)'))
+        ok, why = colab.check_heartbeat(colab.load_config(self.cfg), self.command, self.runner)
+        self.assertEqual((ok, why), (False, "the test heartbeat was written but could not be read back"))
+        self.assertIn("api -X DELETE repos/sensein/lab-colab/issues/comments/5", self.log.read_text())
+
+    def test_setup_says_why_it_is_missing(self) -> None:
+        cfg = colab.load_config(self.cfg)
+        ok, why = colab.check_heartbeat(cfg, "true", self.runner)  # a hook that does nothing
+        self.assertFalse(ok)
+        self.assertIn("the hook ran and wrote nothing", why)
+        ok, why = colab.check_heartbeat(cfg, self.command.replace(str(self.cfg), "/nowhere"), self.runner)
+        self.assertEqual((ok, why), (False, "the lab's settings file (COLAB_CONFIG) cannot be read"))
+
+    def test_setup_shows_the_result_in_plain_words(self) -> None:
+        settings = self.root / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        entry = [{"matcher": "*", "hooks": [{"type": "command", "command": self.command}]}]
+        settings.write_text(json.dumps({"hooks": {e: entry for e in colab.HOOK_EVENTS}}))
+        for got, status, words in (((True, ""), "ok", "A test heartbeat arrived"), ((False, "why"), "fail", "did not arrive")):
+            with mock.patch.object(colab, "check_heartbeat", return_value=got):
+                checks, _ = colab.cmd_setup(self.cfg, False, home=self.root, env={}, runner=self.runner, beat_test=True,
+                                            which=lambda n: f"/usr/bin/{n}")
+            [c] = [c for c in checks if c["name"] == "heartbeat"]
+            self.assertEqual(c["status"], status)
+            self.assertIn(words, c["say"])

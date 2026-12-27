@@ -2465,7 +2465,8 @@ def cmd_seed_marketplace(config: dict, dest: Path, source=None, today: date | No
 
 # --------------------------------------------------------------------------- member setup
 
-HOOK_EVENTS = ("PostToolUse", "Stop")
+HOOK_EVENTS = ("PostToolUse", "Stop", "SubagentStop")
+HOOK_NEEDED = ("PostToolUse", "Stop")  # without SubagentStop a finished subagent only shows as silent
 NEEDED_SCOPES = ("repo", "read:org", "project")
 # GitHub's scope hierarchy: a granted scope also grants these (docs: "Scopes for OAuth apps").
 SCOPE_IMPLIES = {
@@ -2671,7 +2672,7 @@ def other_beat_scripts(settings: dict, command: str) -> list[str]:
 
 
 def merge_hooks(settings: dict, command: str, repoint=None) -> list[str]:
-    """Add the beat hook to PostToolUse and Stop in place; returns the events changed. Idempotent.
+    """Add the beat hook to PostToolUse, Stop and SubagentStop in place; returns the events changed. Idempotent.
 
     An existing colab beat hook whose script exists is left alone, whichever colab.py it runs (a different one may
     serve a second config; setup reports it), so a re-run changes nothing and hand edits survive. One whose script
@@ -2714,7 +2715,9 @@ def merge_hooks(settings: dict, command: str, repoint=None) -> list[str]:
                 if event not in changed:
                     changed.append(event)
         if not found:
-            hooks.setdefault(event, []).append({"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 30}]})
+            same = command if event != "SubagentStop" else next(  # it runs what the member's other hooks run, config included
+                (c for e in HOOK_NEEDED for c in _hook_commands(settings, e) if beat_hook_live(c)), command)
+            hooks.setdefault(event, []).append({"matcher": "*", "hooks": [{"type": "command", "command": same, "timeout": 30}]})
             changed.append(event)
     return changed
 
@@ -2831,6 +2834,19 @@ def _gh_login(runner) -> str:
     return out.lower() if LOGIN_RX.match(out) else ""
 
 
+def write_project_config(ref: str, org: str, meta: str, env, home: Path) -> Path:
+    """The settings of an agent whose sign-in covers one repo: that repo as its only space, and the issue in it that
+    takes its heartbeats. Never replaces the lab's own settings file."""
+    m = ITEM.match(ref)
+    path = _config_home(env, home) / "project.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    name = repo_key(m["repo"], org)
+    path.write_text(f'# Written by `colab.py setup --project`, for a GitHub sign-in that covers one repo.\n[org]\nname = "{org}"\n'
+                    f'meta_repo = "{meta}"\n\n[spaces]\nproject = {{ stewards = [], repos = ["{name}"] }}\n\n[sessions]\n'
+                    f'issue = 0\nproject_issues = {{ "{name}" = {int(m["number"])} }}\n')
+    return path
+
+
 def _gh_api_json(runner, path: str) -> tuple[int, object]:
     """(returncode, parsed JSON or None) of `gh api <path>`."""
     try:
@@ -2845,7 +2861,8 @@ def _gh_api_json(runner, path: str) -> tuple[int, object]:
 
 def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None = None, env=None,
               runner=None, which=shutil.which, skill_dir: Path = SKILL_DIR, operator: bool = False, clone: bool = False,
-              token_reader=None, http=None, app: bool = False) -> tuple[list[dict], int]:
+              token_reader=None, http=None, app: bool = False, beat_test: bool = False,
+              project: str | None = None) -> tuple[list[dict], int]:
     """Onboarding check for members (and, with operator=True, bus operators). Returns (checks, exit code).
 
     Each check: name, status (ok|fail|info), say (a plain sentence), step (the one next step, for a failure),
@@ -2891,6 +2908,10 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
             config = None
     dest = default_meta_clone(org, meta, env, home)
 
+    if project:  # a sign-in for one repo: it cannot read the lab's settings, so it gets the few it needs
+        cfg_value, cfg_source = str(write_project_config(project, org, meta, env, home)), "setup --project"
+        config = load_config(Path(cfg_value))
+
     # gh sign-in and scopes
     gh_ok = False
     if not which("gh"):
@@ -2931,9 +2952,13 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
             add("org membership", "fail", f"You have an invitation to {org} waiting.", f"membership in {org}: pending",
                 "accept the invitation", f"https://github.com/orgs/{org}/invitation")
         elif rc != 0:
-            add("org membership", "fail", f"You are not a member of the {org} organisation yet.",
-                f"GET user/memberships/orgs/{org} failed (not a member, or the read:org scope is missing)",
-                "ask a lab admin to invite you, then accept the email", f"https://github.com/orgs/{org}/people")
+            if scopes is None:  # an app or fine-grained sign-in: the refusal says nothing about the person
+                add("org membership", "info", f"This sign-in may not look up whether you are a member of {org}.",
+                    f"GET user/memberships/orgs/{org} failed; a sign-in for one repo cannot read it. You may well be a member")
+            else:
+                add("org membership", "fail", f"You are not a member of the {org} organisation yet, or this sign-in may not look.",
+                    f"GET user/memberships/orgs/{org} failed (not a member, or the read:org scope is missing)",
+                    "ask a lab admin to invite you, then accept the email", f"https://github.com/orgs/{org}/people")
         else:
             add("org membership", "info", f"Could not check your membership in {org}.", "unexpected reply from GitHub")
 
@@ -2956,6 +2981,9 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
                 (proc.stderr or "").strip()[:200], "check the org membership line above, then re-run with --clone")
     if not cfg_value and clone_cfg.exists():
         cfg_value, cfg_source = str(clone_cfg), "the default clone"
+    small = _config_home(env, home) / "project.toml"
+    if not cfg_value and small.exists():
+        cfg_value, cfg_source = str(small), "an earlier setup --project"
     shell_line = f"export COLAB_CONFIG={clone_cfg}"
     if not cfg_value:
         add("COLAB_CONFIG", "fail", "Your assistant does not have the lab's settings yet.",
@@ -3003,7 +3031,7 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
             return True  # setup's launcher below is rewritten to find this copy; another one is repointed
         return bool(use_launcher and in_plugin_folder(script) and not _same_file(script, str(launcher)))
 
-    present = {e: any(beat_hook_working(c, home) for c in _hook_commands(settings, e)) for e in HOOK_EVENTS}
+    present = {e: any(beat_hook_working(c, home) for c in _hook_commands(settings, e)) for e in HOOK_NEEDED}
     stuck = sorted({beat_script(c) for e in HOOK_EVENTS for c in _hook_commands(settings, e) if stranded(c)})
     dead = sorted({beat_script(c) or c for e in HOOK_EVENTS for c in _hook_commands(settings, e)
                    if is_beat_hook(c) and not beat_hook_live(c)})
@@ -3068,6 +3096,19 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
             + (f" (a hook points at a script that no longer exists: {', '.join(dead)})" if dead else "")
             + (f" (a launcher finds no installed copy of the skill to run: {', '.join(stuck)})" if stuck else ""),
             "python3.11 <skill>/scripts/colab.py setup --install-hooks")
+    if beat_test and gh_ok and config and checks[-1]["name"] == "hooks" and checks[-1]["status"] == "ok":
+        live = next((c for c in _hook_commands(settings, "PostToolUse") if beat_hook_working(c, home)), "")
+        if not beat_targets(config, "*"):
+            add("heartbeat", "info", "The lab has no Session activity issue yet, so no heartbeat can be tested.",
+                "[sessions] issue is not set in the config")
+        else:
+            arrived, why = check_heartbeat(config, live, runner)
+            if arrived:
+                add("heartbeat", "ok", "A test heartbeat arrived, so others can see when your assistant is at work.",
+                    "written through the hook, read back from GitHub, and removed")
+            else:
+                add("heartbeat", "fail", "A test heartbeat did not arrive, so others cannot see when your assistant is at work.",
+                    why, "fix the reason on the details line, then re-run `colab.py setup`")
 
     if operator:
         _operator_checks(add, config, org, meta, login, env, home, settings_path, settings, settings_err, runner,
@@ -3854,6 +3895,12 @@ def _claims_mod():
     return colab_claims
 
 
+def _touch_mod():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import colab_touch  # noqa: PLC0415
+    return colab_touch
+
+
 def _iso(t: datetime) -> str:
     return t.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
@@ -3870,9 +3917,10 @@ def compose_session(session: str, user: str, beat: datetime, job: str | None = N
 
 def session_comment(session: str, user: str, beat: datetime, job: str | None, item: str | None,
                     progress: list[dict] | None = None, waiting: list[str] | None = None,
-                    released: list[dict] | None = None) -> str:
+                    released: list[dict] | None = None, agents: list[dict] | None = None) -> str:
     """The session's comment: plain lines, the session marker (first item, first Slurm job: what older readers
-    parse), then, when there is any, a colab-progress marker with each item's progress, the waits and recent releases."""
+    parse), then, when there is any, a colab-progress marker with each item's progress, the waits, recent releases and
+    the subagents at work (item and last activity only)."""
     cc = _claims_mod()
     lines = [f"Session `{cc.sid(session)[:12]}` of @{user}: last activity {_iso(beat)}."]
     if progress is not None:  # only allow-listed, well-formed fields are ever written
@@ -3893,11 +3941,14 @@ def session_comment(session: str, user: str, beat: datetime, job: str | None, it
         lines.append(f"Waiting on {cc.wait_words(waiting)}.")
     elif job:
         lines.append(f"Waiting on Slurm job {job}.")
+    agents = _touch_mod().clean_agents(agents)
+    if agents:
+        lines.append("Subagents: " + "; ".join(f"{a.get('item') or 'no item named'} (last active {a['at']})" for a in agents) + ".")
     for r in released or []:
         lines.append(f"Released {r['item']}" + (f" at {r['at']}." if r.get("at") else "."))
     text = "\n".join(lines) + "\n\n" + compose_session(session, user, beat, job, item)
-    if progress is not None or waiting or released:
-        text += "\n" + cc.compose_progress(progress or [], waiting or [], released or [])
+    if progress is not None or waiting or released or agents:
+        text += "\n" + cc.compose_progress(progress or [], waiting or [], released or [], agents=agents)
     return text
 
 
@@ -3917,7 +3968,7 @@ def parse_sessions(comments: list[dict]) -> list[dict]:
         out.append({"comment_id": c.get("id"), "session": m["id"], "user": m["user"], "job": m["job"],
                     "item": m["item"], "beat": datetime.fromisoformat(m["beat"].replace("Z", "+00:00")),
                     "items": [e["item"] for e in progress], "progress": progress, "waiting": waiting,
-                    "released": extra["released"] if extra else []})
+                    "released": extra["released"] if extra else [], "agents": extra["agents"] if extra else []})
     return out
 
 
@@ -4281,6 +4332,10 @@ def _read_beat_state(path: Path) -> dict | None:
     return data
 
 
+def _count(value) -> int:
+    return value if isinstance(value, int) and value > 0 else 0
+
+
 def _write_beat_state(path: Path, data: dict) -> None:
     """Write the beat state atomically: a temp file in the same directory, fsync, then os.replace."""
     tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
@@ -4295,12 +4350,80 @@ def _write_beat_state(path: Path, data: dict) -> None:
             tmp.unlink()
 
 
+def beat_targets(config: dict, repo: str | None = None) -> list[tuple[str, int]]:
+    """Where heartbeats go, as (owner/repo, issue): the Session activity issue, then the project issue of `repo` for an
+    agent whose sign-in covers only that repo ([sessions] project_issues). `repo` "*": every project's."""
+    org, sess = config["org"]["name"], config.get("sessions") or {}
+    out = [(f"{org}/{config['org']['meta_repo']}", int(sess["issue"]))] if sess.get("issue") else []
+    for name, n in (sess.get("project_issues") or {}).items():
+        full = repo_ref(str(name), org)
+        if isinstance(n, int) and n > 0 and (repo == "*" or full.lower() == str(repo or "").lower()):
+            out.append((full, n))
+    return out
+
+
+TEST_EVENT = "ColabSetupTest"  # `setup` runs the installed hook with this event: one test heartbeat, now
+TEST_MARK = "<!-- colab-heartbeat-test nonce={} -->"  # not a session marker: nobody counts it as a sign
+
+
+def _test_beat(config: dict, nonce: str, no_config: str = "") -> int:
+    """`setup`'s test: write one comment through the same path a heartbeat takes, in the foreground. Prints why not."""
+    if not re.match(r"^[0-9a-f]{8,64}\Z", nonce):
+        return 0
+    targets = [] if no_config else beat_targets(config, "*")
+    why = no_config or ("" if targets else "the lab's settings name no Session activity issue")
+    for repo, issue in targets:
+        sent = _gh_send("POST", f"repos/{repo}/issues/{issue}/comments",
+                        {"body": "Test heartbeat from `setup`; it is removed again.\n\n" + TEST_MARK.format(nonce)})
+        if sent:
+            print(f"wrote repos/{repo}/issues/comments/{sent.get('id')}")  # so `setup` can remove it when it cannot read it
+            return 0
+        why = "this GitHub sign-in could not write to the Session activity issue (it may cover only some repos)"
+    if why:
+        print(why)
+    return 0
+
+
+def check_heartbeat(config: dict, command: str, runner=None, nonce: str | None = None) -> tuple[bool, str]:
+    """Run the installed hook `command` with a test event, read the test heartbeat back from GitHub, and remove it.
+    (True, "") when it arrived; else (False, why) in plain words."""
+    runner = runner or subprocess.run
+    nonce = nonce or os.urandom(8).hex()
+    given = json.dumps({"hook_event_name": TEST_EVENT, "session_id": "colab-setup-test", "nonce": nonce})
+    try:
+        said = (runner(["sh", "-c", command], input=given, capture_output=True, text=True, timeout=60).stdout or "").strip()
+    except (OSError, subprocess.SubprocessError):
+        return False, "the hook did not finish within a minute"
+    since = _iso(datetime.now(timezone.utc) - timedelta(minutes=10))
+    read = False
+    for repo, issue in beat_targets(config, "*"):
+        rc, got = _gh_api_json(runner, f"repos/{repo}/issues/{issue}/comments?per_page=100&since={since}")
+        read = read or rc == 0
+        found = [c for c in got if isinstance(c, dict) and TEST_MARK.format(nonce) in str(c.get("body") or "")] \
+            if rc == 0 and isinstance(got, list) else []
+        for c in found:
+            runner(["gh", "api", "-X", "DELETE", f"repos/{repo}/issues/comments/{c['id']}"], capture_output=True, text=True)
+        if found:
+            return True, ""
+    wrote = re.match(r"^wrote (repos/([^\s/]+/[^\s/]+)/issues/comments/\d+)\Z", said)
+    if wrote and wrote[2] in [t for t, _ in beat_targets(config, "*")]:
+        gone = runner(["gh", "api", "-X", "DELETE", wrote[1]], capture_output=True, text=True).returncode == 0
+        return False, "the test heartbeat was written but could not be read back" + ("" if gone else "; remove its comment by hand")
+    if not read:
+        return False, "this GitHub sign-in cannot read the Session activity issue (it may cover only some repos)"
+    return False, said[:200] or "the hook ran and wrote nothing (an older copy of the skill, or a broken path in the hook)"
+
+
 def cmd_beat(config: dict, session: str | None, item: str | None, job: str | None,
              from_hook: bool, background: bool, now: datetime | None = None, waits: list[str] | None = None,
-             clear_wait: bool = False, force: bool = False, use_cwd: bool = True) -> int:
+             clear_wait: bool = False, force: bool = False, use_cwd: bool = True, no_config: str = "",
+             lab_work: bool = False) -> int:
+    """`no_config`: why the lab's settings could not be read (the bundled defaults stand in). `lab_work`: this session
+    just wrote to a lab repo (a verb ran where no hook would see it)."""
     cc = _claims_mod()
     try:
-        return _beat(cc, config, session, item, job, from_hook, background, now, waits, clear_wait, force, use_cwd)
+        return _beat(cc, config, session, item, job, from_hook, background, now, waits, clear_wait, force, use_cwd,
+                     no_config, lab_work)
     except cc.LockTimeout as e:
         if from_hook:
             return 0  # hooks never hang and never fail: the next beat tries again
@@ -4310,14 +4433,18 @@ def cmd_beat(config: dict, session: str | None, item: str | None, job: str | Non
 
 def _beat(cc, config: dict, session: str | None, item: str | None, job: str | None, from_hook: bool,
           background: bool, now: datetime | None, waits: list[str] | None, clear_wait: bool, force: bool,
-          use_cwd: bool) -> int:
-    cwd = None
+          use_cwd: bool, no_config: str = "", lab_work: bool = False) -> int:
+    ct = _touch_mod()
+    cwd, hook = None, {}
     explicit = bool(session or job or item or waits or clear_wait)
     if from_hook:
         try:
             hook = json.loads(sys.stdin.read() or "{}")
         except ValueError:
             hook = {}
+        hook = hook if isinstance(hook, dict) else {}
+        if hook.get("hook_event_name") == TEST_EVENT:
+            return _test_beat(config, str(hook.get("nonce") or ""), no_config)
         session = session or hook.get("session_id")
         cwd = hook.get("cwd")
     else:
@@ -4329,7 +4456,8 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
     # claims: this session's registry, wherever the hook runs; a colab-claim file in the cwd is adopted into it
     # (never one this session released, and never from the cwd of someone else's command: use_cwd=False)
     claims = cc.claims_for(session, cwd, claimed_item(cwd) if use_cwd else None, now)
-    if item and not any(c["item"] == item for c in claims):
+    held = [c["item"] for c in claims]  # what the session holds; an item named once with --item never forces a write
+    if item and item not in held:
         claims.insert(0, {"item": item, "worktree": None})  # named on the command line: renewed, not recorded
     items = [c["item"] for c in claims]
     adds = list(waits or []) + ([f"job:{job}"] if job else [])
@@ -4339,15 +4467,31 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
     state_file = cache / f"{re.sub(r'[^A-Za-z0-9._-]', '-', session)[:64]}.json"
     last = _read_beat_state(state_file)
     had = bool((last or {}).get("items") or (last or {}).get("item") or (last or {}).get("waiting"))
-    if not (explicit or items or waiting or had):
-        return 0  # a session that claimed nothing, waits on nothing and named nothing is not lab work: no GitHub write
+    touch = ct.touched(hook, config) if from_hook else {"repo": None, "item": None} if lab_work else None
+    registry = ct.note(session, hook, touch, now)
+    if not (explicit or items or waiting or had or ct.is_lab_work(registry, now)):
+        return 0  # a session that claimed nothing, waits on nothing and wrote to no space's repo is not lab work
+    problem = no_config or ("" if beat_targets(config, registry.get("repo")) else "the lab's settings name no Session activity issue") or \
+        ("" if shutil.which("gh") else "the GitHub tool (gh) is not installed here") or \
+        (str(last.get("failed") or "") if last and _count(last.get("fails")) > 1 else "")  # one lost connection is no news
+    if problem and (from_hook or lab_work):
+        if not from_hook or hook.get("hook_event_name") == "PostToolUse":  # an event that can carry text to the model
+            text = ct.tell_once(session, problem)
+            if text:
+                print(ct.hook_text(hook, text) if from_hook else text, file=sys.stdout if from_hook else sys.stderr, flush=True)
+        if no_config or not shutil.which("gh"):
+            return 0  # nothing to write with, or nowhere to write
     first_job = next((w[4:] for w in waiting if w.startswith("job:")), None)
     if not force and not should_push(last, now, int(sess_cfg.get("beat_min_seconds", 600)), first_job,
-                                     items[0] if items else None, items=items, waiting=waiting):
+                                     held[0] if held else None, items=held, waiting=waiting):
         return 0  # throttled: no network
     cache.mkdir(parents=True, exist_ok=True)
-    if background and os.fork() > 0:
-        return 0  # parent returns at once so the hook adds no latency
+    if background:
+        if os.fork() > 0:
+            return 0  # parent returns at once so the hook adds no latency
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):  # the caller may wait for the hook's output to close
+            os.dup2(null, fd)
     if first_job:  # a finished Slurm job is no longer waited on (where squeue can tell)
         waiting = cc.update_waiting(session, [], False, running_jobs=_running_jobs)
         first_job = next((w[4:] for w in waiting if w.startswith("job:")), None)
@@ -4362,6 +4506,17 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
     lease_ids = dict((last or {}).get("lease_ids") or {})
     kinds = dict((last or {}).get("kinds") or {})  # item -> issue | discussion, read once per item
     entries = []
+    names: dict[tuple[str, str], bool] = {}
+
+    def nameable(ref: str, dest: str) -> bool:
+        """May the repo of `ref` be named in `dest`? Not when its tier is stricter than `dest`'s, or unknown."""
+        key = (ref.partition("#")[0], dest)
+        if key not in names:
+            names[key] = _details_allowed(config, key[0], dest, state, now)
+        return names[key]
+
+    def nameable_waits(dest: str) -> list[str]:
+        return [w for w in waiting if not (repo := cc.wait_repo(w)) or nameable(repo, dest)]
     for c in claims:
         p = cc.progress(c.get("worktree"), gh_json=_gh_json, safe=safe) if c.get("worktree") else {}
         src = p.get("repo")
@@ -4372,7 +4527,7 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
             if kind:
                 kinds[c["item"]] = kind
         until, why, lid = _renew_lease(config, c["item"], user, now, first_job,
-                                       lambda u, q=on_item: cc.status_block(q, now, waiting, u) if q else None,
+                                       lambda u, q=on_item, r=item_repo: cc.status_block(q, now, nameable_waits(r), u) if q else None,
                                        cached_id=lease_ids.get(c["item"]), kind=kinds.get(c["item"]),
                                        adopted=bool(c.get("adopted")), renewed=_parse_time(renewed_at.get(c["item"])),
                                        members_of=lambda refresh=False: _beat_members(config, state, now, refresh))
@@ -4400,37 +4555,74 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
             cc.drop_claim(c["item"], now, session=session)
             print(f"beat: {c['item']}: {why}; dropped from this session's claims", file=sys.stderr)
             continue
-        on_issue = cc.public(p, details=_details_allowed(config, src, f"{org}/{meta}", state, now)) if p else {}
+        # the strictest reading for every place it may go to: branch and PR are shown only where all of them allow it
+        on_issue = cc.public(p, details=all(_details_allowed(config, src, t, state, now) for t, _ in
+                                            beat_targets(config, registry.get("repo")))) if p else {}
         if "lease_until" in p:
             on_issue["lease_until"] = p["lease_until"]
         entries.append({"item": c["item"], **on_issue})
     released = cc.recent_released(cc.load(session), now)
-    issue = sess_cfg.get("issue")
-    comment_id = None
-    if issue and user:
-        path = f"repos/{org}/{meta}/issues/{issue}"
-        body = session_comment(session, user, now, first_job, entries[0]["item"] if entries else None,
-                               progress=entries, waiting=waiting, released=released)
-        sid = re.sub(r"[^A-Za-z0-9._-]", "-", session)[:64]
-        since = datetime.fromisoformat(last["at"]) - timedelta(minutes=5) if last and last.get("at") else None
+    agents = ct.agent_rows(registry, now)
+    comment_id, failed = None, "" if user else "gh is not signed in here, or GitHub did not answer"
+    targets = beat_targets(config, registry.get("repo")) if user else []
+    fails = _count((last or {}).get("fails"))
+    ids = (last or {}).get("comment_ids")  # place -> the session's own comment there: edited in place, no search
+    ids = dict(ids) if isinstance(ids, dict) else {targets[0][0]: last["comment_id"]} if targets and (last or {}).get("comment_id") else {}
+    sid = re.sub(r"[^A-Za-z0-9._-]", "-", session)[:64]
+    since = datetime.fromisoformat(last["at"]) - timedelta(minutes=5) if last and last.get("at") else None
+    for target, issue in targets:  # Session activity first, each time: a project's issue may be open to more people
+        # a stricter repo is never named there
+        shown = [e for e in entries if nameable(e["item"], target)]
+        path = f"repos/{target}/issues/{issue}"
+        body = session_comment(session, user, now, first_job, shown[0]["item"] if shown else None, progress=shown,
+                               waiting=nameable_waits(target), released=[r for r in released if nameable(r["item"], target)],
+                               agents=[a if not a.get("item") or nameable(a["item"], target) else {"at": a["at"]} for a in agents])
         mine = _own_comment(path, SESSION, lambda m: m["id"] == sid, author=user,
-                            cached_id=(last or {}).get("comment_id"), since=since)
+                            cached_id=ids.get(target), since=since)
         if mine:
-            sent = _gh_send("PATCH", f"repos/{org}/{meta}/issues/comments/{mine['id']}", {"body": body})
+            sent = _gh_send("PATCH", f"repos/{target}/issues/comments/{mine['id']}", {"body": body})
         else:
             sent = _gh_send("POST", f"{path}/comments", {"body": body})
         comment_id = (sent or {}).get("id") or (mine or {}).get("id")
-    out = {"at": now.isoformat(), "user": user, "job": first_job, "item": entries[0]["item"] if entries else None,
-           "items": [e["item"] for e in entries], "waiting": waiting, "lease_ids": lease_ids, "kinds": kinds,
+        if comment_id:
+            ids[target] = comment_id
+        if sent:
+            failed = ""
+            break
+        failed = (f"this GitHub sign-in cannot write to the Session activity issue in {org}/{meta}. It may cover only some "
+                  "repos; then a lead can name an issue in this project for it ([sessions] project_issues)")
+        if target in ids and not fails:
+            break  # it could write here before, so this is a lost connection: try again before going elsewhere
+    kept = [e["item"] for e in entries if e["item"] in held]
+    out = {"at": now.isoformat(), "user": user, "job": first_job, "item": kept[0] if kept else None,
+           "items": kept, "failed": failed, "fails": fails + 1 if failed else 0, "waiting": waiting, "lease_ids": lease_ids, "kinds": kinds,
            "visibility": state["visibility"], "renewed": {i: t for i, t in renewed_at.items() if i in items}}
     if state.get("members"):
         out["members"] = state["members"]
-    if issue and user and comment_id:
-        out["comment_id"] = comment_id  # the session's own comment: edited in place next time, no search
-    elif (last or {}).get("comment_id"):
-        out["comment_id"] = last["comment_id"]
+    out["comment_ids"] = ids
+    if not failed:
+        ct.works_again(session)
     _write_beat_state(state_file, out)
     return 0
+
+
+def beat_without_hook(config: dict, session: str | None = None, home: Path | None = None) -> None:
+    """After a verb that wrote: where no hook is installed, nothing else would start this session's heartbeat or say
+    that it is missing. So send one now (throttled as always), and say once that the hook is not there."""
+    session = session or _claims_mod().session_from_env()
+    try:
+        settings = json.loads(((home or Path.home()) / ".claude" / "settings.json").read_text())
+    except (OSError, ValueError):
+        settings = {}
+    if not session or any(beat_hook_live(c) for c in _hook_commands(settings if isinstance(settings, dict) else {}, "PostToolUse")):
+        return
+    try:
+        cmd_beat(config, session, None, None, False, False, lab_work=True)
+        text = _touch_mod().tell_once(session, _touch_mod().NO_HOOK)
+        if text:
+            print(text, file=sys.stderr)
+    except Exception as e:  # noqa: BLE001 - the verb itself is done
+        print(f"heartbeat not sent ({str(e)[:120]})", file=sys.stderr)
 
 
 def announce_release(config: dict, item: str, session: str | None = None, now: datetime | None = None) -> list[str]:
@@ -5688,10 +5880,10 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
             return 2
         return file_one_issue(sync, gh, config, env, to, login, err)
     events = [{k: v for k, v in e.items() if k != "_env"} for e in result["events"]]
-    holds = None
+    holds, agents = None, []
     try:  # who holds what, and whether those sessions are alive (the Session activity issue, read now)
         read = read_sessions(config)
-        holds = read["holds"] if read else None
+        holds, agents = (read["holds"], read.get("agents") or []) if read else (None, [])
     except Exception as e:  # noqa: BLE001 - the holds section never breaks the inbox
         result["notes"].append(f"holds not read ({str(e)[:120]})")
     marks = state.get("seen") or {}
@@ -5713,9 +5905,9 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
         if not peek:  # a receipt for each item shown (refs only): "shown through lab-colab"
             import colab_receipts as rc  # noqa: PLC0415
             rc.record(sync, config, login, [it["url"] for it in cs.shown(summary)], now_t)  # exactly what was printed
-        if holds:
+        if holds or agents:
             print("\n## Holds (who is on what; STOPPED means the session's beats stopped without a release)", file=out)
-            for line in hold_notes(holds, login):
+            for line in hold_notes(holds or [], login) + [_claims_mod().agent_line(a) for a in agents[:12]]:
                 print(f"- {line}", file=out)
         notes = sorted(result["notes"], key=lambda n: "not read" not in n)  # what wasn't read comes first
         for n in notes[:3]:
@@ -5723,7 +5915,7 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
     else:
         print(json.dumps({"since": start, "topics": [t["topic"] for t in topics], "events": events,
                           "threads": result["threads"], "restricted_threads": result.get("thread_restricted", 0),
-                          "holds": holds,
+                          "holds": holds, "subagents": agents,
                           "unreadable": result["unreadable"], "notes": result["notes"]}, indent=2), file=out)
     untrusted = sum(1 for e in events if e["untrusted"])
     yours = sum(1 for t in result["threads"] if t["move"] == "yours")
@@ -6285,18 +6477,24 @@ def read_sessions(config: dict, gh=None, now_t: datetime | None = None, jobs=Non
     (active, waiting, stale = stopped, released; colab_claims.hold_states). None when no issue is configured."""
     gh = gh or _gh_json
     sess = config.get("sessions") or {}
-    if not sess.get("issue"):
+    if not beat_targets(config, "*"):
         return None
-    comments: list = []
-    for page in range(1, 4):
-        batch = gh(["api", f"repos/{config['org']['name']}/{config['org']['meta_repo']}/issues/{sess['issue']}/comments"
-                           f"?per_page=100&page={page}"])
-        if not isinstance(batch, list):
-            break
-        comments += batch
-        if len(batch) < 100:
-            break
-    sessions = own_sessions(comments)
+    newest: dict[tuple[str, str], dict] = {}
+    home = f"{config['org']['name']}/{config['org']['meta_repo']}"
+    for repo, issue in beat_targets(config, "*"):
+        for page in range(1, 4):
+            batch = gh(["api", f"repos/{repo}/issues/{issue}/comments?per_page=100&page={page}"])
+            if not isinstance(batch, list):
+                break
+            # a project's issue may be public: only people who belong to it count there
+            for x in own_sessions([c for c in batch if repo == home or (isinstance(c, dict) and c.get("author_association")
+                                                                        in ("OWNER", "MEMBER", "COLLABORATOR"))]):
+                key = (x["user"].lower(), x["session"])
+                if key not in newest or newest[key]["beat"] < x["beat"]:
+                    newest[key] = x
+            if len(batch) < 100:
+                break
+    sessions = list(newest.values())
     if jobs is None:
         jobs = _running_jobs
     ids = {x["job"] for x in sessions if x.get("job")} | {w[4:] for x in sessions for w in x.get("waiting") or []
@@ -6306,13 +6504,15 @@ def read_sessions(config: dict, gh=None, now_t: datetime | None = None, jobs=Non
     stale = int(sess.get("stale_minutes", 60))
     cc = _claims_mod()
     counts = {"active": 0, "waiting": 0, "stale": 0}
-    holds = []
+    holds, agents = [], []
     for x in sessions:
+        agents += [a for a in cc.agent_states(x, now_t, stale) if now_t - _parse_time(a["at"]) < timedelta(hours=24)]
         counts[session_state(x, now_t, stale, running)] += 1
         holds += cc.hold_states(x, now_t, stale, running)
     order = {"stale": 0, "waiting": 1, "active": 2, "released": 3}
     holds.sort(key=lambda h: (order[h["state"]], h["beat"]), reverse=False)
-    return {"counts": counts, "holds": holds}
+    agents.sort(key=lambda a: a["at"])  # the longest silent first
+    return {"counts": counts, "holds": holds, "agents": agents}
 
 
 def session_counts(config: dict, gh=None, now_t: datetime | None = None, jobs=None) -> dict | None:
@@ -6600,6 +6800,8 @@ def cmd_next(config: dict, items_path: Path | None, limit: int, me: bool = False
                       "(the Session activity issue, read now)", file=err)
                 for line in hold_notes(read["holds"], login or None):
                     print(f"  hold: {line}", file=err)
+                for a in read.get("agents") or []:
+                    print(f"  subagent: {_claims_mod().agent_line(a)}", file=err)
             box = cmd_inbox(config, summary_only=True, no_sync=True, client=client, login=login or None, err=err)
             if isinstance(box, dict) and box.get("events"):
                 print(f"Inbox: {len(box['events'])} new since {box['since']} (`colab.py inbox` reads them and marks them seen)",
@@ -6703,6 +6905,8 @@ def _main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("seed-marketplace"); p.add_argument("--dest", type=Path, required=True)
     p = sub.add_parser("setup", help="check (and fix what it can of) a member's setup, in plain words")
     p.add_argument("--install-hooks", action="store_true", help="add the heartbeat hooks to ~/.claude/settings.json")
+    p.add_argument("--project", metavar="OWNER/REPO#N", help="for a GitHub sign-in that covers one repo: the issue there that "
+                   "takes its heartbeats (writes a small settings file)")
     p.add_argument("--clone", action="store_true", help="copy the lab's meta repo to the default place if missing")
     p.add_argument("--operator", action="store_true", help="bus operators: the bus entry, the team, and the lesser assistant token")
     p.add_argument("--app", action="store_true", help="org owners: the Actions bus's App, its install, the secrets, the workflow")
@@ -6867,6 +7071,9 @@ def _main(argv: list[str] | None = None) -> int:
         return colab_run.main(([*(["--config", str(args.config)] if args.config else [])] + args.rest))
     if args.cmd == "setup":  # must work before a config resolves: that is one of the things it checks
         reader = None
+        if args.project and not ITEM.match(args.project):
+            print("setup: --project takes <owner>/<repo>#<n>, the issue in that repo that takes heartbeats", file=sys.stderr)
+            return 2
         if args.operator:
             if args.token_stdin:
                 reader = lambda: sys.stdin.readline()  # noqa: E731
@@ -6878,7 +7085,7 @@ def _main(argv: list[str] | None = None) -> int:
                           file=sys.stderr)
                     return getpass.getpass("Token: ")
         checks, rc = cmd_setup(args.config, args.install_hooks, operator=args.operator, clone=args.clone, token_reader=reader,
-                               app=args.app)
+                               app=args.app, beat_test=True, project=args.project)
         print_setup(checks, args.json)
         return rc
     if args.cmd == "version":  # must work before (or without) a config: it runs at the start of every use
@@ -6887,7 +7094,13 @@ def _main(argv: list[str] | None = None) -> int:
         except BaseException:  # noqa: BLE001  no or bad config: defaults (the org marketplace)
             vcfg = {}
         return cmd_version(vcfg, quiet=args.quiet, fresh=args.fresh)
-    config = load_config(args.config or (Path(env_cfg) if env_cfg else None))
+    no_config = ""
+    try:
+        config = load_config(args.config or (Path(env_cfg) if env_cfg else None))
+    except (OSError, tomllib.TOMLDecodeError):
+        if not (args.cmd == "beat" and args.from_hook):
+            raise
+        config, no_config = load_config(), "the lab's settings file (COLAB_CONFIG) cannot be read"
     org, meta = config["org"]["name"], config["org"]["meta_repo"]
     if args.cmd in ("inbox", "pick", "report", "post", "vote", "brief") and not os.environ.get("COLAB_NO_VERSION_CHECK"):
         cmd_version(config, quiet=True, out=sys.stderr)  # every use checks for the latest skill (cached; never blocks)
@@ -6946,7 +7159,10 @@ def _main(argv: list[str] | None = None) -> int:
         import colab_verbs  # noqa: PLC0415
         return colab_verbs.inbox(config, args.limit, args.space, args.since, args.peek, args.all)
     if args.cmd in ("pick", "report", "post", "vote"):
-        return cmd_verb(config, args)
+        rc = cmd_verb(config, args)
+        if rc == 0:
+            beat_without_hook(config, getattr(args, "session", None))
+        return rc
     if args.cmd == "credit":
         return cmd_credit(config, args.items, args.space, args.group, args.me)
     if args.cmd == "brief":
@@ -7001,7 +7217,7 @@ def _main(argv: list[str] | None = None) -> int:
             return 2
         try:
             return cmd_beat(config, args.session, args.item, args.job, args.from_hook, args.background,
-                            waits=args.wait, clear_wait=args.no_wait)
+                            waits=args.wait, clear_wait=args.no_wait, no_config=no_config)
         except Exception as err:  # a heartbeat must never break the session that calls it
             print(f"beat skipped: {err!r}"[:300], file=sys.stderr)
             return 0
