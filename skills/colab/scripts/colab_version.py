@@ -150,6 +150,80 @@ def _same_copy(x: dict, y: dict) -> bool:
     return bool(x.get("version")) and x.get("version") == y.get("version")
 
 
+def _newer(x: dict, y: dict) -> bool:
+    """Whether copy x has a higher version than y, as the hooks' launcher ranks them (two of one day are not ordered)."""
+    from colab_launcher import version_key  # noqa: PLC0415
+    return version_key(x["path"]) > version_key(plugin_root(Path(y["path"])))
+
+
+SAY_AGAIN_HOURS = 24
+
+
+def say_once(session: str | None, text: str, now: float | None = None) -> bool:
+    """Whether to say `text` in this session now: the first time, and again after SAY_AGAIN_HOURS. Without a session, or
+    when its registry can't be used, the caller decides (True)."""
+    import colab_claims as cc  # noqa: PLC0415
+    if not session:
+        return True
+    now = now or time.time()
+
+    def recent(data: dict) -> dict:
+        said = data.get("said")
+        return {k: v for k, v in said.items() if isinstance(v, (int, float)) and now - v < SAY_AGAIN_HOURS * 3600} \
+            if isinstance(said, dict) else {}
+    try:
+        if text in recent(cc.load(session)):
+            return False
+        with cc.locked(session, timeout=1):
+            data = cc.load(session)
+            if text in (said := recent(data)):
+                return False
+            data["said"] = {**said, text: now}
+            cc.save(session, data)
+    except (OSError, cc.LockTimeout):
+        pass
+    return True
+
+
+def _running_version(here: Path = HERE) -> str:
+    v = str(_plugin_json(plugin_root(here)).get("version") or "")  # one small file; no git, no network
+    return v if VERSION_RE.match(v) else ""
+
+
+def note_running(session: str | None, here: Path = HERE) -> str:
+    """At a verb: remember which version this session runs. A line when it changed under a running session (the hooks'
+    launcher, or a sync into the same folder): what the agent read at its start is then older than what runs."""
+    import colab_claims as cc  # noqa: PLC0415
+    v = _running_version(here)
+    if not session or not v:
+        return ""
+    try:
+        old = cc.load(session).get("skill")
+        if old == v:
+            return ""
+        with cc.locked(session, timeout=1):
+            data = cc.load(session)
+            old, data["skill"] = data.get("skill"), v
+            cc.save(session, data)
+    except (OSError, cc.LockTimeout):
+        return ""
+    return f"the skill went from {old} to {v} since this session first used it; read its SKILL.md again, or start a new session" \
+        if isinstance(old, str) and VERSION_RE.match(old) and old != v and _numbers(old) <= _numbers(v) else ""
+
+
+def _numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", version.partition("+")[0]))
+
+
+def newer_than_session(registry: dict, here: Path = HERE) -> str:
+    """In the heartbeat, which the launcher runs from the newest copy on disk: a line when this session's verbs run an
+    older one. Local files only."""
+    old, v = registry.get("skill"), _running_version(here)
+    if not isinstance(old, str) or not VERSION_RE.match(old) or not v or old == v or _numbers(old) > _numbers(v):
+        return ""  # the last: a hook that names an old copy itself
+    return f"a newer lab-colab ({v}) is on this computer and this session runs {old}; start a new Claude Code session to load it"
+
+
 def _age_hours(iso: str, now: float) -> float | None:
     try:
         return (now - calendar.timegm(time.strptime(iso[:19], "%Y-%m-%dT%H:%M:%S"))) / 3600  # GitHub dates are UTC
@@ -171,15 +245,15 @@ def check(gh, config: dict, here: Path = HERE, now: float | None = None) -> dict
     if me["kind"] == "checkout":
         state = "checkout"
         msg = f"running lab-colab from a git checkout ({me['sha'][:7] or 'unknown commit'}), not the installed plugin"
+    elif disk and not _same_copy(disk, me) and not (mk and _same_copy(me, mk)) and (_same_copy(disk, mk) or _newer(disk, me)):
+        state = "restart"  # also when the marketplace has moved on since, or can't be read
+        msg = f"a newer lab-colab ({disk['version']}) is already synced; start a new Claude Code session to load it"
     elif not mk:
         state, msg = "unknown", f"couldn't read the {repo} marketplace to compare versions"
-    elif disk and not _same_copy(disk, me) and _same_copy(disk, mk) and not _same_copy(me, mk):
-        state = "restart"
-        msg = f"a newer lab-colab ({disk['version']}) is already synced; start a new Claude Code session to load it"
     elif not _same_copy(me, mk):
         state = "sync_pending"
-        msg = (f"lab-colab {mk['version']} is published but this machine runs {me['version']}; Claude Code picks it up at "
-               "the start of a session (if it doesn't within an hour, check the org plugin sync in claude.ai)")
+        msg = (f"lab-colab {mk['version']} is published but this machine runs {me['version']}; start a new Claude Code "
+               "session to get it (if that doesn't help within an hour, check the org plugin sync in claude.ai)")
     elif up and included(gh, up.get("repo", ""), mk.get("sha", ""), up["sha"]) is False \
             and (_age_hours(up["date"], now) or 0) > BUMP_GRACE_HOURS:
         state = "marketplace_behind"
@@ -202,7 +276,7 @@ def cached_check(gh, config: dict, here: Path = HERE, cache_dir: str | None = No
             r = c.get("result")
             if (c.get("key") == key and time.time() - float(c.get("at", 0)) < CACHE_MINUTES * 60
                     and isinstance(r, dict) and isinstance(r.get("state"), str) and isinstance(r.get("message"), str)):
-                return {**r, "repeat": r.get("state") == "unknown"}  # an unknown result is said once per period
+                return {**r, "cached": True, "repeat": r.get("state") == "unknown"}  # an unknown result is said once per period
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
     res = check(gh, config, here)

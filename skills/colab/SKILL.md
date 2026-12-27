@@ -56,7 +56,7 @@ python3.11 "$COLAB/colab.py" --help
 
 The scripts need Python 3.11+ (for `tomllib`; on ORCD plain `python3` is 3.6, so call `python3.11`) and an authenticated `gh` (`gh auth status`). Creating issue types needs an org owner.
 
-**Every use checks for the latest skill.** Each verb starts with the version check (`colab.py version --quiet` runs it alone): it compares this copy with the newest one synced on disk, the org marketplace's pin, and the newest commit to the skill upstream (cached for 30 minutes). If it prints a line, pass it on to the person in one sentence (e.g. start a new session to load the newer copy), then carry on: it never blocks.
+**Every use checks for the latest skill and settings.** Each verb first updates the clone that `COLAB_CONFIG` points into (at most every 30 minutes, fast-forward only; a clone with work in it is left alone), then runs the version check (`colab.py version --quiet` runs it alone): it compares this copy with the newest one synced on disk, the org marketplace's pin, and the newest commit to the skill upstream (cached for 30 minutes). If it prints a line, pass it on to the person in one sentence (e.g. start a new session to load the newer copy), then carry on: it never blocks. The same line comes once a day in one session, not at each call. In a session that has used the skill, the heartbeat says it too when a newer copy arrives on the computer.
 
 ## The Bootstrap Loop
 

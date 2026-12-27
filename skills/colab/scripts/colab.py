@@ -4515,13 +4515,20 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
         with cc.locked(session):
             registry = {**cc.load(session), "away": away}
             cc.save(session, registry)
+    said = False
+    if from_hook and hook.get("hook_event_name") == "PostToolUse" and registry.get("skill"):
+        import colab_version as cv  # noqa: PLC0415
+        text = cv.newer_than_session(registry)
+        if text and cv.say_once(session, text):
+            said = True
+            print(ct.hook_text(hook, f"lab-colab: {text}. Tell the person you act for."), flush=True)
     if not (explicit or items or waiting or had or ct.is_lab_work(registry, now)):
         return 0  # a session that claimed nothing, waits on nothing and wrote to no space's repo is not lab work
     problem = no_config or ("" if beat_targets(config, registry.get("repo")) else "the lab's settings name no Session activity issue") or \
         ("" if shutil.which("gh") else "the GitHub tool (gh) is not installed here") or \
         (str(last.get("failed") or "") if last and _count(last.get("fails")) > 1 else "")  # one lost connection is no news
     if problem and (from_hook or lab_work):
-        if not from_hook or hook.get("hook_event_name") == "PostToolUse":  # an event that can carry text to the model
+        if not from_hook or (hook.get("hook_event_name") == "PostToolUse" and not said):  # an event that can carry (one) text to the model
             text = ct.tell_once(session, problem)
             if text:
                 print(ct.hook_text(hook, text) if from_hook else text, file=sys.stdout if from_hook else sys.stderr, flush=True)
@@ -6382,9 +6389,25 @@ def cmd_knowledge(config: dict, action: str, args, client=None, login: str | Non
     return 0
 
 
-def cmd_version(config: dict, quiet: bool = False, fresh: bool = False, client=None, out=None) -> int:
+def refresh_settings(config: dict, config_path: Path | None, fresh: bool = False) -> tuple[dict, dict]:
+    """(the settings to use now, what happened to the clone they came from): see colab_settings. Never raises."""
+    try:
+        import colab_settings  # noqa: PLC0415
+        org = (config or load_config())["org"]
+        res = colab_settings.refresh(config_path, f"{org['name']}/{org['meta_repo']}", fresh=fresh)
+        if res["state"] == "updated" and not res.get("cached"):
+            config = load_config(config_path)
+    except Exception as e:  # noqa: BLE001  old settings are better than no verb
+        res = {"state": "failed", "message": f"the lab's settings on this computer were not updated ({type(e).__name__}). "
+                                             "Run `git pull --ff-only` in their folder"}
+    return config, res
+
+
+def cmd_version(config: dict, quiet: bool = False, fresh: bool = False, client=None, out=None, settings: dict | None = None,
+                session: str | None = None) -> int:
     """`colab.py version [--quiet] [--fresh]`: is this the latest lab-colab? Run at the start of every use. `--quiet`
-    prints only when something needs doing (one line for the person); exit 0 either way, so it never blocks."""
+    prints only when something needs doing (one line for the person, once a day in one session); exit 0 either way, so
+    it never blocks. `settings`: what refresh_settings said."""
     import colab_version as cv  # noqa: PLC0415
     out = out or sys.stdout
     try:
@@ -6397,9 +6420,17 @@ def cmd_version(config: dict, quiet: bool = False, fresh: bool = False, client=N
     if not isinstance(res, dict):
         res = {"state": "unknown", "message": "version check gave no result"}
     if quiet:
+        lines = [(cv.note_running(session), False)] if session else []
         if res.get("state") not in ("current", "checkout", None) and not res.get("repeat"):
-            print(f"lab-colab: {res.get('message', '')}", file=out)
+            lines.append((res.get("message", ""), res.get("cached")))
+        if settings:
+            lines.append((settings["message"], settings.get("cached")))
+        for text, cached in lines:  # without a session's id: at each new check, not at each call
+            if text and (cv.say_once(session, text) if session else not cached):
+                print(f"lab-colab: {text}", file=out)
         return 0
+    if settings:
+        res = {**res, "settings": settings}
     print(json.dumps(res, indent=2, default=str), file=out)
     return 0
 
@@ -7313,7 +7344,8 @@ def _main(argv: list[str] | None = None) -> int:
             vcfg = load_config(args.config or (Path(env_cfg) if env_cfg else None))
         except BaseException:  # noqa: BLE001  no or bad config: defaults (the org marketplace)
             vcfg = {}
-        return cmd_version(vcfg, quiet=args.quiet, fresh=args.fresh)
+        vcfg, settings = refresh_settings(vcfg, args.config or env_cfg, args.fresh)
+        return cmd_version(vcfg, quiet=args.quiet, fresh=args.fresh, settings=settings, session=_claims_mod().session_from_env())
     no_config = ""
     try:
         config = load_config(args.config or (Path(env_cfg) if env_cfg else None))
@@ -7323,7 +7355,9 @@ def _main(argv: list[str] | None = None) -> int:
         config, no_config = load_config(), "the lab's settings file (COLAB_CONFIG) cannot be read"
     org, meta = config["org"]["name"], config["org"]["meta_repo"]
     if args.cmd in ("inbox", "pick", "report", "post", "vote", "brief") and not os.environ.get("COLAB_NO_VERSION_CHECK"):
-        cmd_version(config, quiet=True, out=sys.stderr)  # every use checks for the latest skill (cached; never blocks)
+        config, settings = refresh_settings(config, args.config or env_cfg)
+        cmd_version(config, quiet=True, out=sys.stderr, settings=settings,  # every use checks for the latest skill and settings
+                    session=getattr(args, "session", None) or _claims_mod().session_from_env())  # (cached; never blocks)
 
     if args.cmd == "status":
         print(json.dumps(observe(config), indent=2))

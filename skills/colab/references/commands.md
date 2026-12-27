@@ -75,7 +75,7 @@ People and their agents use seven verbs; everything below them is machinery the 
 
 `inbox` reads for about a minute at most (each part has its own time budget) and says what it didn't read; threads changed since your last look are read in bulk, and repo visibility is cached for a day. The nightly digest's "What changed" section uses the same summariser (`colab_summary`), so the two agree.
 
-`report agenda --text "..."` marks a lab review as held. Every verb starts with the version check (cached, never blocking).
+`report agenda --text "..."` marks a lab review as held. Every verb starts with the update of the settings clone and the version check (cached, never blocking; see `version`).
 
 `pick` refuses what the security gate refuses, and also a closed item, one waiting on an open dependency, one someone else holds, and one whose comments can't be read. `report` ends the hold by editing the person's own hold comment to expire now (its status block then says released), drops the item from the session registry (for every kind of item, discussions included), deletes the claim file in the worktree where it was picked, and updates the session's comment at once. A released hold is never renewed. On a public item, branch and PR refs appear only when they come from the same repo. `post` refuses an external repo, asks for `--yes` before posting to a public one, refuses to post when the config has no scan patterns, and neutralises @mentions in the text. The older `inbox` keeps its meaning whenever one of its own flags is given (`--events`, `--space`, `--since`, `--peek`, `--file-issue`). `run stage` posts on the issue only when the issue's repo is at least as private as the run (never for restricted runs; those use `--meta`).
 
@@ -602,13 +602,21 @@ in a fenced ```` ```part ```` block. Keys are an allow-list (`space`, `lead`, `n
 
 `colab.py version [--quiet] [--fresh]` follows the chain: a commit to the skill on sensein/agent_skills, then the org marketplace (`[plugin] marketplace`, default `sensein/claude-plugins`) pinning it, then claude.ai syncing it to this machine (`~/.claude/plugins/synced/.../lab-colab~gN`). It reports one state:
 - **current:** this copy is the marketplace's pin, and the newest commit to the skill is already part of it;
-- **restart:** a newer copy is already synced on disk; a new Claude Code session loads it;
+- **restart:** a newer copy than the running one is already synced on disk (also when the marketplace has moved on since, or can't be read); a new Claude Code session loads it;
 - **sync_pending:** the marketplace pins a newer copy than this machine has; Claude Code picks it up at the start of a session;
 - **marketplace_behind:** the skill changed upstream more than two hours ago and the marketplace hasn't pinned it yet;
 - **checkout:** running from a git checkout, not the installed plugin;
 - **unknown:** the marketplace couldn't be read.
 
-Results are cached for 30 minutes (`--fresh` skips the cache). `--quiet` prints one line only when something needs doing, and it always exits 0, so it never blocks the skill.
+Results are cached for 30 minutes (`--fresh` skips the cache). `--quiet` prints one line only when something needs doing, once a day in one session (without a session: at each new check), and it always exits 0, so it never blocks the skill.
+
+**Long sessions.** A verb notes in the session's registry which version it runs. When the heartbeat, which runs the newest copy on disk, sees that it is newer, it tells the agent once. When the version changed under a running session, the next verb says so: read `SKILL.md` again.
+
+**The settings clone.** The same command, and every verb, first brings the clone that holds the `COLAB_CONFIG` file up to date (`settings` in the JSON output):
+- It fetches the default branch of `<org>/<meta repo>` and moves forward only. No merge commit, stash, reset or checkout, and no git hooks.
+- It leaves the clone as it is, and says in one line why and what to do, when GitHub has something newer and the clone is on another branch, has commits of its own or uncommitted changes. The same goes for a clone of another repo, a file in the way, no answer within 8 seconds, newest settings that cannot be read, and newest settings that name another program to run (`[scan] command` or `injection_command`): a person looks at those first.
+- One session at a time does it; another one goes on with what is there.
+- A settings file that is in no clone (`setup --project`) is left alone.
 
 ## brief
 
