@@ -194,7 +194,7 @@ GitHub records no views, so lab-colab keeps receipts: **a receipt means shown th
 
 The verb `inbox` starts with **Yours through to merge**: parts you lead (by a search for your own `lead:` line and assignments) and items you took over (this machine's record, each checked on GitHub now: still open and still yours), never offered to others.
 
-Also the Session activity issue, for holds: who is on which item and whether that session is active, quiet, away, restarting, waiting, STOPPED (beats stopped; the hold still runs, or expired without a release) or released, with its progress (`holds` in `--json`; a Holds section in the digest view), and the items a subagent is on, at work or SILENT (`subagents` in `--json`). Then who has open pull requests in a space but gives no sign (`no_heartbeat`), and the cluster's next maintenance with the open issues that work without it (`maintenance`); `brief` shows both too.
+Also the Session activity issue, for holds: who is on which item and whether that session is active, quiet, away, restarting, waiting, STOPPED (beats stopped; the hold still runs, or expired without a release) or released, with its progress (`holds` in `--json`; a Holds section in the digest view), and the items a subagent is on, at work or SILENT (`subagents` in `--json`). Then who has open pull requests in a space but gives no sign (`no_heartbeat`), and the cluster's next maintenance with the open issues that work without it (`maintenance`), and who coordinates each space that names a `coordination` issue (`coordinators`); `brief` shows all three too.
 
 **Writes.** Nothing on GitHub. Your last look, and per thread the last comment or review already reported, in `${XDG_STATE_HOME:-~/.local/state}/lab-colab/inbox/` (not moved by `--peek` or `--since`; a thread's entry is dropped when it closes or after 90 days without activity). The state is per machine: a laptop and an ORCD session each report a comment once. With `--file-issue <event id> --to <repo>`: one delivery issue, under your login, that you chose.
 
@@ -313,12 +313,13 @@ The impact check (proposed Constitution rule 9, agent_skills#90) uses them to na
 
 **Steps.**
 
-1. `colab.py who-can <approve|clear|admit-knowledge|change-role|critical> <item> [--at <date>]` lists who may act, the rule, the relationships used, and who is excluded and why.
+1. `colab.py who-can <approve|clear|admit-knowledge|change-role|critical|merge> <item> [--at <date>]` lists who may act, the rule, the relationships used, and who is excluded and why.
    - **approve:** a lead of the change's scope, other than its author. A group-wide scope uses the group leads: `[org] leads`, else the org's admins. A scope is group-wide for the meta repo, the marketplace repo, `[org] group_repos`, and any repo the plugin tracks. A change touching trust paths (`.colab/`, workflows, CODEOWNERS) also needs a code owner other than the author.
    - **clear:** a space lead other than the assignee, the claimant, or the person acting.
    - **admit-knowledge:** suggested reviewers; two distinct people other than the author, each counting with their agents as one.
    - **change-role:** a group lead other than the author.
    - **critical:** anyone; it lists the leads to @mention.
+   - **merge:** whether an agent may merge this PR at its current commit, and what it waits on, by the lead's `[merge.*]` table (see "Who may merge" in SKILL.md).
 
    `--at` evaluates against the config as it stood then.
 2. `colab.py release-paths <repo>` lists release branches and why:

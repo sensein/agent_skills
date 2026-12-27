@@ -915,8 +915,8 @@ def vote(config: dict, target: str, verdict: str, reason: str, gh, login: str, m
             raise ValueError("the org's member list couldn't be read; nothing was posted")
         if login not in members:
             raise ValueError("only a lab member's piece review counts")
-        import os  # noqa: PLC0415
-        body = st.review_body(verdict, head, reason, os.environ.get("CLAUDE_SESSION_ID") or None, base)
+        import colab_claims as cc  # noqa: PLC0415
+        body = st.review_body(verdict, head, reason, cc.session_from_env() or None, base)
         gh.graphql(st.M_COMMENT, {"id": pr["node_id"], "body": body})
         return {"voted": ref["ref"], "verdict": verdict}
     if verdict == "accept" and ref["kind"] != "discussions":

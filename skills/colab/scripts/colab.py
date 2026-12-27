@@ -5938,7 +5938,7 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
     holds, agents, people = None, [], {}
     try:  # who holds what, and whether those sessions are alive (the Session activity issue, read now)
         read = read_sessions(config)
-        people = team_notes(config, read, sync.org_members(gh, org), now_t)
+        people = team_notes(config, read, sync.org_members(gh, org), now_t, me=login)
         holds, agents = (read["holds"], read.get("agents") or []) if read else (None, [])
     except Exception as e:  # noqa: BLE001 - the holds section never breaks the inbox
         result["notes"].append(f"holds not read ({str(e)[:120]})")
@@ -5975,6 +5975,7 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
         print(json.dumps({"since": start, "topics": [t["topic"] for t in topics], "events": events,
                           "threads": result["threads"], "restricted_threads": result.get("thread_restricted", 0),
                           "holds": holds, "subagents": agents, "no_heartbeat": people.get("no_heartbeat") or [], "maintenance": people.get("maintenance"),
+                          "coordinators": people.get("coordinators") or [],
                           "unreadable": result["unreadable"], "notes": result["notes"]}, indent=2), file=out)
     untrusted = sum(1 for e in events if e["untrusted"])
     yours = sum(1 for t in result["threads"] if t["move"] == "yours")
@@ -6073,13 +6074,14 @@ def cmd_brief_org(config: dict, since: str | None = None, peek: bool = False, bo
         read = read_sessions(config, now_t=now_t)
     except Exception:  # noqa: BLE001 - the brief stands without it
         read = None
-    people = team_notes(config, read, sync.org_members(gh, org), now_t)
+    people = team_notes(config, read, sync.org_members(gh, org), now_t, me=login)
     if text:
         print("\n".join(colab_orgview.brief_lines(view)), file=out)
         for title, lines in people["sections"]:
             print("\n".join([f"## {title}"] + [f"- {line}" for line in lines]), file=out)
     else:
-        print(json.dumps({**view, "no_heartbeat": people["no_heartbeat"], "maintenance": people["maintenance"]}, indent=2), file=out)
+        print(json.dumps({**view, "no_heartbeat": people["no_heartbeat"], "maintenance": people["maintenance"],
+                          "coordinators": people["coordinators"]}, indent=2), file=out)
     if not peek and not since_iso:
         state.setdefault("looks", {})["org"] = now_t.strftime("%Y-%m-%dT%H:%M:%SZ")
         sync.save_state(path, state)
@@ -6202,7 +6204,7 @@ def cmd_who_can(config: dict, permission: str, item: str, at: str | None = None,
     (or against the config as it stood at --at). Writes nothing."""
     import colab_policy  # noqa: PLC0415
     out, err = out or sys.stdout, err or sys.stderr
-    _, gh = client or _sync_client()
+    sync, gh = client or _sync_client()
     at_cfg = None
     if at:
         try:
@@ -6214,6 +6216,12 @@ def cmd_who_can(config: dict, permission: str, item: str, at: str | None = None,
             print(f"who-can: no config history at {at} (needs --config in a git clone of the meta repo)", file=err)
             return 2
     try:
+        if permission == "merge":  # may an agent merge this PR now, by what its lead set?
+            import colab_lead as le  # noqa: PLC0415
+            res = le.merge_check(gh, config, item, sync.org_members(gh, config["org"]["name"]))
+            print(json.dumps(res, indent=2), file=out)
+            print(f"who-can merge: {le.merge_words(res)}", file=err)
+            return 0
         res = colab_policy.who_can(permission, item, config, gh, at_cfg)
     except (ValueError, KeyError) as e:
         print(f"who-can: {e}", file=err)
@@ -6448,7 +6456,14 @@ def cmd_verb(config: dict, args, client=None, login: str | None = None, out=None
         f = getattr(args, "file", None)
         return f.read_text() if f else (getattr(args, "text", "") or "")
     try:
-        if args.cmd == "pick":
+        if getattr(args, "coordinate", False):
+            import colab_lead as le  # noqa: PLC0415
+            if not args.item:
+                raise ValueError("name the space (space:<name>) or the part")
+            members = sync.org_members(gh, config["org"]["name"])
+            res = le.step_in(config, args.item, gh, login, members) if args.cmd == "pick" else \
+                le.hand_back(config, args.item, text_of(), gh, login, members)
+        elif args.cmd == "pick":
             res = cv.pick(config, args.item, gh, login, session=args.session, takeover=getattr(args, "takeover", False),
                           reason=getattr(args, "reason", "") or "", prev=getattr(args, "prev", None),
                           override=getattr(args, "override", False))
@@ -6608,16 +6623,21 @@ def read_sessions(config: dict, gh=None, now_t: datetime | None = None, jobs=Non
             "missed": missed}
 
 
-def team_notes(config: dict, read: dict | None, members, now: datetime, gh=None, run=None) -> dict:
-    """What `inbox` and `brief` add about who is there: {"no_heartbeat": rows, "maintenance": span, "sections": [(title,
+def team_notes(config: dict, read: dict | None, members, now: datetime, gh=None, run=None, me: str = "") -> dict:
+    """What `inbox` and `brief` add about who is there: {"no_heartbeat": rows, "maintenance": span, "coordinators": rows, "sections": [(title,
     lines)]}. Never raises: a part that cannot be read is left out."""
     cl, gh = _clock_mod(), gh or _gh_json
-    out: dict = {"no_heartbeat": [], "maintenance": None, "sections": []}
+    out: dict = {"no_heartbeat": [], "maintenance": None, "coordinators": [], "sections": []}
     sessions = (read or {}).get("sessions") or []
     try:
         out["maintenance"] = cl.next_maintenance(config, sessions, now, run)
         if out["maintenance"]:
             out["sections"].append(("Maintenance", cl.maintenance_lines(config, out["maintenance"], gh)))
+        if read is not None and members:
+            import colab_lead as le  # noqa: PLC0415
+            out["coordinators"] = le.overview(config, False if read.get("missed") else sessions, members, gh, now, read.get("chains"))
+            if out["coordinators"]:
+                out["sections"].append(("Who coordinates", [le.line(r, me) for r in out["coordinators"]]))
         if read is not None and read.get("missed"):
             out["sections"].append(("Who gives no sign", ["Session activity could not be read, so that is unknown."]))
         elif read is not None and members:
@@ -6995,6 +7015,8 @@ def _main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("pick", help="pick up a task (or, with none named, the next open one) and say so on it")
     p.add_argument("item", nargs="?")
     p.add_argument("--session", help="the agent session to record the claim for (default: the runtime's, e.g. Claude Code's)")
+    p.add_argument("--coordinate", action="store_true", help="act as coordinator of space:<name> or a part while its lead's "
+                   "agents are away or give no sign; for the lead: take the role back")
     p.add_argument("--takeover", action="store_true", help="take the item, part or stack over to finish it (you then own it "
                    "through to merge or close)")
     p.add_argument("--override", action="store_true", help="--takeover by a steward of the item's space over a live hold "
@@ -7004,6 +7026,8 @@ def _main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("report", help="post the outputs back where the task came from; --handoff if unfinished")
     p.add_argument("item", nargs="?"); p.add_argument("--file", type=Path); p.add_argument("--text", default="")
     p.add_argument("--handoff", action="store_true"); p.add_argument("--session")
+    p.add_argument("--coordinate", action="store_true", help="hand the coordination of space:<name> or a part back to its lead, "
+                   "with a short note: what was merged, what is open, what was decided")
     p.add_argument("--reason", default="", help="why it isn't finished (needed on an item you took over or a part you lead)")
     p.add_argument("--ask", action="append", default=[], metavar="'KIND @login: what'",
                    help="an interaction point that goes back to someone (decision, review, shared, data, other); repeatable")
@@ -7104,7 +7128,7 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--since", help="ISO date or 1d (default: the last digest, else 24 hours)")
     p.add_argument("--board", action="store_true", help="read the Project for Blocked counts (needs a token that can)")
     p = sub.add_parser("who-can", help="who may act on an item, by the relationship rules (read now; writes nothing)")
-    p.add_argument("permission", choices=["approve", "clear", "admit-knowledge", "change-role", "critical"])
+    p.add_argument("permission", choices=["approve", "clear", "admit-knowledge", "change-role", "critical", "merge"])
     p.add_argument("item", help="<owner>/<repo>#<n> or <repo>#<n>")
     p.add_argument("--at", help="evaluate against the config as it stood at this date (meta clone history)")
     p = sub.add_parser("critical", help="a P0 issue that @mentions the space's leads; shown first, opened with --post")

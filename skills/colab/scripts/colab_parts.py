@@ -397,12 +397,15 @@ def part_view(config: dict, it: dict, comments: list[dict] | None, members: set[
     taken = active_takeover(comments, members, now)
     if taken:
         lead, source = taken["user"], "takeover"
+    import colab_lead  # noqa: PLC0415
+    led = colab_lead.state(comments, lead, ref, members, now) if lead else None
     if lead and lead not in members:
         source += " (not an org member: the space's leads stand in)"
     acc = accepted_by(comments, approvers_of(config, space), members)
     closed = str(it.get("state") or "open") != "open"
     return {"ref": ref, "url": it.get("html_url") or "", "title": str(it.get("title") or ""), "space": space,
             "lead": lead, "lead_source": source if lead else "none named",
+            "coordinator": led["who"] if led and led["acting"] and not closed else "",
             "state": "done" if closed else ("accepted" if acc else "proposed"),
             "taken_over_by": taken["user"] if taken and not closed else "", "from": taken["from"] if taken else "",
             "accepted_by": acc, "self_accepted": bool(acc) and set(acc) <= {opener},
@@ -416,6 +419,8 @@ def state_words(p: dict) -> str:
     words = p["state"]
     if p.get("taken_over_by"):
         words += f", taken over by {p['taken_over_by']}" + (f" from {p['from']}" if p.get("from") else "")
+    if p.get("coordinator"):
+        words += f", coordinated by {p['coordinator']} for {p['lead']}"
     return words
 
 

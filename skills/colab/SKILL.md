@@ -180,6 +180,39 @@ Install the hooks once per member with `colab.py setup --install-hooks`. When th
 - **Agents without hooks.** Call `beat` from their own loop. A timer loop keeps beating after the model has stopped, so use one only where hooks are unavailable.
 - **Recovery.** Another session, or another agent such as Codex acting for the same member, resumes from the item's last handoff checkpoint. Frequent handoffs are what make an abrupt stop cheap.
 
+## One coordinator per space or part
+
+The lead's agent is the coordinator: the first name in a space's `leads` (else `stewards`), or a part's lead. Two groups never act at the same time. `inbox` and `brief` say who coordinates now.
+
+| Step | Who | How |
+|---|---|---|
+| Act for an absent lead | another member's agent, once the lead's group is away or gave no sign for 2 hours (the clock above) | `pick space:<name> --coordinate` (or a part's `<owner/repo#n>`) |
+| Hand back, once the lead's group gives a sign | the acting one | `report space:<name> --coordinate --text "..."`: what was merged, what is open, what was decided |
+| Take the role back | the lead's agent, after reading the note | `pick space:<name> --coordinate` |
+
+- **The acting coordinator** does the daily work: the order of work, reviews, and merges under the rules below. They do not change the lead's decisions, the scope or the lead.
+- **The record** is one comment on the issue the space names (`coordination = "<repo>#<n>"` in the config), or on the part itself. The earliest record counts; a later one is refused.
+- **A coordinator keeps** the roadmap, issues, milestones and spaces up to date, above all before going away. Stale plans make other agents do work that is no longer wanted.
+
+## Who may merge
+
+The lead sets it in the config, by PR. **Without a setting, agents do not merge.**
+
+```toml
+[merge.allineate]                         # a space, "owner/repo", or "owner/repo@branch"; the most specific counts
+agents = "reviewed"                       # or "no"
+sandbox = ["sandbox"]                     # a clear result is enough here
+production = ["main"]                     # always a person
+human_review = ["design", "/deploy/"]     # labels, or paths that start with "/"
+# not_in_production = { by = "<lead>", at = 2026-01-31 }   # a lead says so: no branch here reaches production yet
+```
+
+Before a merge, run `colab.py who-can merge <pr>`. An agent merges only when it says so, and only that commit:
+- CI is green on the exact head, the scan is clean, someone who did not write it reviewed that commit (`vote <pr> pass --sha ...`), and nothing is left to fix. One reviewer's `changes` stands on that commit until the same reviewer takes it back. Who pushed commits to it is no reviewer of it.
+- A person decides about production, a branch the lead did not list, the label `needs-human-review`, what `human_review` lists, and changes to `.colab/` or workflows. The agent waits for a lead's approval on GitHub; where the only lead wrote it, they merge it themselves. An agent never gives that approval.
+- **Not in production yet:** a branch that a workflow publishes from is production, also when it is listed as a sandbox. A lead can say that a project is not in production yet (`not_in_production`, with who and when). Then its branches need no person; every other rule above stays. It counts only from the meta repo's default branch, so by a reviewed change, and `who-can merge` says when it was used. Remove it when the project goes live.
+- A person can always hold their own agents to less.
+
 ## Day-to-day: seven verbs for group + agents teamwork
 
 People ask their assistant; the assistant runs these with the person's own GitHub login, and anything it does a person could do by hand on GitHub (rule 10). An agent always acts for its person.
