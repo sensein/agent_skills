@@ -143,7 +143,7 @@ class OwnCommentTests(unittest.TestCase):
                 mock.patch.object(colab, "_gh_send", side_effect=send):
             colab.cmd_beat(cfg, "sess", None, "123", False, False, now=t0)
             state = json.loads((Path(tmp) / "colab" / "beats" / "sess.json").read_text())
-            self.assertEqual(state["comment_id"], 77)
+            self.assertEqual(list(state["comment_ids"].values()), [77])
             own = {"id": 77, "body": colab.session_comment("sess", "me", t0, "123", None), "user": {"login": "me"},
                    "issue_url": f"https://api.github.com/repos/{cfg['org']['name']}/{cfg['org']['meta_repo']}/issues/7"}
             with mock.patch.object(colab, "_gh_json", side_effect=lambda a: own if a[1].endswith("/comments/77") else []):

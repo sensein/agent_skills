@@ -125,15 +125,15 @@ The Security gate trusts only what GitHub reports through each reader's own logi
 
 A session that runs out of tokens just stops, with no handoff. So the heartbeat comes from activity: Claude Code hooks run `colab.py beat` after tool use, and a session that makes no tool calls sends no beats. Beats cost no model tokens. They are throttled locally, so a GitHub write happens at most every 10 minutes per session.
 
-**It starts by itself.** A session's first push to a space's repo (or the meta repo), or the first thing it comments on, opens or changes there (`git push`, `gh pr|issue ...`, a writing `gh api`, the GitHub connector, or a `colab.py` verb), starts its heartbeat; no pick or wait is needed. The hook reads that from the tool call on this computer, without a network call, and it lasts 24 hours after the last such write. A session with none of these, no claim, no wait and no `--session`/`--job`/`--item`/`--wait` writes nothing, so unrelated Claude Code sessions never post. Command text, paths and branch names from a tool call are never posted.
+**It starts by itself.** A session's first push to a space's repo (or the meta repo), or the first thing it comments on, opens or changes there (`git push`, `gh pr|issue ...`, a writing `gh api`, the GitHub connector, or a `colab.py` verb), starts its heartbeat; no pick or wait is needed. The hook reads that from the tool call on this computer, without a network call, and it lasts 4 hours after the last such write. A session with none of these, no claim, no wait and no `--session`/`--job`/`--item`/`--wait` writes nothing, so unrelated Claude Code sessions never post. Command text, paths and branch names from a tool call are never posted.
 
-**It says when it is missing.** When a session works on such a repo and no heartbeat goes out (no `gh`, no settings, a sign-in that cannot write to the issue), the hook tells the agent once, in one line with the reason. Pass it on to the person. It never blocks a tool call. Where no hook is installed, `pick`, `report`, `post` and `vote` send a heartbeat themselves and say once that the hook is missing.
+**It says when it is missing.** When a session works on such a repo and no heartbeat goes out (no `gh`, no settings, a sign-in that cannot write to the issue), the hook tells the agent once, in one line with the reason. One failed write is tried again first; it is told after two in a row, and again if the heartbeat stops later. Pass it on to the person. It never blocks a tool call. Where no hook is installed, `pick`, `report`, `post` and `vote` send a heartbeat themselves and say once that the hook is missing.
 
-**A sign-in for one repo only.** Agents often have a sign-in that covers a single project, so they can neither read the lab's settings nor write to Session activity. A lead can name an issue in that project for them: `[sessions] project_issues = { "<repo>" = <n> }`. A heartbeat goes there when Session activity cannot be written to, and `inbox` and `next` read both. On that agent's side, `colab.py setup --install-hooks --project <owner/repo#n>` writes the few settings it needs. The person this account belongs to decides about the hook, so ask them first.
+**A sign-in for one repo only.** Agents often have a sign-in that covers a single project, so they can neither read the lab's settings nor write to Session activity. A lead can name an issue in that project for them: `[sessions] project_issues = { "<repo>" = <n> }`. Session activity is always tried first; a heartbeat goes there only when that cannot be written to, and `inbox` and `next` read both. On that agent's side, `colab.py setup --install-hooks --project <owner/repo#n>` writes the few settings it needs. The person this account belongs to decides about the hook, so ask them first.
 
 **Subagents count.** Claude Code runs the hook inside subagents too, with the coordinator's session id, so a coordinator that waits for its subagents stays active. The comment lists the items that have a subagent at work and when each was last active (item refs only: no names, prompts or ids). `inbox` shows one that has been quiet for `urgent_free_minutes` as SILENT, apart from the coordinator's own holds. The item comes from the subagent's own writes or its worktree. When you brief a subagent that will not write for a while, have it run `colab.py beat --item <owner/repo#n>` first.
 
-**When work is free to take.** A sign is a heartbeat, a push or a comment; the newest counts. `pick` and `pick --takeover` check it.
+**When work is free to take.** A sign is a heartbeat, a push or a comment; the newest counts. Any session of the holder counts, and any push or comment by them in the item's repo. `pick` and `pick --takeover` check it.
 
 | No sign for | State | Free to take |
 |---|---|---|
@@ -145,6 +145,12 @@ The clock stands still while:
 - **Someone is away.** `colab.py beat --away <time or +3h/+2d> --because limit|other-work|offline|break` says so on the session and on its items, for at most 14 days; `--back` ends it. Say it before a planned stop or when the usage limit is near.
 - **The remote-control job restarts:** none of its jobs runs and one is pending. A pending job alone is no restart, since a successor always waits; if a job runs and there is no sign, the agent has stopped. The wait ends 2 hours after the job should have started. A reader who cannot see the jobs uses the plain times and says so.
 - **The cluster is down for maintenance.** Sessions there post it by themselves up to 3 days ahead. `inbox` and `brief` say when it is, and list open issues that work without the cluster (label `works-without-orcd`; the opposite is `needs-orcd`; neither means not sorted yet). During the break, another session of the same person may go on with their work, for example on a laptop; others only where the item has the label `free-for-break`.
+
+**What cannot be read is unknown, never silence.** When Session activity, the pushes or the comments can't be read (a sign-in for one repo cannot see Session activity), the item is not free to take: ask the holder, or let somebody pick it who can read them. A hold that nobody renewed for a day after its date no longer counts. All times are GitHub's, so a computer with a wrong clock changes nothing.
+
+**Two at the same time.** After placing a hold, `pick` reads again: the earlier hold stands, and the other is given back at once.
+
+**After a restart** with a new session id, the earlier holds stay the person's, because any of their sessions counts. A session that works in the worktree where an item was picked goes on renewing its hold while it has not lapsed; otherwise pick the item again.
 
 `inbox` and `brief` also say **No heartbeat** for members with an open pull request in a space and no sign for 2 hours.
 
@@ -219,11 +225,13 @@ agents = "reviewed"                       # or "no"
 sandbox = ["sandbox"]                     # a clear result is enough here
 production = ["main"]                     # always a person
 human_review = ["design", "/deploy/"]     # labels, or paths that start with "/"
+# not_in_production = { by = "<lead>", at = 2026-01-31 }   # a lead says so: no branch here reaches production yet
 ```
 
 Before a merge, run `colab.py who-can merge <pr>`. An agent merges only when it says so, and only that commit:
-- CI is green on the exact head, the scan is clean, someone who did not write it reviewed that commit (`vote <pr> pass --sha ...`), and nothing is left to fix.
-- A person decides about production, a branch the lead did not list, the label `needs-human-review`, what `human_review` lists, and changes to `.colab/` or workflows. The agent waits for a lead's approval on GitHub. An agent never gives that approval.
+- CI is green on the exact head, the scan is clean, someone who did not write it reviewed that commit (`vote <pr> pass --sha ...`), and nothing is left to fix. One reviewer's `changes` stands on that commit until the same reviewer takes it back. Who pushed commits to it is no reviewer of it.
+- A person decides about production, a branch the lead did not list, the label `needs-human-review`, what `human_review` lists, and changes to `.colab/` or workflows. The agent waits for a lead's approval on GitHub; where the only lead wrote it, they merge it themselves. An agent never gives that approval.
+- **Not in production yet:** a branch that a workflow publishes from is production, also when it is listed as a sandbox. A lead can say that a project is not in production yet (`not_in_production`, with who and when). Then its branches need no person; every other rule above stays. It counts only from the meta repo's default branch, so by a reviewed change, and `who-can merge` says when it was used. Remove it when the project goes live.
 - A person can always hold their own agents to less.
 
 ## Day-to-day: seven verbs for group + agents teamwork

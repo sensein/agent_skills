@@ -28,8 +28,10 @@ colab = _load("colab", "scripts/colab.py")
 bus = _load("colab_bus", "scripts/colab_bus.py")
 CONFIG = colab.load_config()
 colab_clock = colab._clock_mod()
-_slurm = colab_clock._run
-colab_clock._run = lambda args, run=None: _slurm(args, run) if run else None  # never the real squeue or scontrol
+if not hasattr(colab_clock, "_real"):  # never the real squeue, scontrol or gh (this module may load more than once)
+    colab_clock._real = colab_clock._run, colab_clock.github_now
+    colab_clock._run = lambda args, run=None: colab_clock._real[0](args, run) if run else None
+    colab_clock.github_now = lambda run=None: colab_clock._real[1](run) if run else colab.datetime.now(colab.timezone.utc)
 
 
 # Hermetic: never read the member's COLAB_CONFIG, ~/.claude, caches, or tokens while these tests run.

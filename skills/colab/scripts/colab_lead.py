@@ -75,12 +75,21 @@ def state(comments: list[dict] | None, lead: str, scope: str, members: set[str] 
     return out
 
 
-def presence(config: dict, user: str, sessions: list[dict], repos: list[str], gh_json, now: datetime, jobs=None,
+STILL = timedelta(minutes=10)  # heartbeats this soon after "away" are the session finishing up
+
+
+def presence(config: dict, user: str, sessions: list[dict] | bool, repos: list[str], gh_json, now: datetime, jobs=None,
              signs=None) -> dict:
     """Whether `user`'s group is there, by the clock: {"free": may another act for them, "words"}. Free: away (said by
-    them, or the cluster's maintenance), or no heartbeat, push or comment for `free_minutes`. A restart is not free."""
+    them, or the cluster's maintenance), or no heartbeat, push or comment for `free_minutes`. A restart is not free, a
+    fresh heartbeat after "away" is a return, and what could not be read (`sessions` False, or `missed` by `signs`) is
+    unknown, so not free either."""
     t = cl.times(config)
-    mine = sorted((s for s in sessions if s["user"].lower() == user.lower()), key=lambda s: s["beat"], reverse=True)
+    mine = sorted((s for s in sessions or [] if s["user"].lower() == user.lower()), key=lambda s: s["beat"], reverse=True)
+    for s in mine:
+        away = cl.clean_span(s.get("away"), t["away_max_days"])
+        if away and now - s["beat"] < timedelta(minutes=t["urgent_free_minutes"]) and s["beat"] - cp._time(away["from"]) > STILL:
+            return {"free": False, "words": f"last sign {cl._ago(now - s['beat'])} ago"}
     reads = [cl.read(s, s["beat"], now, jobs, t) for s in mine]
     here = next((r for r in reads if r["state"] in ("active", "quiet", "restarting")), None)
     if here:
@@ -88,13 +97,15 @@ def presence(config: dict, user: str, sessions: list[dict], repos: list[str], gh
     gone = next((r for r in reads if r["state"] in ("away", "maintenance")), None)
     if gone:
         return {"free": True, "words": gone["note"]}
-    last = mine[0]["beat"] if mine else None
-    for repo in repos[:6]:
-        got = (signs or cl.signs)(gh_json, repo, now).get(user.lower())
+    last, missed = mine[0]["beat"] if mine else None, ["Session activity"] if sessions is False else []
+    for repo in repos:
+        got = (signs or cl.signs)(gh_json, repo, now, missed=missed).get(user.lower())
         if got and (last is None or got[0] > last):
             last = got[0]
         if last and now - last < timedelta(minutes=t["free_minutes"]):
             return {"free": False, "words": f"last sign {(now - last).total_seconds() / 60:.0f} minutes ago"}
+    if missed:
+        return {"free": False, "words": f"whether they are there is unknown: {' and '.join(dict.fromkeys(missed))} could not be read"}
     note = reads[0]["note"] if reads else ""
     return {"free": True, "words": (f"no sign for {cl._ago(now - last)}" if last else "no sign in the last week") + (f"; {note}" if note else "")}
 
@@ -137,7 +148,9 @@ def step_in(config: dict, target: str, gh, login: str, members: set[str] | None,
     whose group is away or gives no sign. Refused while whoever coordinates now is there."""
     import colab  # noqa: PLC0415
     from colab_verbs import _comment  # noqa: PLC0415
-    now, me = now or datetime.now(timezone.utc), login.lower()
+    now, me = now or cl.github_now(), login.lower()
+    if now is None:
+        raise ValueError("GitHub's time couldn't be read; nothing was changed: try again")
     if members is None or me not in members:
         raise ValueError("only a lab member's agent coordinates (or the member list couldn't be read)")
     r = resolve(config, target, gh, members)
@@ -151,8 +164,8 @@ def step_in(config: dict, target: str, gh, login: str, members: set[str] | None,
                 "note": "read what was merged, what is open and what was decided meanwhile" if st["returning"]
                 else f"{st['who']} left no handback note yet: ask for it"}
     if sessions is None:
-        sessions = colab.all_sessions(config)
-    jobs = cl.look_up(sessions, config) if jobs is None else jobs
+        sessions = colab.read_all_sessions(config, now=now)
+    jobs = cl.look_up(sessions or [], config) if jobs is None else jobs
     there = presence(config, st["who"], sessions, r["repos"], colab._gh_json, now, jobs)
     if not there["free"]:
         raise ValueError(f"{st['who']}'s agent coordinates {scope}: {there['words']}. Ask there")
@@ -162,8 +175,11 @@ def step_in(config: dict, target: str, gh, login: str, members: set[str] | None,
             f"I do the daily work: the order of work, reviews, and merges under the rules set here. {r['lead']}'s decisions, "
             f"the scope and the lead stay as they are. When {r['lead']}'s agents give a sign again, I hand this back with a short note.")
     url = _comment(gh, config, r["ref"], f"{text}\n\n{compose('start', me, r['lead'], st['who'], scope, now)}")
-    after = state(colab.recent_comments(f"repos/{r['ref']['full']}/issues/{r['ref']['n']}"), r["lead"], scope, members,
-                  datetime.now(timezone.utc) if now is None else now)
+    again = colab.recent_comments(f"repos/{r['ref']['full']}/issues/{r['ref']['n']}")
+    if again is None:
+        raise ValueError(f"your record is on {r['ref']['ref']}, but it could not be read again: check there that nobody was "
+                         "earlier before you act")
+    after = state(again, r["lead"], scope, members, now)
     if after["who"] not in (me, st["who"]):
         raise ValueError(f"{after['who']}'s agent was a moment earlier and coordinates {scope} now; your record does not count")
     return {"coordinator": me, "of": scope, "for": r["lead"], "from": st["who"], "why": there["words"], "url": url}
@@ -174,7 +190,7 @@ def hand_back(config: dict, target: str, text: str, gh, login: str, members: set
     the lead's agent confirms (`pick <the same> --coordinate`)."""
     from colab_policy import neutralise_mentions  # noqa: PLC0415
     from colab_verbs import _comment  # noqa: PLC0415
-    now, me = now or datetime.now(timezone.utc), login.lower()
+    now, me = now or cl.github_now() or datetime.now(timezone.utc), login.lower()
     if not text.strip():
         raise ValueError("give the note: what was merged, what is open, what was decided")
     r = resolve(config, target, gh, members)
@@ -189,15 +205,18 @@ def hand_back(config: dict, target: str, text: str, gh, login: str, members: set
 
 # --------------------------------------------------------------------------- what inbox and brief say
 
-def overview(config: dict, sessions: list[dict], members: set[str] | None, gh_json, now: datetime, jobs=None) -> list[dict]:
-    """One row per space that names a `coordination` issue. Pushes and comments are read once per repo."""
+def overview(config: dict, sessions: list[dict] | bool, members: set[str] | None, gh_json, now: datetime, jobs=None) -> list[dict]:
+    """One row per space that names a `coordination` issue. Pushes and comments are read once per repo, for a space's first
+    six repos; `step_in` reads all."""
     import colab  # noqa: PLC0415
-    seen: dict[str, dict] = {}
+    seen: dict[str, tuple[dict, list]] = {}
 
-    def signs(gh, repo, at):
+    def signs(gh, repo, at, missed):
         if repo not in seen:
-            seen[repo] = cl.signs(gh, repo, at)
-        return seen[repo]
+            gaps: list[str] = []
+            seen[repo] = (cl.signs(gh, repo, at, missed=gaps), gaps)
+        missed += seen[repo][1]
+        return seen[repo][0]
     rows = []
     for name, spec in sorted((config.get("spaces") or {}).items()):
         lead = space_lead(config, name)
@@ -209,7 +228,7 @@ def overview(config: dict, sessions: list[dict], members: set[str] | None, gh_js
         if comments is None:
             continue  # this login cannot read it
         st = state(comments, lead, f"space:{name}", members, now)
-        there = presence(config, lead, sessions, space_repos(config, name), gh_json, now, jobs, signs)
+        there = presence(config, lead, sessions, space_repos(config, name)[:6], gh_json, now, jobs, signs)
         rows.append({"scope": f"space:{name}", **st, "lead_here": not there["free"], "words": there["words"]})
     return rows
 
@@ -247,7 +266,8 @@ def merge_policy(config: dict, full: str, base: str) -> dict:
 
     def one(name: str, t: dict) -> dict:
         return {"agents": "reviewed" if str(t.get("agents")).lower() == "reviewed" else "no", "from": name,
-                **{k: [str(x) for x in t.get(k) or []] for k in ("production", "sandbox", "human_review")}}
+                **{k: [str(x) for x in t.get(k) or []] for k in ("production", "sandbox", "human_review")},
+                **({"not_in_production": t["not_in_production"]} if t.get("not_in_production") else {})}
     short = full.split("/")[-1] if full.lower().startswith(f"{org.lower()}/") else full
     for name in (f"{full}@{base}", f"{short}@{base}", full, short):
         if name.lower() in tables and (("@" in name) or "/" in name or name not in (config.get("spaces") or {})):
@@ -257,6 +277,25 @@ def merge_policy(config: dict, full: str, base: str) -> dict:
         return set_[0]
     why = "its spaces disagree" if set_ else "no lead set it"
     return {"agents": "no", "from": why, "production": [], "sandbox": [], "human_review": []}
+
+
+def not_in_production(gh, config: dict, full: str, base: str, now: datetime | None = None) -> dict | None:
+    """`not_in_production = { by = "<lead>", at = <date> }` in the project's merge table: {"by", "at"}, or None. Read from
+    the config on the meta repo's default branch, where changes are reviewed, never from the copy in use here. `by` must
+    lead a space of the repo. Any gap means that it is not set."""
+    import tomllib  # noqa: PLC0415
+    import colab_policy as po  # noqa: PLC0415
+    org = config["org"]
+    try:
+        there = tomllib.loads(po._decode(gh.get(f"/repos/{org['name']}/{org['meta_repo']}/contents/.colab/config.toml", conditional=False)))
+        there["org"]  # noqa: B018 - an empty or partial file sets nothing
+        said = merge_policy(there, full, base).get("not_in_production")
+        by, at = str(said["by"]).strip().lstrip("@").lower(), str(said["at"])[:10]
+        day = datetime.fromisoformat(at).replace(tzinfo=timezone.utc)
+        leads = {x for s in po.scope_of(there, full)["spaces"] for x in po.space_leads(there, s)}
+    except (urllib.error.URLError, OSError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+    return {"by": by, "at": at} if by in leads and day <= (now or datetime.now(timezone.utc)) else None
 
 
 def merge_check(gh, config: dict, item: str, members: set[str] | None) -> dict:
@@ -281,7 +320,10 @@ def merge_check(gh, config: dict, item: str, members: set[str] | None) -> dict:
     rp = po.release_paths(gh, config, full)  # a branch something publishes from is production, whatever the lead listed
     publishes = [b["name"] for b in rp["branches"] if rp.get("incomplete") or not str(b["why"]).startswith(("fallback", "default branch"))]
     out["target"] = "production" if base in pol["production"] or base in publishes else "sandbox" if base in pol["sandbox"] else "unknown"
-    if out["target"] != "sandbox":
+    early = not_in_production(gh, config, full, base) if out["target"] != "sandbox" else None
+    if early:  # this decides about the branch only: labels, paths, reviews and CI stay as they are
+        out.update(target="not in production yet", not_in_production=early)
+    elif out["target"] != "sandbox":
         person.append(f"`{base}` reaches production" if out["target"] == "production" else f"the lead did not list `{base}` as a sandbox")
     listed = {x.lower() for x in pol["human_review"] if not x.startswith("/")} | set(HUMAN_LABELS)
     person += [f"label `{x}`" for x in sorted(cl._labels(pr) & listed)]
@@ -299,7 +341,7 @@ def merge_check(gh, config: dict, item: str, members: set[str] | None) -> dict:
     if not rv:
         waits.append("a review of this commit by an agent or person that did not write it (`vote <pr> pass --sha ...`)")
     elif rv["verdict"] != "pass":
-        waits.append(f"changes asked by {rv['by']}")
+        waits.append(f"changes asked by {rv['by']} (they take it back with a new verdict, or the commit changes)")
     formal = _formal_reviews(gh, full, number, members)
     waits += [f"changes asked by {u}" for u, r in sorted(formal.items()) if r["state"] == "CHANGES_REQUESTED"]
     open_threads = _open_threads(gh, full, number)
@@ -308,9 +350,9 @@ def merge_check(gh, config: dict, item: str, members: set[str] | None) -> dict:
     if pr.get("mergeable") is not True:
         waits.append("not mergeable yet (conflicts, or GitHub is still computing)")
     if person and pol["agents"] == "reviewed":
-        ask = [x for s in po.scope_of(config, full)["spaces"] for x in po.space_leads(config, s) if x != author]
-        ok = [u for u, r in formal.items() if r["state"] == "APPROVED" and r["sha"] == head and u != author and (u in ask or not ask)]
-        out["person"] = sorted(set(ask))
+        leads = {x for s in po.scope_of(config, full)["spaces"] for x in po.space_leads(config, s)}
+        ok = [u for u, r in formal.items() if r["state"] == "APPROVED" and r["sha"] == head and u != author and u in leads]
+        out["person"] = sorted(leads - {author}) or sorted(leads)  # a lead who wrote it alone merges it themselves
         if ok:
             out["approved_by"], person[:] = sorted(ok), []
     out["agent_may_merge"] = not waits and not person
@@ -343,7 +385,9 @@ def _open_threads(gh, full: str, number: int) -> int | None:
 
 
 def merge_words(r: dict) -> str:
+    early = r.get("not_in_production")
+    said = f"; `{r['base']}` is not in production yet, says {early['by']} ({early['at']})" if early else ""
     if r["agent_may_merge"]:
-        return f"an agent may merge {r['item']} at {r['sha'][:10]} (`gh pr merge --match-head-commit {r['sha']}`)"
+        return f"an agent may merge {r['item']} at {r['sha'][:10]} (`gh pr merge --match-head-commit {r['sha']}`){said}"
     ask = f"a person decides ({'; '.join(r['needs_person'])})" + (f": {', '.join(r['person'])}" if r.get("person") else "") if r["needs_person"] else ""
-    return f"{r['item']} waits: " + "; ".join(filter(None, [ask, *r["waits"]]))
+    return f"{r['item']} waits: " + "; ".join(filter(None, [ask, *r["waits"]])) + said

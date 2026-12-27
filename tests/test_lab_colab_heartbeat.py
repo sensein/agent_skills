@@ -769,16 +769,41 @@ class MissingHeartbeatTests(Base):
         self.cfg["sessions"]["issue"] = 0
         self.assertIn("name no Session activity issue", self.said(hook(self.write, session="S2"), now=T0))
 
-    def test_a_failed_write_is_told_at_the_next_tool_call(self) -> None:
+    def test_two_failed_writes_are_told_at_the_next_tool_call(self) -> None:
         with mock.patch.object(self, "send", return_value=None):
             self.assertEqual(self.said(hook(self.write), now=T0), "")  # found out in the background
+            self.assertEqual(self.said(hook("ls"), now=T0 + timedelta(minutes=11)), "")
             stop = {"session_id": "S", "cwd": "/", "hook_event_name": "Stop"}
-            self.assertEqual(self.said(stop, now=T0 + timedelta(minutes=1)), "")  # Stop has no way to tell the model
-            text = self.said(hook("ls"), now=T0 + timedelta(minutes=2))
+            self.assertEqual(self.said(stop, now=T0 + timedelta(minutes=12)), "")  # Stop has no way to tell the model
+            text = self.said(hook("ls"), now=T0 + timedelta(minutes=13))
             self.assertIn("cannot write to the Session activity issue in sensein/lab-colab", text)
-            self.assertEqual(self.said(hook("ls"), now=T0 + timedelta(minutes=12)), "")
-        self.said(hook("ls"), now=T0 + timedelta(minutes=30))  # it tries again, and works
-        self.assertEqual(json.loads((self.root / "cache/colab/beats/S.json").read_text())["failed"], "")
+            self.assertEqual(self.said(hook("ls"), now=T0 + timedelta(minutes=25)), "")
+
+    def test_one_lost_connection_is_no_alarm_and_hides_no_later_one(self) -> None:
+        at = lambda m: T0 + timedelta(minutes=m)  # noqa: E731
+        for start in (0, 100):  # the second round is a new break, after heartbeats that arrived
+            with mock.patch.object(self, "send", return_value=None):
+                self.assertEqual(self.said(hook(self.write), now=at(start)), "")
+            for m in (1, 11, 21):
+                self.assertEqual(self.said(hook("ls"), now=at(start + m)), "")
+            with mock.patch.object(self, "send", return_value=None):
+                said = [self.said(hook("ls"), now=at(start + m)) for m in (40, 51, 52, 63, 64)]
+            self.assertEqual([bool(s) for s in said], [False, False, True, False, False])
+            self.assertEqual(self.said(hook("ls"), now=at(start + 75)), "")  # it works again
+
+    def test_a_missing_hook_is_not_told_again_after_a_heartbeat_that_arrived(self) -> None:
+        self.assertTrue(ct.tell_once("S", ct.NO_HOOK))
+        self.assertTrue(ct.tell_once("S", "x"))
+        ct.works_again("S")
+        self.assertIsNone(ct.tell_once("S", ct.NO_HOOK))
+        self.assertTrue(ct.tell_once("S", "x"))
+
+    def test_a_write_counts_as_lab_work_for_a_few_hours_only(self) -> None:
+        self.said(hook(self.write), now=T0)
+        self.said(hook("ls"), now=T0 + timedelta(hours=3))
+        self.assertEqual(len(self.sent), 2)
+        self.said(hook("ls"), now=T0 + timedelta(hours=5))
+        self.assertEqual(len(self.sent), 2)
 
     def test_an_unrelated_session_is_told_nothing(self) -> None:
         with mock.patch.object(colab.shutil, "which", return_value=None):
@@ -882,6 +907,25 @@ class OneRepoTests(Base):
             self.beat(write, now=T0 + timedelta(minutes=11))
         self.assertEqual((len(self.sent), out.getvalue()), (2, ""))  # it goes out: nothing to complain about
 
+    def test_session_activity_is_tried_first_each_time(self) -> None:
+        refuse, sent = [True], []
+
+        def send(method, path, body):
+            sent.append(path)
+            return None if refuse[0] and "lab-colab" in path else {"id": 5}
+        ls, meta, proj = hook("ls"), "repos/sensein/lab-colab/issues/7/comments", "repos/sensein/proj/issues/34/comments"
+        with mock.patch.object(self, "send", side_effect=send):
+            self.beat(hook("gh pr comment 5 -R sensein/proj --body x"), now=T0)
+            self.assertEqual(sent, [meta, proj])
+            refuse[0] = False
+            self.beat(ls, now=T0 + timedelta(minutes=11))
+            self.assertEqual(sent[2:], [meta])  # back at once
+            refuse[0] = True
+            self.beat(ls, now=T0 + timedelta(minutes=22))
+            self.assertEqual(sent[3:], [meta])  # it could write there: one lost connection does not move it
+            self.beat(ls, now=T0 + timedelta(minutes=33))
+            self.assertEqual(sent[4:], [meta, proj])
+
     def test_inbox_reads_both_places_and_a_projects_issue_counts_members_only(self) -> None:
         def row(user, at, sid, **kw):
             return {"id": 1, "user": {"login": user}, "body": colab.session_comment(sid, user, at, None, None), **kw}
@@ -977,6 +1021,13 @@ class HookProcessTests(unittest.TestCase):
         self.assertEqual(colab.check_heartbeat(cfg, self.command, self.runner), (True, ""))
         self.assertIn("api -X DELETE repos/sensein/lab-colab/issues/comments/5", self.log.read_text())
         self.assertEqual(colab.parse_sessions([{"id": 5, "body": colab.TEST_MARK.format("ab" * 8)}]), [])  # no sign
+
+    def test_setup_removes_a_test_heartbeat_it_cannot_read_back(self) -> None:
+        stub = self.root / "bin" / "gh"
+        stub.write_text(stub.read_text().replace('  *"/comments?"*)', '  *"/comments?"*) exit 1;;\n  *"/never?"*)'))
+        ok, why = colab.check_heartbeat(colab.load_config(self.cfg), self.command, self.runner)
+        self.assertEqual((ok, why), (False, "the test heartbeat was written but could not be read back"))
+        self.assertIn("api -X DELETE repos/sensein/lab-colab/issues/comments/5", self.log.read_text())
 
     def test_setup_says_why_it_is_missing(self) -> None:
         cfg = colab.load_config(self.cfg)

@@ -17,10 +17,11 @@ from pathlib import Path
 
 import colab_claims as cc
 
-TOUCH_HOURS = 24          # a session counts as lab work this long after its last write to a space's repo
+TOUCH_HOURS = 4           # a session counts as lab work this long after its last write to a space's repo
 AGENT_KEEP_HOURS = 24     # a subagent silent for longer is no longer listed
 AGENT_EVERY_SECONDS = 60  # a subagent's last activity is written to the local registry at most this often
 AGENT_LIMIT = 12          # subagents named in the session's comment
+NO_HOOK = "the heartbeat hook is not installed, so only the lab-colab verbs send one"
 AGENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 REPO = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+\Z")
 URL = re.compile(r"github\.com/(?P<repo>[A-Za-z0-9-]+/[A-Za-z0-9._-]+)(?:/(?:issues|pull|discussions)/(?P<n>\d+))?")
@@ -307,17 +308,33 @@ def clean_agents(rows) -> list[dict]:
 # --------------------------------------------------------------------------- telling the agent, once
 
 def tell_once(session: str, reason: str) -> str | None:
-    """The line for the agent when its heartbeat does not go out, or None when this session was told already."""
-    if cc.load(session).get("told"):
+    """The line for the agent when its heartbeat does not go out, or None when this session was told of it already."""
+    if reason in _told(cc.load(session)):
         return None
     with cc.locked(session):
         data = cc.load(session)
-        if data.get("told"):
+        if reason in _told(data):
             return None
-        data["told"] = reason
+        data["told"] = [*_told(data), reason]
         cc.save(session, data)
     return (f"lab-colab: you are working on a lab repo, but no heartbeat goes out: {reason}. Others cannot see that "
             "this session is at work. Tell the person you act for; `colab.py setup` shows how to fix it.")
+
+
+def _told(data: dict) -> list[str]:
+    told = data.get("told")
+    return [told] if isinstance(told, str) else [str(t) for t in told] if isinstance(told, list) else []
+
+
+def works_again(session: str) -> None:
+    """A heartbeat arrived: if it stops again later, say so again (that no hook is installed stays said)."""
+    keep = [t for t in _told(cc.load(session)) if t == NO_HOOK]
+    if _told(cc.load(session)) == keep:
+        return
+    with cc.locked(session):
+        data = cc.load(session)
+        data["told"] = keep
+        cc.save(session, data)
 
 
 def hook_text(hook: dict, text: str) -> str | None:

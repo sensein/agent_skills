@@ -17,7 +17,8 @@ not a bot, for the PR's current head and current base (a piece reviewed while st
 again once retargeted). The design asks for an agent in another session, ideally another member's: a review by
 another member counts outright; a review by the author's own agent counts only when it names a session other than
 the one in the PR body (`<!-- colab-session=<id> -->`), and is shown as self-attested, since sessions can't be
-verified. A "changes" verdict counts from anyone, the author included.
+verified. A member who pushed commits to the PR did not only review it, so their "pass" does not count. A "changes"
+verdict counts from anyone, the author included, and stands on that commit until the same reviewer takes it back.
 
 Nothing here merges into a release path: a piece whose base is a release branch is never "ready"."""
 from __future__ import annotations
@@ -332,14 +333,17 @@ def _scan(gh, config: dict, repo: str, number: int) -> dict:
 
 
 def _review(gh, repo: str, pr: dict, members: set[str] | None) -> dict:
-    """The latest counted piece review for the PR's current head and base."""
+    """The counted piece review of the PR's current head and base. Of each reviewer the newest verdict counts, and one
+    open `changes` stands until that reviewer takes it back, whatever others say. "session" ids do not split a reviewer:
+    a login is one."""
     from colab_threads import is_bot  # noqa: PLC0415
     author = _norm((pr.get("user") or {}).get("login"))
     sha = str((pr.get("head") or {}).get("sha") or "")
     base = str((pr.get("base") or {}).get("ref") or "")
     own = SESSION_MARK.search(str(pr.get("body") or ""))
-    latest: dict | None = None
+    newest: dict[str, dict] = {}
     ignored = []
+    wrote: set[str] | None = None
     try:
         comments = _pages(gh, f"/repos/{repo}/issues/{pr['number']}/comments")
     except ValueError:
@@ -355,7 +359,7 @@ def _review(gh, repo: str, pr: dict, members: set[str] | None) -> dict:
             why = "a bot"
         elif members is None or who not in members:
             why = "not a member (or the member list is unknown)"
-        elif c.get("updated_at") and c.get("updated_at") != c.get("created_at"):
+        elif c.get("updated_at") and c.get("updated_at") != c.get("created_at") and m["verdict"] == "pass":
             why = "edited"
         elif m["sha"] != sha:
             why = "for an earlier commit"
@@ -365,12 +369,32 @@ def _review(gh, repo: str, pr: dict, members: set[str] | None) -> dict:
             if not own or not m["session"] or m["session"] == own["session"]:
                 why = "the author's own session (an agent in another session, or another member, must review)"
             self_attested = True
+        elif m["verdict"] == "pass":
+            wrote = _commit_authors(gh, repo, pr["number"]) if wrote is None else wrote
+            if who in wrote or "" in wrote:
+                why = "pushed commits to it" if who in wrote else "who wrote its commits couldn't be read"
         if why:
             ignored.append({"by": who, "why": why})
             continue
-        latest = {"verdict": m["verdict"], "by": who, "url": c.get("html_url"), "at": c.get("created_at"),
-                  "self_attested": self_attested}
-    return {"review": latest, "ignored": ignored}
+        newest.pop(who, None)
+        newest[who] = {"verdict": m["verdict"], "by": who, "url": c.get("html_url"), "at": c.get("created_at"),
+                       "self_attested": self_attested}
+    counted = list(newest.values())
+    return {"review": ([r for r in counted if r["verdict"] != "pass"] or counted or [None])[-1], "ignored": ignored}
+
+
+def _commit_authors(gh, repo: str, number: int) -> set[str]:
+    """Who wrote the PR's commits; "" is in it when that couldn't be read. GitHub's own merges of the base don't count."""
+    try:
+        commits = _pages(gh, f"/repos/{repo}/pulls/{number}/commits", limit=3)
+    except (ValueError, OSError, urllib.error.URLError):
+        return {""}
+    out = set() if commits and len(commits) < 250 else {""}  # GitHub lists 250 at most
+    for c in commits:
+        if len(c.get("parents") or []) > 1 and _norm((c.get("committer") or {}).get("login")) == "web-flow":
+            continue
+        out |= {who for k in ("author", "committer") if (who := _norm((c.get(k) or {}).get("login"))) and who != "web-flow"}
+    return out
 
 
 def pieces(gh, config: dict, goal: dict, members: set[str] | None, detail: bool = True) -> list[dict]:
