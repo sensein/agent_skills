@@ -27,6 +27,23 @@ The answers choose the process:
 - **As risk grows** (trust, tiers, the gate, restricted data, what many people run), add reviewers from different people, and take it to a group discussion (`post agenda "<item>"`) before it merges.
 Prefer review by more people to building checks that try to prove a human acted; those cannot work.
 
+**Rare cases: detect and park.** For people and agents, in every project, above all before a first release. Before anybody fixes a problem that was found, answer three questions:
+1. How likely is it in normal use? Give a number or a condition if there is one ("only in the first second after a link opens"). If you do not know, say "unknown", not "rare".
+2. What is the harm, and can the person get out of it? Work that is lost or wrong without a word is worst.
+3. What does the project need next, and what waits while this is fixed?
+
+| Answer | Do |
+|---|---|
+| Likely in normal use; or a security, privacy or safety fault; or wrong data that others will use; or it blocks the next goal | Fix it now |
+| Work is lost or wrong without a word, but rarely | Make the program notice it and say so now, then park the rest. If that is not cheap, a lead decides, not the agent |
+| Anything else | If it is cheap, make the program say so (a message, a warning, a log line, a count). Park it |
+
+- **To park** is to file one issue with the label `parked` (`colab.py tag <item> parked`) and these five lines: the steps; how often it happens, and how you know; the harm; the way around it; and **what would bring it back** (it is seen again, a person reports it, a goal needs it, a release). Then go on with the priorities.
+- **Seen again:** whoever meets it again adds a comment that begins with "Seen again" and says where.
+- **Reviews:** a reviewer blocks a change for new harm in normal use, and for harm without a word. A rare case that was there before, or that only a made-up order of steps shows, goes into the review as "can be parked". No more than one extra round for rare cases without asking the lead.
+- **Follow-up:** `brief` and the agenda show the parked list in one line: how many, and which were seen again. The lead decides at the group meeting. Parked is not closed. To bring one back, remove the label and say why.
+- **Override:** a person or an agent can fix a rare case now, or park a likely one, with the reason in the item. Security, privacy and safety faults are not parked; their details never go into a public issue.
+
 A remote-control session takes a task on alone only when the check comes out "only its person is affected", or low risk inside its person's standing approvals. Otherwise it asks first.
 
 When a change affects anyone beyond its author, record the check in one line on the PR, issue or comment:
@@ -369,6 +386,7 @@ The impact check (proposed Constitution rule 9, agent_skills#90) uses them to na
 **Guardrails.**
 
 - Read only, apart from the opening sync. `next` never claims an item.
+- Items with the label `parked` come after all others (see "Rare cases").
 - The order, the reason for each item (`why`), doubts (`check_first`), what stops it (`stop`) and `access` come from `colab_order.py`; see "What to take next" in SKILL.md.
 - An expired lease does not block an item, unless its holder is away, between two cluster jobs, or gave another sign (a push, a comment) in the last 2 hours; such an item is not listed.
 
@@ -526,6 +544,7 @@ The group decides when it meets; the skill sets no rhythm. Whenever it does, the
 
 1. `colab.py review-agenda [--text]` builds the next lab review's agenda.
    - **For discussion:** knowledge where reviewers disagree, nodes that fail the checks, nodes still short of two reviews after 7 days, and items members pulled in since the last meeting.
+   - **Parked:** one line with how many issues have the label `parked`, and which were seen again (see "Rare cases").
    - **For the record:** knowledge admitted (including the fast path), accepted for public, or kept personal without the meeting since then.
 2. `colab.py review-agenda add "<item>" --why "..."` pulls in anything that needs a joint decision. Items are replies in the "Lab review agenda" discussion, created on first use. By hand, reply there with the item and why, ending in a last line `<!-- colab-agenda-add -->`.
 3. `colab.py review-agenda close [--note ...]` marks a meeting as held; the next agenda starts after it. By hand, reply there ending in `<!-- colab-agenda-closed -->`.
@@ -630,6 +649,7 @@ Results are cached for 30 minutes (`--fresh` skips the cache). `--quiet` prints 
 
 - one row per space: items updated, PRs merged, PRs open, issues opened and closed, PRs waiting on a review for over 7 days, and items Blocked on the board. Spaces whose repos are all in other orgs are marked "not covered": the searches cover `[org] name` only;
 - releases in space repos;
+- the parked list in one line: how many open issues have the label `parked`, and which have a "Seen again" comment;
 - activity in repos outside any space;
 - the repos in no space (`unassigned`);
 - notes on anything it could not read (the board, a truncated search, the call budget).
