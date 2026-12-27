@@ -7,7 +7,9 @@ urgent items are free to take, and after `free_minutes` everything is. The clock
 - the remote-control job is between two runs: no job of its chain runs and one is pending. A pending job alone means
   nothing, since a successor always waits while the present one runs. If a job runs and there is no sign, the agent has
   stopped, and the clock runs.
-A reader who cannot look the jobs up uses the plain times and says so. Everything read back from a comment is
+A reader who cannot look the jobs up uses the plain times and says so. Any session of a person counts for all they hold.
+What cannot be read is unknown, never silence, and unknown work is not free to take. "Now" is GitHub's clock, and so are
+the times of the signs: a computer's own clock can be wrong. Everything read back from a comment is
 allow-listed: times, job ids and a fixed set of reasons.
 """
 from __future__ import annotations
@@ -17,6 +19,7 @@ import re
 import shutil
 import subprocess
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 
 import colab_claims as cc
 
@@ -64,6 +67,15 @@ def _run(args: list[str], run=None) -> str | None:
     if p.returncode != 0:  # squeue answers so for a single id that is gone
         return "" if "Invalid job id" in (p.stderr or "") else None
     return p.stdout
+
+
+def github_now(run=None) -> datetime | None:
+    """The time by GitHub's clock (the Date of a reply that costs no quota); None when GitHub did not answer."""
+    m = re.search(r"(?im)^date:[ \t]*(.+?)[ \t\r]*$", _run(["gh", "api", "-i", "rate_limit"], run) or "")
+    try:
+        return parsedate_to_datetime(m[1]).astimezone(timezone.utc) if m else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _local(text: str) -> datetime | None:
@@ -207,6 +219,8 @@ def read(s: dict, sign: datetime, now: datetime, jobs: dict | None, t: dict) -> 
         if not d:
             continue
         a, b = cc._parse(d["from"]), cc._parse(d["until"])
+        if key == "away":
+            a = min(a, sign)  # it was said with a sign, so it cannot begin later (a clock that runs ahead)
         if key == "maint" and sign > a:
             continue  # it gave a sign after the shutdown began, so it was not away
         spans.append((a, b))
@@ -247,22 +261,31 @@ def hold_until(s: dict, now: datetime, t: dict) -> datetime:
 PUSHES = {"push", "force_push", "branch_creation", "pr_merge", "merge_queue_merge"}
 
 
-def signs(gh_json, repo: str, now: datetime, days: int = 7, pushes_only: bool = False) -> dict[str, tuple[datetime, str]]:
-    """The newest push or comment of each person in `repo`, {login: (when, "push"|"comment")}: three reads (one with
-    `pushes_only`), straight from GitHub. What cannot be read is left out."""
-    since = cc._iso(now - timedelta(days=days))
+def signs(gh_json, repo: str, now: datetime, who: str | None = None, since: datetime | None = None,
+          missed: list[str] | None = None) -> dict[str, tuple[datetime, str]]:
+    """The newest push or comment of each person in `repo` (or only of `who`) in the last week, or after `since`,
+    {login: (when, "push"|"comment")}: three reads, straight from GitHub. What could not be read, or not to the end, is
+    named in `missed`."""
+    since = since or now - timedelta(days=7)
+    missed = [] if missed is None else missed
     out: dict[str, tuple[datetime, str]] = {}
 
     def add(who, at, kind: str) -> None:
         when, who = cc._parse(at), str(who or "").lower()
-        if who and when and when <= now and (who not in out or out[who][0] < when):
+        if who and when and (who not in out or out[who][0] < when):
             out[who] = (when, kind)
-    got = gh_json(["api", f"repos/{repo}/activity?per_page=100&time_period={'day' if days <= 1 else 'week'}"])
+    got = gh_json(["api", f"repos/{repo}/activity?per_page=100&time_period={'day' if now - since < timedelta(hours=23) else 'week'}"
+                          + (f"&actor={who}" if who else "")])
+    if not isinstance(got, list):
+        missed.append(f"the pushes to {repo}")
     for a in got if isinstance(got, list) else []:
         if isinstance(a, dict) and a.get("activity_type") in PUSHES:
             add((a.get("actor") or {}).get("login"), a.get("timestamp"), "push")
-    for kind in () if pushes_only else ("issues", "pulls"):
-        got = gh_json(["api", f"repos/{repo}/{kind}/comments?per_page=100&sort=created&direction=desc&since={since}"])
+    for kind in ("issues", "pulls"):
+        got = gh_json(["api", f"repos/{repo}/{kind}/comments?per_page=100&sort=created&direction=desc&since={cc._iso(since)}"])
+        if not isinstance(got, list) or (who and len(got) >= 100 and not any(
+                isinstance(c, dict) and str((c.get("user") or {}).get("login") or "").lower() == who for c in got)):
+            missed.append(f"the comments in {repo}")
         for c in got if isinstance(got, list) else []:
             if isinstance(c, dict):
                 add((c.get("user") or {}).get("login"), c.get("created_at"), "comment")
@@ -300,6 +323,30 @@ def newest_holds(comments: list[dict]) -> list[dict]:
     return [h for h in best.values() if not (h["seen"] and any(w != h["user"] and at > h["seen"] for at, w in placed))]
 
 
+RACE = timedelta(minutes=2)  # two holds placed this close together were taken at the same time: the earlier one stands
+
+
+def first_taker(before: list[dict], after: list[dict], url: str, body: str) -> str | None:
+    """After placing a hold: who placed one on the same item a moment earlier, or None when ours came first. `before`:
+    the comments the check was made on; `after`: read again since; `url` and `body`: our hold's comment."""
+    from colab import own_lease_markers  # noqa: PLC0415
+    seen, ours, others = {c.get("id") for c in before or [] if isinstance(c, dict)}, [], []
+    for c in after or []:
+        marks = own_lease_markers(c)
+        if not marks or c.get("id") in seen or cc.is_released(c.get("body")):
+            continue
+        key = (str(c.get("created_at") or ""), c.get("id") or 0)
+        if url.endswith(f"#issuecomment-{c.get('id')}") or ("#issuecomment-" not in url and c.get("body") == body):
+            ours.append(key)
+        elif trusted(c):
+            others.append((key, marks[0]["user"]))
+    first = min(others, default=None)
+    return first[1] if first and (not ours or first[0] < min(ours)) else None
+
+
+STATES = ("active", "away", "restarting", "maintenance", "quiet", "stopped")  # from "at work" to "free to take"
+
+
 def is_urgent(config: dict, item: dict, blocks_others) -> bool:
     """P0 or priority:now (labels, which only people with triage rights set), or an open item waits on this one."""
     want = {str(x).lower() for x in (config.get("sessions") or {}).get("urgent_labels") or URGENT_LABELS}
@@ -313,17 +360,17 @@ def _labels(item: dict) -> set[str]:
 def busy_holds(config: dict, ref: str, item: dict, comments: list[dict], me: str, now: datetime | None = None,
                gh_json=None, sessions=None, jobs=None, notes: list[str] | None = None) -> list[tuple[str, str]]:
     """[(holder, why `me` may not take `ref` from them)]; empty when nobody holds it or it is free to take. The newest
-    sign counts: the holding session's heartbeat, the holder's comment on the item, their push to its repo. `notes`
-    gets what the person should know when it is free (say, that a restart could not be checked)."""
+    sign counts: a heartbeat of any of the holder's sessions, their comment in the item's repo, their push to it.
+    `sessions`: the sessions when already read, False when they could not be. `notes` gets what the person should know
+    when it is free (say, that a restart could not be checked)."""
     import colab  # noqa: PLC0415
-    now, gh_json, t = now or datetime.now(timezone.utc), gh_json or colab._gh_json, times(config)
+    gh_json, t, out = gh_json or colab._gh_json, times(config), []
     holds = newest_holds(comments)
+    now = now or (github_now() if holds else None)
+    if holds and now is None:
+        return [(h["user"], f"{h['user']}'s agent holds it, and GitHub's time could not be read: try again") for h in holds]
     if holds and sessions is None:
-        try:
-            sessions = colab.all_sessions(config, gh_json)
-        except Exception:  # noqa: BLE001 - unreadable: the hold's own comment decides
-            sessions = []
-    out = []
+        sessions = colab.read_all_sessions(config, gh_json, now)
     for hold in holds:
         why = _why_held(config, ref, item, comments, me, hold, now, gh_json, sessions, jobs, t, notes)
         if why:
@@ -341,33 +388,40 @@ def _why_held(config, ref, item, comments, me, hold, now, gh_json, sessions, job
     who, live = hold["user"], hold["until"] > now
     if not live and now - hold["until"] > timedelta(hours=RESTART_MAX_HOURS):
         return None  # long lapsed: no session renews it, and an announced absence keeps a hold alive
-    held = [s for s in sessions or [] if s["user"].lower() == who and ref.lower() in {str(i).lower() for i in s["items"]}]
-    s = max(held, key=lambda x: x["beat"], default={})
+    theirs = [s for s in sessions or [] if s["user"].lower() == who]
+    held = [s for s in theirs if ref.lower() in {str(i).lower() for i in s["items"]}]
     until = f"until {hold['until']:%Y-%m-%d %H:%M} UTC"
     if who == me.lower():
         if not live:
             return None
+        s = max(held, key=lambda x: x["beat"], default={})
         if s and jobs is None:
             jobs = look_up([s], config)
         if s and s["session"] != cc.sid(cc.session_from_env() or "") and read(s, s["beat"], now, jobs, t)["state"] != "active":
             return None  # your other session is away, stopped or down with the cluster: this one may go on
         return f"you already hold it ({until}); report on it, or keep working"
-    beats = [x for x in (s.get("beat"), hold["seen"]) if x]
-    if not beats:
-        return f"{who}'s agent holds it {until}" if live else None
+    waits = {w[4:] for s in held for w in s.get("waiting") or [] if w.startswith("job:")}
+    if live and waits:
+        listed = _run(["squeue", "-h", "-j", ",".join(sorted(waits)), "-o", "%i"])
+        if listed is None:
+            return f"{who}'s agent holds it {until}, for a cluster job that cannot be checked from here"
+        if listed.strip():
+            return f"{who}'s agent holds it {until} and waits on a running cluster job"
     own = [cc._parse(c.get("created_at")) for c in comments if isinstance(c, dict) and colab._author(c) == who]
-    sign = max([x for x in own if x and x <= now] + beats)
-    waits = [w[4:] for w in s.get("waiting") or [] if w.startswith("job:")]
-    if live and waits and colab._running_jobs(set(waits)):
-        return f"{who}'s agent holds it {until} and waits on a running cluster job"
+    sign = max([x for x in own if x] + [s["beat"] for s in theirs] + ([hold["seen"]] if hold["seen"] else []), default=None)
+    if not sign:
+        return f"{who}'s agent holds it {until}" if live else None
+    near = [s for s in theirs if now - s["beat"] < timedelta(hours=2 * RESTART_MAX_HOURS)]
     if jobs is None:
-        jobs = look_up([s] if s else [], config)
-    got = read(s, sign, now, jobs, t)
-    if got["state"] in ("quiet", "stopped"):  # only now does a push matter
-        pushed = signs(gh_json, ref.partition("#")[0], now, days=1, pushes_only=True).get(who)
-        if pushed and pushed[0] > sign:
-            sign = pushed[0]
-            got = read(s, sign, now, jobs, t)
+        jobs = look_up(near, config)
+    # any session counts: the best of what each one says
+    clock = lambda at: min((read(s, at, now, jobs, t) for s in theirs or [{}]), key=lambda g: (STATES.index(g["state"]), g["idle"]))  # noqa: E731
+    got, missed = clock(sign), [] if sessions is not False else ["Session activity"]
+    if got["state"] in ("quiet", "stopped"):  # only now does the rest of the repo matter
+        found = signs(gh_json, ref.partition("#")[0], now, who, sign, missed).get(who)
+        if found and found[0] > sign:
+            sign = found[0]
+            got = clock(sign)
     if got["state"] == "maintenance":
         if labels(config)["break_label"].lower() in _labels(item):
             return None
@@ -375,14 +429,15 @@ def _why_held(config, ref, item, comments, me, hold, now, gh_json, sessions, job
                 f"label `{labels(config)['break_label']}`")
     if got["state"] in ("away", "restarting"):
         return f"{who}'s agent holds it: {got['note']}"
+    urgent = got["state"] == "quiet" and is_urgent(config, item, lambda: _blocks(gh_json, ref))
+    if missed and (urgent or got["state"] == "stopped"):
+        return (f"{who}'s agent holds it ({until}), and whether they are at work is unknown: {' and '.join(missed)} could not "
+                "be read from here; somebody who can read it may pick it")
     if notes is not None:
         notes.append(f"{who}'s last sign was {cc._iso(sign)}" + (f"; {got['note']}" if got["note"] else ""))
-    if got["state"] == "stopped":
+    if urgent or got["state"] == "stopped":
         return None
     said = f"{who}'s agent holds it, last sign {cc._iso(sign)}"
-    urgent = got["state"] == "quiet" and is_urgent(config, item, lambda: _blocks(gh_json, ref))
-    if urgent:
-        return None
     free = cc._iso(now + timedelta(minutes=t["free_minutes"] - got["idle"]))
     return (f"{said}; without a new one it is free to take from {free}"
             + ("" if got["state"] == "quiet" else f" (an urgent item after {t['urgent_free_minutes']:g} minutes)")
@@ -423,7 +478,11 @@ def no_heartbeat(config: dict, sessions: list[dict], members: set[str] | None, g
         if mine:
             last[who] = (max(s["beat"] for s in mine), "heartbeat")
     for repo in sorted({r for rs in quiet.values() for r in rs})[:limit]:
-        for who, (when, kind) in signs(gh_json, repo, now).items():
+        missed: list[str] = []
+        found = signs(gh_json, repo, now, missed=missed)
+        if missed:  # unknown, so nobody at work there is called silent
+            quiet = {w: rs for w, rs in quiet.items() if repo not in rs}
+        for who, (when, kind) in found.items():
             if who in quiet and (who not in last or last[who][0] < when):
                 last[who] = (when, kind)
     rows = [{"user": w, "prs": len(rs), "last": cc._iso(last[w][0]) if w in last else "", "kind": last[w][1] if w in last else ""}

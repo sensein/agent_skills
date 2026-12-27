@@ -19,7 +19,8 @@ ITEM_REF = re.compile(r"^(?:https://github\.com/)?(?P<owner>[A-Za-z0-9_.-]+)/(?P
 M_ASSIGN = """mutation($id: ID!, $users: [ID!]!) { addAssigneesToAssignable(input: {assignableId: $id, assigneeIds: $users}) {
   clientMutationId } }"""
 POST_MARK = "<!-- colab-post -->"
-M_COMMENT = """mutation($id: ID!, $body: String!) { addComment(input: {subjectId: $id, body: $body}) { clientMutationId } }"""
+M_COMMENT = """mutation($id: ID!, $body: String!) { addComment(input: {subjectId: $id, body: $body}) {
+  commentEdge { node { url } } } }"""
 Q_USER = """query($login: String!) { user(login: $login) { id } }"""
 Q_DISCUSSION = """query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) {
   discussion(number: $n) { id url category { slug } } } }"""
@@ -76,8 +77,25 @@ def _comment(gh, config: dict, ref: dict, body: str) -> str:
         if d:
             return _comment(gh, config, {**ref, "kind": "discussions"}, body)
         raise ValueError(f"{ref['ref']} was not found, or this login can't read it")
-    gh.graphql(M_COMMENT, {"id": it["node_id"], "body": body})
-    return str(it.get("html_url") or ref["ref"])
+    res = gh.graphql(M_COMMENT, {"id": it["node_id"], "body": body}) or {}
+    node = ((res.get("addComment") or {}).get("commentEdge") or {}).get("node") or {}
+    return str(node.get("url") or it.get("html_url") or ref["ref"])
+
+
+def _place_hold(gh, config: dict, ref: dict, login: str, body: str, before: list[dict]) -> str:
+    """Post a hold, then read again: of two taken at the same time the earlier one stands, and the other is given back.
+    What cannot be read again is given back too. Returns the comment's url."""
+    import colab  # noqa: PLC0415
+    import colab_clock as cl  # noqa: PLC0415
+    url = _comment(gh, config, ref, body)
+    after = colab.recent_comments(f"repos/{ref['full']}/issues/{ref['n']}")
+    first = cl.first_taker(before, after, url, body) if after is not None else None
+    if after is not None and not first:
+        return url
+    back = _release(ref, login, url.rpartition("#issuecomment-")[2] if "#issuecomment-" in url else None)
+    why = (f"{first} took {ref['ref']} a moment earlier" if first else
+           f"{ref['ref']} could not be read again to see whether somebody else took it at the same time")
+    raise ValueError(f"not picked: {why}" + ("; your hold was given back" if back else "; your hold could not be given back: run report --handoff on it"))
 
 
 # --------------------------------------------------------------------------- inbox
@@ -245,12 +263,13 @@ def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None =
     if refusal:
         raise ValueError(f"refused: {refusal}")
     freed: list[str] = []
-    why = claim_blockers(ref, gh, login, members=_members(gh, config, members), config=config, notes=freed)
+    before: list[dict] = []
+    why = claim_blockers(ref, gh, login, members=_members(gh, config, members), config=config, notes=freed, read=before)
     if why:
         raise ValueError(f"not picked: {why}")
     hours = hours if hours is not None else cl.lease_hours(config)
-    body = f"Picking this up ({login}'s agent). I'll report back here.\n\n{compose_lease(login, hours)}"
-    url = _comment(gh, config, ref, body)
+    body = f"Picking this up ({login}'s agent). I'll report back here.\n\n{compose_lease(login, hours, cl.github_now())}"
+    url = _place_hold(gh, config, ref, login, body, before)
     it = gh.get(f"/repos/{ref['full']}/issues/{ref['n']}", conditional=False) or {}
     uid = ((gh.graphql(Q_USER, {"login": login}) or {}).get("user") or {}).get("id")
     if it.get("node_id") and uid:
@@ -284,10 +303,12 @@ def _assignees(it: dict) -> set[str]:
 
 
 def claim_blockers(ref: dict, gh, login: str, members: set[str] | None = None, config: dict | None = None,
-                   notes: list[str] | None = None) -> str | None:
+                   notes: list[str] | None = None, read: list[dict] | None = None) -> str | None:
     """Why this person may not pick the item now, or None: it is closed, something it depends on is still open, someone
-    else holds it and it is not free to take yet (colab_clock.why_not_free: the newest sign, the times in the config), someone else took it over to finish it (that lasts until merge or close), or it is a part someone
-    else leads (`next` never offers those either). Unreadable comments fail closed (a live hold can't be ruled out)."""
+    else holds it and it is not free to take yet (colab_clock.why_not_free: the newest sign, the times in the config),
+    someone else took it over to finish it (that lasts until merge or close), or it is a part someone else leads (`next`
+    never offers those either). Unreadable comments fail closed (a live hold can't be ruled out). `read` gets the
+    comments this was decided on."""
     import colab  # noqa: PLC0415
     import colab_parts as cp  # noqa: PLC0415
     me = login.lower()
@@ -305,6 +326,8 @@ def claim_blockers(ref: dict, gh, login: str, members: set[str] | None = None, c
     comments = colab.recent_comments(path)
     if comments is None:
         return f"{ref['ref']}'s comments couldn't be read, so a live hold can't be ruled out"
+    if read is not None:
+        read += comments
     # with the member list unknown, only a marker by one of its assignees counts: an outsider can't block picks
     taken = cp.active_takeover(comments, members, assignees=_assignees(it))
     if taken and taken["user"] != me:
@@ -399,14 +422,15 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
     the heartbeat renews, and a short "Held as part of" note on each other piece. The taker is assigned everywhere and
     becomes the part's lead (its ```part and ```stack `lead:` lines; nothing else in the body changes). Nothing is
     added to the Project."""
-    from datetime import datetime, timezone  # noqa: PLC0415
     import colab  # noqa: PLC0415
     import colab_claims as cc  # noqa: PLC0415
     import colab_clock as cl  # noqa: PLC0415
     import colab_parts as cp  # noqa: PLC0415
     import colab_stack as st  # noqa: PLC0415
     from colab_policy import neutralise_mentions  # noqa: PLC0415
-    now = now or datetime.now(timezone.utc)
+    now = now or cl.github_now()
+    if now is None:
+        raise ValueError("GitHub's time couldn't be read; nothing was taken over: try again")
     org = config["org"]["name"]
     me = login.lower()
     members = _members(gh, config, members)
@@ -482,9 +506,10 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
              f"Held with it: {', '.join(held_with)}." if held_with else "",
              impact]
     note = "\n\n".join(x for x in lines if x) + "\n\n" + cp.compose_takeover(me, before or None, now)
+    # the hold the heartbeat renews lives in its own comment, so the takeover note is never edited. It goes first: when
+    # somebody else was a moment earlier, there is no note to take back
+    _place_hold(gh, config, mref, me, f"Holding it while I finish it ({me}'s agent).\n\n{colab.compose_lease(me, hours, now)}", mcomments)
     urls = {mref["ref"]: _comment(gh, config, mref, note)}
-    # the hold the heartbeat renews lives in its own comment, so the takeover note is never edited
-    _comment(gh, config, mref, f"Holding it while I finish it ({me}'s agent).\n\n{colab.compose_lease(me, hours, now)}")
     for r in held_with:
         tr, ti, _ = read[r]
         b = _branch_of(gh, config, tr, ti)
@@ -519,13 +544,14 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
                     "interaction points (--ask) go back to others"}
 
 
-def _release(ref: dict, login: str) -> bool:
-    """End this person's hold on the item: their own hold comment is edited to expire now (a new marker can't
-    shorten an older, longer one)."""
+def _release(ref: dict, login: str, comment_id: str | None = None) -> bool:
+    """End this person's hold on the item: their own hold comment (the one named, else the newest) is edited to expire
+    now (a new marker can't shorten an older, longer one)."""
     import colab  # noqa: PLC0415
     from datetime import datetime, timezone  # noqa: PLC0415
     path = f"repos/{ref['full']}/issues/{ref['n']}"
-    mine = colab._own_comment(path, colab.LEASE, lambda m: m["user"].lower() == login.lower(), author=login)
+    mine = colab._own_comment(path, colab.LEASE, lambda m: m["user"].lower() == login.lower(), author=login,
+                              cached_id=comment_id)
     if not mine:
         return False
     import colab_claims as cc  # noqa: PLC0415

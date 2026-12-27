@@ -133,7 +133,7 @@ A session that runs out of tokens just stops, with no handoff. So the heartbeat 
 
 **Subagents count.** Claude Code runs the hook inside subagents too, with the coordinator's session id, so a coordinator that waits for its subagents stays active. The comment lists the items that have a subagent at work and when each was last active (item refs only: no names, prompts or ids). `inbox` shows one that has been quiet for `urgent_free_minutes` as SILENT, apart from the coordinator's own holds. The item comes from the subagent's own writes or its worktree. When you brief a subagent that will not write for a while, have it run `colab.py beat --item <owner/repo#n>` first.
 
-**When work is free to take.** A sign is a heartbeat, a push or a comment; the newest counts. `pick` and `pick --takeover` check it.
+**When work is free to take.** A sign is a heartbeat, a push or a comment; the newest counts. Any session of the holder counts, and any push or comment by them in the item's repo. `pick` and `pick --takeover` check it.
 
 | No sign for | State | Free to take |
 |---|---|---|
@@ -145,6 +145,12 @@ The clock stands still while:
 - **Someone is away.** `colab.py beat --away <time or +3h/+2d> --because limit|other-work|offline|break` says so on the session and on its items, for at most 14 days; `--back` ends it. Say it before a planned stop or when the usage limit is near.
 - **The remote-control job restarts:** none of its jobs runs and one is pending. A pending job alone is no restart, since a successor always waits; if a job runs and there is no sign, the agent has stopped. The wait ends 2 hours after the job should have started. A reader who cannot see the jobs uses the plain times and says so.
 - **The cluster is down for maintenance.** Sessions there post it by themselves up to 3 days ahead. `inbox` and `brief` say when it is, and list open issues that work without the cluster (label `works-without-orcd`; the opposite is `needs-orcd`; neither means not sorted yet). During the break, another session of the same person may go on with their work, for example on a laptop; others only where the item has the label `free-for-break`.
+
+**What cannot be read is unknown, never silence.** When Session activity, the pushes or the comments can't be read (a sign-in for one repo cannot see Session activity), the item is not free to take: ask the holder, or let somebody pick it who can read them. A hold that nobody renewed for a day after its date no longer counts. All times are GitHub's, so a computer with a wrong clock changes nothing.
+
+**Two at the same time.** After placing a hold, `pick` reads again: the earlier hold stands, and the other is given back at once.
+
+**After a restart** with a new session id, the earlier holds stay the person's, because any of their sessions counts. A session that works in the worktree where an item was picked goes on renewing its hold while it has not lapsed; otherwise pick the item again.
 
 `inbox` and `brief` also say **No heartbeat** for members with an open pull request in a space and no sign for 2 hours.
 
