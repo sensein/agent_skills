@@ -4,7 +4,7 @@ Run at the start of a verb, next to the version check, at most every CHECK_MINUT
 branch and fast-forwards to it. It never makes a merge commit, never stashes, resets or checks out, and leaves the clone
 alone when it is on another branch, has uncommitted changes or commits of its own, comes from another repo, or is pinned
 (PIN). Then one plain line says what the clone lacks and what to do, or, after an update, which changes in it are not
-known to be harmless. Nothing here can stop a verb.
+known to be harmless, those that may matter for security first and in full. Nothing here can stop a verb.
 
 `beat` never calls this: see design.md, "Local copies stay up to date".
 """
@@ -33,10 +33,15 @@ QUIET = ["-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance
 # What changes without a word: how things look and are sorted, and texts that nothing here runs or obeys. Any other
 # change goes in too, and one line names it. Add only what can change neither what runs, who decides, nor what is protected.
 HARMLESS = (("labels",), ("labels_space",), ("fields",), ("order",), ("sync", "board_days"), ("sync", "recent_days"))
-HARMLESS_FILE = re.compile(r"(?i)(?:README\.md|\.colab/roadmaps/(?!claude|agents|gemini)[\w-]+\.md|\.colab/staging/knowledge/[\w.-]+\.jsonld"
-                           r"|\.github/CODEOWNERS|\.github/workflows/[\w.-]+\.ya?ml)\Z")
-NAME = re.compile(r"[\w ./`-]{1,120}\Z", re.ASCII)
-NAMED = 6  # so many of them in the line
+HARMLESS_FILE = re.compile(r"(?i)(?:README\.md|\.colab/roadmaps/(?!claude|agents|gemini)[\w-]+\.md|\.colab/staging/knowledge/[\w.-]+\.jsonld)\Z")
+# What the line only sums up, by table or folder, after the rest. All that is in neither pair of lists is named in full.
+MINOR = (("types",), ("edges",), ("org", "project_title"), ("run", "comment_every"), ("run", "comment_every_seconds"),
+         *(("sessions", x) for x in ("urgent_free_minutes", "free_minutes", "lease_minutes", "stale_minutes", "restart_wait_minutes",
+                                     "away_max_days", "maintenance_notice_days", "beat_min_seconds")))
+MINOR_FILE = re.compile(r"(?i)docs/(?:\w[\w.-]*/)*(?!claude|agents|gemini)[\w-]+\.md\Z")
+FIRST = ("run", "scan", "merge", "security", "tiers", "org")  # of the settings named in full; [spaces] is last, it is the longest
+NAME = re.compile(r"[\w ./-]{1,120}\Z", re.ASCII)
+MANY = 10  # with more changed files than this in one folder, the line names the folder and how many
 PIN = "colab.pinned"  # git's own setting in the clone: true stops the update on this computer
 
 
@@ -87,22 +92,43 @@ def _flat(value, path: tuple = ()) -> dict:
     return {path: json.dumps(value, sort_keys=True, default=repr)}
 
 
-def _to_name(top: Path, head: str, new: str, file: str, old: dict, now: dict) -> list[str]:
-    """What changes between two commits and a person should hear of: settings by name, and other files. Everything that
-    is not in HARMLESS or HARMLESS_FILE counts, so a setting or file nobody thought of is named too."""
+def _to_name(top: Path, head: str, new: str, file: str, old: dict, now: dict) -> str:
+    """What changes between two commits and a person should hear of, for the line; "" for nothing. First, in full, what
+    may matter for security: every setting and file that is in no list above, so also what nobody thought of. Then the
+    names of the tables and folders with minor changes. HARMLESS and HARMLESS_FILE are left out."""
     a, b = _flat(old), _flat(now)
-    out = ["`" + ".".join(k) + "`" for k in [*b, *(k for k in a if k not in b)]
-           if a.get(k) != b.get(k) and not any(k[:len(h)] == h for h in HARMLESS)]
+    within = lambda k, those: any(k[:len(h)] == h for h in those)  # noqa: E731
+    keys = [k for k in [*b, *(k for k in a if k not in b)] if a.get(k) != b.get(k) and not within(k, HARMLESS)]
+    minor, tables, folders, odd = dict.fromkeys(k[0] for k in keys if within(k, MINOR)), {}, {}, False
+    for k in keys:
+        if not NAME.match(".".join(k)):
+            odd = True
+        elif not within(k, MINOR):
+            tables.setdefault(k[:-1], []).append(k[-1])
     rc, raw = _git(top, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-ext-diff", head, new)
     parts = raw.rstrip("\0").split("\0") if raw else []
-    if rc or len(parts) % 2:
-        return [*out, "files that could not be compared"]
-    for info, path in zip(parts[::2], parts[1::2]):
-        modes = set(info.lstrip(":").split()[:2])
-        plain = modes == {"100644"} if path == file else modes <= {"100644", "000000"} and HARMLESS_FILE.match(path)
-        if not plain:
-            out.append(f"the file `{path}`")
-    return [x if NAME.match(x) else "something with an unusual name" for x in out]
+    unread = bool(rc or len(parts) % 2)
+    for info, path in zip(parts[::2], parts[1::2]) if not unread else ():
+        plain = set(info.lstrip(":").split()[:2]) <= ({"100644"} if path == file else {"100644", "000000"})
+        if plain and (path == file or HARMLESS_FILE.match(path)):
+            continue
+        if plain and MINOR_FILE.match(path):
+            minor["docs"] = None
+        elif NAME.match(path):
+            folders.setdefault(path.rpartition("/")[0], []).append(path)
+        else:
+            odd = True
+
+    def order(table: tuple) -> int:
+        return FIRST.index(table[0]) if table and table[0] in FIRST else len(FIRST) + (table[:1] == ("spaces",))
+    out = [f"`{'.'.join((*t, *names))}`" if len(names) == 1 else f"`{'.'.join(t)}` ({', '.join(names)})"
+           for t, names in sorted(((t, n) for t, n in tables.items() if t), key=lambda x: order(x[0]))]
+    out[:0] = [f"`{x}`" for x in tables.get((), [])]
+    for folder, paths in folders.items():
+        out += [f"{len(paths)} files in `{folder or '.'}`"] if len(paths) > MANY else [f"the file `{x}`" for x in paths]
+    out += ["something with an unusual name"] * odd + ["files that could not be compared"] * unread
+    small = "smaller things in " + ", ".join(f"`{x}`" for x in minor if NAME.match(x)) if minor else ""
+    return "; ".join(x for x in (", ".join(out), small) if x)
 
 
 def update(top: Path, expected: str, file: str = ".colab/config.toml") -> dict:
@@ -166,9 +192,8 @@ def update(top: Path, expected: str, file: str = ".colab/config.toml") -> dict:
         return no("failed", f"git did not move {at} forward ({missing}); a file that git does not track may be in the way", f"By hand: {pull}")
     if not (named := _to_name(top, head, new, file, old, now)):
         return {"state": "updated", "message": ""}
-    more = f" and {len(named) - NAMED} more" if len(named) > NAMED else ""
     return {"state": "updated", "message": f"the lab's settings on this computer were updated to commit {new[:12]}, which changes "
-                                           f"{', '.join(named[:NAMED])}{more}. To look: `git -C {at} diff {head[:12]} {new[:12]}`"}
+                                           f"{named}. To look: `git -C {at} diff {head[:12]} {new[:12]}`"}
 
 
 def refresh(config_path: str | Path | None, expected: str, fresh: bool = False, cache_dir: str | None = None,

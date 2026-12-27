@@ -190,7 +190,7 @@ default_branch_ruleset = true
 
     def test_a_change_that_is_not_known_to_be_harmless_is_named(self) -> None:
         self.push(self.FULL.replace("[scan]\ncommand", "[scan]\n# command"))
-        self.named("`run.root`", "`run.python`")
+        self.named("`run` (root, python), `scan.patterns.id`, `security.default_branch_ruleset`, `tiers.restricted`. To look")
         self.push(self.FULL)
         self.git(self.clone, "pull", "-q")  # a new program: a person's step
         last = self.FULL
@@ -214,10 +214,11 @@ default_branch_ruleset = true
         self.named()
 
     def test_other_files_in_the_clone_are_named_too(self) -> None:
-        for file in ("README.md", ".colab/roadmaps/one.md", ".github/workflows/x.yml"):
+        for file in ("README.md", ".colab/roadmaps/one.md"):
             self.push("text\n", file)
             self.named()
-        for file in ("tools/scan.py", "CLAUDE.md", ".colab/roadmaps/CLAUDE.md", ".colab/subscriptions.toml", ".gitattributes", "docs/x.md"):
+        for file in ("tools/scan.py", "CLAUDE.md", ".colab/roadmaps/CLAUDE.md", ".colab/subscriptions.toml", ".gitattributes", ".github/CODEOWNERS",
+                     ".github/workflows/x.yml", "docs/CLAUDE.md", "docs/.claude/x.md"):
             self.push("one\n", file)
             self.named(f"the file `{file}`")
         self.push("two\n", "tools/scan.py")  # another program behind the same command
@@ -225,10 +226,18 @@ default_branch_ruleset = true
         (self.far / "README.md").chmod(0o755)
         self.push("text\n", "README.md")
         self.named("the file `README.md`")
-        for i in range(9):
-            (self.far / f"f{i}").write_text("x")
-        self.push("x", "f9")
-        self.named("`f5` and 4 more")
+        self.push("text\n", "docs/design/x.md")
+        self.named("which changes smaller things in `docs`. To look")
+        for i in range(11):
+            self.push("x", f"many/f{i}")
+        self.push("x", "one\ntwo")
+        self.named("11 files in `many`, something with an unusual name. To look")
+
+    def test_what_matters_for_security_comes_first_and_is_never_cut(self) -> None:
+        self.push(ORG + "[[types]]\nname = 'x'\n[sessions]\nfree_minutes = 9\nissue = 3\n[spaces]\n" + "".join(f's{i} = {{ repos = ["r"], stewards = ["a"] }}\n' for i in range(30))
+                  + '[merge."o/r"]\nagents = "reviewed"\nhuman_review = []\n[merge."o/r".x]\nby = "a"\n[security]\ndefault_branch_ruleset = false\n[scan.patterns]\nid = "x"\n[new]\nkey = 1\n')
+        self.named("which changes `scan.patterns.id`, `merge.o/r` (agents, human_review), `merge.o/r.x.by`, `security.default_branch_ruleset`, "
+                   "`sessions.issue`, `new.key`, `spaces.s0` (repos, stewards)", "`spaces.s29` (repos, stewards); smaller things in `types`, `sessions`. To look")
 
     def test_the_commit_that_was_checked_goes_in_not_a_later_one(self) -> None:
         self.push(ORG + "[order]\na = 1\n")
