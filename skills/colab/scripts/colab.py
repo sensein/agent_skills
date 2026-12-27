@@ -3858,10 +3858,13 @@ def own_lease_markers(comment) -> list:
 
 def live_lease(comments: list[dict], now: datetime | None = None) -> dict | None:
     """The newest unexpired lease among issue comments (API dicts with `body` and `user.login`), if any. Only a
-    marker whose user is the comment's own author counts."""
+    marker whose user is the comment's own author counts, and never a released one."""
+    import colab_claims as cc  # noqa: PLC0415
     now = now or datetime.now(timezone.utc)
     latest = None
     for c in comments:
+        if isinstance(c, dict) and cc.is_released(c.get("body")):
+            continue
         for m in own_lease_markers(c):
             try:
                 until = datetime.fromisoformat(m["until"].replace("Z", "+00:00"))

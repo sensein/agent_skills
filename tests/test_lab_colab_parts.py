@@ -370,6 +370,29 @@ class TakeoverTests(Base):
                 self.assertFalse(any("addAssigneesToAssignable" in q for q, _ in gh.posts))
                 self.assertFalse((self.wt / ".git" / "colab-claim").exists())
 
+    def test_a_failed_override_leaves_the_holder_their_hold(self) -> None:
+        self.comments["5"] = [comment(1, colab.compose_lease("kab", 1), "kab")]
+        gh = self.gh = GH(issues={5: issue(5, BLOCK, by="kab")})
+        real, tries = gh.graphql, []
+
+        def flaky(query, variables=None):
+            if "addComment" in query:
+                tries.append(1)
+                if len(tries) > 1:
+                    raise OSError("connection lost")
+                self.comments["5"].append(comment(2, variables["body"], "a", iso(NOW)))
+            return real(query, variables)
+
+        def send(method, path, data):
+            next(c for c in self.comments["5"] if path.endswith(f"/{c['id']}"))["body"] = data["body"]
+            return {"ok": True}
+        gh.graphql = flaky
+        with mock.patch.object(colab, "_gh_send", side_effect=send), self.assertRaisesRegex(ValueError, "your hold was given back"):
+            cv.pick(cfg(), "sensein/proj#5", gh, "a", worktree=self.wt, takeover=True, override=True, reason="deadline")
+        gh.graphql = real
+        with self.assertRaisesRegex(ValueError, "not stalled: kab's agent holds it"):       # a third person
+            cv.pick(cfg(), "sensein/proj#5", gh, "b", worktree=self.wt, members=MEMBERS, takeover=True, reason="r")
+
     def test_what_could_not_be_undone_is_said(self) -> None:
         gh, post = self.stack_of_two()
         tries = []

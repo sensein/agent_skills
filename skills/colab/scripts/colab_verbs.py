@@ -377,13 +377,16 @@ def claim_blockers(ref: dict, gh, login: str, members: set[str] | None = None, c
 
 
 def _previous_owner(it: dict, comments: list[dict], part: dict | None, login: str, members: set[str] | None) -> str:
-    """Who had the item before: the current takeover's taker, else the latest hold's user, else the part's lead, else
-    a PR's author, else its first assignee. Never the taker, and only a well-formed login."""
+    """Who had the item before: the current takeover's taker, else the latest hold's user (a hold that was
+    not released first), else the part's lead, else a PR's author, else its first assignee. Never the taker, and only a
+    well-formed login."""
     import colab  # noqa: PLC0415
+    import colab_claims as cc  # noqa: PLC0415
     import colab_parts as cp  # noqa: PLC0415
     me = login.lower()
     taken = cp.active_takeover(comments, members, assignees=_assignees(it))
-    holds = [m["user"].lower() for c in comments or [] for m in colab.own_lease_markers(c)]
+    holds = [m["user"].lower() for c in sorted(comments or [], key=lambda c: not cc.is_released(c.get("body")))
+             for m in colab.own_lease_markers(c)]
     cands = ([taken["user"]] if taken else []) + holds[::-1] + ([part["lead"]] if part and part.get("lead") else []) + \
         ([str((it.get("user") or {}).get("login") or "")] if "pull_request" in it else []) + \
         [str((a or {}).get("login") or "") for a in it.get("assignees") or [] if isinstance(a, dict)]
@@ -627,16 +630,16 @@ def _undo_takeover(gh, config: dict, ref: dict, me: str, members: set[str], at, 
 
 
 def _release(ref: dict, login: str, comment_id: str | None = None) -> bool:
-    """End this person's hold on the item: their own hold comment (the one named, else the newest) is edited to expire
-    now (a new marker can't shorten an older, longer one)."""
+    """End this person's hold on the item: their own hold comment (the one named, else the newest that was not
+    released yet) is edited to expire now (a new marker can't shorten an older, longer one)."""
     import colab  # noqa: PLC0415
+    import colab_claims as cc  # noqa: PLC0415
     from datetime import datetime, timezone  # noqa: PLC0415
     path = f"repos/{ref['full']}/issues/{ref['n']}"
-    mine = colab._own_comment(path, colab.LEASE, lambda m: m["user"].lower() == login.lower(), author=login,
-                              cached_id=comment_id)
+    mine = colab._own_comment(path, colab.LEASE, lambda m: m["user"].lower() == login.lower() and not cc.is_released(m.string),
+                              author=login, cached_id=comment_id)
     if not mine:
         return False
-    import colab_claims as cc  # noqa: PLC0415
     at = datetime.now(timezone.utc)
     now = at.replace(microsecond=0).isoformat().replace("+00:00", "Z")
     text = colab.LEASE.sub(f"<!-- colab-lease user={login} until={now} -->", mine["body"])

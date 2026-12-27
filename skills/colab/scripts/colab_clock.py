@@ -305,16 +305,17 @@ def trusted(comment: dict) -> bool:
 def newest_holds(comments: list[dict]) -> list[dict]:
     """Each person's latest hold on an item that was not released, live or lapsed: [{"user", "until", "seen", "id"}],
     where `seen` is when its comment was last written, so its last heartbeat. Markers count only in a comment by their
-    own user. A hold ends when a member placed another after its last heartbeat."""
+    own user. A hold ends when a member placed another after its last heartbeat, unless that one was released: a hold
+    that was given back (a lost race, a takeover that failed) takes nothing from the first holder."""
     from colab import own_lease_markers  # noqa: PLC0415
     best: dict[str, dict] = {}
     placed = []
     for c in comments or []:
+        if cc.is_released(c.get("body") if isinstance(c, dict) else ""):
+            continue
         marks = own_lease_markers(c)
         if marks and trusted(c) and (at := cc._parse(c.get("created_at"))):
             placed.append((at, marks[0]["user"].lower()))
-        if cc.is_released(c.get("body") if isinstance(c, dict) else ""):
-            continue
         for m in marks:
             until, who = cc._parse(m["until"]), m["user"].lower()
             if until and (who not in best or until > best[who]["until"]):
