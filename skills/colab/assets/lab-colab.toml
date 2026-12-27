@@ -138,6 +138,24 @@ color = "b60205"
 description = "Visibility ceiling: named project members only"
 on_demand = true
 
+[[labels]]
+name = "works-without-orcd"
+color = "0e8a16"
+description = "Can be done while the ORCD cluster is shut down"
+on_demand = true
+
+[[labels]]
+name = "needs-orcd"
+color = "fbca04"
+description = "Cannot be done while the ORCD cluster is shut down"
+on_demand = true
+
+[[labels]]
+name = "free-for-break"
+color = "c2e0c6"
+description = "Held, but free for others while its holder is away for cluster maintenance"
+on_demand = true
+
 [labels_space]
 color = "5319e7"                 # for space:<name> labels, created on first use
 
@@ -298,9 +316,19 @@ participant_id = []   # add the lab's participant-ID formats in the meta-repo co
 # Session heartbeats. Claude Code hooks call `colab.py beat`; see SKILL.md.
 issue = 0                        # number of the "Session activity" issue in the meta repo (0 = not created yet)
 project_issues = {}              # repo -> issue number: where agents whose sign-in covers only that repo send heartbeats
-lease_minutes = 45               # a claim lapses this long after the session's last beat
+urgent_free_minutes = 60         # no sign (heartbeat, push or comment) this long: an urgent item is free to take
+free_minutes = 120               # ... and this long: everything is. The clock stands still while someone is away
+lease_minutes = 120              # a claim lapses this long after the last beat (never before free_minutes)
+restart_wait_minutes = 120       # wait this long for the next remote-control job after it should have started
+away_max_days = 14               # the longest `beat --away`
+maintenance_notice_days = 3      # say so this long before the cluster shuts down
+remote_job = "claude-rc"         # the Slurm job name of remote control
+urgent_labels = ["P0", "priority:now"]   # plus every item that an open item waits on
+offline_label = "works-without-orcd"     # can be done while the cluster is down
+cluster_label = "needs-orcd"             # cannot
+break_label = "free-for-break"           # held, but free for others while its holder is away for maintenance
 beat_min_seconds = 600           # at most one GitHub write per session per this many seconds
-stale_minutes = 60               # no beat this long, and no running Slurm job: the session is stale
+stale_minutes = 120              # no beat this long, and no running Slurm job: the session has stopped
 
 [run]
 # `/colab run`: where runs live and how often progress is posted on the Experiment issue.

@@ -27,12 +27,17 @@ def _load(name: str, rel: str):
 colab = _load("colab", "scripts/colab.py")
 bus = _load("colab_bus", "scripts/colab_bus.py")
 CONFIG = colab.load_config()
+colab_clock = colab._clock_mod()
+if not hasattr(colab_clock, "_real"):  # never the real squeue, scontrol or gh (this module may load more than once)
+    colab_clock._real = colab_clock._run, colab_clock.github_now
+    colab_clock._run = lambda args, run=None: colab_clock._real[0](args, run) if run else None
+    colab_clock.github_now = lambda run=None: colab_clock._real[1](run) if run else colab.datetime.now(colab.timezone.utc)
 
 
 # Hermetic: never read the member's COLAB_CONFIG, ~/.claude, caches, or tokens while these tests run.
 HERMETIC_DROP = ("COLAB_CONFIG", "COLAB_RUN_ROOT", "COLAB_AGENT", "COLAB_CONTAINER_DIGEST", "COLAB_RUN_PARTITION",
                  "CLAUDECODE", "GITHUB_TOKEN", "GH_TOKEN", "COLAB_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID",
-                 "COLAB_CLAIMS_DIR")
+                 "COLAB_CLAIMS_DIR", "SLURM_JOB_ID", "SLURM_JOB_NAME")
 _HERMETIC: dict = {}
 
 
@@ -873,7 +878,7 @@ class SessionHeartbeatTests(unittest.TestCase):
             self.assertIsNone(colab.claimed_item(tmp))
 
     def test_default_lease_is_short_and_plan_creates_sessions_issue(self) -> None:
-        self.assertEqual(CONFIG["sessions"]["lease_minutes"], 45)
+        self.assertEqual(CONFIG["sessions"]["lease_minutes"], 120)
         actions = colab.build_plan(CONFIG, snapshot())
         self.assertTrue(any("Session activity" in a["desc"] for a in actions))
         cfg = json.loads(json.dumps(CONFIG)); cfg["sessions"]["issue"] = 5
@@ -1868,7 +1873,8 @@ class TagTests(unittest.TestCase):
 
     def test_allow_list_comes_from_config(self) -> None:
         allowed = colab.allowed_labels(tag_config())
-        self.assertEqual(sorted(allowed), ["space:partner", "space:sails", "space:upstream", "tier:restricted"])
+        self.assertEqual(sorted(allowed), ["free-for-break", "needs-orcd", "space:partner", "space:sails", "space:upstream", "tier:restricted",
+                                           "works-without-orcd"])
         self.assertEqual(allowed["space:sails"]["color"], CONFIG["labels_space"]["color"])
         self.assertEqual(allowed["tier:restricted"]["color"], "b60205")
 
@@ -1877,7 +1883,7 @@ class TagTests(unittest.TestCase):
             rc, runner, _, err, _ = self._tag("sensein/proj#3", bad)
             self.assertEqual(rc, 2, bad)
             self.assertEqual(runner.calls, [])
-            self.assertIn("Allowed labels: space:partner, space:sails, space:upstream, tier:restricted", err)
+            self.assertIn("Allowed labels: free-for-break, needs-orcd, space:partner, space:sails, space:upstream, tier:restricted", err)
         self.assertEqual(self._tag("not-an-item", ["space:sails"])[0], 2)
 
     def test_creates_label_only_when_missing_then_adds(self) -> None:

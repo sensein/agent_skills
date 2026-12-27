@@ -486,17 +486,21 @@ def parse_progress(body: str) -> dict | None:
     items = [clean(i) for i in data.get("items") or [] if isinstance(i, dict) and ITEM_RX.match(str(i.get("item")))]
     released = [{"item": r["item"], **({"at": r["at"]} if isinstance(r.get("at"), str) and ISO_RX.match(r["at"]) else {})}
                 for r in data.get("released") or [] if isinstance(r, dict) and ITEM_RX.match(str(r.get("item")))]
-    import colab_touch  # noqa: PLC0415 - it imports this module
-    return {"items": items, "agents": colab_touch.clean_agents(data.get("agents")), "waiting": [w for w in data.get("waiting") or [] if isinstance(w, str) and parse_wait(w)],
+    import colab_clock  # noqa: PLC0415 - both import this module
+    import colab_touch  # noqa: PLC0415
+    return {"away": colab_clock.clean_span(data.get("away")), "maint": colab_clock.clean_span(data.get("maint")),
+            "chain": colab_clock.clean_chain(data.get("chain")), "items": items, "agents": colab_touch.clean_agents(data.get("agents")), "waiting": [w for w in data.get("waiting") or [] if isinstance(w, str) and parse_wait(w)],
             "released": released}
 
 
-def status_block(p: dict, beat: datetime, waiting: list[str], until: datetime | None) -> str:
+def status_block(p: dict, beat: datetime, waiting: list[str], until: datetime | None, away: str = "") -> str:
     """What the item's own hold comment shows, so anyone reading the item sees progress and whether the session is
     still alive. Edited in place at each renewal."""
     lines = ["<!-- colab-status -->", f"**Status** (updated by the session's heartbeat at {_iso(beat)}): {describe(p)}."]
     if waiting:
         lines.append(f"Waiting on {wait_words(waiting)}.")
+    if away:
+        lines.append(f"{away[:1].upper()}{away[1:]}.")
     if until:
         lines.append(f"Held until {_iso(until)}; if that passes with no newer update, the session has stopped "
                      "without releasing it.")
@@ -525,10 +529,12 @@ def with_status(body: str, block: str, lease_rx: re.Pattern) -> str:
 
 # --------------------------------------------------------------------------- hold states at read time
 
-def hold_states(s: dict, now: datetime, stale_minutes: int, running: set[str]) -> list[dict]:
-    """One row per hold of a parsed session: active, waiting, stale (`stopped`, with whether the hold is still held
-    or has expired unreleased), or released."""
-    fresh = now - s["beat"] <= timedelta(minutes=stale_minutes)
+def hold_states(s: dict, now: datetime, t: dict, running: set[str], jobs: dict | None = None) -> list[dict]:
+    """One row per hold of a parsed session: active, waiting, quiet (no sign for a while: urgent items are free to take),
+    away, restarting (its clock stands still), stale (`stopped`: free to take), or released. `t`: colab_clock.times."""
+    import colab_clock  # noqa: PLC0415
+    clock = colab_clock.read(s, s["beat"], now, jobs, t)
+    fresh = clock["state"] == "active"
     waits = s.get("waiting") or ([f"job:{s['job']}"] if s.get("job") else [])
     job_running = any(w.startswith("job:") and w[4:] in running for w in waits)
     rows = []
@@ -541,6 +547,12 @@ def hold_states(s: dict, now: datetime, stale_minutes: int, running: set[str]) -
             state, note = "stale", "beats continue but the hold expired (not renewed)"
         elif job_running or (waits and until and until > now):
             state, note = "waiting", None
+        elif clock["state"] in ("away", "maintenance", "restarting"):
+            state, note = "restarting" if clock["state"] == "restarting" else "away", clock["note"]
+        elif clock["state"] == "quiet":
+            state = "quiet"
+            note = f"no heartbeat for {clock['idle']:.0f} minutes; an urgent item is free to take" + \
+                (f"; {clock['note']}" if clock["note"] else "")
         elif until and until > now:
             state, note = "stale", f"stopped; hold lapses at {_iso(until)}"
         else:
@@ -553,13 +565,14 @@ def hold_states(s: dict, now: datetime, stale_minutes: int, running: set[str]) -
     return rows
 
 
-def agent_states(s: dict, now: datetime, stale_minutes: int) -> list[dict]:
+def agent_states(s: dict, now: datetime, t: dict, jobs: dict | None = None) -> list[dict]:
     """One row per item a session's subagent is on, apart from the coordinator's own holds: `at work`, or `silent`
-    once the subagent itself has done nothing for `stale_minutes`, however busy the coordinator is."""
+    once the subagent itself gave no sign for `urgent_free_minutes`, however busy the coordinator is."""
+    import colab_clock  # noqa: PLC0415
     rows = []
     for a in s.get("agents") or []:
         at = _parse(a["at"])
-        silent = now - at > timedelta(minutes=stale_minutes)
+        silent = colab_clock.read(s, at, now, jobs, t)["idle"] >= t["urgent_free_minutes"]
         rows.append({"session": s["session"], "user": s["user"], "item": a.get("item"), "at": a["at"],
                      "state": "silent" if silent else "at work"})
     return rows
@@ -572,7 +585,7 @@ def agent_line(a: dict) -> str:
 
 def hold_line(h: dict) -> str:
     p = h.get("progress") or {}
-    words = {"active": "active", "waiting": "waiting", "stale": "STOPPED", "released": "released"}[h["state"]]
+    words = {"stale": "STOPPED"}.get(h["state"], h["state"])
     text = f"@{h['user']} {h['item']}: {words}"
     if h.get("note"):
         text += f" ({h['note']})"

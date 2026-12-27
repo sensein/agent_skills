@@ -19,7 +19,8 @@ ITEM_REF = re.compile(r"^(?:https://github\.com/)?(?P<owner>[A-Za-z0-9_.-]+)/(?P
 M_ASSIGN = """mutation($id: ID!, $users: [ID!]!) { addAssigneesToAssignable(input: {assignableId: $id, assigneeIds: $users}) {
   clientMutationId } }"""
 POST_MARK = "<!-- colab-post -->"
-M_COMMENT = """mutation($id: ID!, $body: String!) { addComment(input: {subjectId: $id, body: $body}) { clientMutationId } }"""
+M_COMMENT = """mutation($id: ID!, $body: String!) { addComment(input: {subjectId: $id, body: $body}) {
+  commentEdge { node { url } } } }"""
 Q_USER = """query($login: String!) { user(login: $login) { id } }"""
 Q_DISCUSSION = """query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) {
   discussion(number: $n) { id url category { slug } } } }"""
@@ -76,8 +77,25 @@ def _comment(gh, config: dict, ref: dict, body: str) -> str:
         if d:
             return _comment(gh, config, {**ref, "kind": "discussions"}, body)
         raise ValueError(f"{ref['ref']} was not found, or this login can't read it")
-    gh.graphql(M_COMMENT, {"id": it["node_id"], "body": body})
-    return str(it.get("html_url") or ref["ref"])
+    res = gh.graphql(M_COMMENT, {"id": it["node_id"], "body": body}) or {}
+    node = ((res.get("addComment") or {}).get("commentEdge") or {}).get("node") or {}
+    return str(node.get("url") or it.get("html_url") or ref["ref"])
+
+
+def _place_hold(gh, config: dict, ref: dict, login: str, body: str, before: list[dict]) -> str:
+    """Post a hold, then read again: of two taken at the same time the earlier one stands, and the other is given back.
+    What cannot be read again is given back too. Returns the comment's url."""
+    import colab  # noqa: PLC0415
+    import colab_clock as cl  # noqa: PLC0415
+    url = _comment(gh, config, ref, body)
+    after = colab.recent_comments(f"repos/{ref['full']}/issues/{ref['n']}")
+    first = cl.first_taker(before, after, url, body) if after is not None else None
+    if after is not None and not first:
+        return url
+    back = _release(ref, login, url.rpartition("#issuecomment-")[2] if "#issuecomment-" in url else None)
+    why = (f"{first} took {ref['ref']} a moment earlier" if first else
+           f"{ref['ref']} could not be read again to see whether somebody else took it at the same time")
+    raise ValueError(f"not picked: {why}" + ("; your hold was given back" if back else "; your hold could not be given back: run report --handoff on it"))
 
 
 # --------------------------------------------------------------------------- inbox
@@ -221,6 +239,7 @@ def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None =
     With `takeover`, take the item over to finish it (see `take_over`)."""
     from colab import claimed_item, compose_lease, lease_refusal  # noqa: PLC0415
     import colab_claims as cc  # noqa: PLC0415
+    import colab_clock as cl  # noqa: PLC0415
     if takeover:
         if not item:
             raise ValueError("name the item, part or stack to take over")
@@ -243,12 +262,14 @@ def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None =
     refusal = lease_refusal(config, ref["ref"], acting_for=login)
     if refusal:
         raise ValueError(f"refused: {refusal}")
-    why = claim_blockers(ref, gh, login, members=_members(gh, config, members))
+    freed: list[str] = []
+    before: list[dict] = []
+    why = claim_blockers(ref, gh, login, members=_members(gh, config, members), config=config, notes=freed, read=before)
     if why:
         raise ValueError(f"not picked: {why}")
-    hours = hours if hours is not None else float((config.get("sessions") or {}).get("lease_minutes", 45)) / 60
-    body = f"Picking this up ({login}'s agent). I'll report back here.\n\n{compose_lease(login, hours)}"
-    url = _comment(gh, config, ref, body)
+    hours = hours if hours is not None else cl.lease_hours(config)
+    body = f"Picking this up ({login}'s agent). I'll report back here.\n\n{compose_lease(login, hours, cl.github_now())}"
+    url = _place_hold(gh, config, ref, login, body, before)
     it = gh.get(f"/repos/{ref['full']}/issues/{ref['n']}", conditional=False) or {}
     uid = ((gh.graphql(Q_USER, {"login": login}) or {}).get("user") or {}).get("id")
     if it.get("node_id") and uid:
@@ -264,7 +285,7 @@ def pick(config: dict, item: str | None, gh, login: str, worktree: Path | None =
     if (config.get("sync") or {}).get("seen_reaction") and it.get("node_id"):
         receipts.react_eyes(gh, it["node_id"])  # optional: a visible 👀 on GitHub itself
     return {"picked": ref["ref"], "url": url, "hold_hours": hours, "remembered": bool(git_dir or session),
-            "session": session}
+            "session": session, **({"was_held": freed} if freed else {})}
 
 
 def _members(gh, config: dict, members: set[str] | None) -> set[str] | None:
@@ -281,10 +302,13 @@ def _assignees(it: dict) -> set[str]:
     return {str((a or {}).get("login") or "").lower() for a in it.get("assignees") or [] if isinstance(a, dict)}
 
 
-def claim_blockers(ref: dict, gh, login: str, members: set[str] | None = None) -> str | None:
+def claim_blockers(ref: dict, gh, login: str, members: set[str] | None = None, config: dict | None = None,
+                   notes: list[str] | None = None, read: list[dict] | None = None) -> str | None:
     """Why this person may not pick the item now, or None: it is closed, something it depends on is still open, someone
-    else holds it, someone else took it over to finish it (that lasts until merge or close), or it is a part someone
-    else leads (`next` never offers those either). Unreadable comments fail closed (a live hold can't be ruled out)."""
+    else holds it and it is not free to take yet (colab_clock.why_not_free: the newest sign, the times in the config),
+    someone else took it over to finish it (that lasts until merge or close), or it is a part someone else leads (`next`
+    never offers those either). Unreadable comments fail closed (a live hold can't be ruled out). `read` gets the
+    comments this was decided on."""
     import colab  # noqa: PLC0415
     import colab_parts as cp  # noqa: PLC0415
     me = login.lower()
@@ -302,6 +326,8 @@ def claim_blockers(ref: dict, gh, login: str, members: set[str] | None = None) -
     comments = colab.recent_comments(path)
     if comments is None:
         return f"{ref['ref']}'s comments couldn't be read, so a live hold can't be ruled out"
+    if read is not None:
+        read += comments
     # with the member list unknown, only a marker by one of its assignees counts: an outsider can't block picks
     taken = cp.active_takeover(comments, members, assignees=_assignees(it))
     if taken and taken["user"] != me:
@@ -310,22 +336,21 @@ def claim_blockers(ref: dict, gh, login: str, members: set[str] | None = None) -
     lead = cp.block_lead(it.get("body"), str((it.get("user") or {}).get("login") or ""), members)
     if lead and lead != me and not taken:
         return f"{lead} leads this part: ask them, or take it over to finish it (pick --takeover --reason)"
-    held = colab.live_lease(comments)
-    if held and held["user"].lower() != me:
-        return f"{held['user']}'s agent holds it until {held['until']:%Y-%m-%d %H:%M} UTC"
-    if held:
-        return f"you already hold it (until {held['until']:%Y-%m-%d %H:%M} UTC); report on it, or keep working"
-    return None
+    import colab_clock as cl  # noqa: PLC0415
+    return cl.why_not_free(config or colab.load_config(), ref["ref"], it, comments, me, notes=notes)
 
 
 def _previous_owner(it: dict, comments: list[dict], part: dict | None, login: str, members: set[str] | None) -> str:
-    """Who had the item before: the current takeover's taker, else the latest hold's user, else the part's lead, else
-    a PR's author, else its first assignee. Never the taker, and only a well-formed login."""
+    """Who had the item before: the current takeover's taker, else the latest hold's user (a hold that was
+    not released first), else the part's lead, else a PR's author, else its first assignee. Never the taker, and only a
+    well-formed login."""
     import colab  # noqa: PLC0415
+    import colab_claims as cc  # noqa: PLC0415
     import colab_parts as cp  # noqa: PLC0415
     me = login.lower()
     taken = cp.active_takeover(comments, members, assignees=_assignees(it))
-    holds = [m["user"].lower() for c in comments or [] for m in colab.own_lease_markers(c)]
+    holds = [m["user"].lower() for c in sorted(comments or [], key=lambda c: not cc.is_released(c.get("body")))
+             for m in colab.own_lease_markers(c)]
     cands = ([taken["user"]] if taken else []) + holds[::-1] + ([part["lead"]] if part and part.get("lead") else []) + \
         ([str((it.get("user") or {}).get("login") or "")] if "pull_request" in it else []) + \
         [str((a or {}).get("login") or "") for a in it.get("assignees") or [] if isinstance(a, dict)]
@@ -400,13 +425,15 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
     the heartbeat renews, and a short "Held as part of" note on each other piece. The taker is assigned everywhere and
     becomes the part's lead (its ```part and ```stack `lead:` lines; nothing else in the body changes). Nothing is
     added to the Project."""
-    from datetime import datetime, timezone  # noqa: PLC0415
     import colab  # noqa: PLC0415
     import colab_claims as cc  # noqa: PLC0415
+    import colab_clock as cl  # noqa: PLC0415
     import colab_parts as cp  # noqa: PLC0415
     import colab_stack as st  # noqa: PLC0415
     from colab_policy import neutralise_mentions  # noqa: PLC0415
-    now = now or datetime.now(timezone.utc)
+    now = now or cl.github_now()
+    if now is None:
+        raise ValueError("GitHub's time couldn't be read; nothing was taken over: try again")
     org = config["org"]["name"]
     me = login.lower()
     members = _members(gh, config, members)
@@ -445,13 +472,12 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
         comments = colab.recent_comments(f"repos/{tr['full']}/issues/{tr['n']}")
         if comments is None:
             raise ValueError(f"{tr['ref']}'s comments couldn't be read, so a live hold can't be ruled out")
-        held = colab.live_lease(comments)
-        if held and held["user"].lower() != me:
+        busy = [(who, why) for who, why in cl.busy_holds(config, tr["ref"], ti, comments, me, now=now) if who != me]
+        if busy:
             if not override:
-                raise ValueError(f"{held['user']}'s session holds {tr['ref']} until {held['until']:%Y-%m-%d %H:%M} UTC: it "
-                                 "is not stalled. Ask them, or wait until the hold lapses (a steward of its space may "
-                                 "override with --override --reason)")
-            overridden.append(held["user"].lower())
+                raise ValueError(f"{tr['ref']} is not stalled: {busy[0][1]}. Ask them, or wait until it is free (a steward of its "
+                                 "space may override with --override --reason)")
+            overridden += [who for who, _ in busy]
         read[tr["ref"]] = (tr, ti, comments)
     mref, mit, mcomments = read[main]
     body = str(mit.get("body") or "")
@@ -464,7 +490,7 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
         who = before or overridden[0]
         raise ValueError(f"{mref['ref']} was {who}'s: say why you are taking it over (--reason); {cp.RULE}")
     branches = [b for b in (_branch_of(gh, config, tr, ti) for tr, ti, _ in read.values()) if b]
-    hours = hours if hours is not None else float((config.get("sessions") or {}).get("lease_minutes", 45)) / 60
+    hours = hours if hours is not None else cl.lease_hours(config)
     space = cp.governing_space(config, mref["full"], (part or {}).get("space") or "")  # as part_view shows it
     held_with = [r for r in read if r != mref["ref"]]
     pause = (f"Please hold pushes to {', '.join(f'`{b}`' for b in branches)} until this is merged or closed"
@@ -483,20 +509,35 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
              f"Held with it: {', '.join(held_with)}." if held_with else "",
              impact]
     note = "\n\n".join(x for x in lines if x) + "\n\n" + cp.compose_takeover(me, before or None, now)
-    urls = {mref["ref"]: _comment(gh, config, mref, note)}
-    # the hold the heartbeat renews lives in its own comment, so the takeover note is never edited
-    _comment(gh, config, mref, f"Holding it while I finish it ({me}'s agent).\n\n{colab.compose_lease(me, hours, now)}")
+    held = f"Holding it while I finish it ({me}'s agent).\n\n{colab.compose_lease(me, hours, now)}"
+    notes = [(mref, note)]
     for r in held_with:
         tr, ti, _ = read[r]
         b = _branch_of(gh, config, tr, ti)
         short = (f"{cp.HELD_TEXT} {me}'s takeover of {mref['ref']}, to finish it"
                  + (f"; please hold pushes to `{b}` until it is merged or closed." if b else ".")
                  + "\n\n" + cp.compose_takeover(me, before or None, now, of=mref["ref"]))
-        urls[r] = _comment(gh, config, tr, short)
-    uid = ((gh.graphql(Q_USER, {"login": me}) or {}).get("user") or {}).get("id")
-    for tr, ti, _ in read.values():
-        if ti.get("node_id") and uid:
-            gh.graphql(M_ASSIGN, {"id": ti["node_id"], "users": [uid]})
+        notes.append((tr, short))
+    for tr, text in [(mref, held), *notes]:  # all of them, before the first one is posted
+        _clean_text(config, text)
+    # the hold the heartbeat renews lives in its own comment, so the takeover note is never edited. It goes first: when
+    # somebody else was a moment earlier, there is no note to take back
+    hold_url = _place_hold(gh, config, mref, me, held, mcomments)
+    urls: dict[str, str] = {}
+    for tr, text in notes:
+        try:
+            urls[tr["ref"]] = _comment(gh, config, tr, text)
+        except Exception as e:  # noqa: BLE001 - whatever stopped it, half a takeover must not stay
+            raise ValueError(f"not taken over: the note on {tr['ref']} could not be posted ({str(e).removesuffix('; nothing was posted')[:160]}). "
+                             + _undo_takeover(gh, config, mref, me, members, now, hold_url, [t for t, _ in notes], urls)) from e
+    assigned = True
+    try:
+        uid = ((gh.graphql(Q_USER, {"login": me}) or {}).get("user") or {}).get("id")
+        for tr, ti, _ in read.values():
+            if ti.get("node_id") and uid:
+                gh.graphql(M_ASSIGN, {"id": ti["node_id"], "users": [uid]})
+    except (OSError, ValueError, RuntimeError):  # the notes say who has it: this only shows it
+        assigned = False
     lead_update = None
     if part is not None or st.BLOCK.search(body):
         lead_update = _rewrite_body(gh, mref, lambda b: cp.set_lead(b, me), expected=body)
@@ -515,21 +556,50 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
     import colab_sync as sync  # noqa: PLC0415
     receipts.record(sync, config, me, list(read))
     return {"taken_over": mref["ref"], "held_with": held_with, "from": before, "override": sorted(set(overridden)),
-            "urls": urls, "lead": me, "lead_update": lead_update, "branches_paused": branches, "rule": cp.RULE,
+            "urls": urls, "lead": me, "lead_update": lead_update, "assigned": assigned, "branches_paused": branches, "rule": cp.RULE,
             "note": "it stays yours until it is merged or closed; report --handoff needs --reason, and only named "
                     "interaction points (--ask) go back to others"}
 
 
-def _release(ref: dict, login: str) -> bool:
-    """End this person's hold on the item: their own hold comment is edited to expire now (a new marker can't
-    shorten an older, longer one)."""
+def _undo_takeover(gh, config: dict, ref: dict, me: str, members: set[str], at, hold_url: str, refs: list[dict],
+                   urls: dict[str, str]) -> str:
+    """After a takeover that failed halfway: end the notes that were posted (also one that arrived although its answer
+    was lost) and give the hold back. Returns what happened, in words."""
     import colab  # noqa: PLC0415
+    import colab_parts as cp  # noqa: PLC0415
+    ended, left = [], []
+    for tr in refs:
+        try:
+            got = cp.active_takeover(colab.recent_comments(f"repos/{tr['full']}/issues/{tr['n']}"), members)
+            if tr["ref"] not in urls and not (got and got["user"] == me and got["at"] == cp._iso(at)):
+                continue
+            _comment(gh, config, tr, f"{cp.END_TEXT} ({me}'s agent): it could not be completed, so nothing changes here.\n\n"
+                                     f"{cp.compose_end(me, at)}")
+            ended.append(tr["ref"])
+        except Exception:  # noqa: BLE001
+            if tr["ref"] in urls:
+                left.append(tr["ref"])
+    try:
+        back = _release(ref, me, hold_url.rpartition("#issuecomment-")[2] if "#issuecomment-" in hold_url else None)
+    except Exception:  # noqa: BLE001
+        back = False
+    said = ["your hold was given back" if back else f"your hold on {ref['ref']} could not be given back: run report --handoff on it"]
+    said += [f"the note on {', '.join(ended)} was ended with a new comment"] if ended else []
+    said += [f"the note on {', '.join(left)} still says that you took it over: run report --handoff --release-lead --reason on it"] if left else []
+    return "; ".join(said)
+
+
+def _release(ref: dict, login: str, comment_id: str | None = None) -> bool:
+    """End this person's hold on the item: their own hold comment (the one named, else the newest that was not
+    released yet) is edited to expire now (a new marker can't shorten an older, longer one)."""
+    import colab  # noqa: PLC0415
+    import colab_claims as cc  # noqa: PLC0415
     from datetime import datetime, timezone  # noqa: PLC0415
     path = f"repos/{ref['full']}/issues/{ref['n']}"
-    mine = colab._own_comment(path, colab.LEASE, lambda m: m["user"].lower() == login.lower(), author=login)
+    mine = colab._own_comment(path, colab.LEASE, lambda m: m["user"].lower() == login.lower() and not cc.is_released(m.string),
+                              author=login, cached_id=comment_id)
     if not mine:
         return False
-    import colab_claims as cc  # noqa: PLC0415
     at = datetime.now(timezone.utc)
     now = at.replace(microsecond=0).isoformat().replace("+00:00", "Z")
     text = colab.LEASE.sub(f"<!-- colab-lease user={login} until={now} -->", mine["body"])

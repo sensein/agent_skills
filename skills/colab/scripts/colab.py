@@ -3857,10 +3857,13 @@ def own_lease_markers(comment) -> list:
 
 def live_lease(comments: list[dict], now: datetime | None = None) -> dict | None:
     """The newest unexpired lease among issue comments (API dicts with `body` and `user.login`), if any. Only a
-    marker whose user is the comment's own author counts."""
+    marker whose user is the comment's own author counts, and never a released one."""
+    import colab_claims as cc  # noqa: PLC0415
     now = now or datetime.now(timezone.utc)
     latest = None
     for c in comments:
+        if isinstance(c, dict) and cc.is_released(c.get("body")):
+            continue
         for m in own_lease_markers(c):
             try:
                 until = datetime.fromisoformat(m["until"].replace("Z", "+00:00"))
@@ -3895,6 +3898,12 @@ def _claims_mod():
     return colab_claims
 
 
+def _clock_mod():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import colab_clock  # noqa: PLC0415
+    return colab_clock
+
+
 def _touch_mod():
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import colab_touch  # noqa: PLC0415
@@ -3917,10 +3926,14 @@ def compose_session(session: str, user: str, beat: datetime, job: str | None = N
 
 def session_comment(session: str, user: str, beat: datetime, job: str | None, item: str | None,
                     progress: list[dict] | None = None, waiting: list[str] | None = None,
-                    released: list[dict] | None = None, agents: list[dict] | None = None) -> str:
+                    released: list[dict] | None = None, agents: list[dict] | None = None, away: dict | None = None,
+                    maint: dict | None = None, chain: dict | None = None) -> str:
     """The session's comment: plain lines, the session marker (first item, first Slurm job: what older readers
     parse), then, when there is any, a colab-progress marker with each item's progress, the waits, recent releases and
-    the subagents at work (item and last activity only)."""
+    the subagents at work (item and last activity only), and what the clock needs: `away`, the cluster's maintenance,
+    and the remote-control job this session runs in (colab_clock)."""
+    cl = _clock_mod()
+    away, maint, chain = cl.clean_span(away), cl.clean_span(maint), cl.clean_chain(chain)
     cc = _claims_mod()
     lines = [f"Session `{cc.sid(session)[:12]}` of @{user}: last activity {_iso(beat)}."]
     if progress is not None:  # only allow-listed, well-formed fields are ever written
@@ -3941,14 +3954,19 @@ def session_comment(session: str, user: str, beat: datetime, job: str | None, it
         lines.append(f"Waiting on {cc.wait_words(waiting)}.")
     elif job:
         lines.append(f"Waiting on Slurm job {job}.")
+    if away:
+        lines.append(f"Away until {away['until']}" + (f" because of: {cl.REASONS[away['why']]}." if away.get("why") else "."))
+    if maint:
+        lines.append(f"Away until {maint['until']}, from {maint['from']}, because of: {cl.REASONS['maintenance']}.")
     agents = _touch_mod().clean_agents(agents)
     if agents:
         lines.append("Subagents: " + "; ".join(f"{a.get('item') or 'no item named'} (last active {a['at']})" for a in agents) + ".")
     for r in released or []:
         lines.append(f"Released {r['item']}" + (f" at {r['at']}." if r.get("at") else "."))
     text = "\n".join(lines) + "\n\n" + compose_session(session, user, beat, job, item)
-    if progress is not None or waiting or released or agents:
-        text += "\n" + cc.compose_progress(progress or [], waiting or [], released or [], agents=agents)
+    if progress is not None or waiting or released or agents or away or maint or chain:
+        text += "\n" + cc.compose_progress(progress or [], waiting or [], released or [], agents=agents, away=away, maint=maint,
+                                         chain=chain)
     return text
 
 
@@ -3968,19 +3986,26 @@ def parse_sessions(comments: list[dict]) -> list[dict]:
         out.append({"comment_id": c.get("id"), "session": m["id"], "user": m["user"], "job": m["job"],
                     "item": m["item"], "beat": datetime.fromisoformat(m["beat"].replace("Z", "+00:00")),
                     "items": [e["item"] for e in progress], "progress": progress, "waiting": waiting,
-                    "released": extra["released"] if extra else [], "agents": extra["agents"] if extra else []})
+                    "released": extra["released"] if extra else [], "agents": extra["agents"] if extra else [],
+                    **{k: extra[k] if extra else None for k in ("away", "maint", "chain")}})
     return out
 
 
 def own_sessions(comments: list[dict]) -> list[dict]:
     """parse_sessions, keeping a marker only in a comment its own user wrote, per the API. A comment with no known
     author fails closed (dropped), so nobody can show sessions or holds for someone else."""
-    return [x for c in comments for x in parse_sessions([c]) if _author(c) and _author(c) == x["user"].lower()]
+    out = [{**x, "beat": _parse_time(c.get("updated_at")) or x["beat"]} for c in comments for x in parse_sessions([c])
+           if _author(c) and _author(c) == x["user"].lower()]
+    return out  # `beat` by GitHub's clock (when the comment was last written), not by the session's own
 
 
-def session_state(s: dict, now: datetime, stale_minutes: int, running_jobs: set[str]) -> str:
-    """active, waiting (its Slurm job still runs, or it names a wait and a hold is still live), or stale."""
-    if now - s["beat"] <= timedelta(minutes=stale_minutes):
+def session_state(s: dict, now: datetime, stale_minutes: int, running_jobs: set[str], jobs: dict | None = None) -> str:
+    """active, waiting (its Slurm job still runs, it names a wait and a hold is still live, or its clock stands still:
+    away, maintenance, a restart), or stale."""
+    clock = _clock_mod().read(s, s["beat"], now, jobs, {**_clock_mod().times({}), "free_minutes": stale_minutes})
+    if clock["state"] in ("away", "maintenance", "restarting"):
+        return "waiting"
+    if clock["idle"] < stale_minutes:
         return "active"
     if s.get("job") and s["job"] in running_jobs:
         return "waiting"
@@ -4139,7 +4164,8 @@ def _comments_since(path: str, since: datetime) -> list[dict] | None:
 
 def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | None, block_for,
                  cached_id=None, kind: str | None = None, adopted: bool = False,
-                 renewed: datetime | None = None, members_of=None) -> tuple[datetime | None, str | None, object]:
+                 renewed: datetime | None = None, members_of=None,
+                 pause: dict | None = None) -> tuple[datetime | None, str | None, object]:
     """Renew this member's own lease on `item` (never create one: pick does that), and refresh the status block on
     that same comment. A hold comment `report` released is never renewed. A discussion is never renewed: pick places
     and report releases holds on issues and PRs only, so a beat makes no call for it. An `adopted` claim (taken from a
@@ -4151,6 +4177,8 @@ def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | N
     previous renewal, the hold has lapsed (whose live hold it is needs every comment), the cached comment id missed,
     or the page is full. So a renewal with a cached comment id is three calls: the hold comment, the recent comments,
     and the write (plus the item and, at most daily, the member list when a takeover marker is present).
+    A hold someone else, or another session of this person, placed since the last renewal ends this one: the item was free
+    to take. `pause` (`away`, `maint`) keeps the hold until the pause is over and the item is free to take.
     `members_of()` gives the lab's members for those markers (None: unknown, so assignees' markers count).
     Returns (until, why not renewed, the comment id, cached by the caller for the next renewal)."""
     cc = _claims_mod()
@@ -4197,6 +4225,19 @@ def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | N
         _gh_send("PATCH", f"repos/{m['repo']}/issues/comments/{lease['id']}",
                  {"body": cc.with_status(lease["body"], block, LEASE)})
         return None, f"taken over by {taker}", None
+    placed, race = _parse_time(lease.get("created_at")), _clock_mod().RACE
+
+    def beats_ours(c: dict) -> bool:
+        at = _parse_time(c.get("created_at"))
+        if renewed or not (at and placed):
+            return bool(renewed and (at or renewed) > renewed)
+        # not renewed yet: of two holds taken at the same time the earlier one stands
+        return at > placed + race or (placed - race < at and (at, c.get("id") or 0) < (placed, lease.get("id") or 0))
+    later = next((x for c in whole if isinstance(c, dict) and c.get("id") != lease.get("id") and _clock_mod().trusted(c)
+                  and beats_ours(c) and not cc.is_released(c.get("body"))
+                  for x in own_lease_markers(c) if (_parse_time(x["until"]) or now) > now), None)
+    if later and not (taker and taker == user.lower()):
+        return None, f"held by {later['user'] if later['user'].lower() != user.lower() else 'another of your sessions'}", None
     if old_until and old_until <= now:  # lapsed
         if adopted:  # from a claim file this session did not write: maybe a hold released before release markers
             return None, "lapsed before this session adopted it", None
@@ -4204,8 +4245,7 @@ def _renew_lease(config: dict, item: str, user: str, now: datetime, job: str | N
         held = live_lease(whole or [], now)
         if held and held["user"].lower() != user.lower() and taker != user.lower():
             return None, f"held by {held['user']}", None
-    sess_cfg = config.get("sessions", {})
-    until = now + timedelta(minutes=float(sess_cfg.get("lease_minutes", 45)))
+    until = _clock_mod().hold_until(pause or {}, now, _clock_mod().times(config))
     end = slurm_end(job) if job else None
     if end and end + timedelta(minutes=15) > until:
         until = end + timedelta(minutes=15)
@@ -4417,13 +4457,13 @@ def check_heartbeat(config: dict, command: str, runner=None, nonce: str | None =
 def cmd_beat(config: dict, session: str | None, item: str | None, job: str | None,
              from_hook: bool, background: bool, now: datetime | None = None, waits: list[str] | None = None,
              clear_wait: bool = False, force: bool = False, use_cwd: bool = True, no_config: str = "",
-             lab_work: bool = False) -> int:
-    """`no_config`: why the lab's settings could not be read (the bundled defaults stand in). `lab_work`: this session
+             lab_work: bool = False, away: dict | None = None, back: bool = False) -> int:
+    """`away` (colab_clock.parse_away) is kept for the session until it ends or `back`. `no_config`: why the lab's settings could not be read (the bundled defaults stand in). `lab_work`: this session
     just wrote to a lab repo (a verb ran where no hook would see it)."""
     cc = _claims_mod()
     try:
         return _beat(cc, config, session, item, job, from_hook, background, now, waits, clear_wait, force, use_cwd,
-                     no_config, lab_work)
+                     no_config, lab_work, away, back)
     except cc.LockTimeout as e:
         if from_hook:
             return 0  # hooks never hang and never fail: the next beat tries again
@@ -4433,10 +4473,11 @@ def cmd_beat(config: dict, session: str | None, item: str | None, job: str | Non
 
 def _beat(cc, config: dict, session: str | None, item: str | None, job: str | None, from_hook: bool,
           background: bool, now: datetime | None, waits: list[str] | None, clear_wait: bool, force: bool,
-          use_cwd: bool, no_config: str = "", lab_work: bool = False) -> int:
-    ct = _touch_mod()
+          use_cwd: bool, no_config: str = "", lab_work: bool = False, away: dict | None = None, back: bool = False) -> int:
+    ct, cl = _touch_mod(), _clock_mod()
     cwd, hook = None, {}
-    explicit = bool(session or job or item or waits or clear_wait)
+    explicit = bool(session or job or item or waits or clear_wait or away or back)
+    force = force or bool(away or back)
     if from_hook:
         try:
             hook = json.loads(sys.stdin.read() or "{}")
@@ -4452,7 +4493,7 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
     if not session:
         print("beat needs --session or hook input with session_id", file=sys.stderr)
         return 2
-    now = now or datetime.now(timezone.utc)
+    given, now = now, now or datetime.now(timezone.utc)
     # claims: this session's registry, wherever the hook runs; a colab-claim file in the cwd is adopted into it
     # (never one this session released, and never from the cwd of someone else's command: use_cwd=False)
     claims = cc.claims_for(session, cwd, claimed_item(cwd) if use_cwd else None, now)
@@ -4469,6 +4510,10 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
     had = bool((last or {}).get("items") or (last or {}).get("item") or (last or {}).get("waiting"))
     touch = ct.touched(hook, config) if from_hook else {"repo": None, "item": None} if lab_work else None
     registry = ct.note(session, hook, touch, now)
+    if away or back:
+        with cc.locked(session):
+            registry = {**cc.load(session), "away": away}
+            cc.save(session, registry)
     if not (explicit or items or waiting or had or ct.is_lab_work(registry, now)):
         return 0  # a session that claimed nothing, waits on nothing and wrote to no space's repo is not lab work
     problem = no_config or ("" if beat_targets(config, registry.get("repo")) else "the lab's settings name no Session activity issue") or \
@@ -4495,6 +4540,7 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
     if first_job:  # a finished Slurm job is no longer waited on (where squeue can tell)
         waiting = cc.update_waiting(session, [], False, running_jobs=_running_jobs)
         first_job = next((w[4:] for w in waiting if w.startswith("job:")), None)
+    here, now = now, given or cl.github_now() or now  # what others read carries GitHub's time; the throttle is local
     org, meta = config["org"]["name"], config["org"]["meta_repo"]
     user = (last or {}).get("user") or (_gh_json(["api", "user"]) or {}).get("login", "")
     patterns = config.get("scan", {}).get("patterns", {})
@@ -4505,6 +4551,12 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
     renewed_at = dict((last or {}).get("renewed") or {})  # item -> when this session last renewed its hold
     lease_ids = dict((last or {}).get("lease_ids") or {})
     kinds = dict((last or {}).get("kinds") or {})  # item -> issue | discussion, read once per item
+    pause = {"away": cl.clean_span(registry.get("away"), cl.times(config)["away_max_days"]), "maint": cl.maintenance(config, now)}
+    if pause["away"] and _parse_time(pause["away"]["until"]) <= now:
+        pause["away"] = None
+    if pause["maint"] and _parse_time(pause["maint"]["from"]) <= now:
+        pause["maint"] = None  # it runs during the shutdown, so it is not away
+    gone = cl.away_words(pause["away"]) if pause["away"] else ""
     entries = []
     names: dict[tuple[str, str], bool] = {}
 
@@ -4527,10 +4579,11 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
             if kind:
                 kinds[c["item"]] = kind
         until, why, lid = _renew_lease(config, c["item"], user, now, first_job,
-                                       lambda u, q=on_item, r=item_repo: cc.status_block(q, now, nameable_waits(r), u) if q else None,
+                                       lambda u, q=on_item, r=item_repo: cc.status_block(q, now, nameable_waits(r), u, gone) if q or gone else None,
                                        cached_id=lease_ids.get(c["item"]), kind=kinds.get(c["item"]),
                                        adopted=bool(c.get("adopted")), renewed=_parse_time(renewed_at.get(c["item"])),
-                                       members_of=lambda refresh=False: _beat_members(config, state, now, refresh))
+                                       members_of=lambda refresh=False: _beat_members(config, state, now, refresh),
+                                       pause=pause)
         if lid:
             lease_ids[c["item"]] = lid
         else:
@@ -4563,6 +4616,7 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
         entries.append({"item": c["item"], **on_issue})
     released = cc.recent_released(cc.load(session), now)
     agents = ct.agent_rows(registry, now)
+    ours = cl.chain(config)
     comment_id, failed = None, "" if user else "gh is not signed in here, or GitHub did not answer"
     targets = beat_targets(config, registry.get("repo")) if user else []
     fails = _count((last or {}).get("fails"))
@@ -4576,7 +4630,8 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
         path = f"repos/{target}/issues/{issue}"
         body = session_comment(session, user, now, first_job, shown[0]["item"] if shown else None, progress=shown,
                                waiting=nameable_waits(target), released=[r for r in released if nameable(r["item"], target)],
-                               agents=[a if not a.get("item") or nameable(a["item"], target) else {"at": a["at"]} for a in agents])
+                               agents=[a if not a.get("item") or nameable(a["item"], target) else {"at": a["at"]} for a in agents],
+                               away=pause["away"], maint=pause["maint"], chain=ours)
         mine = _own_comment(path, SESSION, lambda m: m["id"] == sid, author=user,
                             cached_id=ids.get(target), since=since)
         if mine:
@@ -4594,7 +4649,7 @@ def _beat(cc, config: dict, session: str | None, item: str | None, job: str | No
         if target in ids and not fails:
             break  # it could write here before, so this is a lost connection: try again before going elsewhere
     kept = [e["item"] for e in entries if e["item"] in held]
-    out = {"at": now.isoformat(), "user": user, "job": first_job, "item": kept[0] if kept else None,
+    out = {"at": here.isoformat(), "user": user, "job": first_job, "item": kept[0] if kept else None,
            "items": kept, "failed": failed, "fails": fails + 1 if failed else 0, "waiting": waiting, "lease_ids": lease_ids, "kinds": kinds,
            "visibility": state["visibility"], "renewed": {i: t for i, t in renewed_at.items() if i in items}}
     if state.get("members"):
@@ -5880,9 +5935,10 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
             return 2
         return file_one_issue(sync, gh, config, env, to, login, err)
     events = [{k: v for k, v in e.items() if k != "_env"} for e in result["events"]]
-    holds, agents = None, []
+    holds, agents, people = None, [], {}
     try:  # who holds what, and whether those sessions are alive (the Session activity issue, read now)
         read = read_sessions(config)
+        people = team_notes(config, read, sync.org_members(gh, org), now_t)
         holds, agents = (read["holds"], read.get("agents") or []) if read else (None, [])
     except Exception as e:  # noqa: BLE001 - the holds section never breaks the inbox
         result["notes"].append(f"holds not read ({str(e)[:120]})")
@@ -5909,13 +5965,16 @@ def cmd_inbox(config: dict, me: bool = False, space: str | None = None, since: s
             print("\n## Holds (who is on what; STOPPED means the session's beats stopped without a release)", file=out)
             for line in hold_notes(holds or [], login) + [_claims_mod().agent_line(a) for a in agents[:12]]:
                 print(f"- {line}", file=out)
+        for title, lines in people.get("sections") or []:
+            print(f"\n## {title}", file=out)
+            print("\n".join(f"- {line}" for line in lines), file=out)
         notes = sorted(result["notes"], key=lambda n: "not read" not in n)  # what wasn't read comes first
         for n in notes[:3]:
             print(f"- note: {n}", file=out)
     else:
         print(json.dumps({"since": start, "topics": [t["topic"] for t in topics], "events": events,
                           "threads": result["threads"], "restricted_threads": result.get("thread_restricted", 0),
-                          "holds": holds, "subagents": agents,
+                          "holds": holds, "subagents": agents, "no_heartbeat": people.get("no_heartbeat") or [], "maintenance": people.get("maintenance"),
                           "unreadable": result["unreadable"], "notes": result["notes"]}, indent=2), file=out)
     untrusted = sum(1 for e in events if e["untrusted"])
     yours = sum(1 for t in result["threads"] if t["move"] == "yours")
@@ -6010,10 +6069,17 @@ def cmd_brief_org(config: dict, since: str | None = None, peek: bool = False, bo
                                    unassigned=colab_orgview.unassigned_repos(
                                        gh, config, now_t=now_t, budget=budget,
                                        state=colab_orgview.read_digest_state(gh, config, budget, author=login)[1]))
+    try:
+        read = read_sessions(config, now_t=now_t)
+    except Exception:  # noqa: BLE001 - the brief stands without it
+        read = None
+    people = team_notes(config, read, sync.org_members(gh, org), now_t)
     if text:
         print("\n".join(colab_orgview.brief_lines(view)), file=out)
+        for title, lines in people["sections"]:
+            print("\n".join([f"## {title}"] + [f"- {line}" for line in lines]), file=out)
     else:
-        print(json.dumps(view, indent=2), file=out)
+        print(json.dumps({**view, "no_heartbeat": people["no_heartbeat"], "maintenance": people["maintenance"]}, indent=2), file=out)
     if not peek and not since_iso:
         state.setdefault("looks", {})["org"] = now_t.strftime("%Y-%m-%dT%H:%M:%SZ")
         sync.save_state(path, state)
@@ -6472,18 +6538,33 @@ def cmd_decisions(config: dict, login: str, since: str | None = None, client=Non
     return 0
 
 
-def read_sessions(config: dict, gh=None, now_t: datetime | None = None, jobs=None) -> dict | None:
-    """Every session in the Session activity issue, read now (no relay needed), with its state and one row per hold
-    (active, waiting, stale = stopped, released; colab_claims.hold_states). None when no issue is configured."""
-    gh = gh or _gh_json
+SESSION_PAGES, SESSION_DAYS = 10, 15  # comments read, 100 a page: those written since the longest absence began
+
+
+def read_all_sessions(config: dict, gh=None, now: datetime | None = None) -> list[dict] | bool:
+    """`all_sessions`, or False when a place where heartbeats go could not be read: then who is silent is unknown. So it
+    is for the settings of a sign-in for one repo, which know the project's issue only."""
+    missed: list[str] = []
+    try:
+        sessions = all_sessions(config, gh, now, missed)
+    except Exception:  # noqa: BLE001
+        return False
     sess = config.get("sessions") or {}
-    if not beat_targets(config, "*"):
-        return None
+    return False if missed or (sess.get("project_issues") and not sess.get("issue")) else sessions
+
+
+def all_sessions(config: dict, gh=None, now: datetime | None = None, missed: list[str] | None = None) -> list[dict]:
+    """Every session that sent a heartbeat (Session activity and the projects' own issues), each once, at its newest.
+    `missed` gets the repos whose issue could not be read, or not to the end."""
+    gh = gh or _gh_json
+    since = _iso((now or datetime.now(timezone.utc)) - timedelta(days=SESSION_DAYS))
     newest: dict[tuple[str, str], dict] = {}
     home = f"{config['org']['name']}/{config['org']['meta_repo']}"
     for repo, issue in beat_targets(config, "*"):
-        for page in range(1, 4):
-            batch = gh(["api", f"repos/{repo}/issues/{issue}/comments?per_page=100&page={page}"])
+        for page in range(1, SESSION_PAGES + 1):
+            batch = gh(["api", f"repos/{repo}/issues/{issue}/comments?per_page=100&since={since}&page={page}"])
+            if missed is not None and (not isinstance(batch, list) or (page == SESSION_PAGES and len(batch) >= 100)):
+                missed.append(repo)
             if not isinstance(batch, list):
                 break
             # a project's issue may be public: only people who belong to it count there
@@ -6494,25 +6575,58 @@ def read_sessions(config: dict, gh=None, now_t: datetime | None = None, jobs=Non
                     newest[key] = x
             if len(batch) < 100:
                 break
-    sessions = list(newest.values())
+    return list(newest.values())
+
+
+def read_sessions(config: dict, gh=None, now_t: datetime | None = None, jobs=None, chains=None) -> dict | None:
+    """Every session, read now (no relay needed), with its state, one row per hold (active, waiting, quiet, away,
+    restarting, stale = stopped, released; colab_claims.hold_states) and one per subagent. `chains`: the remote-control
+    jobs, when already looked up. None when no issue is configured."""
+    if not beat_targets(config, "*"):
+        return None
+    cl = _clock_mod()
+    now_t, missed = now_t or cl.github_now() or datetime.now(timezone.utc), []
+    sessions = all_sessions(config, gh, now_t, missed)
     if jobs is None:
         jobs = _running_jobs
     ids = {x["job"] for x in sessions if x.get("job")} | {w[4:] for x in sessions for w in x.get("waiting") or []
                                                            if w.startswith("job:")}
     running = jobs(ids)
-    now_t = now_t or datetime.now(timezone.utc)
-    stale = int(sess.get("stale_minutes", 60))
+    t = cl.times(config)
+    chains = cl.look_up(sessions, config) if chains is None else chains
     cc = _claims_mod()
     counts = {"active": 0, "waiting": 0, "stale": 0}
     holds, agents = [], []
     for x in sessions:
-        agents += [a for a in cc.agent_states(x, now_t, stale) if now_t - _parse_time(a["at"]) < timedelta(hours=24)]
-        counts[session_state(x, now_t, stale, running)] += 1
-        holds += cc.hold_states(x, now_t, stale, running)
-    order = {"stale": 0, "waiting": 1, "active": 2, "released": 3}
+        agents += [a for a in cc.agent_states(x, now_t, t, chains) if now_t - _parse_time(a["at"]) < timedelta(hours=24)]
+        counts[session_state(x, now_t, t["stale_minutes"], running, chains)] += 1
+        holds += cc.hold_states(x, now_t, t, running, chains)
+    order = {"stale": 0, "quiet": 1, "restarting": 2, "away": 3, "waiting": 4, "active": 5, "released": 6}
     holds.sort(key=lambda h: (order[h["state"]], h["beat"]), reverse=False)
     agents.sort(key=lambda a: a["at"])  # the longest silent first
-    return {"counts": counts, "holds": holds, "agents": agents}
+    return {"counts": counts, "holds": holds, "agents": agents, "sessions": sessions, "chains": chains,
+            "missed": missed}
+
+
+def team_notes(config: dict, read: dict | None, members, now: datetime, gh=None, run=None) -> dict:
+    """What `inbox` and `brief` add about who is there: {"no_heartbeat": rows, "maintenance": span, "sections": [(title,
+    lines)]}. Never raises: a part that cannot be read is left out."""
+    cl, gh = _clock_mod(), gh or _gh_json
+    out: dict = {"no_heartbeat": [], "maintenance": None, "sections": []}
+    sessions = (read or {}).get("sessions") or []
+    try:
+        out["maintenance"] = cl.next_maintenance(config, sessions, now, run)
+        if out["maintenance"]:
+            out["sections"].append(("Maintenance", cl.maintenance_lines(config, out["maintenance"], gh)))
+        if read is not None and read.get("missed"):
+            out["sections"].append(("Who gives no sign", ["Session activity could not be read, so that is unknown."]))
+        elif read is not None and members:
+            out["no_heartbeat"] = cl.no_heartbeat(config, sessions, members, gh, now, (read or {}).get("chains"))
+            if out["no_heartbeat"]:
+                out["sections"].append(("Who gives no sign", [cl.no_heartbeat_line(out["no_heartbeat"], now)]))
+    except Exception as e:  # noqa: BLE001 - these notes never break the inbox or the brief
+        out["sections"].append(("Who gives no sign", [f"not read ({str(e)[:120]})"]))
+    return out
 
 
 def session_counts(config: dict, gh=None, now_t: datetime | None = None, jobs=None) -> dict | None:
@@ -6714,6 +6828,19 @@ def private_external_items(config: dict, login: str, gh=None, per_repo: int = 20
     return out
 
 
+def _still_held(config: dict, picks: list[dict], comments: dict[str, list[dict]], me: str) -> set[str]:
+    """The urls of listed items whose hold lapsed while its holder is away, between two cluster jobs, or gave another
+    sign: not free yet, so not offered. The sessions are read once, and only when there is such a hold."""
+    cl = _clock_mod()
+    rows = [c for c in picks if any(h["user"] != (me or "").lower() for h in cl.newest_holds(comments.get(c["url"], [])))]
+    if not rows:
+        return set()
+    now = cl.github_now()
+    sessions = read_all_sessions(config, now=now)
+    return {c["url"] for c in rows if any(who != (me or "").lower() for who, _ in cl.busy_holds(
+        config, f"{c['repo']}#{c['number']}", {"labels": c.get("labels") or []}, comments[c["url"]], me or "", now, sessions=sessions))}
+
+
 def cmd_next(config: dict, items_path: Path | None, limit: int, me: bool = False, group: str | None = None,
              org: str | None = None, login_fn=None, fetch=None, no_sync: bool = False, gh=None, client=None,
              err=None) -> int:
@@ -6772,6 +6899,8 @@ def cmd_next(config: dict, items_path: Path | None, limit: int, me: bool = False
             lab_logins = []  # unreadable: no takeover counts, and the items stay listed (marked by the claim's own check)
     picks = pick_next(cands[: limit * 3], comments, blocked, limit=limit, me=login or None, contexts=contexts, home=home,
                       members=set(lab_logins) if lab_logins is not None else None)
+    held_by = _still_held(config, [c for c in picks if c["url"] not in lease_unknown], comments, login)
+    picks = [c for c in picks if c["url"] not in held_by]
     cache: dict = {}
     for c in picks:  # the gate, decided now for each listed item (marking, not blocking: claim and run enforce it)
         gate = gate_status(config, f"{c['repo']}#{c['number']}", gh, acting_for=login or None, cache=cache)
@@ -7055,6 +7184,10 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--background", action="store_true", help="return at once; write in a forked child")
     p.add_argument("--wait", action="append", default=[], metavar="KIND:ID",
                    help="what the session waits on, kept across beats: job:<slurm id>, ci:<run id>, review:<login>, pr:<owner/repo#n>")
+    p.add_argument("--away", metavar="UNTIL", help="this session is away until a time (2027-01-05T09:00) or for a span (+3h, +2d); "
+                   "its items are not free to take before then")
+    p.add_argument("--because", default="break", choices=tuple(_clock_mod().REASONS), help="why it is away (with --away)")
+    p.add_argument("--back", action="store_true", help="back again: ends --away")
     p.add_argument("--no-wait", action="store_true", help="clear what the session waits on (before any --wait)")
     p = sub.add_parser("run", add_help=False, help="see colab_run.py"); p.add_argument("rest", nargs=argparse.REMAINDER)
     p = sub.add_parser("bus", help="the bus's shared state: status, or hand the lease back to a bus")
@@ -7207,7 +7340,7 @@ def _main(argv: list[str] | None = None) -> int:
         if refusal:
             print(f"refused: {refusal}", file=sys.stderr)
             return 2
-        hours = args.hours if args.hours is not None else float(config.get("sessions", {}).get("lease_minutes", 45)) / 60
+        hours = args.hours if args.hours is not None else _clock_mod().lease_hours(config)
         print(compose_lease(args.user, hours))
         return 0
     if args.cmd == "beat":
@@ -7216,8 +7349,13 @@ def _main(argv: list[str] | None = None) -> int:
             print(f"beat: --wait takes job:<id>, ci:<run id>, review:<login>, or pr:<owner/repo#n>; got {bad[0]!r}", file=sys.stderr)
             return 2
         try:
+            away = _clock_mod().parse_away(config, args.away, args.because, _clock_mod().github_now() or datetime.now(timezone.utc)) if args.away else None
+        except ValueError as err:
+            print(f"beat: {err}", file=sys.stderr)
+            return 2
+        try:
             return cmd_beat(config, args.session, args.item, args.job, args.from_hook, args.background,
-                            waits=args.wait, clear_wait=args.no_wait, no_config=no_config)
+                            waits=args.wait, clear_wait=args.no_wait, no_config=no_config, away=away, back=args.back)
         except Exception as err:  # a heartbeat must never break the session that calls it
             print(f"beat skipped: {err!r}"[:300], file=sys.stderr)
             return 0
