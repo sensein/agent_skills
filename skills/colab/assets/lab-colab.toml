@@ -321,6 +321,7 @@ participant_id = []   # add the lab's participant-ID formats in the meta-repo co
 # sandbox = ["sandbox"]
 # production = ["main"]
 # human_review = ["design", "/deploy/"]
+# not_in_production = { by = "<lead>", at = 2026-01-31 }  # remove it when the project goes live
 
 [sessions]
 # Session heartbeats. Claude Code hooks call `colab.py beat`; see SKILL.md.

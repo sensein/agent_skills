@@ -51,6 +51,7 @@ class FakeGH:
         self.compare = {"commits": [{"sha": "m3"}], "total_commits": 1}
         self.ci = {SHA: [{"conclusion": "success"}]}
         self.patch = "+x = 1"
+        self.commits = [{"author": {"login": "me"}, "committer": {"login": "me"}, "parents": [{}]}]
         self.goal = {"user": {"login": "a"}, "title": "Teamwork", "html_url": "g", "type": {"name": "Goal"}, "body": GOAL_BODY, "labels": []}
         self.mutations = []
 
@@ -68,6 +69,8 @@ class FakeGH:
             return [p for p in self.prs if p["base"]["ref"] == base and (state == "all" or p["state"] == state)] if "page=1" in q else []
         if path.startswith("/repos/sensein/proj/pulls/") and path.endswith("/files?per_page=100&page=1"):
             return [{"filename": "x.py", "patch": self.patch, "changes": 1}]
+        if path.startswith("/repos/sensein/proj/pulls/") and "/commits?" in path:
+            return self.commits
         if path.startswith("/repos/sensein/proj/pulls/"):
             n = int(path.rsplit("/", 1)[1])
             return next((p for p in self.prs if p["number"] == n), None)

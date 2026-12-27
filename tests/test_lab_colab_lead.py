@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 import test_lab_colab_parts as tp  # noqa: E402
 import test_lab_colab_stack as ts  # noqa: E402
@@ -11,6 +12,7 @@ import test_lab_colab_stack as ts  # noqa: E402
 colab = tp.colab
 import colab_clock as cl  # noqa: E402
 import colab_lead as le  # noqa: E402
+import colab_policy as po  # noqa: E402
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 MEMBERS = {"a", "b", "me", "kab"}
@@ -72,9 +74,24 @@ class StateTests(unittest.TestCase):
 
 
 class PresenceTests(unittest.TestCase):
-    def read(self, *sessions, signs=None, jobs=None):
-        return le.presence(cfg(), "a", list(sessions), ["sensein/proj"], None, NOW, {} if jobs is None else jobs,
-                           lambda gh, repo, at: signs or {})
+    def read(self, *sessions, signs=None, jobs=None, gaps=(), unread=False):
+        def found(gh, repo, at, missed):
+            missed += gaps
+            return signs or {}
+        return le.presence(cfg(), "a", False if unread else list(sessions), ["sensein/proj"], None, NOW, {} if jobs is None else jobs, found)
+
+    def test_a_fresh_heartbeat_after_away_is_a_return(self) -> None:
+        away = {"from": cl.cc._iso(NOW - timedelta(hours=5)), "until": cl.cc._iso(NOW + timedelta(hours=5)), "why": "break"}
+        self.assertFalse(self.read(beat("a", 1, away=away))["free"])
+        self.assertTrue(self.read(beat("a", 295, away=away))["free"])  # only the last beats after saying so
+        self.assertTrue(self.read(beat("a", 100, away=away))["free"])
+
+    def test_what_could_not_be_read_is_no_absence(self) -> None:
+        for kw in ({"unread": True}, {"gaps": ["the pushes to sensein/proj"]}):
+            got = self.read(**kw)
+            self.assertFalse(got["free"], kw)
+            self.assertIn("unknown", got["words"])
+        self.assertIn("9 minutes ago", self.read(unread=True, signs={"a": (NOW - timedelta(minutes=9), "push")})["words"])
 
     def test_same_clock_and_exceptions(self) -> None:
         self.assertFalse(self.read(beat("a", 119))["free"])
@@ -134,6 +151,21 @@ class StepInTests(tp.Base):
             self.go("kab", [beat("a", 500)])
         self.assertIn("me's agent was a moment earlier", str(e.exception))
 
+    def test_nothing_readable_nobody_steps_in(self) -> None:
+        orig = colab._gh_json, colab.read_all_sessions
+        colab._gh_json, colab.read_all_sessions = lambda args: None, lambda *a, **k: False
+        self.addCleanup(lambda: (setattr(colab, "_gh_json", orig[0]), setattr(colab, "read_all_sessions", orig[1])))
+        gh = tp.GH(issues={7: tp.issue(7, "status")})
+        with self.assertRaisesRegex(ValueError, "whether they are there is unknown: Session activity and the pushes to"):
+            le.step_in(cfg(), S, gh, "kab", MEMBERS, NOW)
+        self.assertEqual(gh.posts, [])
+
+    def test_a_record_that_cannot_be_read_again_is_said(self) -> None:
+        reads = iter([[], None])
+        colab.recent_comments = lambda path, gh=None: next(reads)
+        with self.assertRaisesRegex(ValueError, "could not be read again"):
+            self.go("kab", [beat("a", 500)])
+
     def test_a_space_without_an_issue_says_what_to_set(self) -> None:
         with self.assertRaises(ValueError) as e:
             self.go("kab", target="space:infra")
@@ -165,13 +197,15 @@ class MergeGH(ts.FakeGH):
         self.prs = [ts.pr(1, base="sandbox", **kw)]
         self.comments = {1: [ts.comment("a", base="sandbox")]}
         self.labels, self.files, self.reviews, self.threads = [], ["x.py"], [], []
-        self.workflow = None
+        self.workflow = self.meta = None
 
     def get(self, path, cache=False, conditional=True):
         if path == "/repos/sensein/proj/issues/1":
             return {"user": self.prs[0]["user"], "pull_request": {}, "title": "t"}
         if "/pulls/1/files" in path:
             return [{"filename": f, "patch": self.patch, "changes": 1} for f in self.files] if path.endswith("&page=1") else []
+        if path == "/repos/sensein/lab-colab/contents/.colab/config.toml":
+            return self.meta
         if "/pulls/1/reviews" in path:
             return self.reviews
         if path.endswith("/pulls/1"):
@@ -242,6 +276,97 @@ class MergeTests(unittest.TestCase):
         gh = MergeGH()
         gh.workflow = "on:\n  push:\n    branches: [sandbox]\njobs:\n  d:\n    steps:\n      - uses: pypa/gh-action-pypi-publish@v1\n"
         self.assertEqual(self.check(gh)["target"], "production")
+
+    META = """[org]
+name = "sensein"
+meta_repo = "lab-colab"
+[spaces]
+proj = { stewards = ["b"], leads = ["a"], repos = ["proj"] }
+[merge.proj]
+agents = "reviewed"
+"""
+
+    def published(self, meta: str, **kw):
+        gh = MergeGH(**kw)
+        gh.workflow = "on:\n  push:\n    branches: [sandbox]\njobs:\n  d:\n    steps:\n      - uses: pypa/gh-action-pypi-publish@v1\n"
+        gh.meta = meta
+        return gh
+
+    def test_a_lead_can_say_it_is_not_in_production_yet(self) -> None:
+        ok = self.META + 'not_in_production = { by = "a", at = 2026-01-31 }\n'
+        got = self.check(self.published(ok))
+        self.assertTrue(got["agent_may_merge"], got)
+        self.assertEqual((got["target"], got["not_in_production"]), ("not in production yet", {"by": "a", "at": "2026-01-31"}))
+        self.assertIn("is not in production yet, says a (2026-01-31)", le.merge_words(got))
+        for meta in (None, "", "not toml [", self.META, ok.replace('by = "a", ', ""), ok.replace('"a", at', '"b", at'),
+                     ok.replace(", at = 2026-01-31", ""), ok.replace("2026-01-31", "2999-01-31"), ok.replace("[merge.proj]", "[merge.other]"),
+                     self.META + "not_in_production = true\n"):
+            got = self.check(self.published(meta))
+            self.assertEqual((got["agent_may_merge"], got["target"]), (False, "production"), meta)
+
+    def test_the_setting_in_the_config_in_use_counts_for_nothing(self) -> None:
+        got = self.check(self.published(self.META), not_in_production={"by": "a", "at": "2026-01-31"})
+        self.assertEqual((got["agent_may_merge"], got["target"]), (False, "production"))
+
+    def test_the_setting_changes_no_other_rule(self) -> None:
+        ok = self.META + 'not_in_production = { by = "a", at = 2026-01-31 }\n'
+        for change, word in (({"labels": ["needs-human-review"]}, "needs-human-review"), ({"files": ["deploy/x.sh"]}, "it changes /deploy/"),
+                             ({"files": [".github/workflows/d.yml"]}, "it changes"), ({"comments": {}}, "a review"), ({"ci": {}}, "no CI")):
+            gh = self.published(ok)
+            for k, v in change.items():
+                setattr(gh, k, v)
+            got = self.check(gh)
+            self.assertFalse(got["agent_may_merge"], change)
+            self.assertIn(word, le.merge_words(got))
+        self.assertFalse(self.check(self.published(ok), agents="no")["agent_may_merge"])
+
+    def test_a_request_for_changes_stands_until_the_same_reviewer_takes_it_back(self) -> None:
+        gh = MergeGH()
+        ask, other, back = ts.comment("b", "changes", base="sandbox"), ts.comment("a", base="sandbox"), ts.comment("b", base="sandbox")
+        for comments, ok in (([ask, other], False), ([other, ask], False), ([ask, other, back], True), ([ask, back, other], True),
+                             ([ts.comment("b", "changes", base="sandbox", edited=True), other], False)):
+            gh.comments = {1: [{**c, "created_at": f"2026-11-29T01:0{i}:00Z", **({} if c["updated_at"] != c["created_at"] else {"updated_at": f"2026-11-29T01:0{i}:00Z"})}
+                               for i, c in enumerate(comments)]}
+            self.assertEqual(self.check(gh)["agent_may_merge"], ok, [c["body"][:60] for c in comments])
+
+    def test_who_pushed_to_it_is_no_reviewer(self) -> None:
+        gh, mine = MergeGH(), {"author": {"login": "me"}, "parents": [{}]}
+        gh.commits = [mine, {"author": {"login": "a"}, "parents": [{}]}]
+        self.assertFalse(self.check(gh)["agent_may_merge"])
+        gh.commits = [mine, {"author": {"login": "a"}, "committer": {"login": "web-flow"}, "parents": [{}, {}]}]  # "Update branch"
+        self.assertTrue(self.check(gh)["agent_may_merge"])
+        gh.commits = None
+        self.assertFalse(self.check(gh)["agent_may_merge"])
+
+    def test_the_only_lead_wrote_it_so_no_other_approval_opens_it(self) -> None:
+        gh = MergeGH(author="a")
+        gh.labels, gh.comments = ["needs-human-review"], {1: [ts.comment("b", base="sandbox")]}
+        gh.commits = [{"author": {"login": "a"}, "parents": [{}]}]
+        gh.reviews = [{"user": {"login": "b"}, "state": "APPROVED", "commit_id": ts.SHA}]
+        c = ts.cfg()
+        c["merge"], c["spaces"]["proj"]["leads"] = {"proj": self.SET}, ["a"]
+        got = le.merge_check(gh, c, "sensein/proj#1", set(ts.MEMBERS))
+        self.assertEqual((got["agent_may_merge"], got["person"]), (False, ["a"]))
+        c["spaces"]["proj"]["leads"] = ["a", "b"]
+        self.assertTrue(le.merge_check(gh, c, "sensein/proj#1", set(ts.MEMBERS))["agent_may_merge"])
+
+    def test_draft_conflicts_and_what_cannot_be_read_wait(self) -> None:
+        gh = MergeGH()
+        gh.prs[0]["draft"] = True
+        self.assertIn("it is a draft", self.check(gh)["waits"])
+        for value in (False, None):
+            gh = MergeGH()
+            gh.prs[0]["mergeable"] = value
+            self.assertIn("not mergeable yet", "; ".join(self.check(gh)["waits"]))
+        gh = MergeGH()
+        gh.threads = None
+        self.assertIn("its review threads couldn't be read", self.check(gh)["waits"])
+        many = MergeGH()
+        with mock.patch.object(po, "item_facts",
+                               return_value={"paths": ["x.py"], "files_truncated": True}):
+            got = self.check(many)
+        self.assertIn("it changes more files than can be read", got["needs_person"])
+        self.assertFalse(got["agent_may_merge"])
 
     def test_a_persons_approval_of_this_commit_by_a_lead_opens_it(self) -> None:
         gh = MergeGH()
