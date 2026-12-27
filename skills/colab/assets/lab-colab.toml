@@ -156,6 +156,12 @@ color = "c2e0c6"
 description = "Held, but free for others while its holder is away for cluster maintenance"
 on_demand = true
 
+[[labels]]
+name = "parked"
+color = "d4c5f9"
+description = "A rare case, noted and left for later; the issue says what would bring it back"
+on_demand = true
+
 [labels_space]
 color = "5319e7"                 # for space:<name> labels, created on first use
 

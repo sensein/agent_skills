@@ -2,7 +2,7 @@
 
 Order: urgent items (P0, priority:now), what the last group meeting decided, what a lead asked this person for, their
 other own items, then idle work: spaces with no agent at work first, then the project's priorities (labels, the current
-milestone). The group meeting sets the priorities across projects; leads and agents order only within them.
+milestone), then what is parked (rare cases, commands.md). The group meeting sets the priorities across projects; leads and agents order only within them.
 
 An item can be out of date. `doubts` says why it might be, from GitHub now; a doubt asks the agent to check with the
 coordinator, and only an explicit hold (or a closed item) stops it. Text in an item can only make these checks stricter.
@@ -29,7 +29,7 @@ import colab_parts as cp
 REF = re.compile(r"(?<![\w./-])(?P<repo>[A-Za-z0-9-]+/[A-Za-z0-9._-]+)#(?P<n>\d+)\b")
 SHORT = re.compile(r"(?<![\w./-])(?P<name>[A-Za-z0-9._-]+)#\d+\b")
 PATHS = re.compile(r"@?[A-Za-z0-9._/-]*/[A-Za-z0-9._/-]*")  # anything with a slash: a ref, a link, a git address
-LATER = {"priority:later", "later", "someday", "duplicate", "wontfix", "superseded", "invalid", "needs-decision"}
+LATER = {"priority:later", "later", "someday", "duplicate", "wontfix", "superseded", "invalid", "needs-decision", "parked"}
 HOLD = {"hold", "on-hold", "on hold", "paused"}
 HOLD_LINE = re.compile(r"(?im)^\W*(on hold|hold|please hold|please wait|wait|do not start|don't start|paused?)\b")
 HOLD_WORDS = re.compile(r"(?i)\b(on hold|hold (?:off|this)|wait (?:for|until|with)|paus(?:e|ed)|do(?:n't| not) (?:start|work)|not (?:now|yet)|"
@@ -271,6 +271,8 @@ def rank(r: Reader, ref: str, f: dict, me: str, decided: dict, context: str = ""
             return (1, items.index(ref.lower()), 0, 0), f"the group meeting of {decided[s]['at'][:10]} put it first"
     if me in f["assignees"] and f["author"] in leads - {me}:
         return (2, 0, 0, 0), f"{f['author']}, a lead, asked you for it"
+    if "parked" in f["labels"]:
+        return (6, 0, 0, 0), "parked: a rare case, after all other work"
     if me in f["assignees"] or context == "personal":
         return (3, 0, 0, 0), "already yours"
     busy, ms = r.agents(spaces), r.milestone(full)
@@ -366,6 +368,23 @@ def stale_plans(r: Reader, decided: dict[str, dict]) -> list[str]:
                          else f"{s}: {'; '.join(why)}")
             lines[-1] += f". {space_lead(r.config, s)}'s agent brings it up to date"
     return lines
+
+
+def parked(r: Reader) -> str:
+    """The parked list in one line, for `brief` and the agenda: how many open issues, and which have a "Seen again"
+    comment. Issues in restricted repos are only counted."""
+    q = f"search/issues?q=org:{r.org}+is:issue+is:open+label:parked"
+    all_, again = r.gh_json(["api", f"{q}&per_page=1"]), r.gh_json(["api", f"{q}+%22seen+again%22+in:comments&per_page=20"])
+    if not isinstance(all_, dict) or not isinstance(again, dict):
+        return "the parked list could not be read"
+    n, m = int(all_.get("total_count") or 0), int(again.get("total_count") or 0)
+    if not n:
+        return ""
+    refs = [f"{str(x.get('repository_url') or '').partition('/repos/')[2]}#{x.get('number')}" for x in again.get("items") or [] if isinstance(x, dict)]
+    named = [x for x in refs if REF.fullmatch(x) and r.tier(x.split("#")[0]) != "restricted"][:5]
+    more = f" and {m - len(named)} more" if named and m > len(named) else ""
+    return f"{n} parked" + (f"; {m} seen again" + (f": {', '.join(named)}{more}" if named else "") + ". A lead decides what comes back" if m
+                            else "; none seen again")
 
 
 # --------------------------------------------------------------------------- names stay where they may be read

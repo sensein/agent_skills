@@ -7,6 +7,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import test_lab_colab_people as people  # noqa: E402
@@ -571,8 +572,10 @@ class AgendaTests(unittest.TestCase):
         args = type("A", (), {"item": "release tags", "why": "joint call"})()
         self.assertEqual(colab.cmd_review_agenda(cfg(), "add", args, client=(sync, gh), login="me", out=out, err=err), 0)
         out = io.StringIO()
-        self.assertEqual(colab.cmd_review_agenda(cfg(), None, type("A", (), {"text": True})(), client=(sync, gh), login="me", out=out, err=err), 0)
+        with mock.patch.object(colab, "_gh_json", lambda a, **k: {"total_count": 0 if "seen+again" in a[1] else 2}):
+            self.assertEqual(colab.cmd_review_agenda(cfg(), None, type("A", (), {"text": True})(), client=(sync, gh), login="me", out=out, err=err), 0)
         self.assertIn("release tags", out.getvalue())
+        self.assertIn("- Rare cases: 2 parked; none seen again", out.getvalue())
         self.assertEqual(colab.cmd_review_agenda(cfg(), "add", args, client=(sync, gh), login="stranger", out=out, err=err), 2)
 
 

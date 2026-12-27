@@ -39,6 +39,8 @@ Hard rules, always:
    - who is blocked, if anyone.
 
    The answers choose the review the change needs (by risk and criticality, never by size; scrutiny goes on what enters a release), the channel and how loudly to ping, and, for a session, whether to take the task on or ask its person first. When a change affects anyone beyond its author, say so in one line: `Affects: … · Risk: … · Blocks or unblocks: … · Review: …`. Name who is blocked (`Blocks: @person`). Write for people: lead with the ask, one comment per stack, no self-mentions. See commands.md, "Impact check".
+
+   A problem you find gets the same check before you fix it. **A rare case is detected and parked, not solved at once**, above all before a first release: make the program say when it happens, file one issue with the label `parked`, and go on with the priorities. Fix now what is likely in normal use, a security, privacy or safety fault, wrong data that others will use, and what blocks the next goal. Work that is lost or wrong without a word is never parked as it is. See commands.md, "Rare cases".
 10. **Skill or by hand.** Anything a person is asked to do (vote on knowledge, add to the agenda, review a piece) can be done with the skill or by hand on GitHub where feasible: a reaction, or a reply ending in the documented marker. The skill writes the same records a person can write; it never holds a step only it can take.
 
 ## Invoking it
@@ -204,6 +206,8 @@ Overall priorities are set in the group meeting. Leads and agents order only wit
 2. What the last group meeting decided for the space.
 3. What a lead asked your person for, then their other own items.
 4. Idle work: any open task your person has access to. Spaces with no agent at work come first, then `priority:` labels and the current milestone.
+
+**Parked items come last.** The label `parked` marks a rare case that a lead can bring back (commands.md, "Rare cases"). It is offered after all other work, and `pick` without an item never takes it. Urgent items, and what the group meeting or a lead asked for, keep their place.
 
 **Is it still wanted?** `pick` and `inbox` check this on GitHub first.
 - Refused: a closed item, a `hold` label, or a last comment under a lead's name that puts it on hold (the lead or their agent wrote it; a later comment by a lead lifts it).

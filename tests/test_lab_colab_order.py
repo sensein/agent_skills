@@ -187,6 +187,31 @@ class OrderTests(unittest.TestCase):
         self.assertTrue(got[1]["check_first"])
         self.assertTrue(got[2]["stop"])
 
+    def test_a_parked_case_comes_last_unless_a_person_wants_it(self) -> None:
+        parked = {"labels": {"parked"}}
+        got = self.go({"sensein/proj#1": {**parked, "assignees": {"me"}, "author": "kab"}, "sensein/proj#2": {"prs": [("sensein/proj#8", "OPEN")]}, "sensein/proj#3": {}})
+        self.assertEqual([c["number"] for c in got], [3, 2, 1])
+        self.assertIn("parked", got[2]["why"])
+        self.assertTrue(got[2]["check_first"])  # so `pick` without an item leaves it
+        self.assertFalse(got[2].get("stop"))
+        got = self.go({"sensein/proj#1": {}, "sensein/proj#2": {**parked, "assignees": {"me"}, "author": "a"}, "sensein/proj#3": parked,
+                       "sensein/proj#4": {"labels": {"parked", "p0"}}}, {"proj": {"at": iso(1), "items": ["sensein/proj#3"]}})
+        self.assertEqual([c["number"] for c in got], [4, 3, 2, 1])
+
+    def test_the_parked_list_in_one_line(self) -> None:
+        def line(n, again, vis="public"):
+            row = lambda i: {"number": i, "repository_url": "https://api.github.com/repos/sensein/proj"}  # noqa: E731
+            hub = Hub(vis)
+            return co.parked(reader(lambda a: ({"total_count": len(again), "items": [row(i) for i in again]} if "seen+again" in a[1] else
+                                               None if n is None else {"total_count": n}) if a[1].startswith("search/") else hub(a)))
+        self.assertEqual((line(0, []), line(None, []), line(3, [])), ("", "the parked list could not be read", "3 parked; none seen again"))
+        self.assertEqual(line(3, [7]), "3 parked; 1 seen again: sensein/proj#7. A lead decides what comes back")
+        self.assertIn("sensein/proj#5 and 2 more", line(9, [1, 2, 3, 4, 5, 6, 7]))
+        c = cfg()
+        c.setdefault("tiers", {})["restricted"] = ["proj"]
+        with mock.patch(f"{__name__}.cfg", lambda: c):
+            self.assertEqual(line(3, [7]), "3 parked; 1 seen again. A lead decides what comes back")  # a restricted repo is not named
+
     def test_one_call_reads_all_items(self) -> None:
         calls = []
 

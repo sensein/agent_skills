@@ -1873,7 +1873,7 @@ class TagTests(unittest.TestCase):
 
     def test_allow_list_comes_from_config(self) -> None:
         allowed = colab.allowed_labels(tag_config())
-        self.assertEqual(sorted(allowed), ["free-for-break", "needs-orcd", "space:partner", "space:sails", "space:upstream", "tier:restricted",
+        self.assertEqual(sorted(allowed), ["free-for-break", "needs-orcd", "parked", "space:partner", "space:sails", "space:upstream", "tier:restricted",
                                            "works-without-orcd"])
         self.assertEqual(allowed["space:sails"]["color"], CONFIG["labels_space"]["color"])
         self.assertEqual(allowed["tier:restricted"]["color"], "b60205")
@@ -1883,7 +1883,7 @@ class TagTests(unittest.TestCase):
             rc, runner, _, err, _ = self._tag("sensein/proj#3", bad)
             self.assertEqual(rc, 2, bad)
             self.assertEqual(runner.calls, [])
-            self.assertIn("Allowed labels: free-for-break, needs-orcd, space:partner, space:sails, space:upstream, tier:restricted", err)
+            self.assertIn("Allowed labels: free-for-break, needs-orcd, parked, space:partner, space:sails, space:upstream, tier:restricted", err)
         self.assertEqual(self._tag("not-an-item", ["space:sails"])[0], 2)
 
     def test_creates_label_only_when_missing_then_adds(self) -> None:

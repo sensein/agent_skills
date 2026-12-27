@@ -6110,6 +6110,9 @@ def cmd_brief_org(config: dict, since: str | None = None, peek: bool = False, bo
     except Exception as e:  # noqa: BLE001 - the brief stands without it
         decided, plans = {}, []
         print(f"brief: plans not read ({str(e)[:120]})", file=err)
+    parked = parked_line(config)
+    if parked:
+        people["sections"].append(("Rare cases", [parked]))
     if text:
         print("\n".join(colab_orgview.brief_lines(view)), file=out)
         for title, lines in people["sections"]:
@@ -6117,7 +6120,7 @@ def cmd_brief_org(config: dict, since: str | None = None, peek: bool = False, bo
     else:
         print(json.dumps({**view, "no_heartbeat": people["no_heartbeat"], "maintenance": people["maintenance"],
                           "coordinators": people["coordinators"],
-                          "decided": decided, "plans_to_update": plans}, indent=2), file=out)
+                          "decided": decided, "plans_to_update": plans, "parked": parked}, indent=2), file=out)
     if not peek and not since_iso:
         state.setdefault("looks", {})["org"] = now_t.strftime("%Y-%m-%dT%H:%M:%SZ")
         sync.save_state(path, state)
@@ -6558,6 +6561,15 @@ def cmd_verb(config: dict, args, client=None, login: str | None = None, out=None
     return 0
 
 
+def parked_line(config: dict) -> str:
+    """The parked rare cases in one line (colab_order.parked); a view stands without it."""
+    try:
+        import colab_order as co  # noqa: PLC0415
+        return co.parked(co.Reader(config, _gh_json, datetime.now(timezone.utc)))
+    except Exception:  # noqa: BLE001
+        return "the parked list could not be read"
+
+
 def cmd_review_agenda(config: dict, action: str | None, args, client=None, login: str | None = None, out=None, err=None) -> int:
     """`colab.py review-agenda [add <item> --why ...|close [--note ...]]`: the next lab review's agenda, built whenever the
     group meets (the skill sets no rhythm); anyone can pull in anything that needs a joint decision."""
@@ -6574,7 +6586,7 @@ def cmd_review_agenda(config: dict, action: str | None, args, client=None, login
         elif action == "close":
             res = kn.agenda_close(gh, config, login, getattr(args, "note", "") or "", members)
         else:
-            a = kn.agenda(gh, config, members)
+            a = {**kn.agenda(gh, config, members), "parked": parked_line(config)}
             if getattr(args, "text", False):
                 print("\n".join(kn.agenda_lines(a)), file=out)
                 return 0

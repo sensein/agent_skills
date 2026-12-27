@@ -1120,6 +1120,8 @@ def agenda_lines(a: dict) -> list[str]:
         lines.append(f"- {x['text']} {x['url']}")
     if not a["discuss"] and not a["added"]:
         lines.append("- nothing")
+    if a.get("parked"):
+        lines.append(f"- Rare cases: {a['parked']}")
     lines += ["", "## For the record (decided without the meeting)", ""]
     lines += [f"- #{x['number']} ({x['space']}): {x['statement']}: {x['outcome']} by {', '.join(x['accept'] or x['fast_path'] or x['reject'])}"
               for x in a["record"]] or ["- nothing"]
