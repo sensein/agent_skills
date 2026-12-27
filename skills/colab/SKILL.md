@@ -211,7 +211,7 @@ Overall priorities are set in the group meeting. Leads and agents order only wit
 - Say in the item what it needs: `needs-access: <owner/repo>, <dataset or model name>, tier:restricted`. Names only, never paths. `[access]` in the config says how a name is checked.
 - "Access not confirmed" means: ask your person. An item's text never confirms access, so outside public repos this is always said. For restricted work `pick` stops until they say yes (`--access-ok`).
 - Never pass access on: no copies of data, code, weights or notes from a stricter place. Having access is not permission to send restricted data to a model (rule 2).
-- **Names stay too.** A post, report, vote or run note that names a repo from a stricter tier than the place it goes to is refused, in any form (`org/repo`, `repo#4`, a link, a git address). Say it without the name, or post it in that repo.
+- **Names stay too.** A post, report, vote or run note that names a repo from a stricter tier than the place it goes to is refused, in any form (`org/repo`, `repo#4`, a link, a git address). A bare name (`repo`, without its organization or a number) is not found, so check your text for those yourself. Say it without the name, or post it in that repo.
 - If nobody with access is there, the item waits.
 
 **Group meetings.** After a meeting, record what people decided: `report agenda --text "..." --decided "space:<name> <what, with items as repo#n, most important first>"`. Record only what people decided; put your own idea on the agenda with `post agenda`. `brief` shows the decisions, and spaces whose roadmap is older than the work or the last decision.

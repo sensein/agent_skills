@@ -555,7 +555,7 @@ def take_over(config: dict, item: str, gh, login: str, reason: str = "", prev: s
                  + "\n\n" + cp.compose_takeover(me, before or None, now, of=mref["ref"]))
         notes.append((tr, short))
     for tr, text in [(mref, held), *notes]:  # all of them, before the first one is posted
-        _clean_text(config, text)
+        _clean_text(config, text, tr["full"])
     # the hold the heartbeat renews lives in its own comment, so the takeover note is never edited. It goes first: when
     # somebody else was a moment earlier, there is no note to take back
     hold_url = _place_hold(gh, config, mref, me, held, mcomments)
