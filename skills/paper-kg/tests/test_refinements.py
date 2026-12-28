@@ -152,6 +152,16 @@ class SidednessTest(unittest.TestCase):
         run_checks.auto_text_checks(blocks, {}, em)
         return [f for f in em.findings if f["check_id"] == "statcheck"]
 
+    def test_a_capital_P_is_read_for_every_test(self):
+        # r(48) = 0.02 has p = .89, so a printed .001 is wrong whichever letter case the journal prints
+        for stat in ("t(28) = 0.20", "F(2, 57) = 0.10", "χ2(3) = 0.50", "r(48) = 0.02", "z = 0.20"):
+            for p in ("p", "P"):
+                f = self.run_auto(self.blocks(f"The groups were compared, {stat}, {p} = .001."))
+                self.assertEqual(len(f), 1, f"{stat}, {p}")
+                self.assertNotEqual(f[0]["finding_type"], "check_passed", f"{stat}, {p}")
+        f = self.run_auto(self.blocks("The groups differed, F(2, 57) = 9.40, P < .001."))
+        self.assertEqual(f[0]["finding_type"], "check_passed")
+
     # t(20) = 1.80: two-sided p = .087, one-sided p = .043
     def test_one_tailed_in_the_tests_own_sentence(self):
         f = self.run_auto(self.blocks("A one-tailed test showed group A was higher, t(20) = 1.80, p = .043."))
