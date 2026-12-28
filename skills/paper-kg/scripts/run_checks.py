@@ -147,10 +147,26 @@ STAT_PATTERNS = [
     ("r", re.compile(rf"\br\s*\(\s*(?P<df1>\d+)\s*\)\s*=\s*(?P<stat>{NUM}){SEP}{P}")),
     ("z", re.compile(rf"\b[zZ]\s*=\s*(?P<stat>{NUM}){SEP}{P}")),
 ]
-PCT_A = re.compile(r"(?<![\d.])(?P<k>\d+)\s*(?:/|of|out of)\s*(?P<n>\d+)\s*\(\s*(?P<pct>\d+(?:\.\d+)?)\s*%\s*\)")
-PCT_B = re.compile(r"(?<![\d.])(?P<pct>\d+(?:\.\d+)?)\s*%\s*\(\s*(?P<k>\d+)\s*(?:/|of|out of)\s*(?P<n>\d+)\s*\)")
+PCT_A = re.compile(r"(?<![\d.])(?<!\d,)(?P<k>\d+)\s*(?:/|of|out of)\s*(?P<n>\d+)\s*\(\s*(?P<pct>\d+(?:\.\d+)?)\s*%\s*\)")
+PCT_B = re.compile(r"(?<![\d.])(?<!\d,)(?P<pct>\d+(?:\.\d+)?)\s*%\s*\(\s*(?P<k>\d+)\s*(?:/|of|out of)\s*(?P<n>\d+)\s*\)")
 CI_RE = re.compile(rf"(?P<est>{NUM})\s*[\(\[,;]\s*(?P<lvl>\d{{2}}(?:\.\d+)?)\s*%\s*(?:CI|confidence interval)\s*[:,=]?\s*"
                    rf"[\[(]?\s*(?P<lo>{NUM})\s*(?:–|—|-|to|,)\s*(?P<hi>{NUM})", re.I)
+_COMMA_TAIL = re.compile(r"\d,\s?[-−–]?\s?$")
+_COMMA_MORE = re.compile(r",\d|\s?[-−–—]\s?\d")
+
+
+def comma_number_in_ci(t: str, m: re.Match) -> bool:
+    """True when the printed interval holds a comma number ("1,234", "0,750", "1,02-1,53"): the patterns read
+    numbers with a decimal point only, so the estimate would be the tail of a number ("234") and the bounds
+    its parts. Such an interval is not checked (a miss), never failed."""
+    if _COMMA_TAIL.search(t[:m.start("est")] + t[m.start("est"):m.end("est")].rstrip("0123456789.")):
+        return True
+    after = t[m.end("hi"):]
+    if _COMMA_MORE.match(after):
+        return True
+    return "," in t[m.end("lo"):m.start("hi")] and bool(re.match(r"\s*,", after))
+
+
 HEADER_N = re.compile(r"\b[nN]\s*=\s*(\d+)")
 XREF = {
     # chapter-style numbers ("Figure 2.1", "Table 3.2") are kept whole
@@ -482,6 +498,8 @@ def auto_text_checks(blocks: list[dict], sec_ids: dict, em: Emitter) -> None:
                 res = sc.percent_from_counts(k, n, m["pct"]).to_dict()
                 em.add("percent_from_counts", res, concerns, f"{k}/{n} printed as {m['pct']}%", [text_ev(b, m.start(), m.end())])
         for m in CI_RE.finditer(t):
+            if comma_number_in_ci(t, m):
+                continue
             try:
                 est, lo, hi = fnum(m["est"]), fnum(m["lo"]), fnum(m["hi"])
             except ValueError:

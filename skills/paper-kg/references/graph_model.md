@@ -145,6 +145,7 @@ reader, `scripts/numread.py`, used by verification and by `checks/stats_core.py`
 | `1,234`, `1 234` (thin or no-break space) | 1234 | separator followed by exactly three digits |
 | `F(2,57)`, `F(1,234)`, `[80.1,90.3]`, `groups 1,2,3` | 2 and 57; 1 and 234; 80.1 and 90.3; 1, 2 and 3 | never 257, 1234 or 123: after `(` or `[` a comma never groups thousands |
 | `1,5` (decimal comma) | 1 and 5 | never 1.5: it cannot be told from a df pair or a list, and a false match is worse than a miss (a requote fixes a miss) |
+| `0,036`, `0,250` (decimal comma after a zero) | 0 and 36; 0 and 250 | never 36 or 250: a group of zeros does not start a thousands number. The statistics checks reject a decimal-comma value and do not compute with a part of it |
 | `2·5` (middle dot) | 2.5 | decimal point in Lancet style |
 | `1.2e-5`, `1.2 e-5`, `1.2 × 10−5`, `1.2 × 10 − 5`, `1.2x10^-5`, `1.2 × 10⁻⁵`, `10⁻⁵` | 1.2e-5 (1e-5) | `× 10 − 5` with a true minus sign (U+2212) is a superscript a PDF text layer flattened; with an ASCII `-` (`5 x 10 - 3`) or with no `×` it is arithmetic; a spaced `e` counts only after a decimal mantissa (`3.88 e-3`, not `Fig 3 e-4`); `*` and `⋅` work like `×` |
 | `n = − 1`, `r = − .32`, `(− 0.4, 0.2)` | −1, −0.32, −0.4 and 0.2 | a sign set apart after `=`, `(`, `[`, `<`, `>`, `:` or a comma is the number's sign |

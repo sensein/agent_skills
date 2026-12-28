@@ -17,6 +17,8 @@ _DASHES = dict.fromkeys(map(ord, "‐‑‒–—―−"), "-")
 #  - right after "(" or "[" a comma never groups thousands: "F(1,234)" is 1 and 234 (a df pair), never 1234;
 #  - a decimal comma ("1,5") is read as two numbers (1 and 5) and never as 1.5: "F(2,57)", "[80,90]" and
 #    "conditions 1,5" look the same, and a false match is worse than a false miss (a requote fixes a miss);
+#  - a group of zeros never starts a thousands number: "0,036" is a decimal comma (0 and 36 by the rule above),
+#    never 36; the statistics checks do not compute with either part (checks/stats_core.parse_number refuses it);
 #  - a middle dot between digits is a decimal point ("2·5" = 2.5, the Lancet style);
 #  - scientific forms: "1.2e-5", "1.2 e-5", "1.2 × 10−5", "1.2 × 10 − 5" (a superscript flattened by a PDF text
 #    layer: a true minus sign only), "1.2x10^-5", "1.2*10^-5", "1.2⋅10^-5", "1.2 × 10⁻⁵" are 1.2e-5; "5 x 10 - 3"
@@ -30,7 +32,7 @@ _SUP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
 _THOU_SEP = ",   "
 NUM_RE = re.compile(
     r"(?<![\w.·])(?P<sign>[-+])?"
-    r"(?:(?P<thou>\d{1,3}(?:[" + _THOU_SEP + r"]\d{3})+)(?![\d])(?:\.(?P<tfrac>\d+))?"
+    r"(?:(?P<thou>(?!0+[" + _THOU_SEP + r"])\d{1,3}(?:[" + _THOU_SEP + r"]\d{3})+)(?![\d])(?:\.(?P<tfrac>\d+))?"
     r"|(?P<int>\d+)(?:[.·](?P<frac>\d+))?"
     r"|\.(?P<lead>\d+))"
     r"(?:[eE](?P<e>[-+]?\d+)|\s?e\s?(?P<e5>[-+]\s?\d+)"

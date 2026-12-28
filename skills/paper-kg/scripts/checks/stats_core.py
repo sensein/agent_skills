@@ -139,6 +139,7 @@ def parse_number(text: str | float | int) -> tuple[float, float, bool]:
     Reads with the reader quote verification uses (numread.py), so a value a check computes with is the value
     that verified: "12.3", ".036", "72.4%", "1,234", "−0.5", "n = − 1", "p < .001", "1.2e-5", "3.88 e-3",
     "3.4 x 10^-3", "1.2 × 10 − 5", "1.2 × 10⁻⁵". The unit is 10**-decimals (scaled by the exponent).
+    A decimal comma ("0,036") raises ValueError: its parts are not the printed value.
     """
     if isinstance(text, (int, float, np.integer, np.floating)) and not isinstance(text, bool):
         text = repr(float(text)) if isinstance(text, (float, np.floating)) else str(int(text))
@@ -147,6 +148,11 @@ def parse_number(text: str | float | int) -> tuple[float, float, bool]:
     if not toks:
         raise ValueError(f"no number found in {text!r}")
     n = toks[0]
+    if re.match(r",\d", s[n.end:]) and not re.search(r"[(\[]\s*$", s[:n.start]):
+        # "0,036", "1,5": a decimal comma (after "(" or "[" the comma separates a pair, as in the reader). The reader
+        # gives its parts (0 and 36), and neither is the printed value, so a check must not compute with one of them:
+        # the request is rejected, never passed or failed.
+        raise ValueError(f"decimal comma in {text!r}: give the value with a decimal point")
     return n.value, n.unit, "%" in s
 
 
