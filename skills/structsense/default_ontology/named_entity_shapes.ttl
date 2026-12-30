@@ -261,8 +261,10 @@ nsh:EntityClassificationShape a sh:NodeShape ;
 
 nsh:OntologyConceptShape a sh:NodeShape ;
     sh:targetClass ner:OntologyConcept ;
+    # http(s), or a bkbit URN: a BICAN GeneAnnotation's only identity is urn:bkbit:<sha256>
+    # (prefix BKBIT in ttl_config.json)
     sh:property [ sh:path ner:conceptIRI ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:anyURI ;
-                  sh:pattern "^https?://\\S+$" ] ;
+                  sh:pattern "^(https?://|urn:bkbit:)\\S+$" ] ;
     sh:property [ sh:path ner:conceptIdentifier ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ;
                   sh:pattern "^[A-Za-z][A-Za-z0-9_.-]*:\\S+$" ;
                   sh:message "conceptIdentifier is a CURIE (PREFIX:LOCAL), e.g. CL:4023017." ] ;

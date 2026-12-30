@@ -5,7 +5,9 @@
     "This catalog is deliberately limited to these eight taxonomies. Add a taxonomy here, not in a prompt.",
     "ait_ids are the Allen Institute Taxonomy numbers shown on each taxonomy's brain-map.org page; ait_ids_by_species gives the per-species number for multi-species taxonomies.",
     "regions holds anatomical terms only; scripts/ait_taxonomy.py matches them against a paper's regions.",
-    "Not re-confirmed against brain-map.org on the snapshot date: the Comparative LGN CCN (null), the Whole Mouse Brain Consensus publication line, and the mapmycells flags other than those of the Whole Mouse Brain Consensus and Cross-Species Basal Ganglia taxonomies."
+    "Not re-confirmed against brain-map.org on the snapshot date: the Comparative LGN CCN (null), the Whole Mouse Brain Consensus publication line, and the mapmycells flags other than those of the Whole Mouse Brain Consensus and Cross-Species Basal Ganglia taxonomies.",
+    "trusted_files names, per species, the parsed taxonomy file (bkbit ait2jsonld) that scripts/ait_nodes.py reads nodes and markers from. A taxonomy without it has no local node data; it stays listed so a paper's best-fitting taxonomy can still be ranked and the mapping recorded as none. Node data is never restated here.",
+    "gene_annotations maps an NCBI taxon id to the genome annotation (bkbit gff2jsonld) a paper's genes of that species are linked to first; names are the fallback key. It does not depend on the taxonomy chosen."
   ],
   "taxonomies": [
     {
@@ -61,7 +63,12 @@
       ],
       "hierarchy": ">2M nuclei, 10x multiome + ATAC + spatial + morphology/ephys; ~60 homologous types aligned to mouse and human whole-brain atlases; refined MSN/GABAergic taxonomy",
       "publication": "Johansen N.J., Fu Y., Schmitz M. et al., Cross-species consensus atlas of the primate basal ganglia, bioRxiv (2025) doi:10.64898/2025.12.15.694496",
-      "mapmycells": true
+      "mapmycells": true,
+      "trusted_files": {
+        "human": "Human_BG.ttl",
+        "macaque": "Macaque_BG.ttl",
+        "marmoset": "Marmoset_BG.ttl"
+      }
     },
     {
       "ait_ids": [
@@ -202,5 +209,40 @@
       "publication": "Yao Z. et al., Cell 184:3222-3241 (2021)",
       "mapmycells": false
     }
-  ]
+  ],
+  "trusted_model": "cell_taxonomy.ttl",
+  "gene_annotations": {
+    "9606": {
+      "file": "annotation-ENSEMBL-9606-109.ttl",
+      "names": [
+        "human",
+        "homo sapiens"
+      ]
+    },
+    "9544": {
+      "file": "annotation-NCBI-9544-103.ttl",
+      "names": [
+        "macaque",
+        "rhesus macaque",
+        "rhesus monkey",
+        "macaca mulatta"
+      ]
+    },
+    "9483": {
+      "file": "annotation-NCBI-9483-105.ttl",
+      "names": [
+        "marmoset",
+        "common marmoset",
+        "callithrix jacchus"
+      ]
+    },
+    "10090": {
+      "file": "annotation-ENSEMBL-10090-109.ttl",
+      "names": [
+        "mouse",
+        "house mouse",
+        "mus musculus"
+      ]
+    }
+  }
 }

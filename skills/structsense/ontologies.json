@@ -24,6 +24,30 @@
       "sources": []
     },
     {
+      "file": "annotation-ENSEMBL-9606-109.ttl",
+      "pin": "none",
+      "note": "Homo sapiens genome annotation as BICAN GeneAnnotation instances, read by scripts/ait_nodes.py. No published copy: generate with bkbit gff2jsonld --format turtle (commit 64786ed) from https://ftp.ensembl.org/pub/release-109/gff3/homo_sapiens/Homo_sapiens.GRCh38.109.gff3.gz, or import-local an existing copy. Instance data, not enabled in priority.md.",
+      "sources": []
+    },
+    {
+      "file": "annotation-NCBI-9544-103.ttl",
+      "pin": "none",
+      "note": "Macaca mulatta genome annotation as BICAN GeneAnnotation instances, read by scripts/ait_nodes.py. No published copy: generate with bkbit gff2jsonld --format turtle (commit 64786ed) from https://ftp.ncbi.nlm.nih.gov/genomes/all/annotation_releases/9544/103/GCF_003339765.1_Mmul_10/GCF_003339765.1_Mmul_10_genomic.gff.gz, or import-local an existing copy. Instance data, not enabled in priority.md.",
+      "sources": []
+    },
+    {
+      "file": "annotation-NCBI-9483-105.ttl",
+      "pin": "none",
+      "note": "Callithrix jacchus genome annotation as BICAN GeneAnnotation instances, read by scripts/ait_nodes.py. No published copy: generate with bkbit gff2jsonld --format turtle (commit 64786ed) from https://ftp.ncbi.nlm.nih.gov/genomes/all/annotation_releases/9483/105/GCF_009663435.1_Callithrix_jacchus_cj1700_1.1/GCF_009663435.1_Callithrix_jacchus_cj1700_1.1_genomic.gff.gz, or import-local an existing copy. Instance data, not enabled in priority.md.",
+      "sources": []
+    },
+    {
+      "file": "annotation-ENSEMBL-10090-109.ttl",
+      "pin": "none",
+      "note": "Mus musculus genome annotation as BICAN GeneAnnotation instances, read by scripts/ait_nodes.py. No published copy: generate with bkbit gff2jsonld --format turtle (commit 64786ed) from https://ftp.ensembl.org/pub/release-109/gff3/mus_musculus/Mus_musculus.GRCm39.109.gff3.gz, or import-local an existing copy. Instance data, not enabled in priority.md.",
+      "sources": []
+    },
+    {
       "file": "aba-amb-sub1.owl",
       "sha256": "92e8788686c79379d7b19fd063a866a12d9e2b0bff5dcd0be11e33c94da81e1c",
       "size": 692674,

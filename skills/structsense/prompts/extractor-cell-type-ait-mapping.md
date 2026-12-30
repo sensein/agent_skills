@@ -37,7 +37,8 @@ Pass 3 — extraction must not be biased by what the taxonomy happens to contain
 4. **Assemble entity cards**, including the marker-gene diff.
 5. **Review loop** — concept map every entity through the trusted ontologies
    (`python -m scripts.review_loop map --mode ait out/` → `concept_mappings.csv`:
-   trusted files first, then the local mapper, OLS MCP, BioPortal); the judge panel
+   trusted files first, then the local mapper, OLS MCP, BioPortal; a gene goes first to
+   its species' genome annotation, see "Gene links" below); the judge panel
    (`python -m scripts.record_judge prepare|combine --mode ait out/`, prompt
    `prompts/judge-record.md`, one judge at a time); optional human feedback
    (`python -m scripts.human_feedback queue|apply --mode ait out/`). Corrections
@@ -314,7 +315,8 @@ the Turtle export.
 ## Pass 3 — Mapping to AIT taxonomies
 
 Map paper → AIT directly. Do not route through Cell Ontology; not all AIT types have CL
-terms yet. Record a CL term in `cl_id` as an annotation only when one obviously applies.
+terms yet. Record a CL term in `cl_id` as an annotation only when one obviously applies;
+when `ait_nodes show` lists `cl_terms` for the matched node, use those.
 
 Select the taxonomy first using species, brain region, and assay. Then find the best
 match within it using label, marker genes, and hierarchy level.
@@ -339,6 +341,44 @@ when the catalog has one (for a multi-species taxonomy, the number for the exper
 species), otherwise its CCN, otherwise its `taxonomy_name`; this is the `ait_id` that
 `rank` prints. If the snapshot looks stale (a taxonomy the paper names is
 missing), say so in `run_report.md` instead of inventing an ID.
+
+### Look nodes up with code
+
+Labels, accession ids, hierarchy and marker genes come from the parsed taxonomy file,
+never from memory. The catalog's `trusted_files` says which taxonomies have one (today
+the Cross-Species Basal Ganglia taxonomy: human, macaque, marmoset):
+
+```bash
+python -m scripts.ait_nodes info AIT19.5                          # file, genome, levels with node counts
+python -m scripts.ait_nodes search AIT19.5 --label "D1 MSN" --gene DRD1 --region putamen   # optional: --level Group
+python -m scripts.ait_nodes show AIT19.5 CS20250428_GROUP_0049    # path, abbreviations, CL terms, markers
+```
+
+A per-species AIT number selects the species file (`AIT19.5` human, `AIT11.9` macaque,
+`AIT101` marmoset); with a CCN or taxonomy name pass `--species`. `search` is a shortlist
+to adjudicate, like `rank`.
+
+- `ait_node_id` is the node's `accession_id`. A cluster-level node has none and uses its
+  label (`Human-147`). Copy `ait_cell_type_label` and `ait_hierarchy_level` from the node;
+  `ait_tables validate` rejects an id or label the file does not have.
+- Mark `ait_node_id` as `code:ontology_lookup` in `field_provenance` only when it came
+  from `ait_nodes`, and name the file in `notes`.
+- **No file for the taxonomy, or the file is not loaded:** take node ids only from a source
+  the paper deposits or cites (`supplementary_mapping`, `author_statement`) and record it
+  in `sources.csv`. Otherwise record `skos_relation = none` with
+  `no_match_reason = "no local node data for <ait_id>"`.
+- The files have no public download. If a lookup says one is missing, load it with
+  `python -m scripts.ontology_cache import-local <dir>`, or say so in `run_report.md`.
+
+### Gene links
+
+`review_loop map` links each gene row to its `GeneAnnotation` in the species' genome
+annotation (catalog `gene_annotations`: human, macaque, marmoset, mouse). Those are the
+IRIs the taxonomy's curated markers use, so a paper's genes and a node's markers meet in
+the graph. An exact symbol is `exactMatch`; a match by case or synonym is `closeMatch`,
+noted for review. A gene with no such link goes through the normal cascade and its `notes`
+say why. Give each gene row a clean symbol in `label_normalized`, plus `species` and
+`ncbi_taxon_id`.
 
 ### Use SKOS match relations, with `match_confidence` derived from them
 
@@ -403,7 +443,11 @@ available. Prefer it over your own label matching, and say so in `notes`.
 For each entity that reaches a mapping, assemble a card. The card's distinguishing
 feature is the **marker-gene diff**, which makes the mapping auditable at a glance.
 
-For the mapped AIT node, retrieve its marker gene set. Resolve both gene sets to a common
+For the mapped AIT node, retrieve its marker gene set with `ait_nodes markers` (below):
+its curated markers, then the genes in its own label, then those in its ancestors' labels
+(`--own-only` drops the ancestors). Few nodes have curated markers, so a large
+`genes_paper_only` is weak evidence against a mapping. Do not add markers from memory.
+Resolve both gene sets to a common
 namespace (HGNC/MGI symbols, cross-species orthologs via the orthology tool) before
 comparing, and record which namespace was used. Then emit, per entity, three sets:
 
@@ -428,7 +472,8 @@ Build the cards with code once the marker sets are retrieved. Gene symbols are c
 exactly, so resolve orthologs before this step:
 
 ```bash
-python -m scripts.ait_gene_diff out/ --markers markers.json --panels panels.json --namespace MGI
+python -m scripts.ait_nodes markers AIT19.5 <node_id>... --out markers.json
+python -m scripts.ait_gene_diff out/ --markers markers.json --panels panels.json --namespace HGNC
 #   markers.json: {ait_node_id: [genes]}   panels.json: {gene_panel_name or assay_id: [genes]}
 ```
 
@@ -589,8 +634,8 @@ curator judgement, so it is an assertion with its maker, basis and evidence.
   is the intended steady state.
 - **AIT taxonomy catalog** — `scripts/ait_taxonomy.py` over `data/allen_taxonomies.json`
   picks the taxonomy (Pass 3).
-- **AIT taxonomy reader** — look up candidate nodes by label, region, or markers, and
-  retrieve the marker gene set needed for the Pass 4 diff.
+- **AIT taxonomy reader** — `scripts/ait_nodes.py`: look up candidate nodes by label,
+  region, or markers, and retrieve the marker gene set needed for the Pass 4 diff.
 - **Deterministic stages** — `scripts/doc_layout.py` and `scripts/text_quality.py`
   (Pass 0), `scripts/ait_evidence.py` (Pass 2a/2d/2e), `scripts/ait_tables.py`
   (derive / review sheet / validate), `scripts/ait_gene_diff.py` (Pass 4),
