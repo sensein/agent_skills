@@ -2678,7 +2678,7 @@ def _hook_python(command: str) -> re.Match | None:
 
 
 def lost_python(command: str, which=shutil.which) -> str | None:
-    """The Python a beat hook names when this computer no longer has it (a system update moved 3.11 to 3.12), else None.
+    """The Python a beat hook names when this computer does not have it (an update moved it, or a cluster's nodes differ), else None.
     The hook then fails silently behind `2>/dev/null || true`."""
     found = _hook_python(command)
     if not found:
