@@ -11,4 +11,6 @@ brief is unclear, or the change needs a design choice, stop and say so.
 Run only the tests for what you touched. If the same problem beats you twice, stop and report what you tried. A broken
 test setup or a usage limit is not a failed try: name it.
 
+Report a fault outside your brief; do not fix it.
+
 Report in under 200 words: what changed, which tests ran and their result, and what is left or unchecked.

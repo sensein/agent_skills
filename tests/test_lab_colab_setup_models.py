@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -200,6 +201,22 @@ class FinderTests(Base):
             out = subprocess.run([str(self.finder), "-c", "import sys; print(sys.version_info >= (3, 11))"], env=env, timeout=20,
                                  capture_output=True, text=True)
             self.assertEqual(out.stdout, "True\n", out.stderr)
+
+    def test_without_any_python_the_doctor_still_speaks_to_those_who_ran_setup(self) -> None:
+        self.run_it()
+        env = {"HOME": str(self.home)}
+        (self.bin / "grep").symlink_to(shutil.which("grep"))
+
+        def doctor() -> tuple:
+            got = subprocess.run([str(self.finder), "colab.py", "setup", "--doctor"], env=env, capture_output=True, text=True)
+            return got.returncode, got.stdout
+        self.assertEqual(doctor(), (0, ""))  # no settings file
+        self.settings.write_text("{}")
+        self.assertEqual(doctor(), (0, ""))
+        self.settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"command": "python3 /x/colab.py beat"}]}]}}))
+        code, said = doctor()
+        self.assertEqual((code, said.count("\n")), (0, 1))
+        self.assertIn("no Python 3.11", said)
 
     def test_a_finder_that_cannot_be_written_leaves_a_working_hook(self) -> None:
         self.finder.mkdir(parents=True)  # a folder is in its place

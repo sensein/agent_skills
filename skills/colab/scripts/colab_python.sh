@@ -19,5 +19,11 @@ for name in python3.19 python3.18 python3.17 python3.16 python3.15 python3.14 py
 done
 found=$(uv python find --system --no-project --no-python-downloads '>=3.11' 2>/dev/null </dev/null) && works "$found" && exec "$found" "$@"
 works "$FALLBACK" && exec "$FALLBACK" "$@"
+# The doctor is Python too, so on such a computer only this script can say it: once per session, to those who ran setup.
+if [ "$2 $3" = "setup --doctor" ]; then
+    grep -q 'colab\.py' "$HOME/.claude/settings.json" 2>/dev/null &&
+        echo "lab-colab: this computer has no Python 3.11 or later, so the heartbeat hooks do not work and others cannot see this work. Tell the person in one sentence, and install one (for example \`uv python install 3.13\`) only when they say yes."
+    exit 0
+fi
 echo "colab: no Python 3.11 or later found" >&2
 exit 127
