@@ -2657,6 +2657,43 @@ def beat_hook_live(command: str) -> bool:
     return bool(is_beat_hook(command) and path and Path(path).is_file())
 
 
+HOOK_PYTHON = re.compile(r"""(?:\A|(?<=\s))(?P<token>(?:\w+=)?(?:"[^"]*"|'[^']*'|[^\s'"]+))\s+\Z""")
+
+
+def _hook_python(command: str) -> re.Match | None:
+    """The word before a beat hook's colab.py: its Python. None when the hook runs the script itself."""
+    m = BEAT_SCRIPT.search(command or "")
+    found = HOOK_PYTHON.search(command[:m.start()]) if m else None
+    return None if found is None or re.match(r"\w+=", found["token"]) else found
+
+
+def lost_python(command: str, which=shutil.which) -> str | None:
+    """The Python a beat hook names when this computer no longer has it (a system update moved 3.11 to 3.12), else None.
+    The hook then fails silently behind `2>/dev/null || true`."""
+    found = _hook_python(command)
+    if not found:
+        return None
+    name = os.path.expanduser(os.path.expandvars(found["token"].strip("\"'")))
+    there = os.access(name, os.X_OK) and os.path.isfile(name) if os.sep in name else which(name)
+    return None if there else name
+
+
+def replace_lost_python(settings: dict, python: str, which=shutil.which) -> list[str]:
+    """Point each beat hook whose Python is gone at `python`, in place, and keep the rest of its command. Returns the
+    events changed."""
+    changed = []
+    for event in HOOK_EVENTS:
+        for entry in (settings.get("hooks") or {}).get(event, []) or []:
+            for h in (entry.get("hooks", []) or []) if isinstance(entry, dict) else []:
+                command = str(h.get("command", "")) if isinstance(h, dict) else ""
+                if is_beat_hook(command) and lost_python(command, which):
+                    at = _hook_python(command)
+                    h["command"] = command[:at.start("token")] + shlex.quote(python) + command[at.end("token"):]
+                    if event not in changed:
+                        changed.append(event)
+    return changed
+
+
 def _same_file(a: str | None, b: str | None) -> bool:
     try:
         return bool(a and b) and Path(a).resolve() == Path(b).resolve()
@@ -2742,14 +2779,19 @@ def default_meta_clone(org: str, meta: str, env, home: Path) -> Path:
 
 
 def _write_settings(settings_path: Path, settings: dict) -> Path | None:
-    """Write settings.json atomically, backing up an existing file first; returns the backup path."""
+    """Write settings.json atomically, backing up an existing file first; returns the backup path. The file keeps its
+    permissions (a new one is private): it can hold tokens, and home folders on a shared computer may be readable."""
     settings_path.parent.mkdir(parents=True, exist_ok=True)
-    backup = None
+    backup, mode = None, 0o600
     if settings_path.exists():
+        mode = settings_path.stat().st_mode & 0o777
         backup = settings_path.with_name(f"settings.json.colab-bak-{datetime.now().strftime('%Y%m%d%H%M%S%f')}")
         shutil.copy2(settings_path, backup)
     tmp = settings_path.with_name("settings.json.colab-tmp")
-    tmp.write_text(json.dumps(settings, indent=2) + "\n")
+    tmp.unlink(missing_ok=True)
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        f.write(json.dumps(settings, indent=2) + "\n")
+    os.chmod(tmp, mode)
     tmp.replace(settings_path)
     return backup
 
@@ -2863,7 +2905,7 @@ def _gh_api_json(runner, path: str) -> tuple[int, object]:
 def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None = None, env=None,
               runner=None, which=shutil.which, skill_dir: Path = SKILL_DIR, operator: bool = False, clone: bool = False,
               token_reader=None, http=None, app: bool = False, beat_test: bool = False,
-              project: str | None = None) -> tuple[list[dict], int]:
+              project: str | None = None, install_models: bool = False) -> tuple[list[dict], int]:
     """Onboarding check for members (and, with operator=True, bus operators). Returns (checks, exit code).
 
     Each check: name, status (ok|fail|info), say (a plain sentence), step (the one next step, for a failure),
@@ -3032,10 +3074,12 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
             return True  # setup's launcher below is rewritten to find this copy; another one is repointed
         return bool(use_launcher and in_plugin_folder(script) and not _same_file(script, str(launcher)))
 
-    present = {e: any(beat_hook_working(c, home) for c in _hook_commands(settings, e)) for e in HOOK_NEEDED}
+    present = {e: any(beat_hook_working(c, home) and not lost_python(c, which) for c in _hook_commands(settings, e)) for e in HOOK_NEEDED}
     stuck = sorted({beat_script(c) for e in HOOK_EVENTS for c in _hook_commands(settings, e) if stranded(c)})
     dead = sorted({beat_script(c) or c for e in HOOK_EVENTS for c in _hook_commands(settings, e)
                    if is_beat_hook(c) and not beat_hook_live(c)})
+    no_python = sorted({p for e in HOOK_EVENTS for c in _hook_commands(settings, e)
+                        if is_beat_hook(c) and (p := lost_python(c, which))})
     others = [o for o in other_beat_scripts(settings, beat_cmd(cfg_abs or "<cfg>", python or "python3.11"))
               if not (use_launcher and in_plugin_folder(o)) and not is_old_launcher(o, env, home)
               and not _same_file(o, str(launcher_path(env, home)))]  # the launcher setup itself writes
@@ -3067,6 +3111,7 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
                     launcher_note = (f"; stable launcher written at {launcher}"
                                      + (f" (previous copy kept at {old_launcher})" if old_launcher else ""))
             changed = [] if launcher_err else merge_hooks(settings, beat_cmd(cfg_abs, python), repoint=pinned)
+            changed += [e for e in ([] if launcher_err else replace_lost_python(settings, python, which)) if e not in changed]
             in_use = {beat_script(c) for e in HOOK_EVENTS for c in _hook_commands(settings, e)}
             leftover = [str(f) for p in old_launcher_paths(env, home) if not any(_same_file(u, str(p)) for u in in_use)
                         for f in sorted(p.parent.glob(p.name + "*")) if f.is_file()]
@@ -3088,15 +3133,16 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
             else:
                 add("hooks", "ok", "Your assistant tells the lab when it is working.", "heartbeat hooks already present; nothing changed",
                     note=other_note)
-    elif all(present.values()):
+    elif all(present.values()) and not no_python:
         add("hooks", "ok", "Your assistant tells the lab when it is working.", f"heartbeat hooks present in {settings_path}",
             note=other_note)
     else:
         add("hooks", "fail", "Your assistant does not yet tell the lab when it is working, so its claims can lapse unnoticed.",
-            f"no working heartbeat hook for {', '.join(e for e, v in present.items() if not v)} in {settings_path}"
+            f"no working heartbeat hook for {', '.join(e for e, v in present.items() if not v) or 'some events'} in {settings_path}"
+            + (f" (a hook uses a Python that is no longer on this computer: {', '.join(no_python)})" if no_python else "")
             + (f" (a hook points at a script that no longer exists: {', '.join(dead)})" if dead else "")
             + (f" (a launcher finds no installed copy of the skill to run: {', '.join(stuck)})" if stuck else ""),
-            "python3.11 <skill>/scripts/colab.py setup --install-hooks")
+            f"{python or 'python3.11'} <skill>/scripts/colab.py setup --install-hooks")
     if beat_test and gh_ok and config and checks[-1]["name"] == "hooks" and checks[-1]["status"] == "ok":
         live = next((c for c in _hook_commands(settings, "PostToolUse") if beat_hook_working(c, home)), "")
         if not beat_targets(config, "*"):
@@ -3111,12 +3157,78 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
                 add("heartbeat", "fail", "A test heartbeat did not arrive, so others cannot see when your assistant is at work.",
                     why, "fix the reason on the details line, then re-run `colab.py setup`")
 
+    if config:
+        _model_checks(add, config, home, settings_path, settings, settings_err, install_models)
     if operator:
         _operator_checks(add, config, org, meta, login, env, home, settings_path, settings, settings_err, runner,
                          token_reader, http, cfg_abs, python, skill_dir)
     if app:
         _app_checks(add, config, org, meta, runner)
     return checks, 1 if any(c["status"] == "fail" for c in checks) else 0
+
+
+SUBAGENT_MODEL = "CLAUDE_CODE_SUBAGENT_MODEL"
+MODEL_RX = re.compile(r"[a-zA-Z0-9][\w.\[\]-]{0,80}\Z")
+EXPLORE_TEMPLATE = SKILL_DIR / "assets" / "templates" / "Explore.md"
+
+
+def _model_checks(add, config: dict, home: Path, settings_path: Path, settings: dict, settings_err: str | None,
+                  install: bool) -> None:
+    """The lab's default models for helper agents (`[assistant]` in the config; nothing when it is absent).
+
+    Without `install` it only says what differs. With it, it fills in what is missing. A value or an agent file the
+    member already has is never changed. Never a failure: the lab's tools work without them."""
+    wanted = config.get("assistant") or {}
+    models = {k: str(wanted[k]) for k in ("subagent_model", "explore_model") if wanted.get(k)}
+    for key in [k for k, v in models.items() if not MODEL_RX.match(v)]:
+        add("models", "info", "The lab's settings name a model that is not a model name; a lead fixes it by PR.",
+            f"[assistant] {key} is malformed in .colab/config.toml")
+        del models[key]
+
+    want = models.get("subagent_model")
+    have = (settings.get("env") or {}).get(SUBAGENT_MODEL)
+    where = f"{settings_path} env {SUBAGENT_MODEL}"
+    if want and have == want:
+        add("subagent model", "ok", f"Helper agents run on {want} unless they need another model.", where)
+    elif want and have:
+        add("subagent model", "info", f"Your helper agents run on {have}; the lab suggests {want}. Setup leaves yours alone.", where)
+    elif want and settings_err:
+        add("subagent model", "info", f"The lab suggests {want} for helper agents, but your settings file cannot be read.", settings_err)
+    elif want and not install:
+        add("subagent model", "info", f"The lab suggests {want} for helper agents; yours use your main model, which costs more.",
+            note=f"To use it, run `colab.py setup --install-models`: it sets {where} = {want}.")
+    elif want:
+        settings.setdefault("env", {})[SUBAGENT_MODEL] = want
+        backup = _write_settings(settings_path, settings)
+        add("subagent model", "ok", f"Helper agents now run on {want} unless they need another model.",
+            f"set {where}" + (f"; backup at {backup}" if backup else ""), note=f"To undo, remove {SUBAGENT_MODEL} from {settings_path}.")
+
+    want = models.get("explore_model")
+    if not want:
+        return
+    folder = home / ".claude" / "agents"
+    texts = {}
+    for f in sorted(folder.rglob("*.md")):
+        try:
+            texts[f] = f.read_text(errors="replace")
+        except OSError:  # a broken link, or a file this account may not read
+            texts[f] = ""
+    mine = next((f for f, body in texts.items() if re.search(r"^name:\s*[\"']?Explore[\"']?\s*$", body, re.M)), None)
+    target, text = folder / "Explore.md", EXPLORE_TEMPLATE.read_text().replace("{model}", want)
+    if mine is None and target in texts:
+        mine = target
+    if mine and texts[mine] == text:
+        add("search agent", "ok", f"The search agent runs on {want}.", str(mine))
+    elif mine:
+        add("search agent", "info", "You have your own search agent, or an older copy of the lab's. Setup leaves it alone.",
+            str(mine), note=f"To get the lab's, move {mine} away and run `colab.py setup --install-models`.")
+    elif not install:
+        add("search agent", "info", f"The lab suggests {want} for the search agent; yours uses your main model.",
+            note=f"To use it, run `colab.py setup --install-models`: it writes {target}.")
+    else:
+        folder.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+        add("search agent", "ok", f"The search agent now runs on {want}.", f"wrote {target}", note=f"To undo, delete {target}.")
 
 
 def _app_checks(add, config, org, meta, runner) -> None:
@@ -4677,7 +4789,7 @@ def beat_without_hook(config: dict, session: str | None = None, home: Path | Non
         settings = json.loads(((home or Path.home()) / ".claude" / "settings.json").read_text())
     except (OSError, ValueError):
         settings = {}
-    if not session or any(beat_hook_live(c) for c in _hook_commands(settings if isinstance(settings, dict) else {}, "PostToolUse")):
+    if not session or any(beat_hook_live(c) and not lost_python(c) for c in _hook_commands(settings if isinstance(settings, dict) else {}, "PostToolUse")):
         return
     try:
         cmd_beat(config, session, None, None, False, False, lab_work=True)
@@ -7164,6 +7276,8 @@ def _main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("seed-marketplace"); p.add_argument("--dest", type=Path, required=True)
     p = sub.add_parser("setup", help="check (and fix what it can of) a member's setup, in plain words")
     p.add_argument("--install-hooks", action="store_true", help="add the heartbeat hooks to ~/.claude/settings.json")
+    p.add_argument("--install-models", action="store_true", help="use the lab's default models for helper agents "
+                   "([assistant] in the config); keeps any you chose")
     p.add_argument("--project", metavar="OWNER/REPO#N", help="for a GitHub sign-in that covers one repo: the issue there that "
                    "takes its heartbeats (writes a small settings file)")
     p.add_argument("--clone", action="store_true", help="copy the lab's meta repo to the default place if missing")
@@ -7348,7 +7462,7 @@ def _main(argv: list[str] | None = None) -> int:
                           file=sys.stderr)
                     return getpass.getpass("Token: ")
         checks, rc = cmd_setup(args.config, args.install_hooks, operator=args.operator, clone=args.clone, token_reader=reader,
-                               app=args.app, beat_test=True, project=args.project)
+                               app=args.app, beat_test=True, project=args.project, install_models=args.install_models)
         print_setup(checks, args.json)
         return rc
     if args.cmd == "version":  # must work before (or without) a config: it runs at the start of every use

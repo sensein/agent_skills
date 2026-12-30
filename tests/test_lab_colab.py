@@ -1504,13 +1504,15 @@ class SetupTests(unittest.TestCase):
             cfg = self.cfg_file(tmp)
             home = Path(tmp) / "home"
             skill = self.plugin_skill(home, 3)
-            hand = f"GH_CONFIG_DIR=/x COLAB_CONFIG='/lab 2/c.toml' /opt/py {skill}/scripts/colab.py beat --from-hook --background"
+            py = Path(tmp) / "own python"  # exists, so it is kept
+            py.write_text("#!/bin/sh\n"); py.chmod(0o755)
+            hand = f"GH_CONFIG_DIR=/x COLAB_CONFIG='/lab 2/c.toml' '{py}' {skill}/scripts/colab.py beat --from-hook --background"
             settings = home / ".claude" / "settings.json"
             settings.write_text(json.dumps({"hooks": {e: [{"hooks": [{"type": "command", "command": hand}]}] for e in colab.HOOK_EVENTS}}))
             colab.cmd_setup(cfg, True, home=home, env={}, runner=self._runner(), which=lambda n: f"/usr/bin/{n}", skill_dir=skill)
             launcher = home / ".local" / "share" / "sensein" / "colab" / "bin" / "colab.py"
             got = json.loads(settings.read_text())["hooks"]["Stop"][0]["hooks"][0]["command"]
-            self.assertEqual(got, f"GH_CONFIG_DIR=/x COLAB_CONFIG='/lab 2/c.toml' /opt/py {launcher} beat --from-hook --background")
+            self.assertEqual(got, f"GH_CONFIG_DIR=/x COLAB_CONFIG='/lab 2/c.toml' '{py}' {launcher} beat --from-hook --background")
 
     def test_launcher_with_no_copy_is_not_a_working_hook(self) -> None:
         import shutil
