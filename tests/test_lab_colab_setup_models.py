@@ -74,6 +74,12 @@ class LostPythonTests(Base):
                 self.setup(hooks=True)
                 self.assertEqual(self.settings.read_text(), before)
 
+    def test_the_command_setup_writes_is_judged_whatever_its_paths(self) -> None:
+        for folder in ("/a b", "/Dropbox (MIT)", "/R&D", "/x;y"):
+            with self.subTest(folder):
+                command = colab.hook_command(f"{folder}/c.toml", f"{folder}/python3.11", Path(f"{folder}/skill"))
+                self.assertEqual(colab.lost_python(command, lambda n: None), f"{folder}/python3.11")
+
     def test_one_broken_event_is_not_hidden_by_the_others(self) -> None:
         self.write(self.hook(sys.executable))
         data = self.saved()
@@ -194,6 +200,11 @@ class ModelTests(Base):
                 colab._model_checks(lambda name, status, *a, **k: checks.append((name, status)), {"assistant": {"subagent_model": "sonnet"}},
                                     self.home, self.settings, json.loads(text), None, True)
                 self.assertEqual((checks, self.settings.read_text()), ([("subagent model", "info")], text))
+        for text in ('{"env": ["a"]}', '{"env": "x"}'):  # the whole check, with no config named anywhere else
+            self.settings.write_text(text)
+            colab.cmd_setup(None, False, home=self.home, env={}, runner=lambda c, **k: mock.Mock(returncode=1, stdout="", stderr=""),
+                            which=lambda n: None, skill_dir=SKILL)
+            self.assertEqual(self.settings.read_text(), text)
         self.settings.write_text("{}")
         self.explore.parent.write_text("a file, not a folder")
         self.assertEqual(self.setup(models=True)[0]["search agent"]["status"], "info")

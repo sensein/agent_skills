@@ -2629,6 +2629,12 @@ def in_plugin_folder(script: str | None) -> bool:
     return bool(script) and PLUGIN_MARK in str(script)
 
 
+def _settings_env(settings: dict) -> dict:
+    """`env` of settings.json; empty when it is missing or not a set of names and values."""
+    env = settings.get("env")
+    return env if isinstance(env, dict) else {}
+
+
 def _hook_commands(settings: dict, event: str) -> list[str]:
     return [h.get("command", "") for entry in (settings.get("hooks") or {}).get(event, []) if isinstance(entry, dict)
             for h in entry.get("hooks", []) if isinstance(h, dict)]
@@ -2667,7 +2673,7 @@ def _hook_python(command: str) -> re.Match | None:
     `$(which python3)`): setup cannot judge those, so it leaves them alone."""
     m = BEAT_SCRIPT.search(command or "")
     before = command[:m.start()] if m else ""
-    found = None if SHELL_WORDS.search(before) else HOOK_PYTHON.match(before)
+    found = None if SHELL_WORDS.search(re.sub(r"'[^']*'", "''", before)) else HOOK_PYTHON.match(before)
     return found if found and re.fullmatch(r"python[\d.]*", os.path.basename(found["token"].strip("\"'"))) else None
 
 
@@ -2949,7 +2955,7 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
                 f"{settings_path} is not valid JSON ({err}); hooks left untouched", "fix the file by hand, then re-run setup")
 
     # COLAB_CONFIG: --config, the environment, settings.json, else an existing default clone (or --clone makes one)
-    cfg_value = str(config_path) if config_path else env.get("COLAB_CONFIG") or (settings.get("env") or {}).get("COLAB_CONFIG")
+    cfg_value = str(config_path) if config_path else env.get("COLAB_CONFIG") or _settings_env(settings).get("COLAB_CONFIG")
     cfg_source = "--config" if config_path else "environment" if env.get("COLAB_CONFIG") else "settings.json env"
     config = None
     if cfg_value:
@@ -3452,7 +3458,7 @@ def _operator_checks(add, config, org, meta, login, env, home, settings_path, se
     add("assistant token", "ok", "Your assistant's ordinary GitHub calls now use a lesser token (read and comment; no pushes, admin, or Actions variables).",
         f"verified without writing; stored 0600 at {token_file}. This limits ordinary gh calls only: it is not a boundary "
         "against a hijacked agent running as your OS user, which could unset GH_CONFIG_DIR or read your own gh login")
-    current = (settings.get("env") or {}).get("GH_CONFIG_DIR")
+    current = _settings_env(settings).get("GH_CONFIG_DIR")
     if current == str(profile):
         add("assistant uses it", "ok", "Your assistant uses the lesser token automatically.", f"settings.json env GH_CONFIG_DIR={profile}")
     elif settings_err:
