@@ -121,6 +121,7 @@ Now run `<py> <this-skill-dir>/scripts/colab.py setup --clone --install-hooks` (
 
 - `--clone` makes a copy of the lab's settings repo and prints a `COLAB_CONFIG=...` line. Offer to make it permanent in the same edit as the `PATH` line from Step 2, if that one was added: add `export COLAB_CONFIG=...` to `~/.zshrc` (macOS defaults to zsh) or `~/.bashrc` (on ORCD and other Linux login shells, check that `~/.bash_profile` sources `~/.bashrc`; if not, use `~/.bash_profile`), or on Windows run `setx COLAB_CONFIG "<path>"`. Show them the line before you add it.
 - `--install-hooks` backs up `~/.claude/settings.json` and adds the activity hooks, so claims don't lapse unnoticed. Say this before you run it.
+- A `·` line may say that the lab suggests a model for helper agents. Read it to them, and run `setup --install-models` if they say yes. It keeps anything they already chose.
 - An org-membership ✗ usually means the invitation from Part A is still pending. Note it in the request and move on.
 
 ## Part C. Claude Code on ORCD under remote control

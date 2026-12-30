@@ -1,0 +1,17 @@
+{
+  "description": "colab: says once when this computer's lab setup is out of date",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/skills/colab/scripts/colab_python.sh\" \"${CLAUDE_PLUGIN_ROOT}/skills/colab/scripts/colab.py\" setup --doctor 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

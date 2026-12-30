@@ -357,6 +357,12 @@ break_label = "free-for-break"           # held, but free for others while its h
 beat_min_seconds = 600           # at most one GitHub write per session per this many seconds
 stale_minutes = 120              # no beat this long, and no running Slurm job: the session has stopped
 
+[assistant]
+# Default models for members' helper agents. `colab.py setup` says what differs; `setup --install-models` fills in what
+# is missing and never changes a member's own choice. Leave a key empty to say nothing about it.
+subagent_model = ""              # e.g. "sonnet": agents that name no model of their own
+explore_model = ""               # e.g. "haiku": the built-in search agent, which ignores the line above
+
 [run]
 # `/colab run`: where runs live and how often progress is posted on the Experiment issue.
 root = ""                        # runs root; empty = ${XDG_STATE_HOME:-~/.local/state}/lab-colab/runs

@@ -20,6 +20,18 @@ The list below is kept in alphabetical order by skill name.
 | [`structsense`](./skills/structsense/SKILL.md)               | StructSense Skills transforms unstructured text and PDFs into validated, ontology-grounded structured JSON using a model-agnostic extraction pipeline. |
 | [`synthscholar`](./skills/synthscholar/SKILL.md)             | Set up, run, and query SynthScholar / PRISMA systematic reviews: guided protocol intake, provenance queries over a finished review (full-text vs abstract-only inclusions, retrieval routes, screening audit trail), and bring-your-own-corpus reviews over PDFs the user supplies — with missing papers retrieved from a DOI open access first (Unpaywall/OpenAlex/Semantic Scholar) and through the user's own institutional EZproxy session for what stays paywalled — exported as Markdown and SLR-ontology Turtle. |
 
+## Agents
+
+`agents/` holds helper agents that come with the `sensein` plugin, so that each kind of work runs on a model that fits it.
+Call them `sensein:implementer` and `sensein:reviewer`.
+
+| Agent | Model | Use |
+|---|---|---|
+| [`implementer`](./agents/implementer.md) | Sonnet | Makes one described change with its tests |
+| [`reviewer`](./agents/reviewer.md) | Opus | Reviews one change that it did not write, and never edits |
+
+`colab.py setup --install-models` (the `colab` skill) sets the lab's default model for all other helper agents.
+
 ## Installing Into An Agent
 
 Use [`scripts/install_skills.py`](./scripts/install_skills.py) to copy the flat skill directories into an agent's skills directory:
