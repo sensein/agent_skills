@@ -44,7 +44,7 @@ If your assistant doesn't know lab-colab (your Claude account isn't on the lab's
    ```
 
    - `--clone` puts the lab's settings (the meta repo) in a default place and prints a line to add to your shell profile.
-   - `--install-hooks` lets your assistant tell the lab when it is working on an item it claimed, so its claims do not lapse unnoticed (sessions that claimed nothing post nothing). It backs up `~/.claude/settings.json` first. Re-run it after a plugin update: it repoints a hook whose script or Python no longer exists.
+   - `--install-hooks` lets your assistant tell the lab when it is working on an item it claimed, so its claims do not lapse unnoticed (sessions that claimed nothing post nothing). It backs up `~/.claude/settings.json` first. Re-run it after a plugin update: it repoints a hook whose script or Python no longer exists. Your assistant tells you when that is needed.
    - `--install-models` (optional) runs your assistant's helper agents on the smaller models the lab suggests. The plain check shows what it would change first; anything you chose yourself stays.
    - `--json` prints the same checks for an agent.
 

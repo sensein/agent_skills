@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -30,6 +31,7 @@ class Base(unittest.TestCase):
         (self.home / ".claude").mkdir(parents=True)
         self.settings = self.home / ".claude" / "settings.json"
         self.explore = self.home / ".claude" / "agents" / "Explore.md"
+        self.finder = self.home / ".local" / "share" / "sensein" / "colab" / "bin" / "python3"
         self.cfg = Path(tmp.name) / "config.toml"
         self.config("")
 
@@ -68,7 +70,7 @@ class LostPythonTests(Base):
                 self.assertEqual(got["hooks"]["status"], "ok")
                 for event in colab.HOOK_EVENTS:  # in place, and only the Python changed
                     [entry] = self.saved()["hooks"][event]
-                    self.assertEqual(entry["hooks"][0]["command"], self.hook(shlex.quote(sys.executable)))
+                    self.assertEqual(entry["hooks"][0]["command"], self.hook(str(self.finder)))
                 self.assertEqual(self.setup()[0]["hooks"]["status"], "ok")
                 before = self.settings.read_text()
                 self.setup(hooks=True)
@@ -102,7 +104,7 @@ class LostPythonTests(Base):
                 self.write(f"COLAB_CONFIG=/c.toml {start} {script} beat --from-hook")
                 before = self.saved()
                 self.assertEqual(self.setup()[0]["hooks"]["status"], "ok")
-                self.assertEqual(colab.replace_lost_python(self.saved(), "/new/python", lambda n: None), [])
+                self.assertEqual(colab.renew_hook_python(self.saved(), "/new/python", lambda n: None), [])
                 self.setup(hooks=True)
                 self.assertEqual(self.saved(), before)
 
@@ -115,6 +117,162 @@ class LostPythonTests(Base):
             self.write(self.hook(sys.executable))
             colab.beat_without_hook({}, "s1", self.home)
             self.assertEqual(beat.call_count, 1)
+
+
+    def test_a_system_python_is_replaced_and_a_chosen_one_is_kept(self) -> None:
+        for python, kept in (("/usr/bin/python3.11", False), ("/usr/local/bin/python3", False), (str(self.own()), True)):
+            with self.subTest(python):
+                self.write(self.hook(python))
+                self.setup(hooks=True)
+                self.assertEqual(self.saved()["hooks"]["Stop"][0]["hooks"][0]["command"], self.hook(python if kept else str(self.finder)))
+
+    def own(self) -> Path:
+        own = self.home / "venv" / "bin" / "python3.12"
+        own.parent.mkdir(parents=True)
+        own.symlink_to(sys.executable)
+        return own
+
+
+class FinderTests(Base):
+    """The script the hooks run as their Python, with made-up Pythons on PATH."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.bin = self.home / "bin"
+        self.bin.mkdir()
+        text = colab.FINDER_SOURCE.read_text()  # only the made-up folder is searched
+        self.source = self.home / "finder.sh"
+        self.source.write_text(re.sub(r"^PATH=.*$", f"PATH={shlex.quote(str(self.bin))}", text, flags=re.M))
+
+    def fake(self, name: str, good: bool = True) -> None:
+        path = self.bin / name
+        path.write_text(f'#!/bin/sh\n[ "$1" = -c ] && exit {0 if good else 1}\necho "{name}" "$@"\n')
+        path.chmod(0o755)
+
+    def run_it(self, fallback: str = "/none", first: str | None = None) -> subprocess.CompletedProcess:
+        with mock.patch.object(colab, "FINDER_SOURCE", self.source):
+            colab.install_python_finder(self.finder, fallback, first)
+        return subprocess.run([str(self.finder), "a b", "c"], capture_output=True, text=True)
+
+    def test_the_newest_that_works_is_used(self) -> None:
+        for name, good in (("python3.11", True), ("python3.12", True), ("python3.14", False), ("python3", True)):
+            self.fake(name, good)
+        self.assertEqual(self.run_it().stdout, "python3.12 a b c\n")
+
+    def test_uvs_python_comes_first_while_it_works(self) -> None:
+        self.fake("python3.14")
+        self.fake("uvs")
+        self.assertEqual(self.run_it(first=str(self.bin / "uvs")).stdout, "uvs a b c\n")
+        self.fake("uvs", good=False)
+        self.assertEqual(self.run_it(first=str(self.bin / "uvs")).stdout, "python3.14 a b c\n")
+
+    def test_setup_asks_uv_for_a_python_only_when_it_keeps_none(self) -> None:
+        self.fake("uvs")
+        path, calls, installed = str(self.bin / "uvs"), [], []
+
+        def runner(cmd, **kw):
+            calls.append(cmd[2])
+            if cmd[2] == "install":
+                installed.append(cmd[3])
+            return mock.Mock(returncode=0 if installed else 2, stdout=path if installed else "", stderr="")
+        uv = lambda n: f"/x/{n}"  # noqa: E731
+        self.assertEqual(colab.uv_python(runner, uv), (path, True))
+        self.assertEqual(calls, ["find", "install", "find"])
+        self.assertEqual(colab.uv_python(runner, uv), (path, False))
+        self.assertEqual(installed, [colab.UV_PYTHON])
+        self.assertEqual(colab.uv_python(runner, lambda n: None), (None, False))
+        fail = mock.Mock(side_effect=subprocess.TimeoutExpired("uv", 1))
+        self.assertEqual(colab.uv_python(fail, uv), (None, False))
+
+    def test_then_uv_then_the_one_that_ran_setup(self) -> None:
+        self.fake("python3", good=False)  # an old system Python
+        self.assertEqual(self.run_it().returncode, 127)
+        self.fake("last")
+        self.assertEqual(self.run_it(str(self.bin / "last")).stdout, "last a b c\n")
+        self.fake("managed")
+        (self.bin / "uv").write_text(f"#!/bin/sh\necho {shlex.quote(str(self.bin / 'managed'))}\n")
+        (self.bin / "uv").chmod(0o755)
+        self.assertEqual(self.run_it(str(self.bin / "last")).stdout, "managed a b c\n")
+
+    def test_the_real_script_finds_a_real_python_even_with_no_path(self) -> None:
+        colab.install_python_finder(self.finder, sys.executable)
+        for env in ({"HOME": str(self.home)}, {"HOME": str(self.home), "PATH": str(self.finder.parent)}):  # it never runs itself
+            out = subprocess.run([str(self.finder), "-c", "import sys; print(sys.version_info >= (3, 11))"], env=env, timeout=20,
+                                 capture_output=True, text=True)
+            self.assertEqual(out.stdout, "True\n", out.stderr)
+
+    def test_a_finder_that_cannot_be_written_leaves_a_working_hook(self) -> None:
+        self.finder.mkdir(parents=True)  # a folder is in its place
+        got, _ = self.setup(hooks=True)
+        self.assertEqual(got["hooks"]["status"], "ok")
+        self.assertIn(shlex.quote(sys.executable), self.saved()["hooks"]["Stop"][0]["hooks"][0]["command"])
+
+
+class DoctorTests(Base):
+    def line(self, now: float = 1e9) -> str:
+        return colab.doctor_line(colab.load_config(self.cfg), self.home, {}, lambda n: f"/usr/bin/{n}", now)
+
+    def test_silent_for_someone_who_never_ran_setup(self) -> None:
+        self.config(MODELS)
+        for text in (None, "{}", "{broken", "[]", '{"hooks": {"Stop": [{"hooks": [{"command": "echo hi"}]}]}}'):
+            if text is not None:
+                self.settings.write_text(text)
+            self.assertEqual(self.line(), "")
+        self.assertFalse((self.home / ".local").exists())  # nothing written
+
+    def test_silent_right_after_setup(self) -> None:
+        self.config(MODELS)
+        self.setup(hooks=True, models=True)
+        self.assertEqual(self.line(), "")
+
+    def test_a_fault_is_said_again_after_a_day_and_until_it_is_fixed(self) -> None:
+        self.setup(hooks=True)
+        self.finder.unlink()
+        self.assertIn("--install-hooks", self.line(1e9))
+        self.assertEqual(self.line(1e9 + 3600), "")
+        self.assertIn("does not work", self.line(1e9 + 25 * 3600))
+        self.setup(hooks=True)
+        self.assertEqual(self.line(1e9 + 90 * 3600), "")
+
+    def test_a_suggestion_is_made_once(self) -> None:
+        self.setup(hooks=True)
+        self.config(MODELS)
+        said = self.line()
+        self.assertIn("--install-models", said)
+        self.assertNotIn("--install-hooks", said)
+        self.assertEqual(self.line(2e9), "")
+
+    def test_an_older_setup_is_noticed(self) -> None:
+        self.setup(hooks=True)
+        self.finder.write_text(self.finder.read_text().replace("works()", "older()"))
+        self.assertIn("earlier version", self.line())
+        self.setup(hooks=True)
+        self.assertEqual(colab.setup_due({}, self.home, {}), [])
+        data = self.saved()
+        del data["hooks"]["SubagentStop"]  # an event a later version added
+        self.settings.write_text(json.dumps(data))
+        self.assertEqual([flag for _, flag, _ in colab.setup_due({}, self.home, {})], ["--install-hooks"])
+
+    def test_the_session_hook_runs_quietly_and_never_fails(self) -> None:
+        data = json.loads((ROOT / "hooks" / "hooks.json").read_text())
+        [entry] = data["hooks"]["SessionStart"]
+        self.assertEqual(entry["matcher"], "startup")
+        command = entry["hooks"][0]["command"]
+        env = {"HOME": str(self.home), "PATH": os.environ["PATH"], "CLAUDE_PLUGIN_ROOT": str(ROOT)}
+
+        def run() -> tuple:
+            got = subprocess.run(["sh", "-c", command], env=env, capture_output=True, text=True, timeout=60)
+            return got.returncode, got.stdout
+        self.assertEqual(run(), (0, ""))
+        self.setup(hooks=True)
+        self.settings.write_text(json.dumps({**self.saved(), "env": {"COLAB_CONFIG": str(self.cfg)}}))
+        self.config(MODELS)
+        code, said = run()
+        self.assertEqual((code, said.count("\n")), (0, 1))
+        self.assertIn("--install-models", said)
+        self.assertEqual(run(), (0, ""))
+        self.settings.write_text("{broken")
+        self.assertEqual(run(), (0, ""))
 
 
 class PermissionTests(Base):

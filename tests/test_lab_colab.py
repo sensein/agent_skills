@@ -1286,7 +1286,8 @@ class SetupTests(unittest.TestCase):
                 self.assertEqual(data[key], original[key])
             self.assertEqual(data["hooks"]["PreToolUse"], original["hooks"]["PreToolUse"])
             self.assertEqual(data["hooks"]["PostToolUse"][0], original["hooks"]["PostToolUse"][0])
-            expected = (f"COLAB_CONFIG={cfg.resolve()} {sys.executable} {SKILL}/scripts/colab.py "
+            finder = home / ".local" / "share" / "sensein" / "colab" / "bin" / "python3"
+            expected = (f"COLAB_CONFIG={cfg.resolve()} {finder} {SKILL}/scripts/colab.py "
                         "beat --from-hook --background 2>/dev/null || true")
             for event in ("PostToolUse", "Stop"):
                 added = data["hooks"][event][-1]
@@ -1624,7 +1625,7 @@ def newest():
         old.parent.mkdir(parents=True)
         old.write_text(self.OLD_LAUNCHER)
         (old.parent / "colab.py.bak-2026-12-02").write_text("# older still\n")
-        cmd = f"COLAB_CONFIG=/lab2/cfg.toml {sys.executable} {old} beat --from-hook --background 2>/dev/null || true"
+        cmd = f"COLAB_CONFIG=/lab2/cfg.toml /usr/bin/python3 {old} beat --from-hook --background 2>/dev/null || true"
         other = {"type": "command", "command": "echo keep-me"}
         settings = home / ".claude" / "settings.json"
         settings.parent.mkdir(parents=True)
@@ -1645,7 +1646,7 @@ def newest():
             beats = [h for entry in data["hooks"][e] for h in entry["hooks"] if colab.is_beat_hook(h["command"])]
             self.assertEqual(len(beats), 1, beats)  # moved in place, not added
             self.assertEqual(colab.beat_script(beats[0]["command"]), str(launcher))
-            self.assertTrue(beats[0]["command"].startswith(f"COLAB_CONFIG=/lab2/cfg.toml {sys.executable} "), beats[0])
+            self.assertTrue(beats[0]["command"].startswith(f"COLAB_CONFIG=/lab2/cfg.toml {launcher.with_name('python3')} "), beats[0])
             self.assertEqual(beats[0]["timeout"], 30)
         self.assertTrue(old.is_file())  # never deleted
         self.assertTrue(old.with_name("colab.py.bak-2026-12-02").is_file())

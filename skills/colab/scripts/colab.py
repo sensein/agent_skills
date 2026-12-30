@@ -32,11 +32,13 @@ import contextlib
 import hashlib
 import json
 import os
+import platform
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -2579,6 +2581,58 @@ def install_launcher(path: Path, skill_dir: Path = SKILL_DIR) -> tuple[bool, Pat
     return True, backup
 
 
+FINDER_SOURCE = Path(__file__).resolve().with_name("colab_python.sh")  # copied out by setup
+SYSTEM_PYTHON = re.compile(r"/usr/(?:local/)?bin/python3[\d.]*\Z")
+
+
+UV_PYTHON = "3.13"  # what setup asks uv for when uv keeps no Python 3.11 or later yet (about 100 MB, a few seconds)
+
+
+def uv_python(runner=None, which=shutil.which) -> tuple[str | None, bool]:
+    """(the Python 3.11+ that uv keeps in the home folder, whether it was installed now); (None, False) without uv or
+    when it cannot."""
+    runner, uv = runner or subprocess.run, which("uv")
+
+    def find() -> str | None:
+        got = runner([uv, "python", "find", "--no-project", "--managed-python", "--no-python-downloads", ">=3.11"],
+                     capture_output=True, text=True, timeout=30)
+        path = (got.stdout or "").strip()
+        return path if got.returncode == 0 and os.path.isabs(path) and os.access(path, os.X_OK) else None
+    if not uv:
+        return None, False
+    try:
+        if have := find():
+            return have, False
+        runner([uv, "python", "install", UV_PYTHON], capture_output=True, text=True, timeout=300)
+        have = find()
+        return have, bool(have)
+    except (OSError, subprocess.SubprocessError):
+        return None, False
+
+
+def install_python_finder(path: Path, python: str, first: str | None = None) -> bool:
+    """Write the small script the hooks run as their Python; it finds a real one each time: `first` (uv's), then what the
+    computer has, and last `python`, the one that ran setup. Returns whether the file changed."""
+    text = FINDER_SOURCE.read_text()
+    for line, new in (("FALLBACK=''  # setup writes the Python that ran it here\n",
+                       f"FALLBACK={shlex.quote(python)}  # the Python that ran setup\n"),
+                      ("FIRST=''  # setup writes uv's Python here\n", f"FIRST={shlex.quote(first or '')}  # uv's Python\n")):
+        if text.count(line) != 1:
+            raise OSError(f"{FINDER_SOURCE} has no line to set: {line.strip()}")
+        text = text.replace(line, new)
+    try:
+        if path.read_text() == text and os.access(path, os.X_OK):
+            return False
+    except (OSError, UnicodeDecodeError):
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.colab-tmp-{os.getpid()}")
+    tmp.write_text(text)
+    os.chmod(tmp, 0o755)
+    tmp.replace(path)
+    return True
+
+
 LAUNCHER_MARK = '"""sensein colab launcher, written by `colab.py setup --install-hooks`.'
 
 
@@ -2691,16 +2745,16 @@ def lost_python(command: str, which=shutil.which) -> str | None:
     return None if there else name
 
 
-def replace_lost_python(settings: dict, python: str, which=shutil.which) -> list[str]:
-    """Point each beat hook whose Python is gone at `python`, in place, and keep the rest of its command. Returns the
-    events changed."""
+def renew_hook_python(settings: dict, python: str, which=shutil.which) -> list[str]:
+    """Point each beat hook at `python`, in place, when its own is gone or is a system one, which another node or the next
+    update may lack. The rest of the command stays, and so does a Python the member chose. Returns the events changed."""
     changed = []
     for event in HOOK_EVENTS:
         for entry in (settings.get("hooks") or {}).get(event, []) or []:
             for h in (entry.get("hooks", []) or []) if isinstance(entry, dict) else []:
                 command = str(h.get("command", "")) if isinstance(h, dict) else ""
-                if is_beat_hook(command) and lost_python(command, which):
-                    at = _hook_python(command)
+                at = _hook_python(command) if is_beat_hook(command) else None
+                if at and (lost_python(command, which) or SYSTEM_PYTHON.match(at["token"].strip("\"'"))):
                     h["command"] = command[:at.start("token")] + shlex.quote(python) + command[at.end("token"):]
                     if event not in changed:
                         changed.append(event)
@@ -3125,8 +3179,18 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
                 if wrote:
                     launcher_note = (f"; stable launcher written at {launcher}"
                                      + (f" (previous copy kept at {old_launcher})" if old_launcher else ""))
-            changed = [] if launcher_err else merge_hooks(settings, beat_cmd(cfg_abs, python), repoint=pinned)
-            changed += [e for e in ([] if launcher_err else replace_lost_python(settings, python, which)) if e not in changed]
+            runs = launcher_path(env, home).with_name("python3")
+            try:
+                managed, new = (None, False) if launcher_err else uv_python(runner, which)
+                if not launcher_err and install_python_finder(runs, python, managed):
+                    launcher_note += (f"; {runs} finds a Python for them" + (f", first uv's at {managed}" if managed else
+                                      "; with uv installed, setup would give them one that system updates do not touch"))
+                launcher_note += "; uv installed that Python now" if new else ""
+            except OSError as err:
+                launcher_note += f"; the hooks use {python}, because {runs} could not be written ({err})"
+                runs = python
+            changed = [] if launcher_err else merge_hooks(settings, beat_cmd(cfg_abs, str(runs)), repoint=pinned)
+            changed += [e for e in ([] if launcher_err else renew_hook_python(settings, str(runs), which)) if e not in changed]
             in_use = {beat_script(c) for e in HOOK_EVENTS for c in _hook_commands(settings, e)}
             leftover = [str(f) for p in old_launcher_paths(env, home) if not any(_same_file(u, str(p)) for u in in_use)
                         for f in sorted(p.parent.glob(p.name + "*")) if f.is_file()]
@@ -3252,6 +3316,78 @@ def _model_checks(add, config: dict, home: Path, settings_path: Path, settings: 
             add("search agent", "info", f"Setup could not write {target}, so the search agent uses your main model.", str(err))
             return
         add("search agent", "ok", f"The search agent now runs on {want}.", f"wrote {target}", note=f"To undo, delete {target}.")
+
+
+DOCTOR_AGAIN_HOURS = 24
+
+
+def _same_but_fallback(path: Path, source: Path) -> bool:
+    """Whether an installed script is this version's `source`; the lines setup fills in do not count."""
+    try:
+        old, new = (re.sub(r"(?m)^(?:FALLBACK|FIRST) ?=.*$", "", p.read_text()) for p in (path, source))
+        return old == new
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def setup_due(config: dict, home: Path, env=None, which=shutil.which) -> list[tuple[str, str, bool]]:
+    """What in this computer's setup is out of date: (plain words, the setup flag, whether something is broken).
+    Reads a few small local files only: no network, no writes. Empty for someone who never ran setup."""
+    env = os.environ if env is None else env
+    try:
+        settings = json.loads((home / ".claude" / "settings.json").read_text())
+    except (OSError, ValueError):
+        return []
+    if not isinstance(settings, dict):
+        return []
+    hooks = {e: [c for c in _hook_commands(settings, e) if is_beat_hook(c)] for e in HOOK_EVENTS}
+    commands = [c for found in hooks.values() for c in found]
+    if not commands:
+        return []
+    out = []
+    ours, finder = launcher_path(env, home), launcher_path(env, home).with_name("python3")
+    pythons = [m["token"].strip("\"'") for c in commands if (m := _hook_python(c))]
+    if any(not beat_hook_working(c, home) or lost_python(c, which) for c in commands):
+        out.append(("a heartbeat hook does not work on this computer, so others cannot see your work", "--install-hooks", True))
+    elif (not all(hooks.values()) or any(is_old_launcher(beat_script(c), env, home) or in_plugin_folder(beat_script(c)) for c in commands)
+          or any(SYSTEM_PYTHON.match(p) for p in pythons)
+          or (any(_same_file(beat_script(c), str(ours)) for c in commands) and not _same_but_fallback(ours, LAUNCHER_SOURCE))
+          or (any(_same_file(p, str(finder)) for p in pythons) and not _same_but_fallback(finder, FINDER_SOURCE))):
+        out.append(("the heartbeat hooks come from an earlier version of setup", "--install-hooks", False))
+    found: list = []
+    _model_checks(lambda name, status, say, *a, note="", **k: found.append(name) if "To use it" in note else None,
+                  config, home, home / ".claude" / "settings.json", settings, None, False)
+    if found:
+        out.append((f"the lab suggests a smaller model for: {', '.join(found)}", "--install-models", False))
+    return out
+
+
+def doctor_line(config: dict, home: Path | None = None, env=None, which=shutil.which, now: float | None = None) -> str:
+    """One line for the assistant when setup should run again, else "". A fault is said again after a day; anything else
+    once on this computer, so a person who said no is not asked again."""
+    home, env = home or Path.home(), os.environ if env is None else env
+    now = time.time() if now is None else now
+    path = Path(env.get("XDG_STATE_HOME") or home / ".local" / "state") / "colab" / "doctor.json"
+    try:
+        said = json.loads(path.read_text())
+    except (OSError, ValueError):
+        said = {}
+    said = said if isinstance(said, dict) else {}
+    due = []  # a fault is this computer's own; the rest belongs to the home folder, which a cluster's nodes share
+    for text, flag, broken in setup_due(config, home, env, which):
+        key = f"{platform.node()}: {text}" if broken else text
+        at = said.get(key)
+        if not isinstance(at, (int, float)) or (broken and now - at > DOCTOR_AGAIN_HOURS * 3600):
+            due.append((text, flag, key))
+    if not due:
+        return ""
+    try:
+        _private_write(path, json.dumps({**said, **{key: now for _, _, key in due}}))
+    except OSError:
+        pass  # said again next time
+    flags = " ".join(dict.fromkeys(flag for _, flag, _ in due))
+    return (f"lab-colab: this computer's setup is out of date: {'; '.join(text for text, _, _ in due)}. Tell the person in one "
+            f"sentence, and run `colab.py setup {flags}` only when they say yes.")
 
 
 def _app_checks(add, config, org, meta, runner) -> None:
@@ -7299,6 +7435,7 @@ def _main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("seed-marketplace"); p.add_argument("--dest", type=Path, required=True)
     p = sub.add_parser("setup", help="check (and fix what it can of) a member's setup, in plain words")
     p.add_argument("--install-hooks", action="store_true", help="add the heartbeat hooks to ~/.claude/settings.json")
+    p.add_argument("--doctor", action="store_true", help="a quick local check: one line when setup should run again, else nothing")
     p.add_argument("--install-models", action="store_true", help="use the lab's default models for helper agents "
                    "([assistant] in the config); keeps any you chose")
     p.add_argument("--project", metavar="OWNER/REPO#N", help="for a GitHub sign-in that covers one repo: the issue there that "
@@ -7469,6 +7606,16 @@ def _main(argv: list[str] | None = None) -> int:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import colab_run
         return colab_run.main(([*(["--config", str(args.config)] if args.config else [])] + args.rest))
+    if args.cmd == "setup" and args.doctor:  # runs at the start of a session: quick, quiet, and never a failure
+        try:
+            home_env = _settings_env(json.loads((Path.home() / ".claude" / "settings.json").read_text()))
+            cfg = args.config or env_cfg or home_env.get("COLAB_CONFIG")
+            line = doctor_line(load_config(Path(cfg).expanduser() if cfg else None))
+        except Exception:  # noqa: BLE001
+            line = ""
+        if line:
+            print(line)
+        return 0
     if args.cmd == "setup":  # must work before a config resolves: that is one of the things it checks
         reader = None
         if args.project and not ITEM.match(args.project):
@@ -7507,6 +7654,11 @@ def _main(argv: list[str] | None = None) -> int:
         config, settings = refresh_settings(config, args.config or env_cfg)
         cmd_version(config, quiet=True, out=sys.stderr, settings=settings,  # every use checks for the latest skill and settings
                     session=getattr(args, "session", None) or _claims_mod().session_from_env())  # (cached; never blocks)
+        try:
+            if line := doctor_line(config):
+                print(line, file=sys.stderr)
+        except Exception:  # noqa: BLE001  nor does this one
+            pass
 
     if args.cmd == "status":
         print(json.dumps(observe(config), indent=2))
