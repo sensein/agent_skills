@@ -17,7 +17,7 @@ works "$FIRST" && exec "$FIRST" "$@"
 for name in python3.19 python3.18 python3.17 python3.16 python3.15 python3.14 python3.13 python3.12 python3.11 python3; do
     found=$(command -v "$name") && [ "$found" != "$0" ] && works "$found" && exec "$found" "$@"
 done
-found=$(uv python find --no-project --no-python-downloads '>=3.11' 2>/dev/null </dev/null) && works "$found" && exec "$found" "$@"
+found=$(uv python find --system --no-project --no-python-downloads '>=3.11' 2>/dev/null </dev/null) && works "$found" && exec "$found" "$@"
 works "$FALLBACK" && exec "$FALLBACK" "$@"
 echo "colab: no Python 3.11 or later found" >&2
 exit 127

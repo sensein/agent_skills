@@ -2532,7 +2532,7 @@ def hook_command(config_path: Path | str, python: str, skill_dir: Path = SKILL_D
             "beat --from-hook --background 2>/dev/null || true")
 
 
-PLUGIN_MARK = "/.claude/plugins/"
+PLUGIN_MARKS = ("/.claude/plugins/", "/.claude/remote/plugins/")
 LAUNCHER_SOURCE = Path(__file__).resolve().with_name("colab_launcher.py")  # copied out by setup
 LAUNCHER_FALLBACK = "FALLBACK = None  # setup writes the copy that ran it here\n"
 
@@ -2594,7 +2594,7 @@ def uv_python(runner=None, which=shutil.which) -> tuple[str | None, bool]:
     runner, uv = runner or subprocess.run, which("uv")
 
     def find() -> str | None:
-        got = runner([uv, "python", "find", "--no-project", "--managed-python", "--no-python-downloads", ">=3.11"],
+        got = runner([uv, "python", "find", "--system", "--no-project", "--managed-python", "--no-python-downloads", ">=3.11"],
                      capture_output=True, text=True, timeout=30)
         path = (got.stdout or "").strip()
         return path if got.returncode == 0 and os.path.isabs(path) and os.access(path, os.X_OK) else None
@@ -2680,7 +2680,7 @@ def beat_hook_working(command: str, home: Path | str | None = None) -> bool:
 
 def in_plugin_folder(script: str | None) -> bool:
     """A path inside a plugin install, whose folder an update replaces."""
-    return bool(script) and PLUGIN_MARK in str(script)
+    return bool(script) and any(mark in str(script) for mark in PLUGIN_MARKS)
 
 
 def _settings_env(settings: dict) -> dict:
@@ -3117,7 +3117,7 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
     # where the skill is installed
     sd = str(skill_dir)
     kind = ("a user skills directory" if "/.claude/skills/" in sd or "/.agents/skills/" in sd
-            else "a plugin install" if "/.claude/plugins/" in sd else "a repository checkout")
+            else "a plugin install" if in_plugin_folder(sd) else "a repository checkout")
     add("skill location", "info", "The lab-colab skill is installed.", f"{sd} ({kind})")
 
     # heartbeat hooks
@@ -3126,7 +3126,10 @@ def cmd_setup(config_path: Path | None, install_hooks: bool, home: Path | None =
     # A hook on an earlier setup's launcher (lab-colab/bin) is moved onto this one too, wherever setup runs from.
     old_hooks = sorted({beat_script(c) for e in HOOK_EVENTS for c in _hook_commands(settings, e)
                         if beat_hook_live(c) and is_old_launcher(beat_script(c), env, home)})
-    use_launcher = in_plugin_folder(str(skill_dir)) or bool(old_hooks)
+    # So is one that already runs the launcher, or names a plugin folder, when setup runs from a checkout.
+    use_launcher = in_plugin_folder(str(skill_dir)) or bool(old_hooks) or any(
+        beat_hook_working(c, home) and (in_plugin_folder(beat_script(c)) or _same_file(beat_script(c), str(launcher_path(env, home))))
+        for e in HOOK_EVENTS for c in _hook_commands(settings, e))
     launcher = launcher_path(env, home) if use_launcher else None
 
     def beat_cmd(cfg, py):
@@ -3330,8 +3333,9 @@ def _same_but_fallback(path: Path, source: Path) -> bool:
         return False
 
 
-def setup_due(config: dict, home: Path, env=None, which=shutil.which) -> list[tuple[str, str, bool]]:
-    """What in this computer's setup is out of date: (plain words, the setup flag, whether something is broken).
+def setup_due(config: dict, home: Path, env=None, which=shutil.which) -> list[tuple[str, str, bool, str]]:
+    """What in this computer's setup is out of date: (plain words, the setup flag, whether something is broken, a mark
+    that changes when the thing to install does).
     Reads a few small local files only: no network, no writes. Empty for someone who never ran setup."""
     env = os.environ if env is None else env
     try:
@@ -3348,23 +3352,25 @@ def setup_due(config: dict, home: Path, env=None, which=shutil.which) -> list[tu
     ours, finder = launcher_path(env, home), launcher_path(env, home).with_name("python3")
     pythons = [m["token"].strip("\"'") for c in commands if (m := _hook_python(c))]
     if any(not beat_hook_working(c, home) or lost_python(c, which) for c in commands):
-        out.append(("a heartbeat hook does not work on this computer, so others cannot see your work", "--install-hooks", True))
+        out.append(("a heartbeat hook does not work on this computer, so others cannot see your work", "--install-hooks", True, ""))
     elif (not all(hooks.values()) or any(is_old_launcher(beat_script(c), env, home) or in_plugin_folder(beat_script(c)) for c in commands)
           or any(SYSTEM_PYTHON.match(p) for p in pythons)
           or (any(_same_file(beat_script(c), str(ours)) for c in commands) and not _same_but_fallback(ours, LAUNCHER_SOURCE))
           or (any(_same_file(p, str(finder)) for p in pythons) and not _same_but_fallback(finder, FINDER_SOURCE))):
-        out.append(("the heartbeat hooks come from an earlier version of setup", "--install-hooks", False))
+        mark = hashlib.sha256((LAUNCHER_SOURCE.read_text() + FINDER_SOURCE.read_text() + str(HOOK_EVENTS)).encode()).hexdigest()[:12]
+        out.append(("the heartbeat hooks come from an earlier version of setup", "--install-hooks", False, mark))
     found: list = []
     _model_checks(lambda name, status, say, *a, note="", **k: found.append(name) if "To use it" in note else None,
                   config, home, home / ".claude" / "settings.json", settings, None, False)
     if found:
-        out.append((f"the lab suggests a smaller model for: {', '.join(found)}", "--install-models", False))
+        out.append((f"the lab suggests a smaller model for: {', '.join(found)}", "--install-models", False,
+                    json.dumps(config.get("assistant"), sort_keys=True)))
     return out
 
 
 def doctor_line(config: dict, home: Path | None = None, env=None, which=shutil.which, now: float | None = None) -> str:
     """One line for the assistant when setup should run again, else "". A fault is said again after a day; anything else
-    once on this computer, so a person who said no is not asked again."""
+    once for each new version, so a person who said no is not asked again about the same thing."""
     home, env = home or Path.home(), os.environ if env is None else env
     now = time.time() if now is None else now
     path = Path(env.get("XDG_STATE_HOME") or home / ".local" / "state") / "colab" / "doctor.json"
@@ -3373,18 +3379,23 @@ def doctor_line(config: dict, home: Path | None = None, env=None, which=shutil.w
     except (OSError, ValueError):
         said = {}
     said = said if isinstance(said, dict) else {}
-    due = []  # a fault is this computer's own; the rest belongs to the home folder, which a cluster's nodes share
-    for text, flag, broken in setup_due(config, home, env, which):
-        key = f"{platform.node()}: {text}" if broken else text
+    due, open_keys, here = [], set(), f"{platform.node()}: "  # a fault is this computer's own; the rest belongs to the home folder, which a cluster's nodes share
+    for text, flag, broken, mark in setup_due(config, home, env, which):
+        key = here + text if broken else f"{text} [{mark}]"
+        open_keys.add(key)
         at = said.get(key)
         if not isinstance(at, (int, float)) or (broken and now - at > DOCTOR_AGAIN_HOURS * 3600):
             due.append((text, flag, key))
+    # What was put right is forgotten, so that it is said when it comes back; another computer's faults are its own.
+    kept = {k: v for k, v in said.items() if k in open_keys or (": " in k and "[" not in k and not k.startswith(here))}
+    new = {**kept, **{key: now for _, _, key in due}}
+    if new != said:
+        try:
+            _private_write(path, json.dumps(new))
+        except OSError:
+            pass  # said again next time
     if not due:
         return ""
-    try:
-        _private_write(path, json.dumps({**said, **{key: now for _, _, key in due}}))
-    except OSError:
-        pass  # said again next time
     flags = " ".join(dict.fromkeys(flag for _, flag, _ in due))
     return (f"lab-colab: this computer's setup is out of date: {'; '.join(text for text, _, _ in due)}. Tell the person in one "
             f"sentence, and run `colab.py setup {flags}` only when they say yes.")

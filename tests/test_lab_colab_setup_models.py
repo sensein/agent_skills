@@ -251,7 +251,42 @@ class DoctorTests(Base):
         data = self.saved()
         del data["hooks"]["SubagentStop"]  # an event a later version added
         self.settings.write_text(json.dumps(data))
-        self.assertEqual([flag for _, flag, _ in colab.setup_due({}, self.home, {})], ["--install-hooks"])
+        self.assertEqual([flag for _, flag, *_ in colab.setup_due({}, self.home, {})], ["--install-hooks"])
+
+    def test_a_later_version_or_a_relapse_is_said_again(self) -> None:
+        def age() -> None:
+            self.finder.write_text(self.finder.read_text() + "# older\n")
+        self.setup(hooks=True)
+        age()
+        self.assertIn("earlier version", self.line())
+        self.assertEqual(self.line(2e9), "")  # the person said no
+        with mock.patch.object(colab, "HOOK_EVENTS", (*colab.HOOK_EVENTS, "Later")):
+            self.assertIn("earlier version", self.line(2e9))  # a newer version has something else to install
+        self.setup(hooks=True)
+        self.assertEqual(self.line(2e9), "")
+        age()
+        self.assertIn("earlier version", self.line(2e9))
+        self.config(MODELS)
+        self.assertIn("smaller model", self.line(2e9))
+        self.config(MODELS.replace("haiku", "sonnet"))
+        self.assertIn("smaller model", self.line(2e9))
+
+    def test_setup_from_a_checkout_clears_all_that_the_doctor_says(self) -> None:
+        launcher = self.finder.with_name("colab.py")
+        for folder in ("plugins/synced/o/sensein", "remote/plugins/a1/b2"):
+            script = self.home / ".claude" / folder / "skills" / "colab" / "scripts" / "colab.py"
+            script.parent.mkdir(parents=True)
+            script.write_text("")
+            for named in (script, launcher):
+                with self.subTest(folder=folder, named=named.name):
+                    if named == launcher:
+                        colab.install_launcher(launcher, SKILL)
+                        launcher.write_text(launcher.read_text() + "# older\n")
+                    data = {e: [{"hooks": [{"type": "command", "command": f"/usr/bin/python3 {named} beat"}]}] for e in colab.HOOK_EVENTS}
+                    self.settings.write_text(json.dumps({"hooks": data}))
+                    self.assertEqual([d[1] for d in colab.setup_due({}, self.home, {})], ["--install-hooks"])
+                    self.setup(hooks=True)
+                    self.assertEqual(colab.setup_due({}, self.home, {}), [])
 
     def test_the_session_hook_runs_quietly_and_never_fails(self) -> None:
         data = json.loads((ROOT / "hooks" / "hooks.json").read_text())
