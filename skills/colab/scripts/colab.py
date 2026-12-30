@@ -2657,14 +2657,18 @@ def beat_hook_live(command: str) -> bool:
     return bool(is_beat_hook(command) and path and Path(path).is_file())
 
 
-HOOK_PYTHON = re.compile(r"""(?:\A|(?<=\s))(?P<token>(?:\w+=)?(?:"[^"]*"|'[^']*'|[^\s'"]+))\s+\Z""")
+# The only shape setup repairs: `NAME=value ... <python> <colab.py> beat ...`, with one plain word before the script.
+HOOK_PYTHON = re.compile(r"""\s*(?P<env>(?:\w+=(?:"[^"]*"|'[^']*'|[^\s'"]*)\s+)*)(?P<token>"[^"]*"|'[^']*'|[^\s'"]+)\s+\Z""")
+SHELL_WORDS = re.compile(r"[`\\;&|()<>]")
 
 
 def _hook_python(command: str) -> re.Match | None:
-    """The word before a beat hook's colab.py: its Python. None when the hook runs the script itself."""
+    """The Python a beat hook names just before its colab.py. None for any other shape (options, `uv run`, `cd x &&`,
+    `$(which python3)`): setup cannot judge those, so it leaves them alone."""
     m = BEAT_SCRIPT.search(command or "")
-    found = HOOK_PYTHON.search(command[:m.start()]) if m else None
-    return None if found is None or re.match(r"\w+=", found["token"]) else found
+    before = command[:m.start()] if m else ""
+    found = None if SHELL_WORDS.search(before) else HOOK_PYTHON.match(before)
+    return found if found and re.fullmatch(r"python[\d.]*", os.path.basename(found["token"].strip("\"'"))) else None
 
 
 def lost_python(command: str, which=shutil.which) -> str | None:
@@ -2673,7 +2677,10 @@ def lost_python(command: str, which=shutil.which) -> str | None:
     found = _hook_python(command)
     if not found:
         return None
-    name = os.path.expanduser(os.path.expandvars(found["token"].strip("\"'")))
+    token = found["token"]
+    name = token.strip("\"'") if token[0] == "'" else os.path.expanduser(os.path.expandvars(token.strip('"')))
+    if "$" in name or (os.sep not in name and re.search(r"\bPATH=", found["env"])):
+        return None  # found through a variable or a PATH that only the hook has
     there = os.access(name, os.X_OK) and os.path.isfile(name) if os.sep in name else which(name)
     return None if there else name
 
@@ -2780,19 +2787,21 @@ def default_meta_clone(org: str, meta: str, env, home: Path) -> Path:
 
 def _write_settings(settings_path: Path, settings: dict) -> Path | None:
     """Write settings.json atomically, backing up an existing file first; returns the backup path. The file keeps its
-    permissions (a new one is private): it can hold tokens, and home folders on a shared computer may be readable."""
+    permissions (a new one is private): it can hold tokens, and home folders on a shared computer may be readable. A
+    link to a file kept elsewhere stays a link."""
     settings_path.parent.mkdir(parents=True, exist_ok=True)
     backup, mode = None, 0o600
     if settings_path.exists():
         mode = settings_path.stat().st_mode & 0o777
         backup = settings_path.with_name(f"settings.json.colab-bak-{datetime.now().strftime('%Y%m%d%H%M%S%f')}")
         shutil.copy2(settings_path, backup)
-    tmp = settings_path.with_name("settings.json.colab-tmp")
+    target = settings_path.resolve()
+    tmp = target.with_name("settings.json.colab-tmp")
     tmp.unlink(missing_ok=True)
     with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
         f.write(json.dumps(settings, indent=2) + "\n")
     os.chmod(tmp, mode)
-    tmp.replace(settings_path)
+    tmp.replace(target)
     return backup
 
 
@@ -3186,14 +3195,18 @@ def _model_checks(add, config: dict, home: Path, settings_path: Path, settings: 
         del models[key]
 
     want = models.get("subagent_model")
-    have = (settings.get("env") or {}).get(SUBAGENT_MODEL)
+    env = settings.get("env", {})
+    have = env.get(SUBAGENT_MODEL) if isinstance(env, dict) else None
     where = f"{settings_path} env {SUBAGENT_MODEL}"
     if want and have == want:
         add("subagent model", "ok", f"Helper agents run on {want} unless they need another model.", where)
-    elif want and have:
-        add("subagent model", "info", f"Your helper agents run on {have}; the lab suggests {want}. Setup leaves yours alone.", where)
+    elif want and have is not None:
+        add("subagent model", "info", f"Your helper agents run on {have or 'your main model'}; the lab suggests {want}. Setup leaves yours alone.", where)
     elif want and settings_err:
         add("subagent model", "info", f"The lab suggests {want} for helper agents, but your settings file cannot be read.", settings_err)
+    elif want and not isinstance(env, dict):
+        add("subagent model", "info", f"The lab suggests {want} for helper agents, but `env` in your settings is not a list of "
+            "names and values, so setup leaves it alone.", str(settings_path))
     elif want and not install:
         add("subagent model", "info", f"The lab suggests {want} for helper agents; yours use your main model, which costs more.",
             note=f"To use it, run `colab.py setup --install-models`: it sets {where} = {want}.")
@@ -3226,8 +3239,12 @@ def _model_checks(add, config: dict, home: Path, settings_path: Path, settings: 
         add("search agent", "info", f"The lab suggests {want} for the search agent; yours uses your main model.",
             note=f"To use it, run `colab.py setup --install-models`: it writes {target}.")
     else:
-        folder.mkdir(parents=True, exist_ok=True)
-        target.write_text(text)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        except OSError as err:
+            add("search agent", "info", f"Setup could not write {target}, so the search agent uses your main model.", str(err))
+            return
         add("search agent", "ok", f"The search agent now runs on {want}.", f"wrote {target}", note=f"To undo, delete {target}.")
 
 

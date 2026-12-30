@@ -87,6 +87,19 @@ class LostPythonTests(Base):
                 self.assertIsNone(colab.lost_python(command, lambda n: f"/usr/bin/{n}"))
         self.assertIsNone(colab.lost_python("/no/such/python3.11 other.py", lambda n: None))  # not a beat hook
 
+    def test_a_command_of_another_shape_is_never_touched(self) -> None:
+        script = SKILL / "scripts" / "colab.py"
+        for start in ("python3.99 -u", "/no/python3 -I", "uv run", "uv run python3.99", "cd /tmp &&", "timeout 20", "$(which python3)",
+                      '"$(command -v python3)"', "PY=python3; $PY", "$NO_SUCH/python3", "/my\\ dir/python3", "PATH=/x:$PATH python3.99",
+                      "py", "env python3.99"):
+            with self.subTest(start):
+                self.write(f"COLAB_CONFIG=/c.toml {start} {script} beat --from-hook")
+                before = self.saved()
+                self.assertEqual(self.setup()[0]["hooks"]["status"], "ok")
+                self.assertEqual(colab.replace_lost_python(self.saved(), "/new/python", lambda n: None), [])
+                self.setup(hooks=True)
+                self.assertEqual(self.saved(), before)
+
     def test_a_verb_sends_the_heartbeat_when_the_hook_cannot(self) -> None:
         self.write(self.hook("/no/such/python3.11"))
         with mock.patch.object(colab, "cmd_beat") as beat, mock.patch.object(colab, "_touch_mod") as touch:
@@ -113,6 +126,15 @@ class PermissionTests(Base):
         self.settings.with_name("settings.json.colab-tmp").write_text("half")
         colab._write_settings(self.settings, {"a": 1})
         self.assertEqual(self.saved(), {"a": 1})
+
+
+    def test_a_linked_settings_file_stays_a_link(self) -> None:
+        real = self.home / "dotfiles.json"
+        real.write_text("{}")
+        self.settings.symlink_to(real)
+        colab._write_settings(self.settings, {"a": 1})
+        self.assertTrue(self.settings.is_symlink())
+        self.assertEqual(json.loads(real.read_text()), {"a": 1})
 
 
 class ModelTests(Base):
@@ -162,6 +184,19 @@ class ModelTests(Base):
         self.assertFalse(self.explore.exists())
         self.assertIn("leaves yours alone", got["subagent model"]["say"])
         self.assertIn(str(own), got["search agent"]["note"])
+
+    def test_odd_settings_are_left_alone(self) -> None:
+        self.config(MODELS)
+        for text in ('{"env": null}', '{"env": []}', '{"env": "x"}', json.dumps({"env": {colab.SUBAGENT_MODEL: ""}})):
+            with self.subTest(text):
+                self.settings.write_text(text)
+                checks: list = []
+                colab._model_checks(lambda name, status, *a, **k: checks.append((name, status)), {"assistant": {"subagent_model": "sonnet"}},
+                                    self.home, self.settings, json.loads(text), None, True)
+                self.assertEqual((checks, self.settings.read_text()), ([("subagent model", "info")], text))
+        self.settings.write_text("{}")
+        self.explore.parent.write_text("a file, not a folder")
+        self.assertEqual(self.setup(models=True)[0]["search agent"]["status"], "info")
 
     def test_bad_input_changes_nothing(self) -> None:
         self.config('[assistant]\nsubagent_model = "sonnet; rm x"\nexplore_model = "a\\nb"\n')
