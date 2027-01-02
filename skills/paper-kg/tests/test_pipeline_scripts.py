@@ -219,6 +219,41 @@ class CompareTablesTest(unittest.TestCase):
             self.assertEqual(versions, {"dv:jats", "dv:vor_pdf"})
 
 
+class MeanWithSpreadIsNotACountTest(unittest.TestCase):
+    """"89 (2.3)" in a row labelled "mean (SD)" has the shape of a count with a percentage; it is not one."""
+
+    @staticmethod
+    def table(row_label: str):
+        def cell(r, c, text, header=False, pv=()):
+            return {"id": f"table1/cell/{r},{c}", "row": r, "col": c, "raw_text": text, "is_header": header,
+                    "header_path": [], "parsed_values": list(pv)}
+        return {"id": "table1", "label": "Table 1", "cells": [
+            cell(0, 0, "Variable", True), cell(0, 1, "Controls (n = 1128)", True),
+            cell(1, 0, row_label), cell(1, 1, "89 (2.3)", pv=("count=89", "percent=2.3")),
+            cell(2, 0, "Sex, No. (%)"),
+            cell(3, 0, "Male"), cell(3, 1, "288 (24.5)", pv=("count=288", "percent=24.5"))]}
+
+    def run_check(self, row_label: str):
+        import run_checks as rc
+        em = rc.Emitter(emit_passes=True)
+        rc.auto_table_checks([self.table(row_label)], em)
+        return {f["concerns"][-1]: f for f in em.findings if f["check_id"] == "percent_from_counts"}, em.counts
+
+    def test_a_mean_with_sd_row_is_not_checked_as_a_percentage(self):
+        for label in ("IQ scores, mean (SD)", "Age, median (IQR), y", "Score (mean ± SD)", "Height, mean (SE), cm"):
+            got, counts = self.run_check(label)
+            self.assertNotIn("table1/cell/1,1", got, label)
+            self.assertEqual(counts["percent_from_counts"]["labelled_mean_with_spread"], 1, label)
+            # the count row of the same table is still checked: 288 / 1128 is 25.5%, printed 24.5
+            self.assertNotEqual(got["table1/cell/3,1"]["finding_type"], "check_passed", label)
+
+    def test_a_row_without_such_a_label_is_checked_as_before(self):
+        got, _ = self.run_check("Smokers")
+        self.assertIn("table1/cell/1,1", got)
+        got, _ = self.run_check("Smokers, No. (%)")
+        self.assertIn("table1/cell/1,1", got)
+
+
 class VersionOfRecordTest(unittest.TestCase):
     def test_transcription_defect_is_not_an_arithmetic_finding(self):
         with tempfile.TemporaryDirectory() as d:

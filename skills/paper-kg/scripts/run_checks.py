@@ -517,6 +517,24 @@ def column_denominator(cells: list[dict], cell: dict) -> int | None:
     return cands.pop() if len(cands) == 1 else None
 
 
+# a row or column whose label says its cells are a location with a spread: "IQ scores, mean (SD)", "Age, median (IQR)"
+SPREAD_LABEL = re.compile(r"\b(?:mean|median|average)\b|\b(?:SD|SE|SEM|SDs|IQR)\b|standard (?:deviation|error)|"
+                          r"interquartile|\brange\b|±")
+COUNT_LABEL = re.compile(r"\b(?:no\.?|n|number|count)\s*\(\s*%\s*\)", re.I)
+
+
+def labelled_as_spread(cells: list[dict], cell: dict) -> bool:
+    """True when the cell's row label or column headers say "mean (SD)" (or the like) and not "No. (%)".
+
+    "89 (2.3)" under "IQ scores, mean (SD)" has the shape of a count with a percentage; it is a mean with its SD.
+    """
+    row = " ".join(c.get("raw_text", "") or "" for c in cells if c.get("row") == cell.get("row") and c.get("col") == 0)
+    labels = [row, *header_texts(cells, cell)]
+    if any(COUNT_LABEL.search(x) for x in labels):
+        return False
+    return any(SPREAD_LABEL.search(x) for x in labels)
+
+
 def route_corrections(w: Path) -> dict[str, tuple[str, str]]:
     """cell id -> (token as transcribed, token as printed) from compare_tables.py, for cells where
     the version of record (vision or PDF text) prints a different number than the JATS grid. A
@@ -560,7 +578,9 @@ def auto_table_checks(tables: list[dict], em: Emitter, fixes: dict[str, tuple[st
                 continue
             pv = dict(x.split("=", 1) for x in c.get("parsed_values", []) if "=" in x)
             raw = clean(c.get("raw_text", ""))
-            if "count" in pv and "percent" in pv:
+            if "count" in pv and "percent" in pv and labelled_as_spread(cells, c):
+                em.counts["percent_from_counts"]["labelled_mean_with_spread"] += 1
+            elif "count" in pv and "percent" in pv:
                 n = column_denominator(cells, c)
                 if n:
                     res = sc.percent_from_counts(int(float(pv["count"])), n, pv["percent"]).to_dict()
