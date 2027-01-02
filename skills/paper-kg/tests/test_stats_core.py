@@ -334,6 +334,31 @@ class TestConfusionMatrix(unittest.TestCase):
         self.assertTrue(sc.confusion_matrix_feasibility(pn, nn, "78.3%", "72.4%", "93.5%").passed)
         _json_ok(self, r)
 
+    def test_classes_exchanged(self):
+        # 50 positives, 950 negatives; TP=45, FN=5, FP=19, TN=931: accuracy 97.6%, recall 90.0%, specificity 98.0%,
+        # precision 70.3%, NPV 99.5%. With the negative class taken as "positive" (a default of some software),
+        # the paper prints recall 98.0%, specificity 90.0% and "precision" 99.5%
+        right = sc.confusion_matrix_feasibility(50, 950, "97.6%", "70.3%", "90.0%", "98.0%")
+        self.assertTrue(right.passed)
+        self.assertNotIn("classes_exchanged", right.inputs)
+        wrong = sc.confusion_matrix_feasibility(50, 950, "97.6%", "99.5%", "98.0%", "90.0%")
+        self.assertFalse(wrong.passed)
+        self.assertTrue(wrong.inputs["classes_exchanged"])
+        self.assertTrue(wrong.note.startswith("the metrics fit the stated class sizes with the two classes exchanged "
+                                              "(n_pos=950, n_neg=50)"))
+        # the same metrics at the exchanged class sizes are feasible
+        self.assertTrue(sc.confusion_matrix_feasibility(950, 50, "97.6%", "99.5%", "98.0%", "90.0%").passed)
+        _json_ok(self, wrong)
+
+    def test_an_infeasible_matrix_is_not_called_exchanged_without_evidence(self):
+        # Table 4 of the worked example: infeasible, and the implied prevalence (about 51%) is not the exchanged one
+        r = sc.confusion_matrix_feasibility(31, 358, "78.3%", "72.4%", "93.5%")
+        self.assertFalse(r.passed)
+        self.assertNotIn("classes_exchanged", r.inputs)
+        # balanced classes: exchanging them changes nothing
+        r = sc.confusion_matrix_feasibility(50, 50, "0.80", "0.75", "0.90", "0.70", "0.95")
+        self.assertNotIn("classes_exchanged", r.inputs)
+
     def test_exactly_balanced_hint(self):
         # 80% / 75% / 90% at 20 pos + 380 neg is infeasible; balanced k=50 fits (and others)
         r = sc.confusion_matrix_feasibility(20, 380, "80%", "75%", "90%")

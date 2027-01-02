@@ -846,6 +846,12 @@ def confusion_matrix_feasibility(n_pos: int, n_neg: int, accuracy_text: str | No
                         f"{len(designs)} integer designs with totals {max(2, T // 2)}-{2 * T})")
                 inputs["nearest_feasible_design"] = [pn, Tn - pn]
             notes.append(msg)
+            # the metrics do not fit the stated class balance, and do fit it with the two classes exchanged
+            if not _in(P / T, pi_lo, pi_hi) and _in(N / T, pi_lo, pi_hi):
+                inputs["classes_exchanged"] = True
+                notes.insert(0, f"the metrics fit the stated class sizes with the two classes exchanged "
+                                f"(n_pos={N}, n_neg={P}): recall and specificity, and the precision, may be "
+                                f"reported for the other class")
     return CheckResult(False, "some integer matrix reproduces all metrics", obs, formula, tol,
                        inputs, "; ".join(notes))
 
