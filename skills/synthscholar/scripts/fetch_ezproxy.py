@@ -57,8 +57,8 @@ ceiling to the size of the review you are actually conducting: systematic bulk
 downloading breaches most publisher agreements and can cost your institution
 its access. You are responsible for using this within your library's terms.
 
-Requires ``httpx``; ``pymupdf`` for text extraction. The EZproxy client comes
-from ``synthscholar.ezproxy`` when importable, else the skill's vendored copy.
+Requires ``httpx``; ``pymupdf`` for text extraction. The EZproxy client is
+the skill's own ``scripts/ezproxy_client.py``.
 """
 from __future__ import annotations
 
@@ -89,24 +89,19 @@ MAX_CONSECUTIVE_FAILURES = 3
 
 
 def _require() -> tuple:
-    """Return ``(EZProxyConfig, EZProxyFetcher)``, from the app or the vendored copy.
+    """Return ``(EZProxyConfig, EZProxyFetcher)`` from ``scripts/ezproxy_client.py``.
 
-    The app's ``synthscholar.ezproxy`` wins when importable, so a newer
-    SynthScholar takes precedence (the skill's vendored copy has it); the skill
-    also carries an equivalent standalone client
-    and falls back to that, which keeps this script usable in any environment.
+    Not from ``synthscholar.ezproxy``: ``_vendor`` puts ``vendor/`` first on
+    ``sys.path``, so that name always resolves to the vendored snapshot, which
+    files are not edited here (``vendor/VENDORED.md``) and which lacks the
+    client's fixes: session cookie scoped to the proxy, PDFs detected by magic
+    bytes, exact proxied-host match, ``#HttpOnly_`` cookie lines, ``qurl=``.
     """
-    try:
-        from synthscholar.ezproxy import EZProxyConfig, EZProxyFetcher
-        return EZProxyConfig, EZProxyFetcher
-    except ImportError:
-        pass
     try:
         from ezproxy_client import EZProxyConfig, EZProxyFetcher
         return EZProxyConfig, EZProxyFetcher
     except ImportError as e:  # pragma: no cover — only if the skill is incomplete
-        print(f"No EZproxy client available ({e}). Expected either an installed "
-              "synthscholar with synthscholar/ezproxy.py, or this skill's "
+        print(f"No EZproxy client available ({e}). Expected this skill's "
               "scripts/ezproxy_client.py.", file=sys.stderr)
         raise SystemExit(2)
 
