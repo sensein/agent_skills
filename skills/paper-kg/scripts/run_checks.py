@@ -670,6 +670,12 @@ def auto_crossref_checks(blocks: list[dict], kg: KGIndex, sec_ids: dict, em: Emi
                    "formula": f"referenced {kind} number in set of {kind} labels", "tolerance": "exact",
                    "inputs": {"kind": kind, "number": n, "labels": sorted(have, key=_num_order)},
                    "note": "" if ok else f"text refers to {kind} {n}, which is not in the document"}
+            if not have:
+                # no float of this kind was found at all (a PDF parsed without a layout model finds no tables or
+                # equations): the missing target is a gap of the extraction, not a finding about the paper
+                res.update(passed=None, observed="not checkable",
+                           note=f"no {kind} was extracted from this document, so a reference to {kind} {n} "
+                                f"cannot be checked")
             em.add("crossref_target_exists", res, [have.get(n) or sec], f"{kind} {n} referenced", [text_ev(b, s, e, 20)])
         if kind in ("figure", "table"):
             for n, rid in sorted(have.items(), key=lambda kv: _num_order(kv[0])):
