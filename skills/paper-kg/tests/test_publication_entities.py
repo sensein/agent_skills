@@ -265,5 +265,44 @@ class DedupAndImageTests(unittest.TestCase):
             self.assertTrue(all((w / p["path"]).exists() for p in pages))
 
 
+FLOATS_IN_P = """<?xml version="1.0"?>
+<article xmlns:xlink="http://www.w3.org/1999/xlink" article-type="research-article">
+<front><article-meta><title-group><article-title>Floats inside paragraphs</article-title></title-group></article-meta></front>
+<body>
+ <sec><title>Results</title>
+  <p>Accuracy is in Table 1 and the design in Fig. 1.<table-wrap id="Tab1"><label>Table 1</label>
+   <caption><p>Performance</p></caption>
+   <table><thead><tr><th>Metric</th><th>Model</th></tr></thead>
+    <tbody><tr><td>Sensitivity</td><td>0.86</td></tr></tbody></table></table-wrap>
+   <fig id="Fig1"><label>Fig. 1</label><caption><p>Study design</p></caption><graphic xlink:href="fig1.jpg"/></fig></p>
+  <sec><title>Subsets</title>
+   <p>See Table 2.<table-wrap id="Tab2"><label>Table 2</label><caption><p>Subsets</p></caption>
+    <table><tbody><tr><td>Upper</td><td>27</td></tr></tbody></table></table-wrap></p></sec>
+ </sec>
+ <p>A paragraph of the body itself.<table-wrap id="Tab3"><label>Table 3</label><caption><p>Body</p></caption>
+  <table><tbody><tr><td>n</td><td>331</td></tr></tbody></table></table-wrap></p>
+</body></article>"""
+
+
+class FloatsInsideParagraphTests(unittest.TestCase):
+    """Springer Nature and BMC articles at PMC put each table and figure inside the <p> that first cites it."""
+
+    def test_tables_and_figures_inside_a_paragraph_are_kept(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "a.xml"
+            p.write_text(FLOATS_IN_P, encoding="utf-8")
+            out = J.parse(p)
+        self.assertEqual([x["label"] for x in out["tables"]], ["Table 1", "Table 2", "Table 3"])
+        self.assertEqual([x["label"] for x in out["figures"]], ["Fig. 1"])
+        self.assertEqual(out["tables"][1]["section_path"], "Results > Subsets")
+        cells = [b["text"] for b in out["blocks"] if b["kind"] == "table_cell"]
+        self.assertIn("0.86", cells)
+        self.assertIn("331", cells)
+        # the paragraph keeps its own text only, once
+        paragraphs = [b["text"] for b in out["blocks"] if b["kind"] == "paragraph"]
+        self.assertEqual(sum("Accuracy is in Table 1" in x for x in paragraphs), 1)
+        self.assertFalse(any("Sensitivity" in x for x in paragraphs))
+
+
 if __name__ == "__main__":
     unittest.main()

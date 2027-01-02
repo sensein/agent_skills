@@ -324,8 +324,7 @@ def parse(path: Path, version_id: str = "dv:jats") -> dict:
             tag = child.tag if isinstance(child.tag, str) else ""
             if tag == "p":
                 add_block(itertext(child), "paragraph", p2, role)
-                for df in child.iter("disp-formula"):
-                    take_formula(df, p2, role)
+                take_floats_in(child, p2, role)
             elif tag == "sec":
                 walk_sec(child, p2)
             elif tag in ("list",):
@@ -354,6 +353,17 @@ def parse(path: Path, version_id: str = "dv:jats") -> dict:
                 pass
             elif tag:
                 add_block(itertext(child), "paragraph", p2, role, {"jats_element": tag})
+
+    def take_floats_in(p, path_, role):
+        """The floats a paragraph holds. Some publishers (Springer Nature, BMC) put each figure and table inside the
+        <p> that first cites it; itertext leaves their text out of the paragraph, so they are taken here."""
+        for e in p.iter("disp-formula", "fig", "table-wrap"):
+            if e.tag == "disp-formula":
+                take_formula(e, path_, role)
+            elif e.tag == "fig":
+                take_fig(e, path_)
+            else:
+                take_table(e, path_)
 
     def take_formula(df, path_, role):
         lab = (df.findtext("label") or "").strip()
@@ -398,8 +408,7 @@ def parse(path: Path, version_id: str = "dv:jats") -> dict:
                 walk_sec(child, [])
             elif tag == "p":
                 add_block(itertext(child), "paragraph", ["Body"], "other")
-                for df in child.iter("disp-formula"):
-                    take_formula(df, ["Body"], "other")
+                take_floats_in(child, ["Body"], "other")
             elif tag == "fig":
                 take_fig(child, ["Body"])
             elif tag == "table-wrap":
