@@ -155,6 +155,47 @@ class RunChecksTest(unittest.TestCase):
         self.assertEqual(schema_errors(kg), [])
 
 
+class CrossrefWithoutFloatsTest(unittest.TestCase):
+    """A reference to a table or an equation is a finding only when the document's tables or equations were found."""
+
+    @staticmethod
+    def run_check(records: dict):
+        import run_checks as rc
+
+        class KG:
+            pass
+        kg = KG()
+        kg.records = records
+        em = rc.Emitter(emit_passes=True)
+        blocks = [{"block_id": "pdf:p1b1", "kind": "paragraph", "section_path": "Results", "section_role": "results",
+                   "text": "The means are in Table 1 and Table 3, and the model is Eq (1); see Fig. 1 and Fig. 2."}]
+        rc.auto_crossref_checks(blocks, kg, {"Results": "sec:results"}, em)
+        out = {}
+        for f in em.findings:
+            if f["check_id"] == "crossref_target_exists":
+                inputs = json.loads(f["computation"]["inputs_json"])
+                out[(inputs["kind"], inputs["number"])] = f
+        return out
+
+    def test_no_table_or_equation_extracted_is_not_a_broken_reference(self):
+        # a PDF parsed without a layout model: the figure was found, no table and no equation were
+        got = self.run_check({"fig1": ("Figure", {"label": "Fig. 1"})})
+        for key in (("table", 1), ("table", 3), ("equation", 1)):
+            self.assertEqual(got[key]["finding_status"], "not_checkable", key)
+            self.assertIn("cannot be checked", got[key]["notes"])
+        self.assertEqual(got[("figure", 1)]["finding_type"], "check_passed")
+        # figures were extracted, so a missing figure is still a finding
+        self.assertEqual(got[("figure", 2)]["finding_status"], "confirmed")
+        self.assertEqual(got[("figure", 2)]["computation"]["observed"], "absent")
+
+    def test_a_missing_table_among_extracted_tables_is_a_finding(self):
+        got = self.run_check({"fig1": ("Figure", {"label": "Fig. 1"}), "fig2": ("Figure", {"label": "Fig. 2"}),
+                              "table1": ("Table", {"label": "Table 1"})})
+        self.assertEqual(got[("table", 1)]["finding_type"], "check_passed")
+        self.assertEqual(got[("table", 3)]["computation"]["observed"], "absent")
+        self.assertEqual(got[("table", 3)]["finding_status"], "confirmed")
+
+
 class CompareTablesTest(unittest.TestCase):
     def test_vision_discrepancy_and_plus_minus(self):
         with tempfile.TemporaryDirectory() as d:
